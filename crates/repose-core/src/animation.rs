@@ -633,6 +633,16 @@ fn spring_underdamped_normalized(t: f32, zeta: f32, omega: f32) -> f32 {
     y.clamp(0.0, 1.0)
 }
 
+static REDUCE_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_reduce_motion(reduce: bool) {
+    REDUCE_MOTION.store(reduce, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn reduce_motion() -> bool {
+    REDUCE_MOTION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct AnimationSpec {
     pub duration: Duration,
@@ -657,6 +667,14 @@ impl Default for AnimationSpec {
 }
 
 impl AnimationSpec {
+    pub fn effective_duration(self) -> Duration {
+        if reduce_motion() {
+            Duration::ZERO
+        } else {
+            self.duration
+        }
+    }
+
     pub fn tween(duration: Duration, easing: Easing) -> Self {
         Self {
             duration,
@@ -1362,14 +1380,15 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
         }
         self.delay_applied = true;
         let animation_time = elapsed - delay;
-        if animation_time >= self.spec.duration || self.spec.duration.is_zero() {
+        let duration = self.spec.effective_duration();
+        if animation_time >= duration || duration.is_zero() {
             if let Some(ref kf) = self.keyframes {
                 self.current = kf.evaluate(if self.reverse { 0.0 } else { 1.0 });
             }
             self.start_time = None;
             return false;
         }
-        let t = (animation_time.as_secs_f32() / self.spec.duration.as_secs_f32()).clamp(0.0, 1.0);
+        let t = (animation_time.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0);
         let eased_t = self.spec.easing.interpolate(t);
         if let Some(ref kf) = self.keyframes {
             let sample_t = if self.reverse { 1.0 - eased_t } else { eased_t };
@@ -1467,14 +1486,14 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
 
             let animation_time = elapsed - delay;
 
-            if animation_time >= self.spec.duration || self.spec.duration.is_zero() {
+            let duration = self.spec.effective_duration();
+            if animation_time >= duration || duration.is_zero() {
                 self.current = self.target.clone();
                 self.start_time = None;
                 return false;
             }
 
-            let t =
-                (animation_time.as_secs_f32() / self.spec.duration.as_secs_f32()).clamp(0.0, 1.0);
+            let t = (animation_time.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0);
             let eased_t = self.spec.easing.interpolate(t);
 
             self.current = self.start.interpolate(&self.target, eased_t);
@@ -1610,6 +1629,16 @@ mod tests {
             let scaled = scaled_elapsed(Duration::from_millis(100)).expect("enabled");
             assert!((scaled.as_secs_f32() - 0.1).abs() < 1e-4);
         });
+    }
+
+    #[test]
+    fn reduce_motion_collapses_effective_duration() {
+        let spec = AnimationSpec::default();
+        set_reduce_motion(false);
+        assert_eq!(spec.effective_duration(), spec.duration);
+        set_reduce_motion(true);
+        assert_eq!(spec.effective_duration(), Duration::ZERO);
+        set_reduce_motion(false);
     }
 
     #[test]
