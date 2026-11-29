@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use repose_core::*;
-use repose_ui::{Box, Column, Row, Spacer, Text, TextStyle, ViewExt};
+use repose_ui::{Box, Center, Column, Row, Spacer, Text, TextStyle, ViewExt};
 
 use super::*;
 
@@ -410,9 +410,11 @@ pub fn DatePicker(
                 .background(config.colors.year_selected_container_color)
                 .clip_rounded(Dp(4.0)))
             .child(
-                Text(year.to_string())
-                    .size(th.typography.body_large)
-                    .color(config.colors.year_selected_content_color),
+                Center(Modifier::new().fill_max_size()).child(
+                    Text(year.to_string())
+                        .size(th.typography.body_large)
+                        .color(config.colors.year_selected_content_color),
+                ),
             ),
             navigation_button(
                 &instance_key,
