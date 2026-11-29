@@ -2152,6 +2152,8 @@ pub struct TextFieldConfig {
     /// Character used for text obfuscation (-> `textObfuscationCharacter`). Used by `BasicSecureTextField`.
     pub text_obfuscation_character: char,
 
+    pub center_hint_when_empty: bool,
+
     // Legacy / reposé-specific (for migration convenience, kept in config)
     pub on_change: Option<Rc<dyn Fn(String)>>,
     pub on_submit: Option<Rc<dyn Fn(String)>>,
@@ -2181,6 +2183,7 @@ impl Default for TextFieldConfig {
             codepoint_transformation: None,
             text_obfuscation_mode: repose_core::TextObfuscationMode::System,
             text_obfuscation_character: '\u{2022}',
+            center_hint_when_empty: false,
             on_change: None,
             on_submit: None,
             visual_transformation: None,
@@ -2330,6 +2333,7 @@ pub fn BasicTextField(
         config.focus_tracker,
         Some(config.line_limits),
         decoration_box,
+        config.center_hint_when_empty,
     )
 }
 
@@ -2668,6 +2672,20 @@ pub(crate) fn paint_text_field(
         font_val
     };
     let text_off_y = (rect.h - line_h.max(font_val)) / 2.0;
+    let center_hint = text_input.center_hint_when_empty
+        && text_input.value.is_empty()
+        && !is_focused;
+    let hint_x_offset = if center_hint {
+        let hint = hint_line(text_input, &metrics, font_val, rect.w);
+        let width = measure_text(&hint, font_val, metrics.measure_config())
+            .positions
+            .last()
+            .copied()
+            .unwrap_or(0.0);
+        ((rect.w - width) * 0.5).max(0.0)
+    } else {
+        0.0
+    };
 
     // Square: the box's own clip_rounded clip already rounds the border box, and
     // re-applying that radius here rounds the content box again, clipping the
@@ -2818,7 +2836,8 @@ pub(crate) fn paint_text_field(
             };
             scene.nodes.push(SceneNode::Text {
                 rect: repose_core::Rect {
-                    x: rect.x - st.scroll_offset,
+                    x: rect.x - st.scroll_offset
+                        + if display_src.is_empty() { hint_x_offset } else { 0.0 },
                     y: rect.y + text_off_y,
                     w: rect.w,
                     h: line_h,
@@ -3133,7 +3152,7 @@ pub(crate) fn paint_text_field(
             };
             scene.nodes.push(SceneNode::Text {
                 rect: repose_core::Rect {
-                    x: rect.x,
+                    x: rect.x + hint_x_offset,
                     y: hint_y,
                     w: rect.w,
                     h: line_h,
@@ -3143,6 +3162,7 @@ pub(crate) fn paint_text_field(
                 size: Px(font_val),
                 style: TextPaintStyle {
                     font_family: metrics.font_family,
+                    text_align: ts.text_align,
                     font_weight: FontWeight(metrics.font_weight),
                     font_style: if metrics.font_style == 1 {
                         FontStyle::Italic
@@ -3360,6 +3380,7 @@ fn text_field_view(
     focus_tracker: Option<Rc<Cell<bool>>>,
     line_limits: Option<repose_core::TextFieldLineLimits>,
     decoration_box: Option<Rc<dyn Fn(repose_core::View) -> repose_core::View>>,
+    center_hint_when_empty: bool,
 ) -> View {
     let mut modif = modifier.text_input(TextInputConfig {
         hint,
@@ -3388,6 +3409,7 @@ fn text_field_view(
         cursor_color,
         on_text_layout,
         text_style: Some(text_style),
+        center_hint_when_empty,
         keyboard_actions: Some(keyboard_actions),
         interaction_source: interaction_source.as_ref().map(|s| s.source()),
         line_limits,

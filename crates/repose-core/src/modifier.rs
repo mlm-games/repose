@@ -370,6 +370,8 @@ pub struct TextInputConfig {
     pub interaction_source: Option<InteractionSource>,
     /// Line limits (SingleLine or MultiLine). Overrides `multiline`/`max_lines`/`min_lines`.
     pub line_limits: Option<crate::text::TextFieldLineLimits>,
+    /// Center the hint in the input area while the field is empty and unfocused.
+    pub center_hint_when_empty: bool,
 }
 
 impl Default for TextInputConfig {
@@ -397,6 +399,7 @@ impl Default for TextInputConfig {
             keyboard_actions: None,
             interaction_source: None,
             line_limits: None,
+            center_hint_when_empty: false,
         }
     }
 }

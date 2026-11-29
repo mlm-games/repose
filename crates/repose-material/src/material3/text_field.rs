@@ -331,6 +331,9 @@ pub struct OutlinedTextFieldConfig {
     /// is created (keyed by label). Pass a tracker to synchronize focus state
     /// (e.g. to avoid overriding external text while the user is editing).
     pub focus_tracker: Option<Rc<Cell<bool>>>,
+    /// Center the placeholder while the field is empty and unfocused, like
+    /// Compose Material3's single-line `OutlinedTextField`.
+    pub center_placeholder_when_empty: bool,
 }
 
 impl Default for OutlinedTextFieldConfig {
@@ -353,6 +356,7 @@ impl Default for OutlinedTextFieldConfig {
             on_submit: None,
             colors: None,
             focus_tracker: None,
+            center_placeholder_when_empty: false,
         }
     }
 }
@@ -424,6 +428,7 @@ pub fn OutlinedTextField(
                 }),
                 focus_tracker: Some(focus_tracker),
                 value: value.clone(),
+                center_hint_when_empty: config.center_placeholder_when_empty,
                 visual_transformation: config.visual_transformation.clone(),
                 enabled: config.enabled,
                 read_only: config.read_only,
@@ -499,6 +504,7 @@ pub fn OutlinedTextFieldState(
         input_modifier,
         tf_placeholder,
         BasicTextFieldConfig {
+            center_hint_when_empty: config.center_placeholder_when_empty,
             line_limits: if config.single_line {
                 TextFieldLineLimits::SingleLine
             } else {
@@ -842,6 +848,7 @@ pub struct TextFieldConfig {
     pub suffix: Option<String>,
     pub on_submit: Option<Rc<dyn Fn(String)>>,
     pub colors: Option<TextFieldColors>,
+    pub center_placeholder_when_empty: bool,
 }
 
 impl Default for TextFieldConfig {
@@ -862,6 +869,7 @@ impl Default for TextFieldConfig {
             suffix: None,
             on_submit: None,
             colors: None,
+            center_placeholder_when_empty: false,
         }
     }
 }
@@ -1062,6 +1070,7 @@ pub fn TextField(
                 }),
                 focus_tracker: Some(focus_tracker),
                 value: value.clone(),
+                center_hint_when_empty: config.center_placeholder_when_empty,
                 visual_transformation: config.visual_transformation.clone(),
                 enabled: config.enabled,
                 read_only: config.read_only,
