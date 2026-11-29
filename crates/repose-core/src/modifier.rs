@@ -1978,7 +1978,9 @@ impl Modifier {
                     y: ev.position.y - prev.y,
                 });
                 drag_pos.set(ev.position);
-                if let (Some(lp), Some(lt)) = (*last_pos.get(), *last_time.get()) {
+                let previous_pos = *last_pos.get();
+                let previous_time = *last_time.get();
+                if let (Some(lp), Some(lt)) = (previous_pos, previous_time) {
                     let now = web_time::Instant::now();
                     let dt = (now - lt).as_secs_f32().max(1.0 / 240.0);
                     let axis_delta = match axis {
