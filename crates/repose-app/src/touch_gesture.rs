@@ -187,6 +187,11 @@ impl TouchGestureState {
 
         let is_primary = self.primary_touch_id.is_none();
         if is_primary {
+            if self.active_touches.len() >= 2 {
+                rt.suppress_touch_click(tid);
+                self.update_gesture(Some(pos), true);
+                return None;
+            }
             set_touch_gesture_active(true);
             self.primary_touch_id = Some(tid);
             self.touch_start = Some((web_time::Instant::now(), pos_px));
@@ -197,9 +202,6 @@ impl TouchGestureState {
             self.prev_touch_px = Some(pos_px);
             self.pending_primary = Some((pos, tid));
             self.primary_press_focus = Some(press.focused);
-            if self.active_touches.len() >= 2 {
-                self.update_gesture(Some(pos), true);
-            }
             return press.focused;
         }
         if let Some(primary_tid) = self.primary_touch_id {
@@ -565,6 +567,39 @@ mod tests {
             g.active_touches().contains_key(&1) && g.active_touches().contains_key(&2),
             "no finger dropped before its first move"
         );
+    }
+
+    #[test]
+    fn fresh_finger_cannot_click_until_all_previous_contacts_end() {
+        use std::cell::Cell;
+
+        let clicks = Rc::new(Cell::new(0));
+        let count = clicks.clone();
+        let mut rt = ReposeRuntime::new();
+        rt.cache_frame(repose_core::runtime::Frame {
+            scene: Default::default(),
+            hit_regions: vec![repose_core::HitRegion {
+                id: 1,
+                rect: repose_core::Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 },
+                on_click: Some(Rc::new(move || count.set(count.get() + 1))),
+                ..Default::default()
+            }],
+            semantics_nodes: Vec::new(),
+            focus_chain: Vec::new(),
+        });
+        let mut gesture = TouchGestureState::default();
+        let position = (20.0, 20.0);
+        gesture.touch_started(&mut rt, 1, position);
+        gesture.touch_started(&mut rt, 2, (200.0, 20.0));
+        gesture.touch_ended(&mut rt, 1, position, false);
+        gesture.touch_started(&mut rt, 3, position);
+        gesture.touch_ended(&mut rt, 3, position, false);
+        assert_eq!(clicks.get(), 0);
+        gesture.touch_ended(&mut rt, 2, (200.0, 20.0), false);
+
+        gesture.touch_started(&mut rt, 4, position);
+        gesture.touch_ended(&mut rt, 4, position, false);
+        assert_eq!(clicks.get(), 1);
     }
 
     #[test]
