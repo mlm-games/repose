@@ -859,8 +859,25 @@ pub fn register_font_as(bytes: &[u8], alias: &str) -> bool {
     }
     let (font_cx, newly_registered) = {
         let mut p = provider().lock().unwrap();
-        if p.collection_mut().family_by_name(alias).is_some() {
-            return true;
+        // An alias can already be present (for example a system-wide Open Sans).
+        // Remove those faces so the bundled font actually takes effect.
+        let existing = p
+            .collection_mut()
+            .family_by_name(alias)
+            .map(|info| {
+                (
+                    info.id(),
+                    info.fonts()
+                        .iter()
+                        .map(|font| (font.width(), font.style(), font.weight()))
+                        .collect::<Vec<_>>(),
+                )
+            });
+        if let Some((id, faces)) = existing {
+            for (width, style, weight) in faces {
+                p.collection_mut()
+                    .unregister_font(id, width, style, weight);
+            }
         }
         let blob = font_blob(Arc::from(bytes));
         let families = p.collection_mut().register_fonts(
@@ -3643,6 +3660,47 @@ fn ellipsis_width_with_style(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn font_alias_override_replaces_the_existing_faces() {
+        let system = include_bytes!("assets/OpenSans-Regular.ttf");
+        let replacement = include_bytes!("assets/MaterialSymbolsOutlined.ttf");
+        let alias = "Open Sans Replacement Test";
+        assert!(register_font_as(system, alias));
+        assert!(register_font_as(replacement, alias));
+        let replaced = provider()
+            .lock()
+            .unwrap()
+            .collection_mut()
+            .family_by_name(alias)
+            .expect("alias family")
+            .fonts()
+            .iter()
+            .any(|font| font_source_bytes(font) == Some(replacement.as_slice()));
+        assert!(replaced, "the second registration must win the alias");
+    }
+
+    #[test]
+    fn font_alias_override_does_not_duplicate_faces() {
+        let bytes = include_bytes!("assets/OpenSans-Regular.ttf");
+        let alias = "Open Sans Override Test";
+        assert!(register_font_as(bytes, alias));
+        let first = provider()
+            .lock()
+            .unwrap()
+            .collection_mut()
+            .family_by_name(alias)
+            .map(|info| info.fonts().len());
+        assert!(register_font_as(bytes, alias));
+        let second = provider()
+            .lock()
+            .unwrap()
+            .collection_mut()
+            .family_by_name(alias)
+            .map(|info| info.fonts().len());
+        assert_eq!(first, second);
+        assert_eq!(second, Some(1));
+    }
 
     #[test]
     fn variation_keys_are_order_independent_and_last_wins() {
