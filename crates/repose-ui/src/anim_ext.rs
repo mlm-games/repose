@@ -299,6 +299,22 @@ fn flow_mod(content: &View) -> Modifier {
     modifier
 }
 
+fn animated_flow_mod(mut content: View) -> (Modifier, View) {
+    let mut modifier = flow_mod(&content);
+    let m = &content.modifier;
+    modifier.position_type = m.position_type;
+    modifier.offset_left = m.offset_left;
+    modifier.offset_right = m.offset_right;
+    modifier.offset_top = m.offset_top;
+    modifier.offset_bottom = m.offset_bottom;
+    content.modifier.position_type = None;
+    content.modifier.offset_left = None;
+    content.modifier.offset_right = None;
+    content.modifier.offset_top = None;
+    content.modifier.offset_bottom = None;
+    (modifier, content)
+}
+
 /// Hit tests must pass through so a closing overlay can never steal clicks
 /// from content that appears beneath it.
 fn exit_mod_fill() -> Modifier {
@@ -828,7 +844,7 @@ fn apply_enter_inflow(
     match enter {
         EnterTransition::FadeIn => {
             let val = animate_f32_from(format!("{key}:v{version}:enter:fade"), 0.0, 1.0, *spec);
-            Box(flow_mod(&view).alpha(val)).child(view)
+            let (m, view) = animated_flow_mod(view); Box(m.alpha(val)).child(view)
         }
         EnterTransition::SlideIn { offset_x, offset_y } => {
             let offset = animate_vec2_from(
@@ -840,7 +856,7 @@ fn apply_enter_inflow(
                 Vec2::default(),
                 *spec,
             );
-            Box(flow_mod(&view).translate_vec2(offset)).child(view)
+            let (m, view) = animated_flow_mod(view); Box(m.translate_vec2(offset)).child(view)
         }
         EnterTransition::ScaleIn { initial } => {
             let s = animate_f32_from(
@@ -850,7 +866,7 @@ fn apply_enter_inflow(
                 *spec,
             );
             let a = animate_f32_from(format!("{key}:v{version}:enter:fade"), 0.0, 1.0, *spec);
-            Box(flow_mod(&view).transform_origin(0.5, 0.5).scale(s).alpha(a)).child(view)
+            let (m, view) = animated_flow_mod(view); Box(m.transform_origin(0.5, 0.5).scale(s).alpha(a)).child(view)
         }
         EnterTransition::ExpandVertically { clip, expand_from } => apply_size_fraction(
             &format!("{key}:meas"),
@@ -905,7 +921,7 @@ fn apply_enter_inflow_single(
     match enter {
         EnterTransition::FadeIn => {
             let val = animate_f32_from(format!("{key}:v{version}:enter:fade"), 0.0, 1.0, *spec);
-            Box(flow_mod(&view).alpha(val)).child(view)
+            let (m, view) = animated_flow_mod(view); Box(m.alpha(val)).child(view)
         }
         EnterTransition::SlideIn { offset_x, offset_y } => {
             let offset = animate_vec2_from(
@@ -917,7 +933,7 @@ fn apply_enter_inflow_single(
                 Vec2::default(),
                 *spec,
             );
-            Box(flow_mod(&view).translate_vec2(offset)).child(view)
+            let (m, view) = animated_flow_mod(view); Box(m.translate_vec2(offset)).child(view)
         }
         EnterTransition::ScaleIn { initial } => {
             let s = animate_f32_from(
@@ -926,7 +942,7 @@ fn apply_enter_inflow_single(
                 1.0,
                 *spec,
             );
-            Box(flow_mod(&view).transform_origin(0.5, 0.5).scale(s)).child(view)
+            let (m, view) = animated_flow_mod(view); Box(m.transform_origin(0.5, 0.5).scale(s)).child(view)
         }
         EnterTransition::ExpandVertically { clip, expand_from } => apply_size_fraction(
             &format!("{key}:meas"),
