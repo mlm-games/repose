@@ -2924,7 +2924,7 @@ pub(crate) fn paint_text_field(
             if st.text.is_empty() {
                 scene.nodes.push(SceneNode::Text {
                     rect: repose_core::Rect {
-                        x: rect.x,
+                        x: rect.x + hint_x_offset,
                         y: rect.y,
                         w: rect.w,
                         h: line_h,
