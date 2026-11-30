@@ -2671,6 +2671,18 @@ pub(crate) fn paint_text_field(
     } else {
         font_val
     };
+    let mut rect = rect;
+    if text_input.multiline && text_input.center_content_vertically {
+        let (ascent, descent) = repose_text::primary_font_vertical_metrics(
+            metrics.font_family,
+            metrics.font_weight,
+            font_val,
+        );
+        let glyph_box = (ascent + descent).max(line_h);
+        if rect.h < glyph_box {
+            rect.h = glyph_box;
+        }
+    }
     let text_off_y = (rect.h - line_h.max(font_val)) / 2.0;
     let center_hint = text_input.center_hint_when_empty
         && text_input.value.is_empty()
