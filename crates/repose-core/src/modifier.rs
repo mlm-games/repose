@@ -11,6 +11,7 @@ use crate::animation::AnimationSpec;
 use crate::color::ColorFilter;
 use crate::gesture::DragOrientation;
 use crate::indication::IndicationNodeFactory;
+use crate::input::{PointerButton, PointerEventKind};
 use crate::scroll::ScrollAxis;
 use crate::shape::Shape;
 use crate::units::{Dp, DpSize};
@@ -1904,6 +1905,7 @@ impl Modifier {
         if !config.enabled {
             return self;
         }
+        let pointer = crate::remember(|| Cell::new(None));
         let drag_pos = crate::state::remember_mutable(Vec2::default);
         let press_pos = crate::state::remember_mutable(Vec2::default);
         let dragging = crate::state::remember_mutable(|| false);
@@ -1912,7 +1914,6 @@ impl Modifier {
         let velocity = crate::state::remember_mutable(|| 0.0f32);
         let on_drag = Rc::new(on_drag);
         let on_drag_started = Rc::new(on_drag_started);
-        let on_drag_stopped = Rc::new(on_drag_stopped);
         let axis = config.orientation;
         let reverse = config.reverse_direction;
         let slop = config.slop_px;
@@ -1928,7 +1929,23 @@ impl Modifier {
             }
             d
         });
+        let finish_drag = {
+            let pointer = pointer.clone();
+            let dragging = dragging.clone();
+            let velocity = velocity.clone();
+            Rc::new(move |event: PointerEvent| {
+                if pointer.get() != Some((event.kind, event.id)) {
+                    return;
+                }
+                pointer.set(None);
+                if *dragging.get() {
+                    dragging.set(false);
+                    on_drag_stopped(*velocity.get());
+                }
+            })
+        };
         self.on_pointer_down({
+            let pointer = pointer.clone();
             let drag_pos = drag_pos.clone();
             let press_pos = press_pos.clone();
             let dragging = dragging.clone();
@@ -1936,6 +1953,12 @@ impl Modifier {
             let last_pos = last_pos.clone();
             let velocity = velocity.clone();
             move |ev| {
+                if !matches!(ev.event, PointerEventKind::Down(PointerButton::Primary))
+                    || pointer.get().is_some()
+                {
+                    return;
+                }
+                pointer.set(Some((ev.kind, ev.id)));
                 press_pos.set(ev.position);
                 drag_pos.set(ev.position);
                 last_pos.set(Some(ev.position));
@@ -1957,6 +1980,9 @@ impl Modifier {
             let on_drag_started = on_drag_started.clone();
             let filter = filter.clone();
             move |ev| {
+                if pointer.get() != Some((ev.kind, ev.id)) {
+                    return;
+                }
                 if !*dragging.get() {
                     let dx = ev.position.x - press_pos.get().x;
                     let dy = ev.position.y - press_pos.get().y;
@@ -2000,27 +2026,14 @@ impl Modifier {
             }
         })
         .on_pointer_up({
-            let dragging = dragging.clone();
-            let velocity = velocity.clone();
-            let on_drag_stopped = on_drag_stopped.clone();
-            move |_| {
-                if *dragging.get() {
-                    dragging.set(false);
-                    on_drag_stopped(*velocity.get());
+            let finish_drag = finish_drag.clone();
+            move |ev| {
+                if matches!(ev.event, PointerEventKind::Up(PointerButton::Primary)) {
+                    finish_drag(ev);
                 }
             }
         })
-        .on_pointer_cancel({
-            let dragging = dragging.clone();
-            let velocity = velocity.clone();
-            let on_drag_stopped = on_drag_stopped.clone();
-            move |_| {
-                if *dragging.get() {
-                    dragging.set(false);
-                    on_drag_stopped(*velocity.get());
-                }
-            }
-        })
+        .on_pointer_cancel(move |ev| finish_drag(ev))
     }
 
     pub fn draggable_2d(

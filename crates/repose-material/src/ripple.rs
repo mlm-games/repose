@@ -28,13 +28,12 @@ const FADE_OUT_MS: u64 = 150;
 /// StateTokens.PressedStateLayerOpacity -> fixed press opacity multiplier matching Compose.
 const PRESS_ALPHA: f32 = 0.10;
 /// StateTokens.FocusStateLayerOpacity -> Material 3 focus state layer opacity.
-const FOCUS_ALPHA: f32 = 0.12;
+const FOCUS_ALPHA: f32 = 0.10;
 /// StateTokens.HoverStateLayerOpacity -> Material 3 hover state layer opacity.
 const HOVER_ALPHA: f32 = 0.08;
-const DRAG_ALPHA: f32 = 0.08;
+const DRAG_ALPHA: f32 = 0.16;
 
-const STATE_LAYER_IN_MS: u64 = 100;
-const STATE_LAYER_OUT_MS: u64 = 150;
+const HOVER_TRANSITION_MS: u64 = 15;
 
 #[derive(Clone, Debug)]
 pub struct RippleConfig {
@@ -147,7 +146,7 @@ impl IndicationDrawNode for RippleDrawNode {
         let target_radius = self.config.radius.map(|r| r.to_px().0).unwrap_or_else(|| {
             let diag = (rect.w * rect.w + rect.h * rect.h).sqrt();
             if bounded {
-                diag * 0.5 + 10.0
+                diag * 0.5 + Dp(10.0).to_px().0
             } else {
                 diag * 0.5
             }
@@ -200,7 +199,7 @@ impl IndicationDrawNode for RippleDrawNode {
         let layer_alpha = remember_state_with_key(&k_layer_alpha, || {
             AnimatedValue::new(
                 0.0f32,
-                AnimationSpec::tween(Duration::from_millis(STATE_LAYER_IN_MS), Easing::Linear),
+                AnimationSpec::tween(Duration::from_millis(HOVER_TRANSITION_MS), Easing::Linear),
             )
         });
         let layer_target = remember_state_with_key(&k_layer_target, || 0.0f32);
@@ -208,11 +207,12 @@ impl IndicationDrawNode for RippleDrawNode {
         let current_target = *layer_target.borrow();
         if (current_target - target_layer_alpha).abs() > 1e-6 {
             *layer_target.borrow_mut() = target_layer_alpha;
-            let spec = if target_layer_alpha > *layer_alpha.borrow().get() {
-                AnimationSpec::tween(Duration::from_millis(STATE_LAYER_IN_MS), Easing::Linear)
-            } else {
-                AnimationSpec::tween(Duration::from_millis(STATE_LAYER_OUT_MS), Easing::Linear)
+            let duration = match target_layer_alpha {
+                FOCUS_ALPHA | DRAG_ALPHA => 45,
+                0.0 if current_target == DRAG_ALPHA => 150,
+                _ => HOVER_TRANSITION_MS,
             };
+            let spec = AnimationSpec::tween(Duration::from_millis(duration), Easing::Linear);
             {
                 let mut a = layer_alpha.borrow_mut();
                 a.set_spec(spec);

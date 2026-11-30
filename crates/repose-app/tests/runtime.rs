@@ -864,6 +864,198 @@ fn pointer_move_cursor_follows_frame_override() {
     assert_eq!(moved.cursor, Some(CursorIcon::Text));
 }
 
+#[test]
+fn nested_indications_hover_together_and_only_the_target_presses() {
+    use repose_core::indication::{Indication, IndicationDrawNode, IndicationNodeFactory};
+    use repose_core::{
+        Brush, Color, Dp, InteractionSource, Modifier, MutableInteractionSource, Px, SceneNode,
+    };
+    use repose_ui::layout::LayoutEngine;
+    use repose_ui::{Box, Interactions, ViewExt};
+
+    #[derive(Debug)]
+    struct Overlay(Color);
+    struct HoverLayer {
+        color: Color,
+        source: InteractionSource,
+    }
+    impl Indication for Overlay {}
+    impl IndicationNodeFactory for Overlay {
+        fn create(&self, source: &InteractionSource) -> std::boxed::Box<dyn IndicationDrawNode> {
+            std::boxed::Box::new(HoverLayer {
+                color: self.0,
+                source: source.clone(),
+            })
+        }
+    }
+    impl IndicationDrawNode for HoverLayer {
+        fn draw(&self, scene: &mut Scene, rect: Rect, radius: [Px; 4], _: f32) {
+            if self.source.collect_is_hovered() {
+                scene.nodes.push(SceneNode::Rect {
+                    rect,
+                    brush: Brush::Solid(self.color),
+                    radius,
+                });
+            }
+        }
+    }
+
+    let row = MutableInteractionSource::new();
+    let bubble = MutableInteractionSource::new();
+    let row_color = Color::from_rgb(40, 0, 0);
+    let bubble_color = Color::from_rgb(0, 40, 0);
+    let background = Color::from_rgb(0, 0, 40);
+    let row_view = Box(Modifier::new()
+        .size(Dp(160.0), Dp(40.0))
+        .clickable()
+        .interaction_source(&row)
+        .indication(Rc::new(Overlay(row_color)))
+        .on_pointer_move(|event| {
+            if event.window_position.x > 120.0 {
+                event.consume();
+            }
+        }))
+    .child(Box(Modifier::new()
+        .size(Dp(80.0), Dp(40.0))
+        .clickable()
+        .interaction_source(&bubble)
+        .indication(Rc::new(Overlay(bubble_color)))
+        .background(background)));
+    let root = Box(Modifier::new()).child(row_view);
+    let mut layout = LayoutEngine::new();
+    let mut rt = ReposeRuntime::new();
+    let (scene, hit_regions, semantics_nodes) = layout.layout_frame(
+        &root,
+        (200, 100),
+        &Default::default(),
+        &Interactions::default(),
+        None,
+    );
+    rt.cache_frame(Frame {
+        scene,
+        hit_regions,
+        semantics_nodes,
+        focus_chain: Vec::new(),
+    });
+    let colors = |layout: &mut LayoutEngine, rt: &ReposeRuntime| {
+        let interactions = Interactions {
+            hover: rt.hover_id,
+            hover_ancestors: rt.hover_ancestors.clone(),
+            ..Default::default()
+        };
+        let (scene, _, _) =
+            layout.layout_frame(&root, (200, 100), &Default::default(), &interactions, None);
+        scene
+            .nodes
+            .into_iter()
+            .filter_map(|node| match node {
+                SceneNode::Rect {
+                    brush: Brush::Solid(color),
+                    ..
+                } => Some(color),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let inside = Vec2 { x: 20.0, y: 20.0 };
+    let gutter = Vec2 { x: 100.0, y: 20.0 };
+    let outside = Vec2 { x: 180.0, y: 60.0 };
+    assert_eq!(colors(&mut layout, &rt), [background]);
+    rt.handle_pointer_move(gutter);
+    assert_eq!(colors(&mut layout, &rt), [background, row_color]);
+    rt.handle_pointer_move(inside);
+    assert_eq!(
+        colors(&mut layout, &rt),
+        [background, bubble_color, row_color]
+    );
+
+    rt.handle_pointer_press(inside, PointerButton::Primary);
+    assert!(bubble.source().collect_is_pressed());
+    assert!(!row.source().collect_is_pressed());
+    rt.handle_pointer_release(inside, PointerButton::Primary);
+    assert!(!bubble.source().collect_is_pressed());
+
+    rt.handle_pointer_press(inside, PointerButton::Secondary);
+    assert!(!bubble.source().collect_is_pressed());
+    assert!(!row.source().collect_is_pressed());
+    rt.handle_pointer_release(inside, PointerButton::Secondary);
+
+    rt.handle_pointer_press(inside, PointerButton::Primary);
+    rt.handle_pointer_move(Vec2 { x: 125.0, y: 20.0 });
+    assert!(!bubble.source().collect_is_pressed());
+    assert_eq!(colors(&mut layout, &rt), [background, row_color]);
+    rt.handle_pointer_release(gutter, PointerButton::Primary);
+    rt.handle_pointer_move(outside);
+    assert_eq!(colors(&mut layout, &rt), [background]);
+}
+
+#[test]
+fn hovering_a_draggable_cannot_start_or_resume_a_swipe() {
+    use repose_core::{Dp, DragOrientation, Modifier};
+    use repose_ui::layout::LayoutEngine;
+    use repose_ui::{Box, Interactions, ViewExt};
+    use std::cell::Cell;
+
+    let drag_distance = Rc::new(Cell::new(0.0));
+    let stopped = Rc::new(Cell::new(0));
+    let view = Box(Modifier::new()).child(Box(Modifier::new()
+        .size(Dp(180.0), Dp(40.0))
+        .draggable_with_config(
+            DragOrientation::horizontal(),
+            || {},
+            {
+                let drag_distance = drag_distance.clone();
+                move |delta| drag_distance.set(drag_distance.get() + delta.x)
+            },
+            {
+                let stopped = stopped.clone();
+                move |_| stopped.set(stopped.get() + 1)
+            },
+        )));
+    let (scene, hit_regions, semantics_nodes) = LayoutEngine::new().layout_frame(
+        &view,
+        (200, 100),
+        &Default::default(),
+        &Interactions::default(),
+        None,
+    );
+    let mut rt = ReposeRuntime::new();
+    rt.cache_frame(Frame {
+        scene,
+        hit_regions,
+        semantics_nodes,
+        focus_chain: Vec::new(),
+    });
+    let at = |x| Vec2 { x, y: 20.0 };
+    rt.handle_pointer_move(at(12.0));
+    rt.handle_pointer_move(at(152.0));
+    rt.handle_pointer_move(at(75.0));
+    assert_eq!(drag_distance.get(), 0.0);
+
+    rt.handle_pointer_press(at(12.0), PointerButton::Secondary);
+    rt.handle_pointer_move(at(152.0));
+    rt.handle_pointer_release(at(152.0), PointerButton::Secondary);
+    assert_eq!(drag_distance.get(), 0.0);
+    assert_eq!(stopped.get(), 0);
+
+    rt.handle_pointer_press(at(12.0), PointerButton::Primary);
+    rt.handle_pointer_move(at(40.0));
+    rt.handle_pointer_move(at(115.0));
+    rt.handle_pointer_release(at(115.0), PointerButton::Primary);
+    assert_eq!(drag_distance.get(), 75.0);
+    assert_eq!(stopped.get(), 1);
+    rt.handle_pointer_move(at(152.0));
+    rt.handle_pointer_move(at(75.0));
+    assert_eq!(drag_distance.get(), 75.0);
+
+    rt.handle_pointer_press(at(12.0), PointerButton::Primary);
+    rt.handle_pointer_cancel();
+    rt.handle_pointer_move(at(152.0));
+    rt.handle_pointer_move(at(75.0));
+    assert_eq!(drag_distance.get(), 75.0);
+    assert_eq!(stopped.get(), 1);
+}
+
 /// A single-line field paints as one unwrapped line, so Home and End must span
 /// the whole value rather than the soft-wrap chunks of a multiline layout.
 #[test]

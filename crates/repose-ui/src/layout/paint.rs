@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use repose_core::*;
+use repose_core::input::{PointerButton, PointerEventKind};
 use repose_tree::NodeId;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
@@ -1570,7 +1571,6 @@ impl LayoutEngine {
             });
         }
 
-        // Draw indication (ripple, etc.) on top of content but behind hit regions.
         let indication_factory = modifier.indication.clone();
         let indication_source = if let Some(ref src) = modifier.interaction_source {
             Some(src.clone())
@@ -1601,12 +1601,9 @@ impl LayoutEngine {
             }
             self.focus_interaction_sources.insert(view_id, src.clone());
         }
-        if let (Some(factory), Some(interaction_source)) =
-            (indication_factory.as_ref(), indication_source.as_ref())
-        {
-            let draw_node = factory.create(interaction_source);
-            draw_node.draw(scene, rect, round_clip_px, alpha_accum);
-        }
+        let indication = indication_factory
+            .zip(indication_source.as_ref())
+            .map(|(factory, source)| factory.create(source));
 
         if owns_hit {
             let focusable = !modifier.disabled
@@ -1641,26 +1638,29 @@ impl LayoutEngine {
                 let s_down = msrc.clone();
                 let lpid_down = last_press_id.clone();
                 hit.on_pointer_down = Some(Rc::new(move |ev| {
-                    let local = ev.position;
-                    let press = Interaction::new_press(local);
-                    if let Interaction::Press(id, _) = press {
-                        lpid_down.set(Some(id));
+                    if !ev.is_bubbling
+                        && matches!(ev.event, PointerEventKind::Down(PointerButton::Primary))
+                    {
+                        let press = Interaction::new_press(ev.position);
+                        if let Interaction::Press(id, _) = press {
+                            lpid_down.set(Some(id));
+                        }
+                        s_down.emit(press);
                     }
-                    s_down.emit(press);
                     if let Some(ref f) = orig_down {
                         f(ev);
                     }
                 }));
 
-                // Wrap on_pointer_up to emit Release with the last press ID.
-                // Always emit Release even when the Cell is empty (composition can
-                // change between press and release, creating a fresh Cell per frame).
                 let orig_up = hit.on_pointer_up.take();
                 let s_up = msrc.clone();
                 let lpid_up = last_press_id.clone();
                 hit.on_pointer_up = Some(Rc::new(move |ev| {
-                    let pid = lpid_up.take().unwrap_or(0);
-                    s_up.emit(Interaction::Release(pid));
+                    if matches!(ev.event, PointerEventKind::Up(PointerButton::Primary))
+                        && let Some(pid) = lpid_up.take()
+                    {
+                        s_up.emit(Interaction::Release(pid));
+                    }
                     if let Some(ref f) = orig_up {
                         f(ev);
                     }
@@ -1671,8 +1671,9 @@ impl LayoutEngine {
                 let s_cancel = msrc.clone();
                 let lpid_cancel = last_press_id.clone();
                 hit.on_pointer_cancel = Some(Rc::new(move |ev| {
-                    let pid = lpid_cancel.take().unwrap_or(0);
-                    s_cancel.emit(Interaction::Cancel(pid));
+                    if let Some(pid) = lpid_cancel.take() {
+                        s_cancel.emit(Interaction::Cancel(pid));
+                    }
                     if let Some(ref f) = orig_cancel {
                         f(ev);
                     }
@@ -3200,6 +3201,9 @@ impl LayoutEngine {
             if modifier.paint_order > 0 {
                 emit_painter(&modifier.painter, scene, rect, alpha_accum);
             }
+            if let Some(indication) = &indication {
+                indication.draw(scene, rect, round_clip_px, alpha_accum);
+            }
             // Pop layer if present
             if let Some(id) = layer_id {
                 scene.nodes.push(SceneNode::PopTransform);
@@ -3305,6 +3309,9 @@ impl LayoutEngine {
 
         if modifier.paint_order > 0 {
             emit_painter(&modifier.painter, scene, rect, alpha_accum);
+        }
+        if let Some(indication) = &indication {
+            indication.draw(scene, rect, round_clip_px, alpha_accum);
         }
 
         if let Some(id) = layer_id {

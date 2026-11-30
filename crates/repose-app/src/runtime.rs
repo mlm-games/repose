@@ -803,7 +803,7 @@ impl ReposeRuntime {
         };
         let base = PointerEvent::new(id, pkind, kind, pos, 1.0, self.modifiers);
         let mut move_consumed = false;
-        for target in targets {
+        for (index, target) in targets.iter().enumerate() {
             let hit = target.hit();
             let callback = match kind {
                 PointerEventKind::Down(_) => &hit.on_pointer_down,
@@ -816,6 +816,7 @@ impl ReposeRuntime {
                 continue;
             };
             let mut event = base.clone();
+            event.is_bubbling = index != 0;
             let (origin, local) = target.pointer_coordinates(pos);
             event.origin = origin;
             event.position = local;
@@ -828,6 +829,15 @@ impl ReposeRuntime {
                     break;
                 }
             }
+        }
+        if move_consumed
+            && let Some(source) = targets
+                .first()
+                .and_then(|target| target.hit().interaction_source.as_ref())
+            && source.collect_is_pressed()
+            && let Some(press_id) = source.collect_last_press_id()
+        {
+            source.to_mutable().emit(Interaction::Cancel(press_id));
         }
         move_consumed
     }

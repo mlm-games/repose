@@ -71,6 +71,7 @@ pub struct PointerEvent {
     pub window_position: Vec2,
     pub pressure: f32,
     pub modifiers: Modifiers,
+    pub is_bubbling: bool,
     /// Shared consumed state -> every clone of this event points to the same
     /// Cell. Calling `consume()` on any clone marks it consumed for all clones.
     pub consumed: Rc<Cell<bool>>,
@@ -94,6 +95,7 @@ impl PointerEvent {
             window_position: position,
             pressure,
             modifiers,
+            is_bubbling: false,
             consumed: Rc::new(Cell::new(false)),
         }
     }
