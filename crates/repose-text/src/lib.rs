@@ -6,7 +6,29 @@ use std::sync::OnceLock;
 
 pub mod fallback;
 pub mod fallback_data;
+mod mask;
 pub mod unresolved;
+pub use mask::{RasterMask, rasterize_color, rasterize_mask};
+
+thread_local! {
+    static DISPLAY_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+pub fn with_display_scale<T>(scale: f32, f: impl FnOnce() -> T) -> T {
+    struct RestoreScale(f32);
+    impl Drop for RestoreScale {
+        fn drop(&mut self) {
+            DISPLAY_SCALE.set(self.0);
+        }
+    }
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let _restore = RestoreScale(DISPLAY_SCALE.replace(scale));
+    f()
+}
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
@@ -478,6 +500,7 @@ struct Engine {
     /// Cache of (ascent, descent) in px keyed by
     /// (family hash, weight, px bits). Used for baseline alignment.
     ascent_cache: RapidHashMap<(Option<Arc<str>>, u16, u32, u64), (f32, f32)>,
+    mask_rasterizer: mask::MaskRasterizer,
 }
 
 fn normalized_raster_px(px: f32) -> Option<f32> {
@@ -782,6 +805,7 @@ fn init_engine_sync() -> Engine {
         glyph_cache_bytes: 0,
         outline_cache: Lru::new(OUTLINE_CACHE_CAP),
         ascent_cache: RapidHashMap::new(),
+        mask_rasterizer: mask::MaskRasterizer::default(),
     }
 }
 
@@ -861,22 +885,18 @@ pub fn register_font_as(bytes: &[u8], alias: &str) -> bool {
         let mut p = provider().lock().unwrap();
         // An alias can already be present (for example a system-wide Open Sans).
         // Remove those faces so the bundled font actually takes effect.
-        let existing = p
-            .collection_mut()
-            .family_by_name(alias)
-            .map(|info| {
-                (
-                    info.id(),
-                    info.fonts()
-                        .iter()
-                        .map(|font| (font.width(), font.style(), font.weight()))
-                        .collect::<Vec<_>>(),
-                )
-            });
+        let existing = p.collection_mut().family_by_name(alias).map(|info| {
+            (
+                info.id(),
+                info.fonts()
+                    .iter()
+                    .map(|font| (font.width(), font.style(), font.weight()))
+                    .collect::<Vec<_>>(),
+            )
+        });
         if let Some((id, faces)) = existing {
             for (width, style, weight) in faces {
-                p.collection_mut()
-                    .unregister_font(id, width, style, weight);
+                p.collection_mut().unregister_font(id, width, style, weight);
             }
         }
         let blob = font_blob(Arc::from(bytes));
@@ -1266,10 +1286,11 @@ fn build_layout(
     use parley::FontWeight;
     use parley::style::StyleProperty;
 
+    let scale = DISPLAY_SCALE.get();
     let mut builder = eng
         .layout_cx
-        .ranged_builder(&mut eng.font_cx, text, 1.0, true);
-    builder.push_default(StyleProperty::FontSize(px));
+        .ranged_builder(&mut eng.font_cx, text, scale, true);
+    builder.push_default(StyleProperty::FontSize(px / scale));
     if line_height_ratio > 0.0 {
         builder.push_default(StyleProperty::LineHeight(
             parley::LineHeight::FontSizeRelative(line_height_ratio),
@@ -1282,7 +1303,7 @@ fn build_layout(
         1 => parley::FontStyle::Italic,
         _ => parley::FontStyle::Normal,
     }));
-    builder.push_default(StyleProperty::LetterSpacing(letter_spacing));
+    builder.push_default(StyleProperty::LetterSpacing(letter_spacing / scale));
     if let Some(settings) = font_variation_settings {
         builder.push_default(StyleProperty::FontVariations(
             parley::style::FontVariations::from(settings),
@@ -1323,7 +1344,6 @@ fn collect_shaped_layout(
 ) -> (Vec<ShapedGlyph>, Vec<ShapedRun>) {
     use parley::layout::PositionedLayoutItem;
 
-    let raster_px = normalized_raster_px(px).unwrap_or(0.0);
     let mut glyphs = Vec::new();
     let mut runs = Vec::new();
     for line in layout.lines() {
@@ -1332,6 +1352,7 @@ fn collect_shaped_layout(
                 continue;
             };
             let run = glyph_run.run();
+            let raster_px = normalized_raster_px(run.font_size()).unwrap_or(0.0);
             if collect_runs {
                 runs.push(ShapedRun {
                     text_range: run.text_range(),
@@ -1548,6 +1569,7 @@ fn shape_fingerprint(
     let mut hasher = RapidHasher::default();
     text.hash(&mut hasher);
     px.to_bits().hash(&mut hasher);
+    DISPLAY_SCALE.get().to_bits().hash(&mut hasher);
     line_height_ratio.to_bits().hash(&mut hasher);
     options.font_family.hash(&mut hasher);
     options.font_weight.hash(&mut hasher);

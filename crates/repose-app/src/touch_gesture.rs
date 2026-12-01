@@ -580,7 +580,12 @@ mod tests {
             scene: Default::default(),
             hit_regions: vec![repose_core::HitRegion {
                 id: 1,
-                rect: repose_core::Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 },
+                rect: repose_core::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 100.0,
+                    h: 100.0,
+                },
                 on_click: Some(Rc::new(move || count.set(count.get() + 1))),
                 ..Default::default()
             }],

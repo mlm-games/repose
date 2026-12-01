@@ -24,6 +24,7 @@ parley = { workspace = true }
 rapidhash = { workspace = true }
 skrifa = { workspace = true }
 swash = { workspace = true }
+zeno = "0.3"
 unicode-segmentation = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

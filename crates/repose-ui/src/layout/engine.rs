@@ -30,6 +30,19 @@ impl LayoutEngine {
         interactions: &Interactions,
         focused: Option<u64>,
     ) -> (Scene, Vec<HitRegion>, Vec<SemNode>) {
+        repose_text::with_display_scale(locals::density().scale, || {
+            self.layout_frame_scaled(root, size_px, textfield_states, interactions, focused)
+        })
+    }
+
+    fn layout_frame_scaled(
+        &mut self,
+        root: &View,
+        size_px: (u32, u32),
+        textfield_states: &HashMap<u64, Rc<RefCell<TextFieldState>>>,
+        interactions: &Interactions,
+        focused: Option<u64>,
+    ) -> (Scene, Vec<HitRegion>, Vec<SemNode>) {
         let start = web_time::Instant::now();
         repose_text::begin_frame();
         self.stats = LayoutStats::default();

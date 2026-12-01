@@ -46,14 +46,13 @@ fn vs_main(
 @group(1) @binding(0) var glyph_tex: texture_2d<f32>;
 @group(1) @binding(1) var glyph_sampler: sampler;
 
-@fragment
-fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+fn glyph_uv(in: VSOut) -> vec2<f32> {
     let half = 0.5 * in.xywh.zw;
     let rel = (in.pos_ndc - in.xywh.xy) / half;
-    let det = max(
-        in.fwd_mat.x * in.fwd_mat.w - in.fwd_mat.y * in.fwd_mat.z,
-        1e-6,
-    );
+    let det = in.fwd_mat.x * in.fwd_mat.w - in.fwd_mat.y * in.fwd_mat.z;
+    if abs(det) < 1e-6 {
+        discard;
+    }
     let unrotated_rel = vec2(
         (in.fwd_mat.w * rel.x - in.fwd_mat.y * rel.y) / det,
         (-in.fwd_mat.z * rel.x + in.fwd_mat.x * rel.y) / det,
@@ -62,8 +61,25 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     if any(norm_uv < vec2(0.0)) || any(norm_uv > vec2(1.0)) {
         discard;
     }
-    let atlas_uv = mix(in.uv_rect.xy, in.uv_rect.zw, norm_uv);
-    let cov = textureSample(glyph_tex, glyph_sampler, atlas_uv).r;
+    return mix(in.uv_rect.xy, in.uv_rect.zw, norm_uv);
+}
+
+fn coverage_gamma(color: vec3<f32>) -> f32 {
+    let lum = clamp(dot(color, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    return mix(0.75, 1.35, lum);
+}
+
+@fragment
+fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+    let raw_cov = textureSampleLevel(glyph_tex, glyph_sampler, glyph_uv(in), 0.0).r;
+    let cov = pow(clamp(raw_cov, 0.0, 1.0), coverage_gamma(in.color.rgb));
     let a = cov * in.color.a;
     return vec4(in.color.rgb * a, a);
+}
+
+@fragment
+fn fs_color(in: VSOut) -> @location(0) vec4<f32> {
+    let glyph = textureSampleLevel(glyph_tex, glyph_sampler, glyph_uv(in), 0.0);
+    let alpha = glyph.a * in.color.a;
+    return vec4(glyph.rgb * in.color.rgb * alpha, alpha);
 }

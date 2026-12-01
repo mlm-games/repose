@@ -364,23 +364,23 @@ pub struct WgpuSceneRenderer {
     shape_stops_bind: wgpu::BindGroup,
 
     // Glyph atlas
-    atlas_mask: AtlasA8,
-    atlas_color: AtlasRGBA,
-    atlas_mask_bind: wgpu::BindGroup,
-    atlas_color_bind: wgpu::BindGroup,
+    atlas_mask: GlyphAtlas<MaskKey>,
+    atlas_color: GlyphAtlas<repose_text::CacheKey>,
+    atlas_mask_bind: GlyphAtlasBindings,
+    atlas_color_bind: GlyphAtlasBindings,
+    atlas_lcd: Option<(wgpu::Texture, wgpu::BindGroup)>,
     atlas_generation: u64,
     atlas_mask_pending: AtlasPending,
     atlas_color_pending: AtlasPending,
     atlas_last_compact_frame: u64,
-    atlas_mask_failures: HashSet<repose_text::CacheKey>,
+    atlas_mask_failures: HashSet<MaskKey>,
     atlas_color_failures: HashSet<repose_text::CacheKey>,
     /// Glyphs that rasterized fine but had no room. Skipped until the next
     /// repack so a full atlas does not re-rasterize every frame.
-    atlas_mask_deferred: HashSet<repose_text::CacheKey>,
+    atlas_mask_deferred: HashSet<MaskKey>,
     atlas_color_deferred: HashSet<repose_text::CacheKey>,
 
     glyph_outline_cache: HashMap<repose_text::CacheKey, GlyphOutlineEntry>,
-    legacy_shaped_text_cache: HashMap<TextShapeKey, TextShapeCacheEntry>,
 
     // Image management
     next_image_handle: u64,
@@ -811,6 +811,7 @@ struct Pipelines {
     ellipse_borders: wgpu::RenderPipeline,
     arcs: wgpu::RenderPipeline,
     text_mask: wgpu::RenderPipeline,
+    text_lcd: Option<wgpu::RenderPipeline>,
     text_color: wgpu::RenderPipeline,
     image_rgba: wgpu::RenderPipeline,
     /// Fixed-function blend variants of `image_rgba`, indexed like
@@ -1217,32 +1218,72 @@ impl Pipelines {
                 },
             ],
         };
-        let text_mask = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("text pipeline (mask)"),
-            layout: Some(&text_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &text_mask_shader,
-                entry_point: Some("vs_main"),
-                buffers: &[Some(glyph_vertex.clone())],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &text_mask_shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(stencil_for_content.clone()),
-            multisample: msaa_state,
-            multiview_mask: None,
-            cache: None,
+        let make_text_pipeline = |module: &wgpu::ShaderModule, entry, blend| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("text pipeline (mask)"),
+                layout: Some(&text_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module,
+                    entry_point: Some("vs_main"),
+                    buffers: &[Some(glyph_vertex.clone())],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module,
+                    entry_point: Some(entry),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(blend),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(stencil_for_content.clone()),
+                multisample: msaa_state,
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let text_mask = make_text_pipeline(
+            &text_mask_shader,
+            "fs_main",
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+        );
+        let text_lcd = (format.is_srgb()
+            && device
+                .features()
+                .contains(wgpu::Features::DUAL_SOURCE_BLENDING)
+            && !cfg!(target_os = "android"))
+        .then(|| {
+            let source = concat!(
+                "enable dual_source_blending;\n",
+                include_str!("shaders/text.wgsl"),
+                include_str!("shaders/text_lcd.wgsl.inc"),
+            );
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("text LCD"),
+                source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(source)),
+            });
+            make_text_pipeline(
+                &shader,
+                "fs_lcd",
+                wgpu::BlendState {
+                    color: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::One,
+                        dst_factor: wgpu::BlendFactor::OneMinusSrc1,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                    alpha: wgpu::BlendComponent::OVER,
+                },
+            )
         });
-        let text_color_pipeline =
+        let text_color = make_text_pipeline(
+            &text_mask_shader,
+            "fs_color",
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+        );
+        let image_pipeline =
             |label: &'static str, blend: wgpu::BlendState| -> wgpu::RenderPipeline {
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(label),
@@ -1270,19 +1311,17 @@ impl Pipelines {
                     cache: None,
                 })
             };
-        let text_color = text_color_pipeline(
-            "text pipeline (color)",
+        let image_rgba = image_pipeline(
+            "image pipeline",
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
         );
-        // image_rgba reuses the text color pipeline (same vertex/bindings).
-        let image_rgba = text_color.clone();
         // Fixed-function blend variants for `ImageBlended`, indexed like
         // `FIXED_FUNCTION_BLENDS`.
         let image_blends: [wgpu::RenderPipeline; FIXED_FUNCTION_BLENDS.len()] =
             std::array::from_fn(|index| {
                 let blend = fixed_function_blend(FIXED_FUNCTION_BLENDS[index])
                     .unwrap_or(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
-                text_color_pipeline("image pipeline (blend)", blend)
+                image_pipeline("image pipeline (blend)", blend)
             });
 
         // Tinted A8 coverage composite. Same vertex attributes (GlyphInstance)
@@ -1937,6 +1976,7 @@ impl Pipelines {
             ellipse_borders,
             arcs,
             text_mask,
+            text_lcd,
             text_color,
             image_rgba,
             image_blends,
@@ -2207,10 +2247,13 @@ enum Cmd {
     GlyphsMask {
         off: u64,
         cnt: u32,
+        linear: bool,
+        lcd: bool,
     },
     GlyphsColor {
         off: u64,
         cnt: u32,
+        linear: bool,
     },
     GlyphsVector {
         off: u64,
@@ -2562,30 +2605,56 @@ fn image_fit_geometry(
     Some((clipped, uv))
 }
 
-struct AtlasA8 {
+struct GlyphAtlas<K> {
     tex: wgpu::Texture,
     view: wgpu::TextureView,
-    sampler: wgpu::Sampler,
     size: u32,
     next_x: u32,
     next_y: u32,
     row_h: u32,
-    map: HashMap<repose_text::CacheKey, GlyphInfo>,
+    map: HashMap<K, GlyphInfo>,
     /// Summed `w * h` of every live entry. The pixel budget is what actually
     /// binds a shelf packer, so eviction trims on area, not entry count.
     used_area: u64,
 }
 
-struct AtlasRGBA {
-    tex: wgpu::Texture,
-    view: wgpu::TextureView,
-    sampler: wgpu::Sampler,
-    size: u32,
-    next_x: u32,
-    next_y: u32,
-    row_h: u32,
-    map: HashMap<repose_text::CacheKey, GlyphInfo>,
-    used_area: u64,
+impl<K> GlyphAtlas<K> {
+    fn new(device: &wgpu::Device, size: u32, format: wgpu::TextureFormat) -> Self {
+        let tex = glyph_atlas_texture(device, size, format);
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        Self {
+            tex,
+            view,
+            size,
+            next_x: 1,
+            next_y: 1,
+            row_h: 0,
+            map: HashMap::new(),
+            used_area: 0,
+        }
+    }
+
+    fn reserve(&mut self, w: u32, h: u32, pending: &mut AtlasPending) -> Option<(u32, u32)> {
+        let (x, y, row_h) = if self.next_x + w < self.size {
+            (self.next_x, self.next_y, self.row_h)
+        } else {
+            (1, self.next_y + self.row_h, 0)
+        };
+        if self.map.len() >= MAX_GLYPH_ATLAS_ENTRIES {
+            pending.compact = true;
+        } else if x + w < self.size && y + h < self.size {
+            self.next_x = x + w + 1;
+            self.next_y = y;
+            self.row_h = row_h.max(h + 1);
+            self.used_area += u64::from(w) * u64::from(h);
+            return Some((x, y));
+        } else if self.size < MAX_GLYPH_ATLAS_SIZE {
+            pending.grow = true;
+        } else {
+            pending.compact = true;
+        }
+        None
+    }
 }
 
 /// Work an atlas could not do yet, applied at the next frame boundary. Both
@@ -2608,6 +2677,8 @@ struct GlyphInfo {
     v1: f32,
     w: f32,
     h: f32,
+    left: i32,
+    top: i32,
     /// `cache_touch_clock` at the last request, and the frame this glyph was
     /// last batched into. Entries in flight are never evicted: the instance
     /// buffer already holds their UVs, and a repack would move them.
@@ -2616,21 +2687,23 @@ struct GlyphInfo {
 }
 
 #[derive(Clone, Hash, PartialEq, Eq)]
-struct TextShapeKey {
-    text: Arc<str>,
-    px_bits: u32,
-    line_height_bits: u32,
-    font_family: Option<&'static str>,
-    font_weight: u16,
-    font_style: u8,
-    letter_spacing_bits: u32,
-    variation: Option<Arc<str>>,
-    font_generation: u64,
+struct MaskKey {
+    glyph: repose_text::CacheKey,
+    bin_x: u8,
+    hinted: bool,
+    lcd: bool,
 }
 
-struct TextShapeCacheEntry {
-    glyphs: Arc<[repose_text::ShapedGlyph]>,
-    last_used_frame: u64,
+#[derive(Clone)]
+struct GlyphAtlasBindings {
+    nearest: wgpu::BindGroup,
+    linear: wgpu::BindGroup,
+}
+
+impl GlyphAtlasBindings {
+    fn select(&self, linear: bool) -> &wgpu::BindGroup {
+        if linear { &self.linear } else { &self.nearest }
+    }
 }
 
 /// Instance data for one shape. The brush enums share `bits` rather than
@@ -2893,13 +2966,13 @@ struct GlyphOutlineEntry {
 /// pixels, skipping glyphs batched into the frame in flight. Never empties the
 /// atlas, so a repack always has something left to pack around. Returns false
 /// when nothing is evictable.
-fn evict_atlas_lru(
-    map: &mut HashMap<repose_text::CacheKey, GlyphInfo>,
+fn evict_atlas_lru<K: Clone + Eq + std::hash::Hash>(
+    map: &mut HashMap<K, GlyphInfo>,
     used_area: &mut u64,
     frame_index: u64,
     target_area: u64,
 ) -> bool {
-    let mut victims: Vec<(u64, repose_text::CacheKey)> = map
+    let mut victims: Vec<(u64, K)> = map
         .iter()
         .filter(|(_, info)| info.last_used_frame != frame_index)
         .map(|(key, info)| (info.last_touch, key.clone()))
@@ -2931,7 +3004,7 @@ fn glyph_cell_area(info: &GlyphInfo) -> u64 {
 /// Remember that a glyph had no room, so it is skipped instead of re-rasterized
 /// every frame until the next repack. Capped like the failure sets; dropping
 /// the oldest entries only costs an earlier retry.
-fn defer_atlas_glyph(deferred: &mut HashSet<repose_text::CacheKey>, key: repose_text::CacheKey) {
+fn defer_atlas_glyph<K: Eq + std::hash::Hash>(deferred: &mut HashSet<K>, key: K) {
     if deferred.len() >= MAX_GLYPH_ATLAS_ENTRIES {
         deferred.clear();
     }
@@ -3030,7 +3103,6 @@ const MAX_MESH_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_MESH_CACHE_ENTRIES: usize = 512;
 const MAX_SLUG_DRAW_CACHE_ENTRIES: usize = 2048;
 const MAX_SLUG_DRAW_CACHE_BYTES: u64 = 32 * 1024 * 1024;
-const MAX_LEGACY_SHAPED_TEXT_CACHE_ENTRIES: usize = 256;
 const MAX_GLYPH_OUTLINE_CACHE_ENTRIES: usize = 4096;
 const MAX_IMAGE_DECODE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_CALLBACK_SCOPES: usize = 256;
@@ -3276,28 +3348,9 @@ fn mesh_aabb(mesh: &repose_core::VectorMeshData, affine: [f32; 6]) -> repose_cor
     }
 }
 
-fn quantize_glyph_px(px: f32) -> f32 {
-    if !px.is_finite() || px <= 0.0 {
-        return 1.0;
-    }
-    ((px * 4.0).round() / 4.0).max(0.25)
-}
-
-fn swash_to_a8_coverage(content: repose_text::SwashContent, data: &[u8]) -> Option<Vec<u8>> {
-    match content {
-        repose_text::SwashContent::Mask => Some(data.to_vec()),
-        repose_text::SwashContent::SubpixelMask => {
-            let mut out = Vec::with_capacity(data.len() / 4);
-            for px in data.as_chunks::<4>().0 {
-                let r = px[0];
-                let g = px[1];
-                let b = px[2];
-                out.push(r.max(g).max(b));
-            }
-            Some(out)
-        }
-        repose_text::SwashContent::Color => None,
-    }
+fn quantize_subpixel_x(x: f32) -> (i32, u8) {
+    let quarters = (x * 4.0).round() as i32;
+    (quarters.div_euclid(4), quarters.rem_euclid(4) as u8)
 }
 
 impl WgpuSceneRenderer {
@@ -3855,34 +3908,17 @@ impl WgpuSceneRenderer {
         // Atlases
         let atlas_mask = init_atlas_mask(&device);
         let atlas_color = init_atlas_color(&device);
-        let atlas_mask_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("atlas mask bind"),
-            layout: &text_bind_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&atlas_mask.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&atlas_mask.sampler),
-                },
-            ],
-        });
-        let atlas_color_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("atlas color bind"),
-            layout: &text_bind_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&atlas_color.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&atlas_color.sampler),
-                },
-            ],
-        });
+        let atlas_bindings = |view| {
+            glyph_atlas_bindings(
+                &device,
+                &text_bind_layout,
+                view,
+                &image_sampler_nearest,
+                &image_sampler,
+            )
+        };
+        let atlas_mask_bind = atlas_bindings(&atlas_mask.view);
+        let atlas_color_bind = atlas_bindings(&atlas_color.view);
 
         // Upload rings
         let ring_rect = UploadRing::new(
@@ -4091,6 +4127,7 @@ impl WgpuSceneRenderer {
             atlas_color,
             atlas_mask_bind,
             atlas_color_bind,
+            atlas_lcd: None,
             atlas_generation: repose_text::font_generation(),
             atlas_mask_pending: AtlasPending::default(),
             atlas_color_pending: AtlasPending::default(),
@@ -4100,7 +4137,6 @@ impl WgpuSceneRenderer {
             atlas_mask_deferred: HashSet::new(),
             atlas_color_deferred: HashSet::new(),
             glyph_outline_cache: HashMap::new(),
-            legacy_shaped_text_cache: HashMap::new(),
 
             next_image_handle: 1,
             images: HashMap::new(),
@@ -4266,6 +4302,9 @@ impl WgpuSurfaceBackend {
         let features = {
             let available = adapter.features();
             let mut features = wgpu::Features::empty();
+            if !cfg!(target_os = "android") && adapter.get_info().backend != wgpu::Backend::Gl {
+                features |= available & wgpu::Features::DUAL_SOURCE_BLENDING;
+            }
             if available.contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM) {
                 features |= wgpu::Features::TEXTURE_FORMAT_16BIT_NORM;
             }
@@ -6861,34 +6900,9 @@ impl WgpuSceneRenderer {
     fn reset_atlas_storage(&mut self) {
         self.atlas_mask = init_atlas_mask(&self.device);
         self.atlas_color = init_atlas_color(&self.device);
-        self.atlas_mask_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("atlas mask bind"),
-            layout: &self.text_bind_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&self.atlas_mask.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.atlas_mask.sampler),
-                },
-            ],
-        });
-        self.atlas_color_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("atlas color bind"),
-            layout: &self.text_bind_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&self.atlas_color.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.atlas_color.sampler),
-                },
-            ],
-        });
+        self.atlas_mask_bind = self.glyph_atlas_bindings(&self.atlas_mask.view);
+        self.atlas_color_bind = self.glyph_atlas_bindings(&self.atlas_color.view);
+        self.atlas_lcd = None;
         self.atlas_mask_pending = AtlasPending::default();
         self.atlas_color_pending = AtlasPending::default();
         self.atlas_mask_deferred.clear();
@@ -6965,48 +6979,15 @@ impl WgpuSceneRenderer {
     /// surviving entry, preserving its recency so a repack does not make warm
     /// glyphs look cold.
     fn repack_mask(&mut self, new_size: u32) {
-        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("glyph atlas A8 (repacked)"),
-            size: wgpu::Extent3d {
-                width: new_size,
-                height: new_size,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        self.atlas_mask.tex = tex;
-        self.atlas_mask.view = self
-            .atlas_mask
-            .tex
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        self.atlas_mask.size = new_size;
-        self.atlas_mask.next_x = 1;
-        self.atlas_mask.next_y = 1;
-        self.atlas_mask.row_h = 0;
-        self.atlas_mask.used_area = 0;
-        self.atlas_mask_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("atlas mask bind"),
-            layout: &self.text_bind_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&self.atlas_mask.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.atlas_mask.sampler),
-                },
-            ],
-        });
-        let survivors: Vec<_> = self.atlas_mask.map.drain().collect();
+        let atlas = GlyphAtlas::new(&self.device, new_size, wgpu::TextureFormat::R8Unorm);
+        let old = std::mem::replace(&mut self.atlas_mask, atlas);
+        self.atlas_mask_bind = self.glyph_atlas_bindings(&self.atlas_mask.view);
+        self.atlas_lcd = None;
         self.atlas_mask_deferred.clear();
+        let mut survivors: Vec<_> = old.map.into_iter().collect();
+        survivors.sort_unstable_by_key(|(_, info)| std::cmp::Reverse(info.h as u32));
         for (key, previous) in survivors {
-            let _ = self.upload_glyph_mask(key.clone(), f32::from_bits(key.font_size_bits));
+            let _ = self.upload_glyph_mask(key.clone());
             if let Some(info) = self.atlas_mask.map.get_mut(&key) {
                 info.last_touch = previous.last_touch;
                 info.last_used_frame = previous.last_used_frame;
@@ -7016,48 +6997,14 @@ impl WgpuSceneRenderer {
 
     /// Re-pack the color atlas into a `new_size` texture. See [`Self::repack_mask`].
     fn repack_color(&mut self, new_size: u32) {
-        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("glyph atlas RGBA (repacked)"),
-            size: wgpu::Extent3d {
-                width: new_size,
-                height: new_size,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        self.atlas_color.tex = tex;
-        self.atlas_color.view = self
-            .atlas_color
-            .tex
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        self.atlas_color.size = new_size;
-        self.atlas_color.next_x = 1;
-        self.atlas_color.next_y = 1;
-        self.atlas_color.row_h = 0;
-        self.atlas_color.used_area = 0;
-        self.atlas_color_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("atlas color bind"),
-            layout: &self.text_bind_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&self.atlas_color.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.atlas_color.sampler),
-                },
-            ],
-        });
-        let survivors: Vec<_> = self.atlas_color.map.drain().collect();
+        let atlas = GlyphAtlas::new(&self.device, new_size, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let old = std::mem::replace(&mut self.atlas_color, atlas);
+        self.atlas_color_bind = self.glyph_atlas_bindings(&self.atlas_color.view);
         self.atlas_color_deferred.clear();
+        let mut survivors: Vec<_> = old.map.into_iter().collect();
+        survivors.sort_unstable_by_key(|(_, info)| std::cmp::Reverse(info.h as u32));
         for (key, previous) in survivors {
-            let _ = self.upload_glyph_color(key.clone(), f32::from_bits(key.font_size_bits));
+            let _ = self.upload_glyph_color(key.clone());
             if let Some(info) = self.atlas_color.map.get_mut(&key) {
                 info.last_touch = previous.last_touch;
                 info.last_used_frame = previous.last_used_frame;
@@ -7075,7 +7022,6 @@ impl WgpuSceneRenderer {
         self.atlas_mask_failures.clear();
         self.atlas_color_failures.clear();
         self.glyph_outline_cache.clear();
-        self.legacy_shaped_text_cache.clear();
         self.slug_draw_cache.clear();
         self.slug_draw_cache_bytes_total = 0;
         self.slug_cache = slug::GlyphSlugCache::new();
@@ -7092,73 +7038,18 @@ impl WgpuSceneRenderer {
         letter_spacing: f32,
         variation: Option<&Arc<str>>,
     ) -> Arc<repose_text::SharedShapedText> {
-        repose_text::shape_line_cached(
-            text.as_ref(),
-            px,
-            line_height_ratio,
-            font_family,
-            font_weight,
-            font_style,
-            letter_spacing,
-            variation.map(AsRef::as_ref),
-        )
-    }
-
-    fn legacy_shape_text_cached(
-        &mut self,
-        text: &Arc<str>,
-        px: f32,
-        line_height_ratio: f32,
-        font_family: Option<&'static str>,
-        font_weight: u16,
-        font_style: u8,
-        letter_spacing: f32,
-        variation: Option<&Arc<str>>,
-    ) -> Arc<[repose_text::ShapedGlyph]> {
-        let key = TextShapeKey {
-            text: text.clone(),
-            px_bits: px.to_bits(),
-            line_height_bits: line_height_ratio.to_bits(),
-            font_family,
-            font_weight,
-            font_style,
-            letter_spacing_bits: letter_spacing.to_bits(),
-            variation: variation.cloned(),
-            font_generation: self.atlas_generation,
-        };
-        if let Some(entry) = self.legacy_shaped_text_cache.get_mut(&key) {
-            entry.last_used_frame = self.frame_index;
-            return entry.glyphs.clone();
-        }
-        let glyphs: Arc<[repose_text::ShapedGlyph]> = Arc::from(repose_text::shape_line(
-            text.as_ref(),
-            px,
-            line_height_ratio,
-            font_family,
-            font_weight,
-            font_style,
-            letter_spacing,
-            variation.map(AsRef::as_ref),
-        ));
-        self.legacy_shaped_text_cache.insert(
-            key,
-            TextShapeCacheEntry {
-                glyphs: glyphs.clone(),
-                last_used_frame: self.frame_index,
-            },
-        );
-        while self.legacy_shaped_text_cache.len() > MAX_LEGACY_SHAPED_TEXT_CACHE_ENTRIES {
-            let Some(victim) = self
-                .legacy_shaped_text_cache
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_used_frame)
-                .map(|(key, _)| key.clone())
-            else {
-                break;
-            };
-            self.legacy_shaped_text_cache.remove(&victim);
-        }
-        glyphs
+        repose_text::with_display_scale(self.pixels_per_point, || {
+            repose_text::shape_line_cached(
+                text.as_ref(),
+                px,
+                line_height_ratio,
+                font_family,
+                font_weight,
+                font_style,
+                letter_spacing,
+                variation.map(AsRef::as_ref),
+            )
+        })
     }
 
     fn slug_draw_key(
@@ -7306,15 +7197,17 @@ impl WgpuSceneRenderer {
         }
     }
 
-    fn atlas_bind_group_mask(&self) -> wgpu::BindGroup {
-        self.atlas_mask_bind.clone()
+    fn glyph_atlas_bindings(&self, view: &wgpu::TextureView) -> GlyphAtlasBindings {
+        glyph_atlas_bindings(
+            &self.device,
+            &self.text_bind_layout,
+            view,
+            &self.image_sampler_nearest,
+            &self.image_sampler,
+        )
     }
 
-    fn atlas_bind_group_color(&self) -> wgpu::BindGroup {
-        self.atlas_color_bind.clone()
-    }
-
-    fn mark_atlas_mask_failure(&mut self, key: repose_text::CacheKey) {
+    fn mark_atlas_mask_failure(&mut self, key: MaskKey) {
         if self.atlas_mask_failures.len() >= MAX_GLYPH_ATLAS_ENTRIES {
             self.atlas_mask_failures.clear();
         }
@@ -7328,16 +7221,7 @@ impl WgpuSceneRenderer {
         self.atlas_color_failures.insert(key);
     }
 
-    fn upload_glyph_mask(
-        &mut self,
-        cache_key: repose_text::CacheKey,
-        px: f32,
-    ) -> Option<GlyphInfo> {
-        let px = quantize_glyph_px(px);
-        let keyp = repose_text::CacheKey {
-            font_size_bits: px.to_bits(),
-            ..cache_key
-        };
+    fn upload_glyph_mask(&mut self, keyp: MaskKey) -> Option<GlyphInfo> {
         let touch = self.next_cache_touch();
         if let Some(info) = self.atlas_mask.map.get_mut(&keyp) {
             info.last_touch = touch;
@@ -7348,42 +7232,47 @@ impl WgpuSceneRenderer {
             return None;
         }
 
-        let Some(gb) = repose_text::rasterize_cache_key(&keyp) else {
+        let Some(gb) = repose_text::rasterize_mask(&keyp.glyph, keyp.bin_x, keyp.hinted, keyp.lcd)
+        else {
             self.mark_atlas_mask_failure(keyp);
             return None;
         };
-        if gb.w == 0 || gb.h == 0 || gb.data.is_empty() {
+        let w = gb.placement.width;
+        let h = gb.placement.height;
+        if w + 2 > MAX_GLYPH_ATLAS_SIZE || h + 2 > MAX_GLYPH_ATLAS_SIZE {
             self.mark_atlas_mask_failure(keyp);
             return None;
         }
-        let Some(coverage) = swash_to_a8_coverage(gb.content, &gb.data) else {
-            self.mark_atlas_mask_failure(keyp);
-            return None;
-        };
-
-        let w = gb.w.max(1);
-        let h = gb.h.max(1);
-        let expected = checked_image_bytes_usize(w, h, 1).ok()?;
-        if coverage.len() < expected {
-            self.mark_atlas_mask_failure(keyp);
-            return None;
-        }
-        if w >= MAX_GLYPH_ATLAS_SIZE || h >= MAX_GLYPH_ATLAS_SIZE {
-            self.mark_atlas_mask_failure(keyp);
-            return None;
-        }
-        if !self.alloc_or_schedule_mask(w, h) {
+        let Some((x, y)) = self.atlas_mask.reserve(w, h, &mut self.atlas_mask_pending) else {
             defer_atlas_glyph(&mut self.atlas_mask_deferred, keyp);
             return None;
-        }
-        let x = self.atlas_mask.next_x;
-        let y = self.atlas_mask.next_y;
-        self.atlas_mask.next_x += w + 1;
-        self.atlas_mask.row_h = self.atlas_mask.row_h.max(h + 1);
+        };
 
+        let texture = if keyp.lcd {
+            &self
+                .atlas_lcd
+                .get_or_insert_with(|| {
+                    let tex = glyph_atlas_texture(
+                        &self.device,
+                        self.atlas_mask.size,
+                        wgpu::TextureFormat::Rgba8Unorm,
+                    );
+                    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+                    let bind = glyph_atlas_bind(
+                        &self.device,
+                        &self.text_bind_layout,
+                        &view,
+                        &self.image_sampler_nearest,
+                    );
+                    (tex, bind)
+                })
+                .0
+        } else {
+            &self.atlas_mask.tex
+        };
         let layout = wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(w),
+            bytes_per_row: Some(w * if keyp.lcd { 4 } else { 1 }),
             rows_per_image: Some(h),
         };
         let size = wgpu::Extent3d {
@@ -7393,12 +7282,12 @@ impl WgpuSceneRenderer {
         };
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfoBase {
-                texture: &self.atlas_mask.tex,
+                texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d { x, y, z: 0 },
                 aspect: wgpu::TextureAspect::All,
             },
-            &coverage,
+            &gb.data,
             layout,
             size,
         );
@@ -7410,27 +7299,16 @@ impl WgpuSceneRenderer {
             v1: (y + h) as f32 / self.atlas_mask.size as f32,
             w: w as f32,
             h: h as f32,
+            left: gb.placement.left,
+            top: gb.placement.top,
             last_touch: touch,
             last_used_frame: self.frame_index,
         };
-        self.atlas_mask.used_area = self
-            .atlas_mask
-            .used_area
-            .saturating_add(u64::from(w).saturating_mul(u64::from(h)));
         self.atlas_mask.map.insert(keyp, info);
         Some(info)
     }
 
-    fn upload_glyph_color(
-        &mut self,
-        cache_key: repose_text::CacheKey,
-        px: f32,
-    ) -> Option<GlyphInfo> {
-        let px = quantize_glyph_px(px);
-        let keyp = repose_text::CacheKey {
-            font_size_bits: px.to_bits(),
-            ..cache_key
-        };
+    fn upload_glyph_color(&mut self, keyp: repose_text::CacheKey) -> Option<GlyphInfo> {
         let touch = self.next_cache_touch();
         if let Some(info) = self.atlas_color.map.get_mut(&keyp) {
             info.last_touch = touch;
@@ -7440,33 +7318,28 @@ impl WgpuSceneRenderer {
         if self.atlas_color_failures.contains(&keyp) || self.atlas_color_deferred.contains(&keyp) {
             return None;
         }
-        let Some(gb) = repose_text::rasterize_cache_key(&keyp) else {
+        let Some(gb) = repose_text::rasterize_color(&keyp) else {
             self.mark_atlas_color_failure(keyp);
             return None;
         };
-        if !matches!(gb.content, repose_text::SwashContent::Color) {
-            self.mark_atlas_color_failure(keyp);
-            return None;
-        }
-        let w = gb.w.max(1);
-        let h = gb.h.max(1);
+        let w = gb.placement.width;
+        let h = gb.placement.height;
         let expected = checked_image_bytes_usize(w, h, 4).ok()?;
-        if gb.data.len() < expected {
+        if w == 0 || h == 0 || gb.data.len() < expected {
             self.mark_atlas_color_failure(keyp);
             return None;
         }
-        if w >= MAX_GLYPH_ATLAS_SIZE || h >= MAX_GLYPH_ATLAS_SIZE {
+        if w + 2 > MAX_GLYPH_ATLAS_SIZE || h + 2 > MAX_GLYPH_ATLAS_SIZE {
             self.mark_atlas_color_failure(keyp);
             return None;
         }
-        if !self.alloc_or_schedule_color(w, h) {
+        let Some((x, y)) = self
+            .atlas_color
+            .reserve(w, h, &mut self.atlas_color_pending)
+        else {
             defer_atlas_glyph(&mut self.atlas_color_deferred, keyp);
             return None;
-        }
-        let x = self.atlas_color.next_x;
-        let y = self.atlas_color.next_y;
-        self.atlas_color.next_x += w + 1;
-        self.atlas_color.row_h = self.atlas_color.row_h.max(h + 1);
+        };
 
         let layout = wgpu::TexelCopyBufferLayout {
             offset: 0,
@@ -7496,130 +7369,13 @@ impl WgpuSceneRenderer {
             v1: (y + h) as f32 / self.atlas_color.size as f32,
             w: w as f32,
             h: h as f32,
+            left: gb.placement.left,
+            top: gb.placement.top,
             last_touch: touch,
             last_used_frame: self.frame_index,
         };
-        self.atlas_color.used_area = self
-            .atlas_color
-            .used_area
-            .saturating_add(u64::from(w).saturating_mul(u64::from(h)));
         self.atlas_color.map.insert(keyp, info);
         Some(info)
-    }
-
-    fn alloc_space_mask(&mut self, w: u32, h: u32) -> bool {
-        let Some(x_end) = self
-            .atlas_mask
-            .next_x
-            .checked_add(w)
-            .and_then(|v| v.checked_add(1))
-        else {
-            return false;
-        };
-        if x_end >= self.atlas_mask.size {
-            self.atlas_mask.next_x = 1;
-            let Some(next_y) = self
-                .atlas_mask
-                .next_y
-                .checked_add(self.atlas_mask.row_h)
-                .and_then(|v| v.checked_add(1))
-            else {
-                return false;
-            };
-            self.atlas_mask.next_y = next_y;
-            self.atlas_mask.row_h = 0;
-        }
-        let Some(y_end) = self
-            .atlas_mask
-            .next_y
-            .checked_add(h)
-            .and_then(|v| v.checked_add(1))
-        else {
-            return false;
-        };
-        y_end < self.atlas_mask.size
-    }
-
-    fn alloc_space_color(&mut self, w: u32, h: u32) -> bool {
-        let Some(x_end) = self
-            .atlas_color
-            .next_x
-            .checked_add(w)
-            .and_then(|v| v.checked_add(1))
-        else {
-            return false;
-        };
-        if x_end >= self.atlas_color.size {
-            self.atlas_color.next_x = 1;
-            let Some(next_y) = self
-                .atlas_color
-                .next_y
-                .checked_add(self.atlas_color.row_h)
-                .and_then(|v| v.checked_add(1))
-            else {
-                return false;
-            };
-            self.atlas_color.next_y = next_y;
-            self.atlas_color.row_h = 0;
-        }
-        let Some(y_end) = self
-            .atlas_color
-            .next_y
-            .checked_add(h)
-            .and_then(|v| v.checked_add(1))
-        else {
-            return false;
-        };
-        y_end < self.atlas_color.size
-    }
-
-    /// Place a `w` x `h` cell in the mask atlas, or schedule the work needed to
-    /// make room. Growth and eviction both re-pack the atlas, which would move
-    /// glyphs already batched into the frame in flight, so they are deferred to
-    /// the next `begin_frame`; the caller treats a `false` as "skip this glyph".
-    fn alloc_or_schedule_mask(&mut self, w: u32, h: u32) -> bool {
-        if self.atlas_mask.map.len() >= MAX_GLYPH_ATLAS_ENTRIES
-            || self
-                .atlas_mask
-                .used_area
-                .saturating_add(u64::from(w) * u64::from(h))
-                >= self.atlas_mask.size as u64 * self.atlas_mask.size as u64
-        {
-            self.atlas_mask_pending.compact = true;
-            return false;
-        }
-        if self.alloc_space_mask(w, h) {
-            return true;
-        }
-        if self.atlas_mask.size < MAX_GLYPH_ATLAS_SIZE {
-            self.atlas_mask_pending.grow = true;
-        } else {
-            self.atlas_mask_pending.compact = true;
-        }
-        false
-    }
-
-    /// See [`Self::alloc_or_schedule_mask`].
-    fn alloc_or_schedule_color(&mut self, w: u32, h: u32) -> bool {
-        if self.atlas_color.map.len() >= MAX_GLYPH_ATLAS_ENTRIES
-            || self
-                .atlas_color
-                .used_area
-                .saturating_add(u64::from(w) * u64::from(h))
-                >= self.atlas_color.size as u64 * self.atlas_color.size as u64
-        {
-            self.atlas_color_pending.compact = true;
-            return false;
-        }
-        if self.alloc_space_color(w, h) {
-            return true;
-        }
-        if self.atlas_color.size < MAX_GLYPH_ATLAS_SIZE {
-            self.atlas_color_pending.grow = true;
-        } else {
-            self.atlas_color_pending.compact = true;
-        }
-        false
     }
 }
 
@@ -8248,51 +8004,48 @@ fn brush_to_solid_color(brush: &Brush) -> [f32; 4] {
     }
 }
 
-fn init_atlas_mask(device: &wgpu::Device) -> AtlasA8 {
-    let size = 1024u32;
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("glyph atlas A8"),
-        size: wgpu::Extent3d {
-            width: size,
-            height: size,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("glyph atlas sampler A8"),
-        address_mode_u: wgpu::AddressMode::ClampToEdge,
-        address_mode_v: wgpu::AddressMode::ClampToEdge,
-        address_mode_w: wgpu::AddressMode::ClampToEdge,
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        mipmap_filter: wgpu::MipmapFilterMode::Linear,
-        ..Default::default()
-    });
+fn glyph_atlas_bind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    view: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("glyph atlas bind"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
 
-    AtlasA8 {
-        tex,
-        view,
-        sampler,
-        size,
-        next_x: 1,
-        next_y: 1,
-        row_h: 0,
-        map: HashMap::new(),
-        used_area: 0,
+fn glyph_atlas_bindings(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    view: &wgpu::TextureView,
+    nearest: &wgpu::Sampler,
+    linear: &wgpu::Sampler,
+) -> GlyphAtlasBindings {
+    GlyphAtlasBindings {
+        nearest: glyph_atlas_bind(device, layout, view, nearest),
+        linear: glyph_atlas_bind(device, layout, view, linear),
     }
 }
 
-fn init_atlas_color(device: &wgpu::Device) -> AtlasRGBA {
-    let size = 1024u32;
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("glyph atlas RGBA"),
+fn glyph_atlas_texture(
+    device: &wgpu::Device,
+    size: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("glyph atlas"),
         size: wgpu::Extent3d {
             width: size,
             height: size,
@@ -8301,32 +8054,18 @@ fn init_atlas_color(device: &wgpu::Device) -> AtlasRGBA {
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
-    });
-    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("glyph atlas sampler RGBA"),
-        address_mode_u: wgpu::AddressMode::ClampToEdge,
-        address_mode_v: wgpu::AddressMode::ClampToEdge,
-        address_mode_w: wgpu::AddressMode::ClampToEdge,
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        mipmap_filter: wgpu::MipmapFilterMode::Linear,
-        ..Default::default()
-    });
-    AtlasRGBA {
-        tex,
-        view,
-        sampler,
-        size,
-        next_x: 1,
-        next_y: 1,
-        row_h: 0,
-        map: HashMap::new(),
-        used_area: 0,
-    }
+    })
+}
+
+fn init_atlas_mask(device: &wgpu::Device) -> GlyphAtlas<MaskKey> {
+    GlyphAtlas::new(device, 1024, wgpu::TextureFormat::R8Unorm)
+}
+
+fn init_atlas_color(device: &wgpu::Device) -> GlyphAtlas<repose_text::CacheKey> {
+    GlyphAtlas::new(device, 1024, wgpu::TextureFormat::Rgba8UnormSrgb)
 }
 
 #[cfg(feature = "winit-surface")]
@@ -10078,6 +9817,8 @@ impl WgpuSceneRenderer {
             arcs: Vec<ArcInstance>,
             masks: Vec<GlyphInstance>,
             colors: Vec<GlyphInstance>,
+            linear_text: bool,
+            lcd_text: bool,
         }
 
         impl Batch {
@@ -10090,6 +9831,8 @@ impl WgpuSceneRenderer {
                     arcs: vec![],
                     masks: vec![],
                     colors: vec![],
+                    linear_text: false,
+                    lcd_text: false,
                 }
             }
 
@@ -10125,12 +9868,12 @@ impl WgpuSceneRenderer {
                 let (masks, colors) = glyph_pipes;
 
                 macro_rules! flush_one {
-                    ($buf:ident, $pipe:expr, $variant:ident) => {
+                    ($buf:ident, $pipe:expr, $variant:ident $(, $field:ident : $value:expr)*) => {
                         if !self.$buf.is_empty() {
                             if let Some((off, cnt)) =
                                 $pipe.upload(device, queue, encoder, &self.$buf)
                             {
-                                cmds.push(Cmd::$variant { off, cnt });
+                                cmds.push(Cmd::$variant { off, cnt $(, $field: $value)* });
                             }
                             self.$buf.clear();
                         }
@@ -10142,8 +9885,8 @@ impl WgpuSceneRenderer {
                 flush_one!(ellipses, ellipses, Ellipse);
                 flush_one!(e_borders, e_borders, EllipseBorder);
                 flush_one!(arcs, arcs, Arc);
-                flush_one!(masks, masks, GlyphsMask);
-                flush_one!(colors, colors, GlyphsColor);
+                flush_one!(masks, masks, GlyphsMask, linear: self.linear_text, lcd: self.lcd_text);
+                flush_one!(colors, colors, GlyphsColor, linear: self.linear_text);
             }
         }
 
@@ -10991,6 +10734,20 @@ impl WgpuSceneRenderer {
                     let lin = current_transform.linear();
                     let tr_x = current_transform.translate_x;
                     let tr_y = current_transform.translate_y;
+                    let unit_scale =
+                        current_transform.scale_x == 1.0 && current_transform.scale_y == 1.0;
+                    let pixel_aligned = !has_linear && unit_scale;
+                    let hinted = self.pixels_per_point < 1.75;
+                    let lcd = hinted
+                        && pixel_aligned
+                        && clear_color[3] == 1.0
+                        && current_pass.target == PassTarget::Surface
+                        && !self.working_space
+                        && self.surface_pipes.text_lcd.is_some();
+                    batch.linear_text = has_linear
+                        || current_transform.scale_x.fract() != 0.0
+                        || current_transform.scale_y.fract() != 0.0;
+                    batch.lcd_text = lcd;
 
                     let make_glyph_instance =
                         |gx: f32, gy: f32, gw: f32, gh: f32| -> ([f32; 4], [f32; 4]) {
@@ -10999,15 +10756,17 @@ impl WgpuSceneRenderer {
                                 let gc_y = gy + gh * 0.5;
                                 let wc_x = lin[0] * gc_x + lin[1] * gc_y + tr_x;
                                 let wc_y = lin[2] * gc_x + lin[3] * gc_y + tr_y;
-                                let ww = gw * current_transform.scale_x;
-                                let wh = gh * current_transform.scale_y;
-                                let ex = fwd[0].abs() * ww * 0.5 + fwd[1].abs() * wh * 0.5;
-                                let ey = fwd[2].abs() * ww * 0.5 + fwd[3].abs() * wh * 0.5;
+                                let xx = lin[0] * gw;
+                                let xy = lin[1] * gh;
+                                let yx = lin[2] * gw;
+                                let yy = lin[3] * gh;
+                                let width = xx.abs() + xy.abs();
+                                let height = yx.abs() + yy.abs();
                                 let ndc_tl = to_ndc(
-                                    wc_x - ex,
-                                    wc_y - ey,
-                                    ex * 2.0,
-                                    ey * 2.0,
+                                    wc_x - width * 0.5,
+                                    wc_y - height * 0.5,
+                                    width,
+                                    height,
                                     current_target_size.0,
                                     current_target_size.1,
                                 );
@@ -11017,19 +10776,12 @@ impl WgpuSceneRenderer {
                                     ndc_tl[2],
                                     ndc_tl[3],
                                 ];
-                                (ndc, fwd)
+                                (ndc, [xx / width, -xy / width, -yx / height, yy / height])
                             } else {
-                                let (sx, sy) = if current_transform.scale_x == 1.0
-                                    && current_transform.scale_y == 1.0
-                                {
-                                    (gx.round(), gy.round())
-                                } else {
-                                    (gx, gy)
-                                };
                                 rect_to_instance_ndc(
                                     repose_core::Rect {
-                                        x: sx,
-                                        y: sy,
+                                        x: gx,
+                                        y: gy,
                                         w: gw,
                                         h: gh,
                                     },
@@ -11119,9 +10871,8 @@ impl WgpuSceneRenderer {
                         None
                     };
 
-                    let mut legacy_shaped = None;
-                    for (glyph_index, sg) in shaped.glyphs.iter().enumerate() {
-                        if self.slug_enabled {
+                    for sg in shaped.glyphs.iter() {
+                        if self.slug_enabled && (is_stroke || px >= MAX_GLYPH_ATLAS_SIZE as f32) {
                             let ck = &sg.cache_key;
                             let color_linear = color.to_linear();
                             let stroke_color_linear = stroke_color.unwrap_or(*color).to_linear();
@@ -11293,47 +11044,42 @@ impl WgpuSceneRenderer {
                         if !draws_fill {
                             continue;
                         }
-                        if legacy_shaped.is_none() {
-                            legacy_shaped = Some(self.legacy_shape_text_cached(
-                                text,
-                                px,
-                                lh_ratio,
-                                *font_family,
-                                fw,
-                                fs,
-                                letter_spacing.0,
-                                font_variation_settings.as_ref(),
-                            ));
-                        }
-                        let Some(legacy_glyph) = legacy_shaped
-                            .as_ref()
-                            .and_then(|glyphs| glyphs.get(glyph_index))
-                        else {
-                            continue;
+                        let x = rect.x + sg.x;
+                        let y = rect.y + sg.y + baseline_shift_y;
+                        let (mask_x, mask_y, bin_x) = if pixel_aligned {
+                            let (anchor, bin) = quantize_subpixel_x(x + tr_x);
+                            (anchor as f32 - tr_x, (y + tr_y).round() - tr_y, bin)
+                        } else {
+                            (x, y, 0)
                         };
-                        let gx = rect.x + legacy_glyph.x + legacy_glyph.bearing_x;
-                        let gy =
-                            rect.y + legacy_glyph.y - legacy_glyph.bearing_y + baseline_shift_y;
-                        if let Some(info) =
-                            self.upload_glyph_color(legacy_glyph.cache_key.clone(), legacy_glyph.px)
-                        {
-                            let (ndc, fwd_mat) = make_glyph_instance(gx, gy, info.w, info.h);
-                            batch.colors.push(GlyphInstance {
+                        let instance = |x: f32, y: f32, info: GlyphInfo| {
+                            let (ndc, fwd_mat) = make_glyph_instance(
+                                x + info.left as f32,
+                                y - info.top as f32,
+                                info.w,
+                                info.h,
+                            );
+                            GlyphInstance {
                                 xywh: ndc,
                                 uv: [info.u0, info.v1, info.u1, info.v0],
                                 color: color.to_linear(),
                                 fwd_mat,
-                            });
-                        } else if let Some(info) =
-                            self.upload_glyph_mask(legacy_glyph.cache_key.clone(), legacy_glyph.px)
-                        {
-                            let (ndc, fwd_mat) = make_glyph_instance(gx, gy, info.w, info.h);
-                            batch.masks.push(GlyphInstance {
-                                xywh: ndc,
-                                uv: [info.u0, info.v1, info.u1, info.v0],
-                                color: color.to_linear(),
-                                fwd_mat,
-                            });
+                            }
+                        };
+                        if let Some(info) = self.upload_glyph_color(sg.cache_key.clone()) {
+                            let color_x = if pixel_aligned {
+                                (x + tr_x).round() - tr_x
+                            } else {
+                                x
+                            };
+                            batch.colors.push(instance(color_x, mask_y, info));
+                        } else if let Some(info) = self.upload_glyph_mask(MaskKey {
+                            glyph: sg.cache_key.clone(),
+                            bin_x,
+                            hinted,
+                            lcd,
+                        }) {
+                            batch.masks.push(instance(mask_x, mask_y, info));
                         }
                     }
 
@@ -13069,8 +12815,9 @@ impl WgpuSceneRenderer {
             );
         }
 
-        let bind_mask = self.atlas_bind_group_mask();
-        let bind_color = self.atlas_bind_group_color();
+        let bind_mask = self.atlas_mask_bind.clone();
+        let bind_color = self.atlas_color_bind.clone();
+        let bind_lcd = self.atlas_lcd.as_ref().map(|(_, bind)| bind.clone());
         let mut clip_depth: u32 = 0;
         let mut clip_depth_stack: Vec<u32> = Vec::new();
 
@@ -13466,23 +13213,40 @@ impl WgpuSceneRenderer {
                         draw_simple!(&pipes.borders, self.borders.ring, BorderInstance, off, n);
                     }
 
-                    Cmd::GlyphsMask { off, cnt: n } => {
+                    Cmd::GlyphsMask {
+                        off,
+                        cnt: n,
+                        linear,
+                        lcd,
+                    } => {
+                        let (pipeline, bind) = if lcd {
+                            let (Some(pipeline), Some(bind)) = (&pipes.text_lcd, &bind_lcd) else {
+                                continue;
+                            };
+                            (pipeline, bind)
+                        } else {
+                            (&pipes.text_mask, bind_mask.select(linear))
+                        };
                         draw_with_bind!(
-                            &pipes.text_mask,
+                            pipeline,
                             self.glyph_mask.ring,
                             GlyphInstance,
-                            &bind_mask,
+                            bind,
                             off,
                             n
                         );
                     }
 
-                    Cmd::GlyphsColor { off, cnt: n } => {
+                    Cmd::GlyphsColor {
+                        off,
+                        cnt: n,
+                        linear,
+                    } => {
                         draw_with_bind!(
                             &pipes.text_color,
                             self.glyph_color.ring,
                             GlyphInstance,
-                            &bind_color,
+                            bind_color.select(linear),
                             off,
                             n
                         );
@@ -14550,6 +14314,8 @@ mod tests {
                     v1: 0.1,
                     w: 10.0,
                     h: 10.0,
+                    left: 0,
+                    top: 0,
                     last_touch,
                     last_used_frame,
                 },
@@ -14581,6 +14347,8 @@ mod tests {
                 v1: 0.1,
                 w: 10.0,
                 h: 10.0,
+                left: 0,
+                top: 0,
                 last_touch: 1,
                 last_used_frame: 1,
             },

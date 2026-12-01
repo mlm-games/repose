@@ -34,6 +34,7 @@ lyon_path = { workspace = true }
 wesl.workspace = true
 
 [dev-dependencies]
+font-awl = { workspace = true, features = ["basic"] }
 repose-canvas.workspace = true
 repose-ui.workspace = true
 naga = { version = "30", features = ["wgsl-in"] }
