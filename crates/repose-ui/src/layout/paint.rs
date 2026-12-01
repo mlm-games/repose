@@ -7,8 +7,8 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use repose_core::*;
 use repose_core::input::{PointerButton, PointerEventKind};
+use repose_core::*;
 use repose_tree::NodeId;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 

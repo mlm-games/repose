@@ -844,7 +844,8 @@ fn apply_enter_inflow(
     match enter {
         EnterTransition::FadeIn => {
             let val = animate_f32_from(format!("{key}:v{version}:enter:fade"), 0.0, 1.0, *spec);
-            let (m, view) = animated_flow_mod(view); Box(m.alpha(val)).child(view)
+            let (m, view) = animated_flow_mod(view);
+            Box(m.alpha(val)).child(view)
         }
         EnterTransition::SlideIn { offset_x, offset_y } => {
             let offset = animate_vec2_from(
@@ -856,7 +857,8 @@ fn apply_enter_inflow(
                 Vec2::default(),
                 *spec,
             );
-            let (m, view) = animated_flow_mod(view); Box(m.translate_vec2(offset)).child(view)
+            let (m, view) = animated_flow_mod(view);
+            Box(m.translate_vec2(offset)).child(view)
         }
         EnterTransition::ScaleIn { initial } => {
             let s = animate_f32_from(
@@ -866,7 +868,8 @@ fn apply_enter_inflow(
                 *spec,
             );
             let a = animate_f32_from(format!("{key}:v{version}:enter:fade"), 0.0, 1.0, *spec);
-            let (m, view) = animated_flow_mod(view); Box(m.transform_origin(0.5, 0.5).scale(s).alpha(a)).child(view)
+            let (m, view) = animated_flow_mod(view);
+            Box(m.transform_origin(0.5, 0.5).scale(s).alpha(a)).child(view)
         }
         EnterTransition::ExpandVertically { clip, expand_from } => apply_size_fraction(
             &format!("{key}:meas"),
@@ -921,7 +924,8 @@ fn apply_enter_inflow_single(
     match enter {
         EnterTransition::FadeIn => {
             let val = animate_f32_from(format!("{key}:v{version}:enter:fade"), 0.0, 1.0, *spec);
-            let (m, view) = animated_flow_mod(view); Box(m.alpha(val)).child(view)
+            let (m, view) = animated_flow_mod(view);
+            Box(m.alpha(val)).child(view)
         }
         EnterTransition::SlideIn { offset_x, offset_y } => {
             let offset = animate_vec2_from(
@@ -933,7 +937,8 @@ fn apply_enter_inflow_single(
                 Vec2::default(),
                 *spec,
             );
-            let (m, view) = animated_flow_mod(view); Box(m.translate_vec2(offset)).child(view)
+            let (m, view) = animated_flow_mod(view);
+            Box(m.translate_vec2(offset)).child(view)
         }
         EnterTransition::ScaleIn { initial } => {
             let s = animate_f32_from(
@@ -942,7 +947,8 @@ fn apply_enter_inflow_single(
                 1.0,
                 *spec,
             );
-            let (m, view) = animated_flow_mod(view); Box(m.transform_origin(0.5, 0.5).scale(s)).child(view)
+            let (m, view) = animated_flow_mod(view);
+            Box(m.transform_origin(0.5, 0.5).scale(s)).child(view)
         }
         EnterTransition::ExpandVertically { clip, expand_from } => apply_size_fraction(
             &format!("{key}:meas"),
