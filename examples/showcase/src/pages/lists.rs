@@ -82,9 +82,8 @@ pub fn screen() -> View {
 
     Page(vec![
         Section("LazyColumn (Vertical)", {
-            LazyColumn(
+            MeasuredLazyColumn(
                 items.get(),
-                48.0,
                 |it: &Item| it.id as u64,
                 move |it, _| {
                     let th = theme();
@@ -122,9 +121,8 @@ pub fn screen() -> View {
                 })
                 .collect();
             let hetero_scroll = remember_with_key("lazy_hetero", LazyColumnState::new);
-            LazyColumn(
+            MeasuredLazyColumn(
                 hetero_items,
-                |it: &Item| 48.0 + (it.id % 5) as f32 * 16.0,
                 |it: &Item| it.id as u64,
                 move |it, _| {
                     let th = theme();

@@ -116,6 +116,7 @@ struct AnimState<T> {
 /// When `animate_spec` is `None`, behavior is identical to the original
 /// (no item animations).
 #[allow(non_snake_case)]
+#[deprecated(note = "caller-supplied heights cannot follow content; use MeasuredLazyColumn, removed in a future release")]
 pub fn LazyColumn<T, F, K, H>(
     items: Vec<T>,
     item_height: H,
@@ -2360,9 +2361,8 @@ fn test_item_height_per_item_closure() {
 
 #[test]
 fn test_lazy_column_uniform_height_compiles() {
-    let v = LazyColumn(
+    let v = MeasuredLazyColumn(
         vec![1, 2, 3],
-        48.0_f32,
         |it: &i32| *it as u64,
         builder,
         LazyColumnConfig {
@@ -2375,9 +2375,8 @@ fn test_lazy_column_uniform_height_compiles() {
 
 #[test]
 fn test_lazy_column_heterogeneous_heights_compiles() {
-    let v = LazyColumn(
+    let v = MeasuredLazyColumn(
         vec![1, 2, 3, 4, 5],
-        |it: &i32| 30.0 + (*it as f32) * 12.0,
         |it: &i32| *it as u64,
         builder,
         LazyColumnConfig::default(),

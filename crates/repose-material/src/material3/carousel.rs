@@ -5,7 +5,7 @@ use std::rc::Rc;
 use repose_core::*;
 use repose_ui::LazyRowState;
 use repose_ui::ViewExt;
-use repose_ui::lazy::{LazyColumn, LazyRow};
+use repose_ui::lazy::{LazyRow, MeasuredLazyColumn};
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState, LazyRowConfig};
 
 /// M3 Carousel - a horizontally scrolling container with peek edges.
@@ -90,7 +90,6 @@ where
 
 pub fn VerticalCarousel<T, F, K>(
     items: Vec<T>,
-    item_height: f32,
     get_key: K,
     item_builder: F,
     state: Rc<LazyColumnState>,
@@ -102,9 +101,8 @@ where
     K: Fn(&T) -> u64 + 'static,
 {
     let count = items.len();
-    LazyColumn(
+    MeasuredLazyColumn(
         items,
-        item_height,
         get_key,
         item_builder,
         LazyColumnConfig {

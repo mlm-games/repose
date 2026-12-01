@@ -1,8 +1,8 @@
 use repose_core::*;
 use repose_ui::layout::LayoutEngine;
 use repose_ui::{
-    Box as RBox, Interactions, LazyColumn, LazyColumnConfig, LazyColumnState, LazyRow,
-    LazyRowConfig, LazyRowState,
+    Box as RBox, Interactions, LazyColumnConfig, LazyColumnState, LazyRow, LazyRowConfig,
+    LazyRowState, MeasuredLazyColumn,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -27,9 +27,8 @@ fn visible_data(scene: &Scene) -> Vec<u8> {
 
 fn scrolled_visible(state: &Rc<LazyColumnState>, reverse: bool, delta_y: f32) -> Vec<u8> {
     state.set_vp_height(90.0);
-    let list = LazyColumn(
+    let list = MeasuredLazyColumn(
         (0..6u64).collect::<Vec<_>>(),
-        30.0_f32,
         |item: &u64| *item,
         |item: u64, _| {
             RBox(
@@ -83,9 +82,8 @@ fn reverse_lazy_column_reports_first_item_from_bottom_padding() {
     let state = Rc::new(LazyColumnState::new());
     state.set_vp_height(90.0);
     let compose = || {
-        LazyColumn(
+        MeasuredLazyColumn(
             (0..6).collect::<Vec<u64>>(),
-            30.0,
             |item| *item,
             |_, _| RBox(Modifier::new().height(Dp(30.0))),
             LazyColumnConfig {
@@ -100,16 +98,28 @@ fn reverse_lazy_column_reports_first_item_from_bottom_padding() {
             },
         )
     };
-    let _ = compose();
+    let mut engine = LayoutEngine::new();
+    // The measured column only learns its item sizes from a layout pass, so the
+    // assertions below need a frame rather than a bare compose.
+    let frame = |engine: &mut LayoutEngine| {
+        engine.layout_frame(
+            &compose(),
+            (100, 90),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        )
+    };
+    let _ = frame(&mut engine);
     assert_eq!(state.first_visible_item(), Some((0, 0.0)));
     state.scroll_immediate(15.0, 200.0);
-    let _ = compose();
+    let _ = frame(&mut engine);
     assert_eq!(state.first_visible_item(), Some((0, -15.0)));
     state.scroll_immediate(30.0, 200.0);
-    let _ = compose();
+    let _ = frame(&mut engine);
     assert_eq!(state.first_visible_item(), Some((1, -15.0)));
     state.scroll_to_item(0, 0.0);
-    let _ = compose();
+    let _ = frame(&mut engine);
     assert_eq!(state.first_visible_item(), Some((0, 0.0)));
 }
 

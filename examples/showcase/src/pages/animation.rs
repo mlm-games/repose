@@ -269,9 +269,8 @@ pub fn screen() -> View {
                     .max_height(Dp(220.0))
                     .border(Dp(1.0), theme().outline_variant, Dp(8.0))
                     .clip_rounded(Dp(8.0)))
-                .child(LazyColumn(
+                .child(MeasuredLazyColumn(
                     items,
-                    44.0,
                     |item: &ListItem| item.id,
                     move |item: ListItem, _idx| {
                         let c = colors[item.color_idx as usize % colors.len()];

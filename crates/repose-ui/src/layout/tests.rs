@@ -1414,18 +1414,17 @@ fn test_row_baseline_alignment_grows_row() {
 
 #[test]
 fn reversed_lazy_column_anchors_short_content_to_bottom() {
-    use crate::{LazyColumn, LazyColumnConfig, LazyColumnState};
+    use crate::{LazyColumnConfig, LazyColumnState, MeasuredLazyColumn};
 
     let newest = Color::from_rgb(180, 30, 60);
     let state = std::rc::Rc::new(LazyColumnState::new());
     state.set_vp_height(100.0);
-    let list = LazyColumn(
+    let list = MeasuredLazyColumn(
         vec![1, 2],
-        20.0_f32,
         |item: &i32| *item as u64,
         move |item: i32, _| {
             let color = if item == 1 { newest } else { Color::BLACK };
-            RBox(Modifier::new().fill_max_size().background(color))
+            RBox(Modifier::new().fill_max_width().height(Dp(20.0)).background(color))
         },
         LazyColumnConfig {
             state,
@@ -1458,14 +1457,13 @@ fn reversed_lazy_column_anchors_short_content_to_bottom() {
 
 #[test]
 fn weighted_text_stays_within_lazy_row_bounds() {
-    use crate::{LazyColumn, LazyColumnConfig};
+    use crate::{LazyColumnConfig, MeasuredLazyColumn};
 
     let description = "supercalifragilisticexpialidocious-supercalifragilisticexpialidocious-supercalifragilisticexpialidocious-supercalifragilisticexpialidocious";
     let leading_color = Color::from_rgb(255, 0, 0);
     let action_color = Color::from_rgb(0, 0, 255);
-    let list = LazyColumn(
+    let list = MeasuredLazyColumn(
         vec![description],
-        104.0_f32,
         |text: &&str| text.len() as u64,
         move |text: &str, _| {
             Row(Modifier::new()

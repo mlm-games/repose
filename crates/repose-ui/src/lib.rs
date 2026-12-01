@@ -99,6 +99,7 @@ pub use layout::IntrinsicSizeMode;
 pub mod lazy;
 pub mod selection;
 pub mod subcompose;
+#[allow(deprecated)]
 pub use lazy::{
     LazyColumn, LazyHorizontalGrid, LazyRow, LazyVerticalGrid, LazyVerticalStaggeredGrid,
     MeasuredLazyColumn, SimpleList,
