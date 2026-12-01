@@ -12,8 +12,8 @@ use taffy::TaffyTree;
 use taffy::prelude::*;
 
 use crate::Interactions;
-use crate::textfield::TextFieldState;
 use crate::ViewExt;
+use crate::textfield::TextFieldState;
 
 use super::*;
 /// Main-axis budget handed to a scratch engine when measuring a content-sized

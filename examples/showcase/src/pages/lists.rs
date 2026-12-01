@@ -6,7 +6,7 @@ use repose_material::material3::{
 };
 use repose_material::{Icon, material_symbols};
 use repose_ui::{
-    lazy::{LazyColumn, LazyRow},
+    lazy::{LazyRow, MeasuredLazyColumn},
     lazy_states::{LazyColumnConfig, LazyColumnState, LazyRowConfig, LazyRowState},
     *,
 };

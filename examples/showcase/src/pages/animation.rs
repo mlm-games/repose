@@ -6,7 +6,6 @@ use repose_ui::anim_ext::{
     AnimatedContent, AnimatedContentConfig, Crossfade, CrossfadeConfig, EnterTransition,
     ExitTransition,
 };
-use repose_ui::lazy::LazyColumn;
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
 use repose_ui::scroll::{ScrollArea, remember_scroll_state};
 use repose_ui::*;

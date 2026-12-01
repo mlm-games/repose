@@ -1424,7 +1424,12 @@ fn reversed_lazy_column_anchors_short_content_to_bottom() {
         |item: &i32| *item as u64,
         move |item: i32, _| {
             let color = if item == 1 { newest } else { Color::BLACK };
-            RBox(Modifier::new().fill_max_width().height(Dp(20.0)).background(color))
+            RBox(
+                Modifier::new()
+                    .fill_max_width()
+                    .height(Dp(20.0))
+                    .background(color),
+            )
         },
         LazyColumnConfig {
             state,

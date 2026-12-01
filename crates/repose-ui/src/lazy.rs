@@ -116,7 +116,9 @@ struct AnimState<T> {
 /// When `animate_spec` is `None`, behavior is identical to the original
 /// (no item animations).
 #[allow(non_snake_case)]
-#[deprecated(note = "caller-supplied heights cannot follow content; use MeasuredLazyColumn, removed in a future release")]
+#[deprecated(
+    note = "caller-supplied heights cannot follow content; use MeasuredLazyColumn, removed in a future release"
+)]
 pub fn LazyColumn<T, F, K, H>(
     items: Vec<T>,
     item_height: H,
