@@ -786,6 +786,35 @@ impl ViewTree {
         root_id
     }
 
+    /// Reconcile children produced by the layout engine, preserving keyed node identity.
+    pub fn set_layout_children(&mut self, id: NodeId, children: Vec<View>) {
+        let node = &self.nodes[id];
+        let old = self.node_subtree_hashes(id);
+        let hashes = ViewHashes {
+            layout: node.layout_hash,
+            measurement: node.measurement_hash,
+            paint: node.paint_hash,
+            semantics: node.semantics_hash,
+        };
+        let mut ctx = ReconcileContext::new(self.generation);
+        let new = self
+            .reconcile_children(id, &children, node.depth, &mut ctx)
+            .finish(hashes);
+        self.collect_explicit_removals(&mut ctx);
+        let node = &mut self.nodes[id];
+        node.subtree_hash = new.combined();
+        node.layout_subtree_hash = new.layout;
+        node.measurement_subtree_hash = new.measurement;
+        node.paint_subtree_hash = new.paint;
+        node.semantics_subtree_hash = new.semantics;
+        if old.layout != new.layout || old.measurement != new.measurement {
+            self.mark_dirty(id);
+        }
+        if old.paint != new.paint || old.semantics != new.semantics {
+            self.mark_paint_dirty(id);
+        }
+    }
+
     /// Reconcile an existing node with a new View.
     fn reconcile_node(
         &mut self,
@@ -896,6 +925,7 @@ impl ViewTree {
             if scope_changed {
                 node.scope_key = view.scope_key.clone();
             }
+            node.modifier.layout_content = view.modifier.layout_content.clone();
             node.user_key = view.modifier.key;
             if node_layout_changed {
                 node.layout_cache = None;
@@ -905,6 +935,13 @@ impl ViewTree {
         let new_children_hashes = if let ViewKind::SubcomposeLayout { content } = &view.kind {
             let subcomposed = self.run_subcompose(node_id, content);
             self.reconcile_children(node_id, subcomposed.as_slice(), depth, ctx)
+        } else if view.modifier.layout_content.is_some() && view.children.is_empty() {
+            let children = &self.nodes[node_id].children;
+            let mut hashes = SubtreeHashBuilder::new(children.len());
+            for &child in children {
+                hashes.push(self.node_subtree_hashes(child));
+            }
+            hashes
         } else {
             self.reconcile_children(node_id, &view.children, depth, ctx)
         };
