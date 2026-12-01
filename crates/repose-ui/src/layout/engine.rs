@@ -7,14 +7,19 @@ use std::rc::Rc;
 
 use repose_core::*;
 use repose_tree::{LayoutConstraints, NodeId, ViewTree};
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use taffy::TaffyTree;
 use taffy::prelude::*;
 
 use crate::Interactions;
 use crate::textfield::TextFieldState;
+use crate::ViewExt;
 
 use super::*;
+/// Main-axis budget handed to a scratch engine when measuring a content-sized
+/// child. Tall enough that no realistic row is clamped by it.
+const MEASURE_VIEWPORT_PX: u32 = 8192;
+
 impl Default for LayoutEngine {
     fn default() -> Self {
         Self::new()
@@ -77,6 +82,7 @@ impl LayoutEngine {
                 Dp(max_h_dp),
             ));
         let root_node_id = self.tree.update(root);
+        self.produce_layout_content(root_node_id, size_px);
         self.stats.tree = self.tree.stats.clone();
         let has_paint_mutation = !self.tree.paint_dirty_nodes().is_empty();
         let size_changed = self.last_size_px != Some(size_px);
@@ -308,6 +314,84 @@ impl LayoutEngine {
 
         self.tree.clear_dirty();
         (scene, hits, sems)
+    }
+
+    /// Invoke every `Modifier::layout_content` builder under `root` and install
+    /// the views it returns as that node's children, so the normal sync and
+    /// measure passes lay them out. A builder may itself emit nodes carrying a
+    /// builder, so this runs to a fixed point.
+    fn produce_layout_content(&mut self, root_id: NodeId, size_px: (u32, u32)) {
+        let mut seen: FxHashSet<NodeId> = FxHashSet::default();
+        loop {
+            let pending: Vec<_> = self
+                .tree
+                .layout_content_nodes(root_id)
+                .into_iter()
+                .filter(|(id, _)| seen.insert(*id))
+                .collect();
+            if pending.is_empty() {
+                break;
+            }
+            for (id, build) in pending {
+                let viewport = self
+                    .previous_layout_size_px(id)
+                    .unwrap_or((size_px.0 as f32, size_px.1 as f32));
+                let mut measure =
+                    |view: &View, width: f32| Self::measure_height_at_width(view, width);
+                let views = build(
+                    repose_core::Vec2 {
+                        x: viewport.0,
+                        y: viewport.1,
+                    },
+                    &mut measure,
+                );
+                self.tree.set_layout_children(id, views);
+            }
+        }
+    }
+
+    /// Size a node occupied in the previous frame's layout, which is the only
+    /// viewport available before this frame's measure pass runs.
+    fn previous_layout_size_px(&self, node_id: NodeId) -> Option<(f32, f32)> {
+        if let Some(&tid) = self.taffy_map.get(&node_id)
+            && let Ok(layout) = self.taffy.layout(tid)
+        {
+            return Some((layout.size.width, layout.size.height));
+        }
+        for st in self.scope_trees.values() {
+            if let Some(&tid) = st.taffy_map.get(&node_id)
+                && let Ok(layout) = st.taffy.layout(tid)
+            {
+                return Some((layout.size.width, layout.size.height));
+            }
+        }
+        None
+    }
+
+    /// Height in physical pixels that `view` occupies when laid out at
+    /// `width_px` with an unbounded main axis. This is Compose's child
+    /// constraint for a lazy list item: the cross axis is bounded by the
+    /// viewport, the main axis is infinite so content-sized rows keep their
+    /// natural height.
+    fn measure_height_at_width(view: &View, width_px: f32) -> f32 {
+        let mut engine = LayoutEngine::new();
+        let root = crate::Column(Modifier::new().fill_max_width()).child(view.clone());
+        let _ = engine.layout_frame(
+            &root,
+            (width_px.max(1.0) as u32, MEASURE_VIEWPORT_PX),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        engine.root_child_size_px().map_or(0.0, |(_, h)| h)
+    }
+
+    fn root_child_size_px(&self) -> Option<(f32, f32)> {
+        let root = self.tree.root()?;
+        let child = *self.tree.children(root)?.first()?;
+        let &tid = self.taffy_map.get(&child)?;
+        let layout = self.taffy.layout(tid).ok()?;
+        Some((layout.size.width, layout.size.height))
     }
 
     pub fn intrinsic_size(&mut self, view: &View, mode: IntrinsicSizeMode) -> (f32, f32) {

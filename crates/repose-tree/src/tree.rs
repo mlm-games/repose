@@ -787,6 +787,23 @@ impl ViewTree {
     }
 
     /// Reconcile children produced by the layout engine, preserving keyed node identity.
+    /// Every node under `root` that builds its children at layout time through
+    /// `Modifier::layout_content`, paired with the builder to invoke.
+    pub fn layout_content_nodes(&self, root: NodeId) -> Vec<(NodeId, repose_core::LayoutContent)> {
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            if let Some(build) = &node.modifier.layout_content {
+                out.push((id, build.clone()));
+            }
+            stack.extend(node.children.iter().copied());
+        }
+        out
+    }
+
     pub fn set_layout_children(&mut self, id: NodeId, children: Vec<View>) {
         let node = &self.nodes[id];
         let old = self.node_subtree_hashes(id);
