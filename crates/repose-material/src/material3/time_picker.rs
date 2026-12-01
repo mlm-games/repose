@@ -521,6 +521,12 @@ pub fn TimePicker24Hour(state: Rc<TimePickerState>, layout: TimePickerLayoutType
                 .size(Dp(32.0), Dp(32.0))
                 .offset(Dp(x), Dp(y))
                 .content_alignment(Alignment::Center)
+                .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+                    color: Some(colors.clock_dial_unselected_content_color),
+                    radius: Some(Dp(24.0)),
+                    bounded: true,
+                    ..Default::default()
+                }))
                 .clickable()
                 .on_click(move || {
                     if selecting_hour {
@@ -560,6 +566,15 @@ pub fn TimePicker24Hour(state: Rc<TimePickerState>, layout: TimePickerLayoutType
             } else {
                 colors.time_selector_unselected_container_color
             })
+            .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+                color: Some(if active {
+                    colors.time_selector_selected_content_color
+                } else {
+                    colors.time_selector_unselected_content_color
+                }),
+                bounded: true,
+                ..Default::default()
+            }))
             .clickable()
             .on_click(move || state.selected_field.set_neq(part))
             .semantics(Semantics {

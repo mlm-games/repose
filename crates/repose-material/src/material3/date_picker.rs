@@ -921,6 +921,14 @@ pub fn DateRangePicker(
                                         Color::TRANSPARENT
                                     })
                                     .clip_rounded(DatePickerDefaults::DATE_CELL_SIZE * 0.5)
+                                    .indication(crate::ripple::ripple(
+                                        crate::ripple::RippleConfig {
+                                            color: Some(theme().on_surface),
+                                            radius: Some(DatePickerDefaults::DATE_CELL_SIZE * 0.5),
+                                            bounded: true,
+                                            ..Default::default()
+                                        },
+                                    ))
                                     .align_items(AlignItems::CENTER)
                                     .justify_content(JustifyContent::CENTER)
                                     .clickable()
