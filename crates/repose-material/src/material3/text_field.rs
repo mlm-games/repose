@@ -334,6 +334,8 @@ pub struct OutlinedTextFieldConfig {
     /// Center the placeholder while the field is empty and unfocused, like
     /// Compose Material3's single-line `OutlinedTextField`.
     pub center_placeholder_when_empty: bool,
+    /// Vertically center text and placeholder together when the content fits.
+    pub center_content_vertically: bool,
 }
 
 impl Default for OutlinedTextFieldConfig {
@@ -357,6 +359,7 @@ impl Default for OutlinedTextFieldConfig {
             colors: None,
             focus_tracker: None,
             center_placeholder_when_empty: false,
+            center_content_vertically: false,
         }
     }
 }
@@ -429,6 +432,7 @@ pub fn OutlinedTextField(
                 focus_tracker: Some(focus_tracker),
                 value: value.clone(),
                 center_hint_when_empty: config.center_placeholder_when_empty,
+                center_content_vertically: config.center_content_vertically,
                 visual_transformation: config.visual_transformation.clone(),
                 enabled: config.enabled,
                 read_only: config.read_only,
@@ -499,7 +503,7 @@ pub fn OutlinedTextFieldState(
     let semantic_value = accessible_value(&text_value, config.visual_transformation.as_ref());
     let mut input_modifier = Modifier::new().flex_grow(1.0);
     input_modifier.focus_requester = modifier.focus_requester.take();
-    let text_input = BasicTextField(
+    let mut text_input = BasicTextField(
         state,
         input_modifier,
         tf_placeholder,
@@ -532,6 +536,10 @@ pub fn OutlinedTextFieldState(
         value: semantic_value,
         ..Default::default()
     });
+
+    if let Some(input) = &mut text_input.modifier.text_input {
+        input.center_content_vertically = config.center_content_vertically;
+    }
 
     outlined_field_decoration(
         modifier,

@@ -1528,6 +1528,7 @@ impl LayoutEngine {
                 });
             }
         }
+        let mut text_content_rect = content_rect;
         // Native text field painting (Compose-aligned: text_input modifier triggers built-in paint)
         if let Some(ref ti) = modifier.text_input {
             let tf_key = view_id;
@@ -1549,12 +1550,20 @@ impl LayoutEngine {
                     st.offset_map = None;
                     st.visual_transformation = None;
                 }
-                drop(st);
+                text_content_rect =
+                    crate::textfield::aligned_text_content_rect(content_rect, ti, &st.text);
+                if text_content_rect.h < content_rect.h {
+                    st.scroll_offset_y = 0.0;
+                    st.scroll_target_y = 0.0;
+                }
+            } else {
+                text_content_rect =
+                    crate::textfield::aligned_text_content_rect(content_rect, ti, &ti.value);
             }
 
             crate::textfield::paint_text_field(
                 scene,
-                content_rect,
+                text_content_rect,
                 ti,
                 state.as_ref(),
                 is_focused,
@@ -2638,7 +2647,7 @@ impl LayoutEngine {
                         on_text_submit: on_submit.clone(),
                         tf_state_key: Some(tf_key),
                         tf_multiline: multiline,
-                        tf_content_origin: Some((content_rect.x, content_rect.y)),
+                        tf_content_origin: Some((text_content_rect.x, text_content_rect.y)),
                         tf_enabled: ti.enabled,
                         tf_read_only: ti.read_only,
                         tf_sensitive: ti.sensitive,

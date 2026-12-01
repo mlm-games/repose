@@ -373,7 +373,7 @@ pub struct TextInputConfig {
     pub line_limits: Option<crate::text::TextFieldLineLimits>,
     /// Center the hint in the input area while the field is empty and unfocused.
     pub center_hint_when_empty: bool,
-    /// Vertically center the hint and content when the field has no text.
+    /// Vertically center multiline content while every line fits in the viewport.
     pub center_content_vertically: bool,
 }
 
@@ -720,8 +720,15 @@ pub(crate) struct InteractionState {
     pub(crate) last_press_id: Option<PressId>,
 }
 
+/// A layout-time child builder. Dimensions and measurements are in physical pixels.
+#[doc(hidden)]
+pub type LayoutContent =
+    Rc<dyn Fn(crate::Vec2, &mut dyn FnMut(&crate::View, f32) -> f32) -> Vec<crate::View>>;
+
 #[derive(Clone, Default)]
 pub struct Modifier {
+    #[doc(hidden)]
+    pub layout_content: Option<LayoutContent>,
     /// Optional stable identity key for this view node.
     ///
     /// If set, `layout_and_paint` will prefer this over child index when assigning stable ViewIds.

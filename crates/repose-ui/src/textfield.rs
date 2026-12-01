@@ -2707,6 +2707,32 @@ fn hint_line(
 /// - `cursor_color`: overrides cursor brush
 /// - `max_lines`: caps rendered lines (clip applied by container)
 /// - `on_text_layout`: called after layout computation
+pub(crate) fn aligned_text_content_rect(
+    mut rect: repose_core::Rect,
+    config: &TextInputConfig,
+    value: &str,
+) -> repose_core::Rect {
+    if config.multiline && config.center_content_vertically {
+        let metrics = TextFieldMetrics::from_config(config);
+        let height = if value.is_empty() {
+            metrics.line_height_px
+        } else {
+            let transformed = config.visual_transformation.as_ref().map(|transform| {
+                let text = repose_core::AnnotatedString::new(value.to_owned(), vec![]);
+                transform.filter(&text).text.text
+            });
+            let display = transformed.as_deref().unwrap_or(value);
+            let layout = layout_text_area_with_metrics(display, rect.w.max(1.0), &metrics);
+            layout.ranges.len().max(1) as f32 * layout.line_h_px
+        };
+        if height < rect.h {
+            rect.y += (rect.h - height) * 0.5;
+            rect.h = height;
+        }
+    }
+    rect
+}
+
 pub(crate) fn paint_text_field(
     scene: &mut Scene,
     rect: repose_core::Rect,
