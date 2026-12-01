@@ -103,7 +103,7 @@ impl LazyColumnGeometry {
 
     /// Fenwick binary-lifting: largest item count whose cumulative height
     /// still fits within `offset`.
-    fn prefix_within(&self, offset: f32) -> usize {
+    fn prefix_within(&self, offset: f32, inclusive: bool) -> usize {
         let mut index = 0;
         let mut bit = 1usize;
         while bit <= self.heights.len() {
@@ -112,9 +112,12 @@ impl LazyColumnGeometry {
         let mut sum = 0.0;
         while bit != 0 {
             let next = index + bit;
-            if next <= self.heights.len() && sum + self.fenwick[next] <= offset {
-                index = next;
-                sum += self.fenwick[next];
+            if next <= self.heights.len() {
+                let next_sum = sum + self.fenwick[next];
+                if next_sum < offset || (inclusive && next_sum == offset) {
+                    index = next;
+                    sum = next_sum;
+                }
             }
             bit >>= 1;
         }
@@ -125,19 +128,15 @@ impl LazyColumnGeometry {
         if offset <= 0.0 || self.heights.is_empty() {
             return 0;
         }
-        self.prefix_within(offset)
+        self.prefix_within(offset, true)
     }
 
     pub(crate) fn end_visible(&self, offset: f32) -> usize {
         if offset <= 0.0 {
             return 0;
         }
-        let index = self.prefix_within(offset);
-        if index < self.heights.len() {
-            index + 1
-        } else {
-            self.heights.len()
-        }
+        // A row beginning exactly at the viewport end has no visible pixels.
+        (self.prefix_within(offset, false) + 1).min(self.heights.len())
     }
 }
 
@@ -810,6 +809,8 @@ pub struct LazyColumnState {
     reverse_layout: Cell<bool>,
     padding_bottom_px: Cell<f32>,
     first_visible_item: Signal<Option<(usize, f32)>>,
+    pub(crate) measured_layout: Cell<bool>,
+    pending_item_scroll: Cell<Option<(usize, f32, bool)>>,
 }
 
 impl Default for LazyColumnState {
@@ -826,6 +827,8 @@ impl LazyColumnState {
             reverse_layout: Cell::new(false),
             padding_bottom_px: Cell::new(0.0),
             first_visible_item: signal(None),
+            measured_layout: Cell::new(false),
+            pending_item_scroll: Cell::new(None),
         }
     }
 
@@ -891,11 +894,18 @@ impl LazyColumnState {
     }
 
     pub fn set_offset(&self, off: f32, content_height: f32) {
+        self.pending_item_scroll.set(None);
         self.core.set_offset(off, content_height);
     }
 
     pub fn scroll_immediate(&self, delta_px: f32, content_height_px: f32) -> f32 {
+        self.pending_item_scroll.set(None);
         self.core.scroll_immediate(delta_px, content_height_px)
+    }
+
+    /// Scroll relative to the list start in physical pixels using the last layout's extent.
+    pub fn scroll_by_px(&self, delta_px: f32) -> f32 {
+        self.scroll_immediate(delta_px, self.core.axis.content.peek())
     }
 
     pub fn tick(&self, content_height_px: f32) -> bool {
@@ -982,16 +992,38 @@ impl LazyColumnState {
     }
 
     pub fn scroll_to_item(&self, index: usize, scroll_offset_px: f32) {
+        if self.measured_layout.get() {
+            self.core.anim.borrow_mut().take();
+            self.pending_item_scroll
+                .set(Some((index, scroll_offset_px, false)));
+            request_frame();
+            return;
+        }
         if let Some(target) = self.scroll_target(index, scroll_offset_px) {
             self.core.clear_anchor();
             self.core.set_offset(target, self.core.axis.content.get());
         }
     }
 
+    pub(crate) fn take_measured_scroll_target(&self) -> Option<(usize, f32)> {
+        let (index, offset, animated) = self.pending_item_scroll.get()?;
+        if animated && self.core.anim.borrow().is_some() {
+            return None;
+        }
+        self.pending_item_scroll.set(None);
+        Some((index, offset))
+    }
+
     pub fn animate_scroll_to_item(&self, index: usize, scroll_offset_px: f32) {
         if let Some(target) = self.scroll_target(index, scroll_offset_px) {
             self.core
                 .animate_offset_to(target, self.core.axis.content.get());
+            if self.measured_layout.get() {
+                self.pending_item_scroll
+                    .set(Some((index, scroll_offset_px, true)));
+            }
+        } else if self.measured_layout.get() {
+            self.scroll_to_item(index, scroll_offset_px);
         }
     }
 }
@@ -1290,6 +1322,15 @@ mod tests {
 
     /// Lazy lists share the same integrator, so they inherit the same
     /// double-count regression if the stand-down is missing.
+    #[test]
+    fn viewport_end_excludes_an_item_at_the_exact_boundary() {
+        let geometry = LazyColumnGeometry::new(vec![1, 2, 3], vec![22.0, 51.0, 80.0]);
+        assert_eq!(geometry.end_visible(72.0), 2);
+        assert_eq!(geometry.end_visible(73.0), 2);
+        assert_eq!(geometry.end_visible(74.0), 3);
+        assert_eq!(geometry.first_visible(73.0), 2);
+    }
+
     #[test]
     fn lazy_drag_does_not_double_count() {
         let st = seeded();
