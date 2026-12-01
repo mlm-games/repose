@@ -281,18 +281,20 @@ fn top_app_bar_layout(
     } else {
         Modifier::new().fill_max_width()
     };
+    let title_slot = |mut content: View| {
+        content.modifier.min_width.get_or_insert(Dp::ZERO);
+        Box(title_width.clone()).child(content)
+    };
     let title_column = Column(title_width.clone().content_alignment(Alignment::Center)).child({
-        let mut children = vec![
-            Column(title_width.clone())
-                .child(with_content_color(colors.title_content_color, || title)),
-        ];
+        let mut children = vec![title_slot(with_content_color(
+            colors.title_content_color,
+            || title,
+        ))];
         if let Some(subtitle) = subtitle {
-            children.push(
-                Column(title_width)
-                    .child(with_content_color(colors.subtitle_content_color, || {
-                        subtitle
-                    })),
-            );
+            children.push(title_slot(with_content_color(
+                colors.subtitle_content_color,
+                || subtitle,
+            )));
         }
         children
     });
