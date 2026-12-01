@@ -554,11 +554,16 @@ where
             continue;
         }
         if measured {
+            // The measured height is pinned so the column's flow stacking lands
+            // on the same offsets the scroll geometry computed. Without it a
+            // row whose real height differs from the measured one shifts every
+            // row below it.
             combined_children.push(
                 crate::Box(
                     measured_item_modifier()
                         .key(key)
                         .alpha(alpha)
+                        .height(Dp(height_dp))
                         .absolute_offset(Dp::ZERO, placement_offset_dp),
                 )
                 .child(item_builder(item.clone(), data_index)),
@@ -1022,7 +1027,11 @@ where
         }
         cache.slots.retain(|key, _| views.contains_key(key));
         let heights = cache.heights.clone();
-        let builder = item_builder.clone();
+        // Render the views that were measured rather than rebuilding them: the
+        // render and the measurement must agree on the same subtree, and a
+        // second build would spend the frame composing every row twice.
+        let measured = Rc::new(views);
+        let fallback = item_builder.clone();
         let items = items.clone();
         let config = config.clone();
         vec![cache.render.invoke(std::boxed::Box::new(move || {
@@ -1032,7 +1041,10 @@ where
                     Px(heights.get(key).copied().unwrap_or(estimate)).to_dp().0
                 },
                 |(key, _)| *key,
-                move |(_key, item), index| builder(item, index),
+                move |(key, item), index| match measured.get(&key) {
+                    Some(view) => view.clone(),
+                    None => fallback(item, index),
+                },
                 config,
                 true,
             )

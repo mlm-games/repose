@@ -804,6 +804,15 @@ impl ViewTree {
         out
     }
 
+    /// The constraints a `Modifier::layout_content` builder at `node_id` is
+    /// measured under: the root scope narrowed by every ancestor's modifier and
+    /// the node's own. Unlike the previous frame's laid-out size this is
+    /// available on the first frame, when the node has no children yet and its
+    /// size is decided entirely by its modifier.
+    pub fn layout_content_scope(&self, node_id: NodeId) -> SubcomposeScope {
+        self.compute_scope_for_node(node_id)
+    }
+
     pub fn set_layout_children(&mut self, id: NodeId, children: Vec<View>) {
         let node = &self.nodes[id];
         let old = self.node_subtree_hashes(id);

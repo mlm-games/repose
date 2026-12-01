@@ -20,6 +20,14 @@ use super::*;
 /// child. Tall enough that no realistic row is clamped by it.
 const MEASURE_VIEWPORT_PX: u32 = 8192;
 
+fn finite_or(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() && value > 0.0 {
+        value
+    } else {
+        fallback
+    }
+}
+
 impl Default for LayoutEngine {
     fn default() -> Self {
         Self::new()
@@ -333,9 +341,11 @@ impl LayoutEngine {
                 break;
             }
             for (id, build) in pending {
-                let viewport = self
-                    .previous_layout_size_px(id)
-                    .unwrap_or((size_px.0 as f32, size_px.1 as f32));
+                let scope = self.tree.layout_content_scope(id);
+                let viewport = (
+                    finite_or(scope.max_width.to_px().0, size_px.0 as f32),
+                    finite_or(scope.max_height.to_px().0, size_px.1 as f32),
+                );
                 let mut measure =
                     |view: &View, width: f32| Self::measure_height_at_width(view, width);
                 let views = build(
@@ -348,24 +358,6 @@ impl LayoutEngine {
                 self.tree.set_layout_children(id, views);
             }
         }
-    }
-
-    /// Size a node occupied in the previous frame's layout, which is the only
-    /// viewport available before this frame's measure pass runs.
-    fn previous_layout_size_px(&self, node_id: NodeId) -> Option<(f32, f32)> {
-        if let Some(&tid) = self.taffy_map.get(&node_id)
-            && let Ok(layout) = self.taffy.layout(tid)
-        {
-            return Some((layout.size.width, layout.size.height));
-        }
-        for st in self.scope_trees.values() {
-            if let Some(&tid) = st.taffy_map.get(&node_id)
-                && let Ok(layout) = st.taffy.layout(tid)
-            {
-                return Some((layout.size.width, layout.size.height));
-            }
-        }
-        None
     }
 
     /// Height in physical pixels that `view` occupies when laid out at
