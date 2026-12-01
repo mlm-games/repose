@@ -66,6 +66,7 @@ impl<T: 'static> Clone for MovableContent<T> {
 impl<T: 'static> Drop for MovableInner<T> {
     fn drop(&mut self) {
         self.scope.clone().dispose();
+        crate::scope_cache::forget_uncached_scope(&self.key);
     }
 }
 

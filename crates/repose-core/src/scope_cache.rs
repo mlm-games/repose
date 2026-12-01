@@ -566,6 +566,34 @@ fn set_cache_inner(key: &str, input_hash: u64, view: View, slot_delta: usize, cl
     mark_scope_live(key);
 }
 
+/// Release composition bookkeeping for an isolated scope without a cached view.
+pub(crate) fn forget_uncached_scope(key: &str) {
+    let signals = SCOPE_TO_SIGNALS
+        .try_with(|map| map.borrow_mut().remove(key))
+        .ok()
+        .flatten();
+    if let Some(signals) = signals {
+        let _ = SCOPE_SIGNAL_DEPS.try_with(|deps| {
+            let mut deps = deps.borrow_mut();
+            for signal in signals {
+                if let Some(scopes) = deps.get_mut(&signal) {
+                    scopes.remove(key);
+                    if scopes.is_empty() {
+                        deps.remove(&signal);
+                    }
+                }
+            }
+        });
+    }
+    let _ = SCOPE_DIRTY_EPOCHS.try_with(|map| map.borrow_mut().remove(key));
+    let _ = SCOPE_PENDING_DIRTY.try_with(|map| map.borrow_mut().remove(key));
+    let _ = SCOPE_RUN_EPOCHS.try_with(|map| map.borrow_mut().remove(key));
+    let _ = SCOPE_LAST_CHILDREN.try_with(|map| map.borrow_mut().remove(key));
+    let _ = SCOPE_LAST_LOCALS.try_with(|map| map.borrow_mut().remove(key));
+    let _ = SCOPE_LAST_ANIMATIONS.try_with(|map| map.borrow_mut().remove(key));
+    crate::animation_driver::release_scope(key);
+}
+
 pub fn gc_dead_scopes() {
     let (dead_scopes, dead_keyed, removed_caches) = crate::runtime::COMPOSER.with(|composer| {
         let mut composer = composer.borrow_mut();
@@ -598,13 +626,7 @@ pub fn gc_dead_scopes() {
     drop(removed_caches);
 
     for key in dead_scopes {
-        clear_scope_deps(&key);
-        SCOPE_DIRTY_EPOCHS.with(|epochs| {
-            epochs.borrow_mut().remove(&key);
-        });
-        SCOPE_PENDING_DIRTY.with(|pending| {
-            pending.borrow_mut().remove(&key);
-        });
+        forget_uncached_scope(&key);
         SCOPE_CACHE_CHILDREN.with(|map| {
             map.borrow_mut().remove(&key);
         });
@@ -614,19 +636,6 @@ pub fn gc_dead_scopes() {
         SCOPE_CACHE_ANIMATIONS.with(|map| {
             map.borrow_mut().remove(&key);
         });
-        SCOPE_LAST_CHILDREN.with(|map| {
-            map.borrow_mut().remove(&key);
-        });
-        SCOPE_LAST_LOCALS.with(|map| {
-            map.borrow_mut().remove(&key);
-        });
-        SCOPE_LAST_ANIMATIONS.with(|map| {
-            map.borrow_mut().remove(&key);
-        });
-        SCOPE_RUN_EPOCHS.with(|epochs| {
-            epochs.borrow_mut().remove(&key);
-        });
-        crate::animation_driver::release_scope(&key);
     }
 
     for (key, _slot) in &dead_keyed {
