@@ -837,6 +837,7 @@ fn facet_hash_text_input(input: &repose_core::TextInputConfig, hashers: &mut Fac
         }
     });
     hashers.hash(FACET_PAINT, |h| {
+        input.center_content_vertically.hash(h);
         input.on_change.is_some().hash(h);
         input.on_submit.is_some().hash(h);
         input.focus_tracker.is_some().hash(h);
