@@ -36,7 +36,7 @@ pub enum TextDirection {
 }
 
 thread_local! {
-    static LOCALS_STACK: RefCell<Vec<HashMap<TypeId, Box<dyn Any>>>> = RefCell::new(Vec::new());
+    static LOCALS_STACK: RefCell<Vec<HashMap<TypeId, Rc<dyn Any>>>> = RefCell::new(Vec::new());
 }
 
 #[derive(Clone, Copy)]
@@ -200,11 +200,43 @@ fn with_locals_frame<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// Capture provider overrides for content composed later in layout.
+#[doc(hidden)]
+pub fn capture_local_context() -> LocalContext {
+    let overrides: HashMap<_, _> = LOCALS_STACK.with(|stack| {
+        stack
+            .borrow()
+            .iter()
+            .flat_map(|frame| frame.iter())
+            .map(|(key, value)| (*key, value.clone()))
+            .collect()
+    });
+    LocalContext(overrides)
+}
+
+#[doc(hidden)]
+pub struct LocalContext(HashMap<TypeId, Rc<dyn Any>>);
+
+impl LocalContext {
+    pub fn run<R>(&self, f: impl FnOnce() -> R) -> R {
+        with_locals_frame(|| {
+            LOCALS_STACK.with(|stack| {
+                stack
+                    .borrow_mut()
+                    .last_mut()
+                    .unwrap()
+                    .extend(self.0.clone())
+            });
+            f()
+        })
+    }
+}
+
 fn set_local_boxed(t: TypeId, value: Box<dyn Any>) {
     let old = LOCALS_STACK
         .try_with(|stack| {
             let mut stack = stack.try_borrow_mut().ok()?;
-            let old = stack.last_mut()?.insert(t, value);
+            let old = stack.last_mut()?.insert(t, Rc::from(value));
             Some(old)
         })
         .ok()
