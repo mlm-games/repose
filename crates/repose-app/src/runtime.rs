@@ -1178,10 +1178,21 @@ impl ReposeRuntime {
             };
         }
 
-        if let Some(targets) = &self.mouse_targets {
-            self.dispatch_pointer_to_targets(PointerEventKind::Move, pos, targets, None);
+        let move_consumed = if let Some(targets) = &self.mouse_targets {
+            self.dispatch_pointer_to_targets(PointerEventKind::Move, pos, targets, None)
         } else if let Some(path) = self.hit_path.clone() {
-            self.dispatch_pointer_to_path(PointerEventKind::Move, pos, &path, None);
+            self.dispatch_pointer_to_path(PointerEventKind::Move, pos, &path, None)
+        } else {
+            false
+        };
+        if move_consumed {
+            self.suppress_next_click = true;
+            self.pending_click = None;
+            self.pending_focus_on_click = None;
+            self.double_candidate = None;
+            self.last_up = None;
+            self.long_press = None;
+            self.long_press_touch = None;
         }
         if self.hit_path.is_none()
             && let Some(h) = top
@@ -1429,6 +1440,8 @@ impl ReposeRuntime {
                     } else {
                         index_for_x_bytes_vt(&st, &metrics, content_x)
                     };
+                    // Compose's `pointerSlop` is density-scaled; scale the shared dp value into
+                    // the physical-pixel space the pointer position and tap distance use.
                     let tap_slop_px = repose_ui::textfield::tap_slop_px(self.scale);
                     st.handle_pointer_down(idx, (pos.x, pos.y), self.modifiers.shift, tap_slop_px);
                     // caret was placed by pointer this gesture
