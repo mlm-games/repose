@@ -155,6 +155,24 @@ pub(crate) fn prune_textfield_registries() {
     });
 }
 
+/// Pointer travel that cancels a pending tap, in dp. Compose's
+/// `detectTapGestures` treats a press that moves past the platform touch
+/// slop as a drag, so the tap never fires. This is the value Compose's
+/// `ViewConfiguration.touchSlop` resolves to on Android.
+pub const TAP_SLOP_DP: f32 = 18.0;
+
+/// Physical-pixel tolerance for counting a second tap as a double tap.
+/// Compose's `distanceIsTolerable` uses `viewConfiguration.pointerSlop`,
+/// which scales with density; `TAP_SLOP_DP` is repose's matching dp value.
+pub fn tap_slop_px(scale: f32) -> f32 {
+    TAP_SLOP_DP
+        * if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        }
+}
+
 pub fn ensure_caret_visible(state: &mut TextFieldState, multiline: bool) {
     let metrics = TextFieldMetrics::default();
     ensure_caret_visible_with_metrics(state, multiline, &metrics);
@@ -185,6 +203,10 @@ pub fn ensure_caret_visible_with_metrics(
             state.inner_height,
             Dp(2.0).to_px().0,
         );
+        // Caret-at-end gives the content extent on both axes.
+        let (end_x, end_y, _) =
+            caret_xy_for_byte_with_metrics(&display, wrap_width, display.len(), metrics);
+        state.clamp_scroll(end_x, end_y + metrics.line_height_px.max(1.0));
     } else {
         let measured = measure_text(&display, metrics.font_px, metrics.measure_config());
         let caret_x = measured
@@ -193,6 +215,10 @@ pub fn ensure_caret_visible_with_metrics(
             .copied()
             .unwrap_or(0.0);
         state.ensure_caret_visible(caret_x, wrap_width, Dp(2.0).to_px().0);
+        // Content extent is the caret-at-end position; the field must not
+        // scroll past it (Compose's `maximum`).
+        let content_w = measured.positions.last().copied().unwrap_or(0.0);
+        state.clamp_scroll(content_w, state.inner_height);
     }
 }
 
@@ -1235,7 +1261,7 @@ pub struct TextFieldState {
     // Double/triple-tap tracking
     pub(crate) last_tap_time: Option<Instant>,
     pub(crate) last_tap_pos: Option<(f32, f32)>,
-    pub(crate) tap_count: u8,
+    pub tap_count: u8,
 
     pub blink_start: Instant,        // caret blink timer
     pub inner_width: f32,            // px
@@ -1841,16 +1867,22 @@ impl TextFieldState {
         }
     }
 
-    pub fn handle_pointer_down(&mut self, idx_byte: usize, pos_px: (f32, f32), shift: bool) {
+    pub fn handle_pointer_down(
+        &mut self,
+        idx_byte: usize,
+        pos_px: (f32, f32),
+        shift: bool,
+        tap_slop_px: f32,
+    ) {
         const DOUBLE_TAP_MS: u64 = 300;
-        const TAP_SLOP_PX: f32 = 12.0;
+        let tap_slop_px = tap_slop_px.max(0.0);
 
         let now = Instant::now();
         let mut count = self.tap_count;
         if let (Some(t), Some(p)) = (self.last_tap_time, self.last_tap_pos) {
             let dt = now.saturating_duration_since(t);
             let dist = ((pos_px.0 - p.0).powi(2) + (pos_px.1 - p.1).powi(2)).sqrt();
-            if dt < Duration::from_millis(DOUBLE_TAP_MS) && dist < TAP_SLOP_PX {
+            if dt < Duration::from_millis(DOUBLE_TAP_MS) && dist < tap_slop_px {
                 count = count.saturating_add(1);
             } else {
                 count = 1;
@@ -1960,11 +1992,31 @@ impl TextFieldState {
         }
     }
 
-    pub fn clamp_scroll(&mut self, content_h_px: f32) {
-        let max_y = (content_h_px - self.inner_height).max(0.0);
-        self.scroll_target_y = self.scroll_target_y.clamp(0.0, max_y);
-        if self.scroll_target_y.is_nan() {
-            self.scroll_target_y = 0.0;
+    /// Bound both scroll axes to the content extent, mirroring Compose's
+    /// `TextFieldScrollerPosition.update`, which coerces the live offset into
+    /// `0..maximum` where `maximum = textFieldSize - containerSize`. Without
+    /// this the field scrolls past the last glyph and shows blank gutter.
+    pub fn clamp_scroll(&mut self, content_w_px: f32, content_h_px: f32) {
+        for (target, offset, maximum) in [
+            (
+                &mut self.scroll_target,
+                &mut self.scroll_offset,
+                (content_w_px - self.inner_width).max(0.0),
+            ),
+            (
+                &mut self.scroll_target_y,
+                &mut self.scroll_offset_y,
+                (content_h_px - self.inner_height).max(0.0),
+            ),
+        ] {
+            if target.is_nan() {
+                *target = 0.0;
+            }
+            if offset.is_nan() {
+                *offset = 0.0;
+            }
+            *target = target.clamp(0.0, maximum);
+            *offset = offset.clamp(0.0, maximum);
         }
     }
 
@@ -2684,9 +2736,8 @@ pub(crate) fn paint_text_field(
         }
     }
     let text_off_y = (rect.h - line_h.max(font_val)) / 2.0;
-    let center_hint = text_input.center_hint_when_empty
-        && text_input.value.is_empty()
-        && !is_focused;
+    let center_hint =
+        text_input.center_hint_when_empty && text_input.value.is_empty() && !is_focused;
     let hint_x_offset = if center_hint {
         let hint = hint_line(text_input, &metrics, font_val, rect.w);
         let width = measure_text(&hint, font_val, metrics.measure_config())
@@ -2849,7 +2900,11 @@ pub(crate) fn paint_text_field(
             scene.nodes.push(SceneNode::Text {
                 rect: repose_core::Rect {
                     x: rect.x - st.scroll_offset
-                        + if display_src.is_empty() { hint_x_offset } else { 0.0 },
+                        + if display_src.is_empty() {
+                            hint_x_offset
+                        } else {
+                            0.0
+                        },
                     y: rect.y + text_off_y,
                     w: rect.w,
                     h: line_h,
@@ -3422,6 +3477,7 @@ fn text_field_view(
         on_text_layout,
         text_style: Some(text_style),
         center_hint_when_empty,
+        center_content_vertically: true,
         keyboard_actions: Some(keyboard_actions),
         interaction_source: interaction_source.as_ref().map(|s| s.source()),
         line_limits,
@@ -3619,5 +3675,129 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod scroll_parity_tests {
+    use super::*;
+
+    /// Compose's `TextFieldScrollerPosition.update` coerces the offset into
+    /// `0..maximum` where `maximum = textFieldSize - containerSize`. Repose must
+    /// not scroll further past the end of the text than the text actually
+    /// extends, or the field shows blank gutter after the last glyph.
+    #[test]
+    fn caret_scroll_target_is_clamped_to_content_extent() {
+        let mut state = TextFieldState::default();
+        state.text = "abc".into();
+        state.selection = 3..3;
+
+        // Drive it through the same public entry the runtime uses, so the
+        // content-extent clamp is exercised, not just the raw setter.
+        let mut metrics = super::TextFieldMetrics::default();
+        metrics.font_px = 16.0;
+        metrics.line_height_px = 20.0;
+        state.set_inner_width(20.0);
+        ensure_caret_visible_with_metrics(&mut state, false, &metrics);
+
+        let content_w = measure_text("abc", metrics.font_px, metrics.measure_config())
+            .positions
+            .last()
+            .copied()
+            .unwrap_or(0.0);
+        let maximum = (content_w - state.inner_width).max(0.0);
+        assert!(
+            state.scroll_target <= maximum + 0.01,
+            "target {} overshoots maximum {} (content {})",
+            state.scroll_target,
+            maximum,
+            content_w
+        );
+        assert!(
+            state.scroll_offset <= maximum + 0.01,
+            "live offset overshoots"
+        );
+        assert!(state.scroll_target >= -0.01, "target is negative");
+    }
+
+    /// Multiline vertical scrolling must also stay inside the content extent.
+    #[test]
+    fn vertical_scroll_target_is_clamped_to_content_extent() {
+        let mut state = TextFieldState::default();
+        state.text = "a\nb\nc\nd\ne".into();
+        state.selection = 9..9;
+        let mut metrics = super::TextFieldMetrics::default();
+        metrics.font_px = 16.0;
+        metrics.line_height_px = 20.0;
+        state.set_inner_width(100.0);
+        state.set_inner_height(30.0);
+
+        ensure_caret_visible_with_metrics(&mut state, true, &metrics);
+
+        let maximum = (100.0 - state.inner_height).max(0.0);
+        assert!(
+            state.scroll_target_y <= maximum + 0.01,
+            "vertical target {} exceeds maximum {}",
+            state.scroll_target_y,
+            maximum
+        );
+        assert!(
+            state.scroll_offset_y <= maximum + 0.01,
+            "live y offset overshoots"
+        );
+        assert!(
+            state.scroll_target_y >= -0.01,
+            "vertical target is negative"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tap_parity_tests {
+    use super::*;
+
+    /// Compose's `distanceIsTolerable` uses `viewConfiguration.pointerSlop`,
+    /// which scales with density. A fixed physical-pixel slop makes
+    /// double-tap-to-select-word tighter than Compose on HiDPI displays, where
+    /// the same logical finger travel covers more physical pixels.
+    #[test]
+    fn double_tap_slop_scales_with_density() {
+        let mut state = TextFieldState::default();
+        state.text = "hello world".into();
+        state.selection = 0..0;
+
+        // Two taps 14 physical px apart. On a 1x display that is inside the
+        // 18dp slop, so it is a double tap either way.
+        let one_x = 18.0 * 1.0;
+        state.handle_pointer_down(0, (10.0, 10.0), false, one_x);
+        state.handle_pointer_down(3, (24.0, 10.0), false, one_x);
+        assert_eq!(state.tap_count, 2, "1x: 14px apart is within slop");
+
+        // The same 14 physical px on a 2x display: Compose's slop is now 36px,
+        // so it must still count. A hardcoded 12px slop would reject it.
+        let mut hidpi = TextFieldState::default();
+        hidpi.text = "hello world".into();
+        hidpi.selection = 0..0;
+        let two_x = 18.0 * 2.0;
+        hidpi.handle_pointer_down(0, (10.0, 10.0), false, two_x);
+        hidpi.handle_pointer_down(3, (24.0, 10.0), false, two_x);
+        assert_eq!(
+            hidpi.tap_count, 2,
+            "2x: 14px apart is well inside the scaled slop of {two_x}px"
+        );
+        assert!(
+            hidpi.selection.start < hidpi.selection.end,
+            "a double tap must select the word, not just count"
+        );
+    }
+
+    #[test]
+    fn tap_slop_scales_with_density() {
+        assert_eq!(tap_slop_px(1.0), TAP_SLOP_DP);
+        assert_eq!(tap_slop_px(2.0), TAP_SLOP_DP * 2.0);
+        assert_eq!(tap_slop_px(2.5), TAP_SLOP_DP * 2.5);
+        // Degenerate scales fall back to 1x rather than collapsing the slop.
+        assert_eq!(tap_slop_px(0.0), TAP_SLOP_DP);
+        assert_eq!(tap_slop_px(f32::NAN), TAP_SLOP_DP);
     }
 }

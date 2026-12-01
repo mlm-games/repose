@@ -5,7 +5,7 @@ use repose_core::input::PointerButton;
 use repose_core::scroll::{cancel_flings, set_touch_gesture_active};
 
 use crate::runtime::ReposeRuntime;
-use crate::runtime::TAP_SLOP_DP;
+use repose_ui::textfield::TAP_SLOP_DP;
 
 #[derive(Clone, Copy, Debug)]
 struct DynGestureState {

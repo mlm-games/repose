@@ -2720,3 +2720,50 @@ fn zstack_without_a_box_pins_layers_to_its_origin() {
         "layer must stay pinned to its auto-sized container's origin: {rect:?}"
     );
 }
+
+#[test]
+fn nested_absolute_overlay_resolves_against_its_containing_block() {
+    // The overlay's nearest positioned ancestor is the middle box, whose own
+    // origin is (30,40) via the outer box's padding. Padding moves an in-flow
+    // child but is not part of a containing block's origin, so the overlay
+    // lands at (30,40)+(10,20). If a plain `Box` stopped being a containing
+    // block (taffy 0.15's `Static` default) it would resolve against the root
+    // at (0,0) and land at (10,20) instead.
+    let view = crate::Box(Modifier::new().size(Dp(400.0), Dp(300.0)).padding_values(
+        repose_core::PaddingValues {
+            left: Dp(30.0),
+            top: Dp(40.0),
+            ..Default::default()
+        },
+    ))
+    .child(
+        crate::Box(Modifier::new().size(Dp(200.0), Dp(100.0))).child(crate::Box(
+            Modifier::new()
+                .absolute()
+                .inset(Some(Dp(10.0)), Some(Dp(20.0)), None, None)
+                .size(Dp(50.0), Dp(25.0))
+                .background(Color::WHITE),
+        )),
+    );
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &view,
+        (400, 300),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let rect = scene
+        .nodes
+        .into_iter()
+        .find_map(|node| match node {
+            SceneNode::Rect { rect, .. } => Some(rect),
+            SceneNode::ShapeRect { rect, .. } => Some(rect),
+            _ => None,
+        })
+        .expect("overlay box painted");
+    assert_eq!(
+        (rect.x, rect.y),
+        (40.0, 60.0),
+        "overlay must resolve against the middle box (30,40), not the root"
+    );
+}

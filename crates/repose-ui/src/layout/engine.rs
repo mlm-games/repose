@@ -590,8 +590,8 @@ impl LayoutEngine {
             grid.columns.explicit_tracks
                 + grid.columns.negative_implicit_tracks
                 + grid.columns.positive_implicit_tracks,
-            grid.grid_template_rows(),
-            grid.grid_template_columns(),
+            grid.grid_template_rows(1.0),
+            grid.grid_template_columns(1.0),
             grid.items.len(),
         ))
     }

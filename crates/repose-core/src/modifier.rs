@@ -373,6 +373,8 @@ pub struct TextInputConfig {
     pub line_limits: Option<crate::text::TextFieldLineLimits>,
     /// Center the hint in the input area while the field is empty and unfocused.
     pub center_hint_when_empty: bool,
+    /// Vertically center the hint and content when the field has no text.
+    pub center_content_vertically: bool,
 }
 
 impl Default for TextInputConfig {
@@ -401,6 +403,7 @@ impl Default for TextInputConfig {
             interaction_source: None,
             line_limits: None,
             center_hint_when_empty: false,
+            center_content_vertically: false,
         }
     }
 }

@@ -152,7 +152,6 @@ const LONG_PRESS_SLOP_DP: f32 = 18.0;
 /// `detectTapGestures` treats a press that moves past the platform touch slop
 /// as a drag, so the tap never fires. This is the same value Compose's
 /// `ViewConfiguration.touchSlop` resolves to on Android.
-pub(crate) const TAP_SLOP_DP: f32 = 18.0;
 pub(crate) const MOUSE_TAP_SLOP_DP: f32 = 2.25;
 
 /// Did the pointer travel from `(x0, y0)` past `slop` dp? Compared squared to
@@ -1348,7 +1347,13 @@ impl ReposeRuntime {
                 self.double_candidate = if hit.on_double_click.is_some()
                     && self.last_up.is_some_and(|(pid, t0, ux, uy)| {
                         pid == hit.id
-                            && !moved_past_slop(ux, uy, pos, TAP_SLOP_DP, self.scale)
+                            && !moved_past_slop(
+                                ux,
+                                uy,
+                                pos,
+                                repose_ui::textfield::TAP_SLOP_DP,
+                                self.scale,
+                            )
                             && self.last_down.is_some_and(|(did, dt)| {
                                 did == hit.id
                                     && dt.duration_since(t0).as_millis() >= DOUBLE_TAP_MIN_MS
@@ -1424,7 +1429,8 @@ impl ReposeRuntime {
                     } else {
                         index_for_x_bytes_vt(&st, &metrics, content_x)
                     };
-                    st.handle_pointer_down(idx, (pos.x, pos.y), self.modifiers.shift);
+                    let tap_slop_px = repose_ui::textfield::tap_slop_px(self.scale);
+                    st.handle_pointer_down(idx, (pos.x, pos.y), self.modifiers.shift, tap_slop_px);
                     // caret was placed by pointer this gesture
                 }
             }
@@ -1830,7 +1836,8 @@ impl ReposeRuntime {
             return false;
         };
         if self.press_origin.is_some_and(|(oid, x0, y0)| {
-            oid == cid && moved_past_slop(x0, y0, pos, TAP_SLOP_DP, self.scale)
+            oid == cid
+                && moved_past_slop(x0, y0, pos, repose_ui::textfield::TAP_SLOP_DP, self.scale)
         }) {
             return true;
         }

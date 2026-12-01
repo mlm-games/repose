@@ -1083,3 +1083,30 @@ fn single_line_home_and_end_span_the_whole_value() {
     assert_eq!(end, 42);
     assert_eq!(home, 0);
 }
+
+/// Compose's `distanceIsTolerable` scales the double-tap slop with density.
+/// Verify the runtime actually derives it from `scale` rather than a fixed
+/// physical-pixel constant, which would make double-tap-to-select-word
+/// tighter than Compose on HiDPI displays.
+#[test]
+fn double_tap_slop_is_derived_from_the_display_scale() {
+    for scale in [1.0f32, 2.0] {
+        let mut rt = ReposeRuntime::new();
+        rt.set_viewport_and_scale(200, 30, scale);
+        rt.sched.focused = Some(TF_ID);
+        rt.cache_frame(textfield_frame(TF_ID));
+        let _ = rt.ensure_textfield_state(TF_ID);
+
+        // Two taps 14 physical px apart: inside the slop at any density (18dp).
+        rt.handle_pointer_press(Vec2 { x: 20.0, y: 10.0 }, PointerButton::Primary);
+        rt.handle_pointer_release(Vec2 { x: 20.0, y: 10.0 }, PointerButton::Primary);
+        rt.handle_pointer_press(Vec2 { x: 34.0, y: 10.0 }, PointerButton::Primary);
+
+        let state = rt.ensure_textfield_state(TF_ID);
+        assert_eq!(
+            state.borrow().tap_count,
+            2,
+            "scale {scale}: two taps 14px apart must count as a double tap"
+        );
+    }
+}

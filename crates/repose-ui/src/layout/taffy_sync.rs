@@ -307,8 +307,8 @@ impl LayoutEngine {
         let _ = self.taffy.mark_dirty(taffy_id);
 
         // If this node's parent is a ZStack, style_from_node just set
-        // position back to Relative (the default), clobbering the
-        // Absolute that the parent's is_zstack block originally applied.
+        // position back to Relative, clobbering the Absolute that the
+        // parent's is_zstack block originally applied.
         // Re-apply Absolute here so the child stays in the overlap layer
         // even when only the child is dirty (e.g. during a dialog's
         // fade/scale animation).
@@ -462,6 +462,11 @@ impl LayoutEngine {
         let px = |v: Dp| v.to_px().0;
         let mut s = taffy::Style {
             display: Display::Flex,
+            // Explicit: taffy's default changed Relative -> Static in 0.15, and a
+            // Static parent is no longer a containing block for absolute children
+            // nor honors insets. Pin it so the 0.15 upgrade is a version bump
+            // rather than a layout behavior cliff.
+            position: Position::Relative,
             ..Default::default()
         };
         match kind {
@@ -497,14 +502,14 @@ impl LayoutEngine {
         // `Modifier::align_items` / `align_self` rather than the container
         // default. `grow_rows_for_baseline_overflow` also relies on `Row`
         // children stretching.
-        s.align_items = Some(AlignItems::STRETCH);
+        s.align_items = AlignItems::STRETCH;
         // Needed for 2D scroll.
         let is_2d_scroll = matches!(m.scroll.as_ref().map(|s| s.axis()), Some(ScrollAxis::Both));
         if is_2d_scroll {
-            s.align_items = Some(AlignItems::STRETCH);
+            s.align_items = AlignItems::STRETCH;
         }
         if s.display != Display::Grid {
-            s.justify_content = Some(JustifyContent::FLEX_START);
+            s.justify_content = JustifyContent::FLEX_START;
         }
         // A `ZStack`'s layers are out-of-flow, so the container's own alignment
         // positions them; taffy resolves `STRETCH` on an out-of-flow child to its
@@ -513,8 +518,8 @@ impl LayoutEngine {
         // to its size), so the fallback has to be `safe` or the layer lands halfway
         // outside its own container.
         if matches!(kind, ViewKind::ZStack) {
-            s.align_items = Some(AlignItems::SAFE_CENTER);
-            s.justify_items = Some(AlignItems::SAFE_CENTER);
+            s.align_items = AlignItems::SAFE_CENTER;
+            s.justify_items = AlignItems::SAFE_CENTER;
         }
 
         if matches!(kind, ViewKind::Image { .. }) {
@@ -548,13 +553,13 @@ impl LayoutEngine {
             s.align_self = Some(a);
         }
         if let Some(j) = m.justify_content {
-            s.justify_content = Some(j);
+            s.justify_content = j;
         }
         if let Some(ai) = m.align_items_container {
-            s.align_items = Some(ai);
+            s.align_items = ai;
         }
         if let Some(ac) = m.align_content {
-            s.align_content = Some(ac);
+            s.align_content = ac;
         }
 
         let row_gap_dp = m.row_gap.or(m.gap);
@@ -826,12 +831,12 @@ impl LayoutEngine {
             if matches!(kind, ViewKind::ZStack) {
                 // Grid: align-items is the block axis, justify-items the inline axis.
                 let (vertical, horizontal) = wrap_content_axes(alignment);
-                s.align_items = Some(axis_align_items(vertical));
-                s.justify_items = Some(axis_align_items(horizontal));
+                s.align_items = axis_align_items(vertical);
+                s.justify_items = axis_align_items(horizontal);
             } else {
                 let (cross, main) = wrap_content_alignment(alignment, column);
-                s.align_items = Some(cross);
-                s.justify_content = Some(main);
+                s.align_items = cross;
+                s.justify_content = main;
             }
             if unbounded {
                 s.max_size.width = taffy::LengthPercentageAuto::auto();
