@@ -56,19 +56,6 @@ impl IconButtonColors {
     }
 }
 
-/// M3 icon-button state layers (Compose `StateTokens`). The container is
-/// transparent, so hover/focus/press tint with the content color at M3 opacity.
-fn state_layer_colors(content: Color) -> StateColors {
-    StateColors {
-        default: Color::TRANSPARENT,
-        hovered: content.with_alpha_f32(0.08),
-        focused: content.with_alpha_f32(0.10),
-        pressed: content.with_alpha_f32(0.10),
-        dragged: content.with_alpha_f32(0.10),
-        disabled: Color::TRANSPARENT,
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct IconButtonConfig {
     pub modifier: Modifier,
@@ -211,7 +198,14 @@ pub fn IconButton(icon: View, on_click: impl Fn() + 'static, config: IconButtonC
         sz,
         None, // transparent container - no fill
         None,
-        state_layer_colors(cc),
+        StateColors {
+            default: Color::TRANSPARENT,
+            hovered: Color::TRANSPARENT,
+            focused: Color::TRANSPARENT,
+            pressed: Color::TRANSPARENT,
+            dragged: cc.with_alpha_f32(0.12),
+            disabled: Color::TRANSPARENT,
+        },
         true,
     )
 }
@@ -221,6 +215,7 @@ pub fn FilledIconButton(
     on_click: impl Fn() + 'static,
     config: IconButtonConfig,
 ) -> View {
+    let th = theme();
     let colors = resolve_colors(&config, IconButtonDefaults::filled_colors());
     let is_enabled = config.enabled;
     let sz = config
@@ -236,7 +231,14 @@ pub fn FilledIconButton(
         sz,
         Some(bg),
         None,
-        state_layer_colors(content_color),
+        StateColors {
+            default: Color::TRANSPARENT,
+            hovered: Color::TRANSPARENT,
+            focused: Color::TRANSPARENT,
+            pressed: Color::TRANSPARENT,
+            dragged: content_color.with_alpha_f32(0.12),
+            disabled: th.on_surface.with_alpha_f32(0.12),
+        },
         true,
     )
 }
@@ -246,6 +248,7 @@ pub fn FilledTonalIconButton(
     on_click: impl Fn() + 'static,
     config: IconButtonConfig,
 ) -> View {
+    let th = theme();
     let colors = resolve_colors(&config, IconButtonDefaults::filled_tonal_colors());
     let is_enabled = config.enabled;
     let sz = config
@@ -261,7 +264,14 @@ pub fn FilledTonalIconButton(
         sz,
         Some(bg),
         None,
-        state_layer_colors(content_color),
+        StateColors {
+            default: Color::TRANSPARENT,
+            hovered: Color::TRANSPARENT,
+            focused: Color::TRANSPARENT,
+            pressed: Color::TRANSPARENT,
+            dragged: content_color.with_alpha_f32(0.12),
+            disabled: th.on_surface.with_alpha_f32(0.12),
+        },
         true,
     )
 }
@@ -289,7 +299,14 @@ pub fn OutlinedIconButton(
         sz,
         None,
         Some((Dp(1.0), border_color)),
-        state_layer_colors(cc),
+        StateColors {
+            default: Color::TRANSPARENT,
+            hovered: Color::TRANSPARENT,
+            focused: Color::TRANSPARENT,
+            pressed: Color::TRANSPARENT,
+            dragged: cc.with_alpha_f32(0.12),
+            disabled: Color::TRANSPARENT,
+        },
         true,
     )
 }
