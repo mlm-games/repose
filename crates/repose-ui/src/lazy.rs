@@ -102,7 +102,8 @@ struct AnimState<T> {
     next_exit_version: u64,
 }
 
-/// Virtualized list - only renders visible items.
+/// Virtualized list with caller-supplied item heights.
+/// Use [`MeasuredLazyColumn`] when item sizes depend on their rendered content.
 ///
 /// `item_height` may be a uniform `f32` (dp) or a per-item closure. For
 /// heterogeneous heights, pass `|item| item.height_dp` to compute each
@@ -128,6 +129,23 @@ where
     K: Fn(&T) -> u64 + 'static,
     H: ItemHeight<T>,
 {
+    lazy_column(&items, item_height, get_key, item_builder, config, false)
+}
+
+fn lazy_column<T, F, K, H>(
+    items: &[T],
+    item_height: H,
+    get_key: K,
+    item_builder: F,
+    config: LazyColumnConfig,
+    measured: bool,
+) -> View
+where
+    T: Clone + 'static,
+    F: Fn(T, usize) -> View + 'static,
+    K: Fn(&T) -> u64 + 'static,
+    H: ItemHeight<T>,
+{
     let LazyColumnConfig {
         modifier,
         state,
@@ -140,9 +158,10 @@ where
         sticky_keys,
         content_type: _,
     } = config;
+    state.measured_layout.set(measured);
     state.core.set_scroll_axis(ScrollAxis::Vertical);
 
-    let items = items;
+    let item_height_at = |item: &T| item_height.get(item).max(if measured { 0.0 } else { 1.0 });
     let src_len = items.len();
     let data_idx_of = |visual_i: usize| {
         if reverse_layout {
@@ -181,7 +200,7 @@ where
         let heights_px: Vec<f32> = (0..src_len)
             .map(|visual_i| {
                 let item = item_at(visual_i).expect("visual index is in range");
-                let h = Dp(item_height.get(item).max(1.0)).to_px().0;
+                let h = Dp(item_height_at(item)).to_px().0;
                 if visual_i + 1 < src_len {
                     h + spacing_px
                 } else {
@@ -246,7 +265,7 @@ where
         let last = if padded_visible_end <= 0.0 {
             0
         } else {
-            ((padded_visible_end / stride).floor() as usize).saturating_add(1)
+            (padded_visible_end / stride).ceil() as usize
         };
         (first.min(items.len()), last.min(items.len()))
     } else {
@@ -280,9 +299,14 @@ where
     if reverse_layout && state.core.axis.offset.get() <= f32::EPSILON {
         state.core.clear_anchor();
     } else if let Some(&key) = current_keys.get(first_visible) {
+        let anchor_offset = if measured {
+            scroll_offset_px - reverse_delta(state.core.axis.overscroll_offset(), reverse_layout)
+        } else {
+            scroll_offset_px
+        };
         state
             .core
-            .set_anchor(key, scroll_offset_px - item_top_px(first_visible));
+            .set_anchor(key, anchor_offset - item_top_px(first_visible));
     }
 
     let buffer = ITEM_RETAIN_BUFFER;
@@ -295,7 +319,15 @@ where
     let state_id = Rc::as_ptr(&state) as usize;
     let current_geometry = |index: usize| -> (f32, f32) {
         if let Some(geometry) = geometry.as_ref() {
-            (padding_top_px + geometry.top(index), geometry.height(index))
+            let trailing_spacing = if measured && index + 1 < src_len {
+                spacing_px
+            } else {
+                0.0
+            };
+            (
+                padding_top_px + geometry.top(index),
+                geometry.height(index) - trailing_spacing,
+            )
         } else {
             let height = uniform_height_px.unwrap_or(1.0);
             let stride = stride_px.unwrap_or(height);
@@ -468,7 +500,7 @@ where
             continue;
         };
         let key = current_keys[visual_index];
-        let height_dp = uniform_height_dp.unwrap_or_else(|| item_height.get(item).max(1.0));
+        let height_dp = uniform_height_dp.unwrap_or_else(|| item_height_at(item));
         let data_index = data_idx_of(visual_index);
         let placement_offset_px = match (&placement_positions, animate_item) {
             (Some(positions), Some(spec)) => {
@@ -521,7 +553,17 @@ where
             ));
             continue;
         }
-        if is_entering {
+        if measured {
+            combined_children.push(
+                crate::Box(
+                    measured_item_modifier()
+                        .key(key)
+                        .alpha(alpha)
+                        .absolute_offset(Dp::ZERO, placement_offset_dp),
+                )
+                .child(item_builder(item.clone(), data_index)),
+            );
+        } else if is_entering {
             combined_children.push(scoped_item_with_key(
                 item_scope_key(state_id, key),
                 key,
@@ -585,13 +627,20 @@ where
         ));
     }
 
-    let content_modifier = if reverse_layout {
+    let mut content_modifier = if reverse_layout {
         Modifier::new()
             .min_height(Px(viewport_height_px).to_dp())
             .justify_content(JustifyContent::FLEX_END)
     } else {
         Modifier::new()
     };
+    if measured {
+        content_modifier = content_modifier.padding_values(PaddingValues {
+            left: content_padding.left,
+            right: content_padding.right,
+            ..Default::default()
+        });
+    }
     let content = crate::View::new(0, ViewKind::Column)
         .modifier(content_modifier)
         .with_children(combined_children);
@@ -712,8 +761,8 @@ where
     let binding = ScrollAxisBinding {
         on_scroll,
         on_scroll_with_source: None,
-        set_viewport_main: Some(set_viewport),
-        set_content_main: Some(Rc::new(move |h| measured_h_px(h))),
+        set_viewport_main: (!measured).then_some(set_viewport as Rc<dyn Fn(f32)>),
+        set_content_main: (!measured).then_some(measured_h_px as Rc<dyn Fn(f32)>),
         get_offset_main: Some(get_scroll),
         set_offset_main: Some(set_scroll),
         reversed: false,
@@ -725,7 +774,7 @@ where
         let data_index = data_idx_of(vi);
         let item = items.get(data_index)?.clone();
         let key = current_keys[vi];
-        let height_dp = uniform_height_dp.unwrap_or_else(|| item_height.get(&item).max(1.0));
+        let height_dp = uniform_height_dp.unwrap_or_else(|| item_height_at(&item));
         let revision = if uniform_height_dp.is_some() {
             state.cache_revision_for_uniform(
                 key,
@@ -741,21 +790,28 @@ where
                 0,
             )
         };
-        let sticky_view =
+        let sticky_view = if measured {
+            crate::Box(measured_item_modifier().key(key)).child(item_builder(item, data_index))
+        } else {
             scoped_item_with_key(item_scope_key(state_id, key), key, revision, move || {
                 crate::Box(Modifier::new().fill_max_width().height(Dp(height_dp)))
                     .child(item_builder(item, data_index))
-            });
-        Some(
-            crate::Box(
-                Modifier::new()
-                    .absolute()
-                    .inset(None, Some(Dp::ZERO), None, None)
-                    .fill_max_width()
-                    .height(Dp(height_dp)),
+            })
+        };
+        let pinned = Modifier::new().absolute().height(Dp(height_dp));
+        let pinned = if measured {
+            pinned.inset(
+                Some(content_padding.left),
+                Some(Dp::ZERO),
+                Some(content_padding.right),
+                None,
             )
-            .child(sticky_view),
-        )
+        } else {
+            pinned
+                .inset(None, Some(Dp::ZERO), None, None)
+                .fill_max_width()
+        };
+        Some(crate::Box(pinned).child(sticky_view))
     });
     match sticky_pinned {
         Some(pinned) => {
@@ -768,6 +824,221 @@ where
             .modifier(modifier.vertical_scroll(binding))
             .with_children(vec![content]),
     }
+}
+
+fn measured_item_modifier() -> Modifier {
+    Modifier::new().fill_max_width().flex_shrink(0.0)
+}
+
+type DeferredView = MovableContent<std::boxed::Box<dyn FnOnce() -> View>>;
+
+fn deferred_view() -> DeferredView {
+    MovableContent::new(|build: std::boxed::Box<dyn FnOnce() -> View>| build())
+}
+
+struct MeasuredColumnCache {
+    constraints: (f32, f32, f32),
+    heights: HashMap<u64, f32>,
+    slots: HashMap<u64, DeferredView>,
+    render: DeferredView,
+}
+
+/// A virtualized column that measures its items at the actual viewport width.
+/// Items receive bounded width and unbounded height. Only the mounted window
+/// and its buffer are composed. Offscreen sizes are estimated until measured.
+/// Give the column a bounded viewport, for example with `fill_max_size()`.
+#[allow(non_snake_case)]
+pub fn MeasuredLazyColumn<T, F, K>(
+    items: Vec<T>,
+    get_key: K,
+    item_builder: F,
+    mut config: LazyColumnConfig,
+) -> View
+where
+    T: Clone + 'static,
+    F: Fn(T, usize) -> View + 'static,
+    K: Fn(&T) -> u64,
+{
+    config.state.measured_layout.set(true);
+    let id = Rc::as_ptr(&config.state) as usize;
+    let cache = remember_with_key(format!("measured_column:{id}"), || {
+        RefCell::new(MeasuredColumnCache {
+            constraints: (0.0, 0.0, 0.0),
+            heights: HashMap::new(),
+            slots: HashMap::new(),
+            render: deferred_view(),
+        })
+    });
+    let items = Rc::new(
+        items
+            .into_iter()
+            .map(|item| (get_key(&item), item))
+            .collect::<Vec<_>>(),
+    );
+    let keys: Vec<_> = if config.reverse_layout {
+        items.iter().rev().map(|(key, _)| *key).collect()
+    } else {
+        items.iter().map(|(key, _)| *key).collect()
+    };
+    let key_indices: HashMap<_, _> = keys.iter().enumerate().map(|(i, &key)| (key, i)).collect();
+    assert_eq!(
+        keys.len(),
+        key_indices.len(),
+        "Duplicate keys in MeasuredLazyColumn"
+    );
+    let locals = locals::capture_local_context();
+    let ambient_overlay = crate::overlay::ambient_overlay();
+    let item_builder = Rc::new(move |item, index| {
+        locals.run(|| {
+            if let Some(overlay) = &ambient_overlay {
+                crate::overlay::with_ambient_overlay(overlay.clone(), || item_builder(item, index))
+            } else {
+                item_builder(item, index)
+            }
+        })
+    });
+    let mut modifier = std::mem::replace(&mut config.modifier, Modifier::new().fill_max_size());
+    modifier.layout_content = Some(Rc::new(move |viewport, measure| {
+        let mut cache = cache.borrow_mut();
+        let padding = config.content_padding;
+        let width =
+            (viewport.x - padding.left.to_px().0.max(0.0) - padding.right.to_px().0.max(0.0))
+                .max(0.0);
+        let constraints = (
+            width,
+            locals::effective_density_scale(),
+            locals::text_scale().0,
+        );
+        if cache.constraints != constraints {
+            cache.constraints = constraints;
+            cache.heights.clear();
+        }
+        cache.heights.retain(|key, _| key_indices.contains_key(key));
+        let state = &config.state;
+        state.core.axis.viewport.set(viewport.y);
+        let reverse = config.reverse_layout;
+        let top = config.content_padding.top.to_px().0;
+        let bottom = config.content_padding.bottom.to_px().0;
+        let spacing = config.spacing.to_px().0.max(0.0);
+        let offset = state.core.axis.offset.get();
+        let target = state
+            .take_measured_scroll_target()
+            .filter(|(index, offset)| *index < keys.len() && offset.is_finite())
+            .map(|(index, offset)| {
+                (
+                    if reverse {
+                        keys.len() - 1 - index
+                    } else {
+                        index
+                    },
+                    offset,
+                )
+            });
+        let pinned_start = offset <= f32::EPSILON;
+
+        let overscroll = state.core.axis.overscroll_offset();
+        let mut anchor = state
+            .core
+            .anchor()
+            .and_then(|(key, inner)| Some((*key_indices.get(&key)?, inner)));
+        let mut views = HashMap::new();
+        let estimate = Dp(80.0).to_px().0;
+        loop {
+            let heights: Vec<_> = keys
+                .iter()
+                .enumerate()
+                .map(|(i, key)| {
+                    cache.heights.get(key).copied().unwrap_or(estimate)
+                        + if i + 1 < keys.len() { spacing } else { 0.0 }
+                })
+                .collect();
+            let geometry = state.geometry(&keys, &heights);
+            let total = geometry.total() + top + bottom;
+            let max = (total - viewport.y).max(0.0);
+            let initial = if reverse {
+                max - offset.min(max)
+            } else {
+                offset.min(max)
+            };
+            if anchor.is_none() && !pinned_start && !keys.is_empty() {
+                let i = geometry.first_visible(initial - top).min(keys.len() - 1);
+                anchor = Some((i, initial - top - geometry.top(i)));
+            }
+            let position = if let Some((i, target_offset)) = target {
+                if reverse {
+                    let trailing_spacing = if i + 1 < keys.len() { spacing } else { 0.0 };
+                    top + geometry.top(i + 1) - trailing_spacing + bottom
+                        - viewport.y
+                        - target_offset
+                } else {
+                    geometry.top(i) + target_offset
+                }
+            } else {
+                anchor.map_or(initial, |(i, inner)| top + geometry.top(i) + inner)
+            }
+            .clamp(0.0, max);
+            let paint = position + reverse_delta(overscroll, reverse);
+            let first = geometry.first_visible(paint - top);
+            let end = geometry.end_visible(paint + viewport.y - top);
+            let start_buffer = first.saturating_sub(ITEM_RETAIN_BUFFER);
+            let end_buffer = end.saturating_add(ITEM_RETAIN_BUFFER).min(keys.len());
+            let sticky = (0..(first + 1).min(keys.len()))
+                .rev()
+                .find(|&i| config.sticky_keys.contains(&keys[i]) && top + geometry.top(i) <= paint);
+            let mut measured_any = false;
+            for i in (start_buffer..end_buffer)
+                .chain(sticky)
+                .chain(target.map(|(i, _)| i))
+            {
+                let key = keys[i];
+                if views.contains_key(&key) {
+                    continue;
+                }
+                let index = if reverse { keys.len() - 1 - i } else { i };
+                let item = items[index].1.clone();
+                let builder = item_builder.clone();
+                let view = cache
+                    .slots
+                    .entry(key)
+                    .or_insert_with(deferred_view)
+                    .invoke(std::boxed::Box::new(move || builder(item, index)));
+                let slot = crate::Box(measured_item_modifier()).child(view.clone());
+                let height = measure(&slot, width).max(0.0);
+                cache.heights.insert(key, height);
+                views.insert(key, view);
+                measured_any = true;
+            }
+            if !measured_any {
+                state.core.axis.content.set_neq(total);
+                state
+                    .core
+                    .axis
+                    .offset
+                    .set_neq(if reverse { max - position } else { position });
+                // The measured position above is already anchored and clamped.
+                state.core.clear_anchor();
+                break;
+            }
+        }
+        cache.slots.retain(|key, _| views.contains_key(key));
+        let heights = cache.heights.clone();
+        let builder = item_builder.clone();
+        let items = items.clone();
+        let config = config.clone();
+        vec![cache.render.invoke(std::boxed::Box::new(move || {
+            lazy_column(
+                &items,
+                move |(key, _): &(u64, T)| {
+                    Px(heights.get(key).copied().unwrap_or(estimate)).to_dp().0
+                },
+                |(key, _)| *key,
+                move |(_key, item), index| builder(item, index),
+                config,
+                true,
+            )
+        }))]
+    }));
+    crate::Box(modifier)
 }
 
 /// List without virtualization (for small lists)

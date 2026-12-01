@@ -101,7 +101,7 @@ pub mod selection;
 pub mod subcompose;
 pub use lazy::{
     LazyColumn, LazyHorizontalGrid, LazyRow, LazyVerticalGrid, LazyVerticalStaggeredGrid,
-    SimpleList,
+    MeasuredLazyColumn, SimpleList,
 };
 pub mod lazy_states;
 pub use lazy_states::{
