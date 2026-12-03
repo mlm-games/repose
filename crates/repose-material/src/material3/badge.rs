@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use repose_core::*;
-use repose_ui::{Box, ViewExt};
+use repose_ui::{Box, Text, TextStyle as _, ViewExt};
 
 use super::*;
 
@@ -49,8 +49,22 @@ pub fn Badge(content: Option<View>, config: BadgeConfig) -> View {
             .justify_content(JustifyContent::CENTER)
             .flex_shrink(0.0)
             .then(config.modifier))
-        .child(with_content_color(config.content_color, move || view)),
+        .child(view),
     }
+}
+
+pub fn TextBadge(label: impl Into<String>, config: BadgeConfig) -> View {
+    Badge(
+        Some(
+            Text(label)
+                .size(theme().typography.label_small)
+                .font_weight(FontWeight::MEDIUM)
+                .letter_spacing(Sp(0.5))
+                .line_height(Sp(16.0))
+                .color(config.content_color),
+        ),
+        config,
+    )
 }
 
 /// Configuration for [`BadgedBox`].
@@ -105,4 +119,37 @@ pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
             .hit_passthrough())
         .child(badge),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_badge_uses_label_small_and_badge_foreground() {
+        let foreground = Color::from_rgb(20, 40, 60);
+        let badge = TextBadge(
+            "99+",
+            BadgeConfig {
+                content_color: foreground,
+                ..Default::default()
+            },
+        );
+        let ViewKind::Text {
+            color,
+            font_size,
+            font_weight,
+            letter_spacing,
+            line_height,
+            ..
+        } = &badge.children[0].kind
+        else {
+            panic!("expected badge text");
+        };
+        assert_eq!(*color, foreground);
+        assert_eq!(*font_size, theme().typography.label_small);
+        assert_eq!(*font_weight, FontWeight::MEDIUM);
+        assert_eq!(*letter_spacing, Sp(0.5));
+        assert_eq!(*line_height, Sp(16.0));
+    }
 }

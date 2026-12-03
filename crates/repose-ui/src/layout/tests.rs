@@ -1461,6 +1461,34 @@ fn reversed_lazy_column_anchors_short_content_to_bottom() {
 }
 
 #[test]
+fn layout_content_uses_resolved_viewport_under_a_weighted_parent() {
+    let heights = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut viewport = Modifier::new().fill_max_width().fill_max_height();
+    viewport.layout_content = Some(std::rc::Rc::new({
+        let heights = heights.clone();
+        move |viewport, _| {
+            heights.borrow_mut().push(viewport.y);
+            Vec::new()
+        }
+    }));
+    let mut engine = LayoutEngine::new();
+    for header in [20.0, 40.0, 40.0, 40.0] {
+        let root = Column(Modifier::new().fill_max_size()).child((
+            RBox(Modifier::new().height(Dp(header))),
+            Column(Modifier::new().fill_max_width().weight(1.0)).child(RBox(viewport.clone())),
+        ));
+        engine.layout_frame(
+            &root,
+            (100, 100),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+    }
+    assert_eq!(&heights.borrow()[1..], &[80.0, 60.0, 60.0]);
+}
+
+#[test]
 fn weighted_text_stays_within_lazy_row_bounds() {
     use crate::{LazyColumnConfig, MeasuredLazyColumn};
 

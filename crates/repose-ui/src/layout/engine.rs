@@ -90,7 +90,7 @@ impl LayoutEngine {
                 Dp(max_h_dp),
             ));
         let root_node_id = self.tree.update(root);
-        self.produce_layout_content(root_node_id, size_px);
+        let generated_viewports = self.produce_layout_content(root_node_id, size_px);
         self.stats.tree = self.tree.stats.clone();
         let has_paint_mutation = !self.tree.paint_dirty_nodes().is_empty();
         let size_changed = self.last_size_px != Some(size_px);
@@ -274,6 +274,16 @@ impl LayoutEngine {
                 self.stats.layout_hits += 1;
             }
         }
+        for (id, viewport) in generated_viewports {
+            let size = self.raw_layout_for_node(id).size;
+            if size.width > 0.0
+                && size.height > 0.0
+                && ((size.width - viewport.x).abs() > 0.5 || (size.height - viewport.y).abs() > 0.5)
+            {
+                repose_core::request_frame();
+                break;
+            }
+        }
         self.stats.layout_time_ms = (web_time::Instant::now() - start).as_secs_f32() * 1000.0;
 
         // 4.5. Advance scroll physics (pre-paint, so paint only reads offset)
@@ -328,8 +338,13 @@ impl LayoutEngine {
     /// the views it returns as that node's children, so the normal sync and
     /// measure passes lay them out. A builder may itself emit nodes carrying a
     /// builder, so this runs to a fixed point.
-    fn produce_layout_content(&mut self, root_id: NodeId, size_px: (u32, u32)) {
+    fn produce_layout_content(
+        &mut self,
+        root_id: NodeId,
+        size_px: (u32, u32),
+    ) -> Vec<(NodeId, Vec2)> {
         let mut seen: FxHashSet<NodeId> = FxHashSet::default();
+        let mut viewports = Vec::new();
         loop {
             let pending: Vec<_> = self
                 .tree
@@ -342,22 +357,30 @@ impl LayoutEngine {
             }
             for (id, build) in pending {
                 let scope = self.tree.layout_content_scope(id);
-                let viewport = (
-                    finite_or(scope.max_width.to_px().0, size_px.0 as f32),
-                    finite_or(scope.max_height.to_px().0, size_px.1 as f32),
-                );
+                let previous =
+                    if self.taffy_map.contains_key(&id) || self.node_to_scope.contains_key(&id) {
+                        self.raw_layout_for_node(id).size
+                    } else {
+                        Default::default()
+                    };
+                let viewport = Vec2 {
+                    x: finite_or(
+                        previous.width,
+                        finite_or(scope.max_width.to_px().0, size_px.0 as f32),
+                    ),
+                    y: finite_or(
+                        previous.height,
+                        finite_or(scope.max_height.to_px().0, size_px.1 as f32),
+                    ),
+                };
                 let mut measure =
                     |view: &View, width: f32| Self::measure_height_at_width(view, width);
-                let views = build(
-                    repose_core::Vec2 {
-                        x: viewport.0,
-                        y: viewport.1,
-                    },
-                    &mut measure,
-                );
+                let views = build(viewport, &mut measure);
                 self.tree.set_layout_children(id, views);
+                viewports.push((id, viewport));
             }
         }
+        viewports
     }
 
     /// Height in physical pixels that `view` occupies when laid out at
