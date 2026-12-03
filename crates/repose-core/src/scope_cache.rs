@@ -11,69 +11,68 @@ struct ScopeFrame {
     animations: FxHashSet<String>,
 }
 
+#[derive(Default)]
+struct ScopeState {
+    stack: RefCell<Vec<String>>,
+    current: RefCell<Option<String>>,
+    signal_deps: RefCell<FxHashMap<usize, FxHashSet<String>>>,
+    signals_by_scope: RefCell<FxHashMap<String, FxHashSet<usize>>>,
+    dirty_epochs: RefCell<FxHashMap<String, u64>>,
+    pending_dirty: RefCell<FxHashSet<String>>,
+    cached_children: RefCell<FxHashMap<String, FxHashSet<String>>>,
+    cached_locals: RefCell<FxHashMap<String, FxHashMap<usize, u64>>>,
+    cached_animations: RefCell<FxHashMap<String, FxHashSet<String>>>,
+    last_children: RefCell<FxHashMap<String, FxHashSet<String>>>,
+    last_locals: RefCell<FxHashMap<String, FxHashMap<usize, u64>>>,
+    last_animations: RefCell<FxHashMap<String, FxHashSet<String>>>,
+    run_epochs: RefCell<FxHashMap<String, u64>>,
+    frames: RefCell<Vec<ScopeFrame>>,
+}
+
 thread_local! {
-    static CURRENT_SCOPE_STACK: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    static CURRENT_SCOPE_KEY: RefCell<Option<String>> = const { RefCell::new(None) };
-    static SCOPE_SIGNAL_DEPS: RefCell<FxHashMap<usize, FxHashSet<String>>> =
-        RefCell::new(FxHashMap::default());
-    static SCOPE_TO_SIGNALS: RefCell<FxHashMap<String, FxHashSet<usize>>> =
-        RefCell::new(FxHashMap::default());
-    static SCOPE_DIRTY_EPOCHS: RefCell<FxHashMap<String, u64>> =
-        RefCell::new(FxHashMap::default());
-    static SCOPE_PENDING_DIRTY: RefCell<FxHashSet<String>> =
-        RefCell::new(FxHashSet::default());
-    static SCOPE_CACHE_CHILDREN: RefCell<FxHashMap<String, FxHashSet<String>>> =
-        RefCell::new(FxHashMap::default());
-    static SCOPE_CACHE_LOCALS: RefCell<FxHashMap<String, FxHashMap<usize, u64>>> =
-        RefCell::new(FxHashMap::default());
-    static SCOPE_CACHE_ANIMATIONS: RefCell<FxHashMap<String, FxHashSet<String>>> =
-        RefCell::new(FxHashMap::default());
-    static SCOPE_LAST_CHILDREN: RefCell<FxHashMap<String, FxHashSet<String>>> =
-        RefCell::new(FxHashMap::default());
-    static SCOPE_LAST_LOCALS: RefCell<FxHashMap<String, FxHashMap<usize, u64>>> =
-        RefCell::new(FxHashMap::default());
-    static SCOPE_LAST_ANIMATIONS: RefCell<FxHashMap<String, FxHashSet<String>>> =
-        RefCell::new(FxHashMap::default());
-    static SCOPE_RUN_EPOCHS: RefCell<FxHashMap<String, u64>> =
-        RefCell::new(FxHashMap::default());
-    static SCOPE_FRAMES: RefCell<Vec<ScopeFrame>> = const { RefCell::new(Vec::new()) };
+    static SCOPES: ScopeState = ScopeState::default();
 }
 
 fn current_scope_stack() -> Vec<String> {
-    let stack = CURRENT_SCOPE_STACK.with(|stack| stack.borrow().clone());
-    if stack.is_empty() {
-        CURRENT_SCOPE_KEY
-            .with(|key| key.borrow().clone())
-            .into_iter()
-            .collect()
-    } else {
-        stack
-    }
+    SCOPES.with(|scopes| {
+        let stack = scopes.stack.borrow();
+        if stack.is_empty() {
+            scopes.current.borrow().iter().cloned().collect()
+        } else {
+            stack.clone()
+        }
+    })
 }
 
 fn for_each_current_scope(mut f: impl FnMut(&str)) {
-    let has_stack = CURRENT_SCOPE_STACK.with(|stack| !stack.borrow().is_empty());
-    if has_stack {
-        CURRENT_SCOPE_STACK.with(|stack| {
-            for key in stack.borrow().iter() {
+    SCOPES.with(|scopes| {
+        let stack = scopes.stack.borrow();
+        if stack.is_empty() {
+            drop(stack);
+            let current = scopes.current.borrow().clone();
+            if let Some(key) = current {
+                f(&key);
+            }
+        } else {
+            for key in stack.iter() {
                 f(key);
             }
-        });
-    } else if let Some(key) = CURRENT_SCOPE_KEY.with(|key| key.borrow().clone()) {
-        f(&key);
-    }
+        }
+    });
 }
 
 pub fn record_scope_signal_dep(signal: usize) {
     for_each_current_scope(|key| {
-        SCOPE_SIGNAL_DEPS.with(|deps| {
-            deps.borrow_mut()
+        SCOPES.with(|scopes| {
+            scopes
+                .signal_deps
+                .borrow_mut()
                 .entry(signal)
                 .or_default()
                 .insert(key.to_string());
-        });
-        SCOPE_TO_SIGNALS.with(|map| {
-            map.borrow_mut()
+            scopes
+                .signals_by_scope
+                .borrow_mut()
                 .entry(key.to_string())
                 .or_default()
                 .insert(signal);
@@ -82,8 +81,8 @@ pub fn record_scope_signal_dep(signal: usize) {
 }
 
 fn mark_dirty(key: &str) {
-    SCOPE_DIRTY_EPOCHS.with(|epochs| {
-        let mut epochs = epochs.borrow_mut();
+    SCOPES.with(|scopes| {
+        let mut epochs = scopes.dirty_epochs.borrow_mut();
         let epoch = epochs.entry(key.to_string()).or_insert(0);
         *epoch = epoch.wrapping_add(1);
     });
@@ -101,8 +100,8 @@ fn mark_dirty(key: &str) {
         })
         .unwrap_or(false);
     if !marked {
-        let _ = SCOPE_PENDING_DIRTY.try_with(|pending| {
-            if let Ok(mut pending) = pending.try_borrow_mut() {
+        let _ = SCOPES.try_with(|scopes| {
+            if let Ok(mut pending) = scopes.pending_dirty.try_borrow_mut() {
                 pending.insert(key.to_string());
                 true
             } else {
@@ -119,8 +118,10 @@ pub fn mark_current_scope_dirty() {
 
 pub fn mark_current_scope_dirty_for_signal(signal: usize) {
     for_each_current_scope(|key| {
-        let dependent = SCOPE_SIGNAL_DEPS.with(|deps| {
-            deps.borrow()
+        let dependent = SCOPES.with(|scopes| {
+            scopes
+                .signal_deps
+                .borrow()
                 .get(&signal)
                 .is_some_and(|keys| keys.contains(key))
         });
@@ -135,8 +136,8 @@ pub fn mark_scope_dirty(key: &str) {
 }
 
 pub fn mark_scope_deps_dirty(signal: usize) {
-    SCOPE_SIGNAL_DEPS.with(|deps| {
-        let deps = deps.borrow();
+    SCOPES.with(|scopes| {
+        let deps = scopes.signal_deps.borrow();
         if let Some(keys) = deps.get(&signal) {
             for key in keys {
                 mark_dirty(key);
@@ -152,73 +153,54 @@ pub fn with_scope_key<R>(key: &str, function: impl FnOnce() -> R) -> R {
 
     impl Drop for Guard {
         fn drop(&mut self) {
-            let frame = SCOPE_FRAMES
-                .try_with(|frames| match frames.try_borrow_mut() {
+            let _ = SCOPES.try_with(|scopes| {
+                let frame = match scopes.frames.try_borrow_mut() {
                     Ok(mut frames) => frames
                         .iter()
                         .rposition(|frame| frame.key == self.key)
                         .map(|index| frames.remove(index)),
                     Err(_) => None,
-                })
-                .ok()
-                .flatten();
-            if let Some(frame) = frame {
-                let _ = SCOPE_LAST_CHILDREN.try_with(|map| {
-                    if let Ok(mut map) = map.try_borrow_mut() {
+                };
+                if let Some(frame) = frame {
+                    if let Ok(mut map) = scopes.last_children.try_borrow_mut() {
                         map.insert(self.key.clone(), frame.children);
                     }
-                });
-                let _ = SCOPE_LAST_LOCALS.try_with(|map| {
-                    if let Ok(mut map) = map.try_borrow_mut() {
+                    if let Ok(mut map) = scopes.last_locals.try_borrow_mut() {
                         map.insert(self.key.clone(), frame.locals);
                     }
-                });
-                let _ = SCOPE_LAST_ANIMATIONS.try_with(|map| {
-                    if let Ok(mut map) = map.try_borrow_mut() {
+                    if let Ok(mut map) = scopes.last_animations.try_borrow_mut() {
                         map.insert(self.key.clone(), frame.animations);
                     }
-                });
-            }
-            let _ = CURRENT_SCOPE_STACK.try_with(|stack| {
-                if let Ok(mut stack) = stack.try_borrow_mut()
+                }
+                if let Ok(mut stack) = scopes.stack.try_borrow_mut()
                     && stack.last() == Some(&self.key)
                 {
                     stack.pop();
                 }
-            });
-            let top = CURRENT_SCOPE_STACK
-                .try_with(|stack| {
-                    stack
+                if let Ok(mut current) = scopes.current.try_borrow_mut() {
+                    *current = scopes
+                        .stack
                         .try_borrow()
                         .ok()
-                        .and_then(|stack| stack.last().cloned())
-                })
-                .ok()
-                .flatten();
-            let _ = CURRENT_SCOPE_KEY.try_with(|current| {
-                if let Ok(mut current) = current.try_borrow_mut() {
-                    *current = top;
+                        .and_then(|stack| stack.last().cloned());
                 }
             });
         }
     }
 
     let key = key.to_string();
-    let parent = CURRENT_SCOPE_STACK.with(|stack| stack.borrow().last().cloned());
-    if let Some(parent) = parent {
-        let _ = SCOPE_FRAMES.try_with(|frames| {
-            if let Ok(mut frames) = frames.try_borrow_mut()
-                && let Some(frame) = frames.last_mut()
-                && frame.key == parent
-            {
-                frame.children.insert(key.clone());
-            }
-        });
-    }
-    CURRENT_SCOPE_STACK.with(|stack| stack.borrow_mut().push(key.clone()));
-    CURRENT_SCOPE_KEY.with(|current| *current.borrow_mut() = Some(key.clone()));
-    SCOPE_FRAMES.with(|frames| {
-        frames.borrow_mut().push(ScopeFrame {
+    SCOPES.with(|scopes| {
+        let parent = scopes.stack.borrow().last().cloned();
+        if let Some(parent) = parent
+            && let Ok(mut frames) = scopes.frames.try_borrow_mut()
+            && let Some(frame) = frames.last_mut()
+            && frame.key == parent
+        {
+            frame.children.insert(key.clone());
+        }
+        scopes.stack.borrow_mut().push(key.clone());
+        *scopes.current.borrow_mut() = Some(key.clone());
+        scopes.frames.borrow_mut().push(ScopeFrame {
             key: key.clone(),
             children: FxHashSet::default(),
             locals: FxHashMap::default(),
@@ -230,8 +212,8 @@ pub fn with_scope_key<R>(key: &str, function: impl FnOnce() -> R) -> R {
 }
 
 pub fn record_scope_local_read(local: usize, value: u64) {
-    let _ = SCOPE_FRAMES.try_with(|frames| {
-        if let Ok(mut frames) = frames.try_borrow_mut()
+    let _ = SCOPES.try_with(|scopes| {
+        if let Ok(mut frames) = scopes.frames.try_borrow_mut()
             && let Some(frame) = frames.last_mut()
         {
             frame.locals.insert(local, value);
@@ -240,8 +222,8 @@ pub fn record_scope_local_read(local: usize, value: u64) {
 }
 
 pub fn record_scope_animation_key(key: &str) {
-    let _ = SCOPE_FRAMES.try_with(|frames| {
-        if let Ok(mut frames) = frames.try_borrow_mut()
+    let _ = SCOPES.try_with(|scopes| {
+        if let Ok(mut frames) = scopes.frames.try_borrow_mut()
             && let Some(frame) = frames.last_mut()
         {
             frame.animations.insert(key.to_string());
@@ -250,10 +232,9 @@ pub fn record_scope_animation_key(key: &str) {
 }
 
 pub fn clear_scope_deps(key: &str) {
-    let signals = SCOPE_TO_SIGNALS.with(|map| map.borrow_mut().remove(key));
-    if let Some(signals) = signals {
-        SCOPE_SIGNAL_DEPS.with(|deps| {
-            let mut deps = deps.borrow_mut();
+    SCOPES.with(|scopes| {
+        if let Some(signals) = scopes.signals_by_scope.borrow_mut().remove(key) {
+            let mut deps = scopes.signal_deps.borrow_mut();
             for signal in signals {
                 if let Some(scopes) = deps.get_mut(&signal) {
                     scopes.remove(key);
@@ -262,10 +243,13 @@ pub fn clear_scope_deps(key: &str) {
                     }
                 }
             }
-        });
-    }
-    let epoch = SCOPE_DIRTY_EPOCHS.with(|epochs| epochs.borrow().get(key).copied().unwrap_or(0));
-    SCOPE_RUN_EPOCHS.with(|epochs| epochs.borrow_mut().insert(key.to_string(), epoch));
+        }
+        let epoch = scopes.dirty_epochs.borrow().get(key).copied().unwrap_or(0);
+        scopes
+            .run_epochs
+            .borrow_mut()
+            .insert(key.to_string(), epoch);
+    });
 }
 
 pub struct ScopeCache {
@@ -298,8 +282,10 @@ fn view_has_nested_scope(view: &View, parent_key: &str) -> bool {
 }
 
 fn has_cached_scope_children(key: &str) -> bool {
-    let cached = SCOPE_CACHE_CHILDREN.with(|map| {
-        map.borrow()
+    let cached = SCOPES.with(|scopes| {
+        scopes
+            .cached_children
+            .borrow()
             .get(key)
             .is_some_and(|children| !children.is_empty())
     });
@@ -320,8 +306,14 @@ fn has_cached_scope_children(key: &str) -> bool {
 }
 
 fn cached_scope_children(key: &str) -> FxHashSet<String> {
-    let mut children =
-        SCOPE_CACHE_CHILDREN.with(|map| map.borrow().get(key).cloned().unwrap_or_default());
+    let mut children = SCOPES.with(|scopes| {
+        scopes
+            .cached_children
+            .borrow()
+            .get(key)
+            .cloned()
+            .unwrap_or_default()
+    });
     if children.is_empty() {
         let _ = crate::runtime::COMPOSER.try_with(|composer| {
             if let Ok(composer) = composer.try_borrow()
@@ -338,17 +330,21 @@ fn cached_scope_children(key: &str) -> FxHashSet<String> {
 }
 
 fn cached_locals_changed(key: &str) -> bool {
-    SCOPE_CACHE_LOCALS.with(|map| {
-        map.borrow().get(key).is_some_and(|values| {
-            values
-                .iter()
-                .any(|(local, value)| crate::locals::local_fingerprint(*local) != *value)
-        })
+    SCOPES.with(|scopes| {
+        scopes
+            .cached_locals
+            .borrow()
+            .get(key)
+            .is_some_and(|values| {
+                values
+                    .iter()
+                    .any(|(local, value)| crate::locals::local_fingerprint(*local) != *value)
+            })
     })
 }
 
 pub fn should_run(key: &str, input_hash: u64) -> bool {
-    if SCOPE_PENDING_DIRTY.with(|pending| pending.borrow().contains(key)) {
+    if SCOPES.with(|scopes| scopes.pending_dirty.borrow().contains(key)) {
         return true;
     }
     if has_cached_scope_children(key) {
@@ -365,7 +361,7 @@ pub fn should_run(key: &str, input_hash: u64) -> bool {
 }
 
 pub fn current_scope_key() -> Option<String> {
-    CURRENT_SCOPE_KEY.with(|key| key.borrow().clone())
+    SCOPES.with(|scopes| scopes.current.borrow().clone())
 }
 
 pub fn validate_scope_key(key: &str) {
@@ -377,8 +373,8 @@ pub fn validate_scope_key(key: &str) {
 }
 
 fn record_cached_child(key: &str) {
-    let _ = SCOPE_FRAMES.try_with(|frames| {
-        if let Ok(mut frames) = frames.try_borrow_mut()
+    let _ = SCOPES.try_with(|scopes| {
+        if let Ok(mut frames) = scopes.frames.try_borrow_mut()
             && let Some(frame) = frames.last_mut()
         {
             frame.children.insert(key.to_string());
@@ -395,7 +391,7 @@ fn restore_cached_deps(key: &str) {
         if !path.iter().any(|entry| entry == key) {
             path.push(key.to_string());
         }
-        let signals = SCOPE_TO_SIGNALS.with(|map| map.borrow().get(key).cloned());
+        let signals = SCOPES.with(|scopes| scopes.signals_by_scope.borrow().get(key).cloned());
         if let Some(signals) = signals {
             for signal in signals {
                 record_signal_for_keys(signal, &path);
@@ -407,14 +403,14 @@ fn restore_cached_deps(key: &str) {
     }
 
     fn record_signal_for_keys(signal: usize, keys: &[String]) {
-        SCOPE_SIGNAL_DEPS.with(|deps| {
-            let mut deps = deps.borrow_mut();
+        SCOPES.with(|scopes| {
+            let mut deps = scopes.signal_deps.borrow_mut();
             for key in keys {
                 deps.entry(signal).or_default().insert(key.clone());
             }
         });
-        SCOPE_TO_SIGNALS.with(|map| {
-            let mut map = map.borrow_mut();
+        SCOPES.with(|scopes| {
+            let mut map = scopes.signals_by_scope.borrow_mut();
             for key in keys {
                 map.entry(key.clone()).or_default().insert(signal);
             }
@@ -462,8 +458,14 @@ fn mark_scopes(key: &str, cache_preserved: bool) {
             exists
         });
         if exists {
-            let animations = SCOPE_CACHE_ANIMATIONS
-                .with(|map| map.borrow().get(&current).cloned().unwrap_or_default());
+            let animations = SCOPES.with(|scopes| {
+                scopes
+                    .cached_animations
+                    .borrow()
+                    .get(&current)
+                    .cloned()
+                    .unwrap_or_default()
+            });
             for animation in animations {
                 crate::animation_driver::touch_cached(&animation, &current);
             }
@@ -490,13 +492,13 @@ pub fn get_cached(key: &str, _scheduler: &mut crate::runtime::Scheduler) -> View
 }
 
 pub fn set_cache(key: &str, input_hash: u64, view: View, slot_delta: usize) {
-    let dirty_before = SCOPE_RUN_EPOCHS.with(|epochs| epochs.borrow().get(key).copied());
+    let dirty_before = SCOPES.with(|scopes| scopes.run_epochs.borrow().get(key).copied());
     let clean = dirty_before.is_none_or(|before| dirty_generation(key) == before);
     set_cache_inner(key, input_hash, view, slot_delta, clean);
 }
 
 pub fn dirty_generation(key: &str) -> u64 {
-    SCOPE_DIRTY_EPOCHS.with(|epochs| epochs.borrow().get(key).copied().unwrap_or(0))
+    SCOPES.with(|scopes| scopes.dirty_epochs.borrow().get(key).copied().unwrap_or(0))
 }
 
 pub fn set_cache_preserving_dirty(
@@ -511,15 +513,25 @@ pub fn set_cache_preserving_dirty(
 }
 
 fn set_cache_inner(key: &str, input_hash: u64, view: View, slot_delta: usize, clean: bool) {
-    let children = SCOPE_LAST_CHILDREN
-        .with(|map| map.borrow_mut().remove(key))
-        .unwrap_or_default();
-    let locals = SCOPE_LAST_LOCALS
-        .with(|map| map.borrow_mut().remove(key))
-        .unwrap_or_default();
-    let animations = SCOPE_LAST_ANIMATIONS
-        .with(|map| map.borrow_mut().remove(key))
-        .unwrap_or_default();
+    let (children, locals, animations) = SCOPES.with(|scopes| {
+        (
+            scopes
+                .last_children
+                .borrow_mut()
+                .remove(key)
+                .unwrap_or_default(),
+            scopes
+                .last_locals
+                .borrow_mut()
+                .remove(key)
+                .unwrap_or_default(),
+            scopes
+                .last_animations
+                .borrow_mut()
+                .remove(key)
+                .unwrap_or_default(),
+        )
+    });
     let old_cache = crate::runtime::COMPOSER.with(|composer| {
         let mut composer = composer.borrow_mut();
         composer.scope_caches.insert(
@@ -533,48 +545,42 @@ fn set_cache_inner(key: &str, input_hash: u64, view: View, slot_delta: usize, cl
         )
     });
     drop(old_cache);
-    SCOPE_CACHE_CHILDREN.with(|map| {
-        let mut map = map.borrow_mut();
+    SCOPES.with(|scopes| {
+        let mut map = scopes.cached_children.borrow_mut();
         if children.is_empty() {
             map.remove(key);
         } else {
             map.insert(key.to_string(), children);
         }
     });
-    SCOPE_CACHE_LOCALS.with(|map| {
-        let mut map = map.borrow_mut();
+    SCOPES.with(|scopes| {
+        let mut map = scopes.cached_locals.borrow_mut();
         if locals.is_empty() {
             map.remove(key);
         } else {
             map.insert(key.to_string(), locals);
         }
     });
-    SCOPE_CACHE_ANIMATIONS.with(|map| {
-        let mut map = map.borrow_mut();
+    SCOPES.with(|scopes| {
+        let mut map = scopes.cached_animations.borrow_mut();
         if animations.is_empty() {
             map.remove(key);
         } else {
             map.insert(key.to_string(), animations);
         }
     });
-    SCOPE_RUN_EPOCHS.with(|epochs| {
-        epochs.borrow_mut().remove(key);
-    });
-    SCOPE_PENDING_DIRTY.with(|pending| {
-        pending.borrow_mut().remove(key);
+    SCOPES.with(|scopes| {
+        scopes.run_epochs.borrow_mut().remove(key);
+        scopes.pending_dirty.borrow_mut().remove(key);
     });
     mark_scope_live(key);
 }
 
 /// Release composition bookkeeping for an isolated scope without a cached view.
 pub(crate) fn forget_uncached_scope(key: &str) {
-    let signals = SCOPE_TO_SIGNALS
-        .try_with(|map| map.borrow_mut().remove(key))
-        .ok()
-        .flatten();
-    if let Some(signals) = signals {
-        let _ = SCOPE_SIGNAL_DEPS.try_with(|deps| {
-            let mut deps = deps.borrow_mut();
+    let _ = SCOPES.try_with(|scopes| {
+        if let Some(signals) = scopes.signals_by_scope.borrow_mut().remove(key) {
+            let mut deps = scopes.signal_deps.borrow_mut();
             for signal in signals {
                 if let Some(scopes) = deps.get_mut(&signal) {
                     scopes.remove(key);
@@ -583,14 +589,14 @@ pub(crate) fn forget_uncached_scope(key: &str) {
                     }
                 }
             }
-        });
-    }
-    let _ = SCOPE_DIRTY_EPOCHS.try_with(|map| map.borrow_mut().remove(key));
-    let _ = SCOPE_PENDING_DIRTY.try_with(|map| map.borrow_mut().remove(key));
-    let _ = SCOPE_RUN_EPOCHS.try_with(|map| map.borrow_mut().remove(key));
-    let _ = SCOPE_LAST_CHILDREN.try_with(|map| map.borrow_mut().remove(key));
-    let _ = SCOPE_LAST_LOCALS.try_with(|map| map.borrow_mut().remove(key));
-    let _ = SCOPE_LAST_ANIMATIONS.try_with(|map| map.borrow_mut().remove(key));
+        }
+        scopes.dirty_epochs.borrow_mut().remove(key);
+        scopes.pending_dirty.borrow_mut().remove(key);
+        scopes.run_epochs.borrow_mut().remove(key);
+        scopes.last_children.borrow_mut().remove(key);
+        scopes.last_locals.borrow_mut().remove(key);
+        scopes.last_animations.borrow_mut().remove(key);
+    });
     crate::animation_driver::release_scope(key);
 }
 
@@ -627,14 +633,10 @@ pub fn gc_dead_scopes() {
 
     for key in dead_scopes {
         forget_uncached_scope(&key);
-        SCOPE_CACHE_CHILDREN.with(|map| {
-            map.borrow_mut().remove(&key);
-        });
-        SCOPE_CACHE_LOCALS.with(|map| {
-            map.borrow_mut().remove(&key);
-        });
-        SCOPE_CACHE_ANIMATIONS.with(|map| {
-            map.borrow_mut().remove(&key);
+        SCOPES.with(|scopes| {
+            scopes.cached_children.borrow_mut().remove(&key);
+            scopes.cached_locals.borrow_mut().remove(&key);
+            scopes.cached_animations.borrow_mut().remove(&key);
         });
     }
 
@@ -666,9 +668,11 @@ pub fn touch_live_cached_animations() {
 }
 
 pub fn cached_animation_keys(key: &str) -> Vec<String> {
-    SCOPE_CACHE_ANIMATIONS
-        .with(|map| {
-            map.borrow()
+    SCOPES
+        .with(|scopes| {
+            scopes
+                .cached_animations
+                .borrow()
                 .get(key)
                 .map(|keys| keys.iter().cloned().collect())
         })
@@ -676,20 +680,22 @@ pub fn cached_animation_keys(key: &str) -> Vec<String> {
 }
 
 pub fn clear_all_scope_deps() {
-    SCOPE_SIGNAL_DEPS.with(|map| map.borrow_mut().clear());
-    SCOPE_TO_SIGNALS.with(|map| map.borrow_mut().clear());
-    SCOPE_DIRTY_EPOCHS.with(|map| map.borrow_mut().clear());
-    SCOPE_PENDING_DIRTY.with(|map| map.borrow_mut().clear());
-    SCOPE_CACHE_CHILDREN.with(|map| map.borrow_mut().clear());
-    SCOPE_CACHE_LOCALS.with(|map| map.borrow_mut().clear());
-    SCOPE_CACHE_ANIMATIONS.with(|map| map.borrow_mut().clear());
-    SCOPE_LAST_CHILDREN.with(|map| map.borrow_mut().clear());
-    SCOPE_LAST_LOCALS.with(|map| map.borrow_mut().clear());
-    SCOPE_LAST_ANIMATIONS.with(|map| map.borrow_mut().clear());
-    SCOPE_RUN_EPOCHS.with(|map| map.borrow_mut().clear());
-    SCOPE_FRAMES.with(|frames| frames.borrow_mut().clear());
-    CURRENT_SCOPE_STACK.with(|stack| stack.borrow_mut().clear());
-    CURRENT_SCOPE_KEY.with(|key| *key.borrow_mut() = None);
+    SCOPES.with(|scopes| {
+        scopes.signal_deps.borrow_mut().clear();
+        scopes.signals_by_scope.borrow_mut().clear();
+        scopes.dirty_epochs.borrow_mut().clear();
+        scopes.pending_dirty.borrow_mut().clear();
+        scopes.cached_children.borrow_mut().clear();
+        scopes.cached_locals.borrow_mut().clear();
+        scopes.cached_animations.borrow_mut().clear();
+        scopes.last_children.borrow_mut().clear();
+        scopes.last_locals.borrow_mut().clear();
+        scopes.last_animations.borrow_mut().clear();
+        scopes.run_epochs.borrow_mut().clear();
+        scopes.frames.borrow_mut().clear();
+        scopes.stack.borrow_mut().clear();
+        *scopes.current.borrow_mut() = None;
+    });
 }
 
 #[cfg(test)]
@@ -698,10 +704,7 @@ mod tests {
     use crate::signal::signal;
 
     fn reset_maps() {
-        SCOPE_SIGNAL_DEPS.with(|map| map.borrow_mut().clear());
-        SCOPE_TO_SIGNALS.with(|map| map.borrow_mut().clear());
-        SCOPE_DIRTY_EPOCHS.with(|map| map.borrow_mut().clear());
-        SCOPE_PENDING_DIRTY.with(|map| map.borrow_mut().clear());
+        clear_all_scope_deps();
     }
 
     #[test]
@@ -712,11 +715,18 @@ mod tests {
             let _ = signal.get();
             let _ = signal.get();
         });
-        SCOPE_SIGNAL_DEPS.with(|deps| {
-            assert_eq!(deps.borrow().get(&signal.id()).map(FxHashSet::len), Some(1));
+        SCOPES.with(|scopes| {
+            assert_eq!(
+                scopes
+                    .signal_deps
+                    .borrow()
+                    .get(&signal.id())
+                    .map(FxHashSet::len),
+                Some(1)
+            );
         });
         clear_scope_deps("dedupe_scope");
-        SCOPE_SIGNAL_DEPS.with(|deps| assert!(deps.borrow().is_empty()));
+        SCOPES.with(|scopes| assert!(scopes.signal_deps.borrow().is_empty()));
     }
 
     #[test]

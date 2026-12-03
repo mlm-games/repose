@@ -2324,6 +2324,10 @@ impl ReposeRuntime {
 
     /// Process a keyboard key event. Returns true if consumed.
     pub fn handle_key(&mut self, event: &KeyEvent) -> bool {
+        self.handle_key_event(event, None)
+    }
+
+    fn handle_key_event(&mut self, event: &KeyEvent, composed_text: Option<&str>) -> bool {
         match event.event_type {
             KeyEventType::Down => {
                 self.down_keys.insert(event.key.clone());
@@ -2337,10 +2341,12 @@ impl ReposeRuntime {
         }
         let _event_scope = crate::lifecycle::enter_dispatchers(self.event_dispatchers());
         let shortcut_state = self.shortcuts.clone();
-        repose_core::shortcuts::with_runtime_state(&shortcut_state, || self.handle_key_inner(event))
+        repose_core::shortcuts::with_runtime_state(&shortcut_state, || {
+            self.handle_key_inner(event, composed_text)
+        })
     }
 
-    fn handle_key_inner(&mut self, event: &KeyEvent) -> bool {
+    fn handle_key_inner(&mut self, event: &KeyEvent, composed_text: Option<&str>) -> bool {
         let _dnd_guard = self.dnd_context.enter();
         if event.event_type == KeyEventType::Down {
             let _ = repose_core::request_input_mode(repose_core::InputMode::Keyboard);
@@ -2557,39 +2563,23 @@ impl ReposeRuntime {
 
         if event.event_type == KeyEventType::Down {
             // Plain text input (non-IME)
-            if !self.ime_preedit
-                && !self.modifiers.ctrl
-                && !self.modifiers.alt
-                && !self.modifiers.meta
-                && let Key::Character(c) = event.key
-                && !c.is_control()
-                && c != '\n'
-                && c != '\r'
+            if self.accepts_text_input()
                 && let Some(fid) = self.sched.focused
             {
-                let key = tf_key_of(f, fid);
-                if !is_tf_editable(f, fid) {
-                    return true;
-                }
-                if let Some(state_rc) = self.textfield_states.get(&key) {
-                    let new_text = if let Some(hit) = f.hit_regions.iter().find(|h| h.id == fid) {
-                        let mut edited = state_rc.borrow().clone();
-                        repose_ui::textfield::insert_text_with_input_transformation(
-                            hit,
-                            &mut edited,
-                            &c.to_string(),
-                            false,
-                        );
-                        tf_ensure_caret_visible_for_hit(hit, &mut edited);
-                        let text = edited.text.clone();
-                        *state_rc.borrow_mut() = edited;
-                        text
-                    } else {
-                        return false;
-                    };
-                    notify_text_change(f, fid, new_text);
-                    request_frame();
-                    return true;
+                let mut character = [0; 4];
+                let text = composed_text
+                    .filter(|text| text.chars().any(|c| !c.is_control()))
+                    .or_else(|| match event.key {
+                        Key::Character(c) if !c.is_control() => {
+                            Some(&*c.encode_utf8(&mut character))
+                        }
+                        _ => None,
+                    });
+                if let Some(text) = text {
+                    if is_textfield_in_frame(f, fid) && !is_tf_editable(f, fid) {
+                        return true;
+                    }
+                    return self.insert_text_into_focused(text);
                 }
             }
         }
@@ -3268,12 +3258,7 @@ impl ReposeRuntime {
     ///
     /// Control chars are filtered. Newlines are dropped for single-line fields. Skipped during IME preedit.
     pub fn insert_text_into_focused(&mut self, text: &str) -> bool {
-        if text.is_empty()
-            || self.ime_preedit
-            || self.modifiers.ctrl
-            || self.modifiers.alt
-            || self.modifiers.meta
-        {
+        if text.is_empty() || !self.accepts_text_input() {
             return false;
         }
         let Some(fid) = self.sched.focused else {
@@ -3323,6 +3308,10 @@ impl ReposeRuntime {
         notify_text_change(&f, fid, new_text);
         request_frame();
         true
+    }
+
+    fn accepts_text_input(&self) -> bool {
+        !self.ime_preedit && !self.modifiers.ctrl && !self.modifiers.alt && !self.modifiers.meta
     }
 
     /// Insert plain text into the focused textfield (winit `key_event.text`,
@@ -3581,24 +3570,7 @@ impl ReposeRuntime {
     /// The key event is dispatched first; printable text is inserted only
     /// when no handler consumed it.
     pub fn handle_key_with_text(&mut self, event: &KeyEvent, composed_text: Option<&str>) -> bool {
-        if event.event_type == KeyEventType::Down {
-            let _ = repose_core::request_input_mode(repose_core::InputMode::Keyboard);
-        }
-        if self.handle_key(event) {
-            return true;
-        }
-        if event.event_type == KeyEventType::Down
-            && !event.is_repeat
-            && !self.ime_preedit
-            && !event.modifiers.ctrl
-            && !event.modifiers.alt
-            && !event.modifiers.meta
-            && let Some(text) = composed_text
-            && !text.chars().all(|c| c.is_control())
-        {
-            return self.insert_text_into_focused(text);
-        }
-        false
+        self.handle_key_event(event, composed_text)
     }
 
     /// Process a scroll event at an explicit position, honoring a caller-owned

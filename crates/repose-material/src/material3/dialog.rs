@@ -505,7 +505,7 @@ pub fn Dialog(
         remember_with_key(state.key("scroll"), repose_core::scroll::ScrollState::new);
     let focus_requester = remember_with_key(state.key("focus"), FocusRequester::new);
     let focus_pending: Rc<Cell<bool>> =
-        remember_with_key(state.key("focus_pending"), || Cell::new(false));
+        remember_with_key(state.key("focus_pending"), || Cell::new(true));
     let focus_requested: Rc<Cell<bool>> =
         remember_with_key(state.key("focus_requested"), || Cell::new(false));
     let was_visible: Rc<Cell<bool>> =
@@ -525,11 +525,11 @@ pub fn Dialog(
         }
     }
     was_visible.set(visible_now);
-    let focus_cleanup = {
+    if visible_now || state.focus_disposer.borrow().is_some() {
         let focus_requester = focus_requester.clone();
         let focus_pending = focus_pending.clone();
         let opener_focus = state.opener_focus.clone();
-        move || {
+        let focus_cleanup = move || {
             on_unmount(move || {
                 *focus_requester.target.borrow_mut() = None;
                 if !focus_pending.get() {
@@ -540,14 +540,14 @@ pub fn Dialog(
                 }
                 request_frame();
             })
-        }
-    };
-    let disposer = if current_scope().is_some() {
-        effect_once_with_key(state.key("focus_lifecycle"), focus_cleanup)
-    } else {
-        focus_cleanup()
-    };
-    *state.focus_disposer.borrow_mut() = Some(disposer);
+        };
+        let disposer = if current_scope().is_some() {
+            effect_once_with_key(state.key("focus_lifecycle"), focus_cleanup)
+        } else {
+            focus_cleanup()
+        };
+        *state.focus_disposer.borrow_mut() = Some(disposer);
+    }
 
     let platform_state: Rc<RefCell<(Dp, Dp, PaddingValues)>> =
         remember_with_key(state.key("plat"), || {
@@ -1059,6 +1059,29 @@ mod tests {
         });
         drop(guard);
         scope.dispose();
+    }
+
+    #[test]
+    fn unmounting_unopened_dialog_does_not_clear_focus() {
+        let scope = Scope::new();
+        let overlay = OverlayHandle::new();
+        let state = Rc::new(DialogState::new());
+        let _ = repose_core::runtime::drain_focus_requests();
+        scope.run(|| {
+            with_ambient_overlay(overlay, || {
+                Dialog(
+                    state.clone(),
+                    Modifier::new(),
+                    DialogProperties::default(),
+                    Text("Settings"),
+                )
+            });
+        });
+
+        assert!(state.focus_disposer.borrow().is_none());
+        scope.dispose();
+        drop(state);
+        assert!(repose_core::runtime::drain_focus_requests().is_empty());
     }
 
     #[test]
