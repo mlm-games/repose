@@ -39,6 +39,25 @@ pub fn SceneTransitionHost<K: PartialEq + 'static>(
     spec: AnimationSpec,
     content: View,
 ) -> View {
+    SceneTransitionHostWithMotion(host_key, scene_key, direction, SceneMotion::Slide, spec, content)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SceneMotion {
+    #[default]
+    Slide,
+    Fade,
+    Scale,
+}
+
+pub fn SceneTransitionHostWithMotion<K: PartialEq + 'static>(
+    host_key: &str,
+    scene_key: K,
+    direction: TransitionDir,
+    motion: SceneMotion,
+    spec: AnimationSpec,
+    content: View,
+) -> View {
     let state = remember_with_key(format!("scene-transition:{host_key}"), || {
         RefCell::new(SceneTransitionState::<K> {
             current: None,
@@ -67,11 +86,12 @@ pub fn SceneTransitionHost<K: PartialEq + 'static>(
         layer,
     });
 
-    let scene = |layer, offset, opacity, view| {
+    let scene = |layer, offset, scale, opacity, view| {
         let frame = Modifier::new()
             .key(layer)
             .fill_max_size()
-            .translate(offset, 0.0);
+            .translate(offset, 0.0)
+            .scale(scale);
         let frame = if opacity < 1.0 {
             frame.graphics_layer(opacity)
         } else {
@@ -81,7 +101,7 @@ pub fn SceneTransitionHost<K: PartialEq + 'static>(
     };
     let mut host = ZStack(Modifier::new().fill_max_size().clip_to_bounds());
     let Some(old) = &state.outgoing else {
-        return host.child(scene(layer, 0.0, 1.0, content));
+        return host.child(scene(layer, 0.0, 1.0, 1.0, content));
     };
     let progress = animate_f32_from(
         format!("scene-transition:{host_key}:{layer}"),
@@ -91,21 +111,30 @@ pub fn SceneTransitionHost<K: PartialEq + 'static>(
     );
     if progress >= 1.0 {
         state.outgoing = None;
-        return host.child(scene(layer, 0.0, 1.0, content));
+        return host.child(scene(layer, 0.0, 1.0, 1.0, content));
     }
     let width = Dp(repose_core::locals::get_window_container_width())
         .to_px()
         .0;
     let reverse = state.direction == TransitionDir::Pop;
-    let (enter_offset, exit_offset) = if reverse {
-        (-width, width)
-    } else {
-        (width, -width / 3.0)
+    let (enter_offset, exit_offset, enter_scale, exit_scale) = match (motion, reverse) {
+        (SceneMotion::Slide, true) => (-width, width, 1.0, 1.0),
+        (SceneMotion::Slide, false) => (width, -width / 3.0, 1.0, 1.0),
+        (SceneMotion::Fade, _) => (0.0, 0.0, 1.0, 1.0),
+        (SceneMotion::Scale, true) => (0.0, 0.0, 1.0, 1.0 - 0.10 * progress),
+        (SceneMotion::Scale, false) => (0.0, 0.0, 0.90 + 0.10 * progress, 1.0),
     };
-    let incoming = scene(layer, enter_offset * (1.0 - progress), progress, content);
+    let incoming = scene(
+        layer,
+        enter_offset * (1.0 - progress),
+        enter_scale,
+        progress,
+        content,
+    );
     let outgoing = scene(
         old.layer,
         exit_offset * progress,
+        exit_scale,
         1.0 - progress,
         old.view.clone(),
     );

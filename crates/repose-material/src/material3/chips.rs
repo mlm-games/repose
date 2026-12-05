@@ -169,6 +169,7 @@ enum ChipStyle {
 struct ChipAnim {
     prefix: &'static str,
     id: u64,
+    animate_size: bool,
 }
 
 /// The label plus its optional leading/trailing adornments.
@@ -207,7 +208,7 @@ fn chip_impl(
     let colors = &config.colors;
 
     let (bg, label_color, leading_color, trailing_color) = match anim {
-        Some(ChipAnim { prefix, id }) => (
+        Some(ChipAnim { prefix, id, .. }) => (
             animate_color(
                 format!("{prefix}_bg_{id}"),
                 colors.container(is_enabled, selected),
@@ -280,9 +281,18 @@ fn chip_impl(
             (false, true) => config.disabled_selected_border_color,
             (false, false) => config.disabled_border_color,
         };
+        let border = if let Some(ChipAnim { prefix, id, .. }) = anim {
+            animate_color(format!("{prefix}_border_{id}"), border, spec)
+        } else {
+            border
+        };
         if config.border_width.0 > 0.0 && border != Color::TRANSPARENT {
             m = m.border(config.border_width, border, shape);
         }
+    }
+
+    if anim.is_some_and(|animation| animation.animate_size) {
+        m = m.animate_content_size(th.motion.fast_spatial);
     }
 
     m = apply_m3_clickable(m, &ch_source, label_color, is_enabled, on_click);
@@ -365,6 +375,7 @@ pub fn FilterChip(
         Some(ChipAnim {
             prefix: "fc",
             id: *id,
+            animate_size: true,
         }),
         on_click,
         ChipContent {
@@ -392,6 +403,7 @@ pub fn ElevatedFilterChip(
         Some(ChipAnim {
             prefix: "efc",
             id: *id,
+            animate_size: true,
         }),
         on_click,
         ChipContent {
@@ -462,6 +474,7 @@ pub fn InputChip(
         Some(ChipAnim {
             prefix: "ic",
             id: *id,
+            animate_size: false,
         }),
         on_click,
         ChipContent {
