@@ -333,7 +333,7 @@ impl LazyAxis {
             viewport: Cell::new(0.0),
             content: signal(0.0),
             overscroll: signal(0.0),
-            overscroll_enabled: Cell::new(cfg!(target_os = "ios")),
+            overscroll_enabled: Cell::new(true),
             last_axis_velocity: Cell::new(0.0),
         }
     }

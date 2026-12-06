@@ -273,12 +273,6 @@ pub const SCROLL_RELEASE_VELOCITY_HORIZON_MS: u128 = 100;
 /// Rubber-band asymptote: overscroll never stretches past this many px.
 pub const SCROLL_OVERSROLL_BAND_MAX: f32 = 150.0;
 
-/// Whether rubber-band overscroll is on by default. Compose parity: iOS
-/// rubber-bands (CupertinoOverscrollEffect), Android stretches with
-/// hard-clamped content (EdgeEffect), desktop and web have none. Repose has
-/// no stretch effect, so other platforms hard-clamp at the edges.
-pub const DEFAULT_OVERSCROLL_ENABLED: bool = cfg!(target_os = "ios");
-
 /// Clamp a scroll offset into `[0, max]` with NaN/inf sanitization.
 /// `f32::clamp` propagates NaN, so one bad write would poison the offset
 /// signal permanently (every later frame reads NaN). Central helper so all
@@ -672,7 +666,7 @@ impl ScrollState {
             content_height: signal(0.0),
             physics: Rc::new(RefCell::new(ScrollPhysics::new())),
             overscroll: signal(0.0),
-            overscroll_enabled: Cell::new(DEFAULT_OVERSCROLL_ENABLED),
+            overscroll_enabled: Cell::new(true),
             parent_connection: Rc::new(RefCell::new(None)),
             show_scrollbar: Cell::new(true),
             reversed: Rc::new(Cell::new(false)),
@@ -1013,7 +1007,7 @@ impl HorizontalScrollState {
             content_width: signal(0.0),
             physics: Rc::new(RefCell::new(ScrollPhysics::new())),
             overscroll: signal(0.0),
-            overscroll_enabled: Cell::new(DEFAULT_OVERSCROLL_ENABLED),
+            overscroll_enabled: Cell::new(true),
             parent_connection: Rc::new(RefCell::new(None)),
             show_scrollbar: Cell::new(true),
             reversed: Rc::new(Cell::new(false)),
@@ -1340,7 +1334,7 @@ impl ScrollStateXY {
             physics_y: Rc::new(RefCell::new(ScrollPhysics::new())),
             os_x: signal(0.0),
             os_y: signal(0.0),
-            overscroll_enabled: Cell::new(DEFAULT_OVERSCROLL_ENABLED),
+            overscroll_enabled: Cell::new(true),
             parent_connection: Rc::new(RefCell::new(None)),
             show_scrollbar: Cell::new(true),
             reversed_x: Rc::new(Cell::new(false)),
