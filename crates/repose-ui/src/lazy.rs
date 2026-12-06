@@ -663,33 +663,44 @@ where
 
     let on_scroll = {
         let st = state.clone();
-        Rc::new(move |d: repose_core::Vec2| -> repose_core::Vec2 {
-            let d = run_pre_scroll(&st.core.parent_connection, d);
-            let ch = st.core.axis.content.get();
-            let ch = if ch > 0.0 { ch } else { content_height_px };
-            let leftover_y_px = reverse_delta(
-                st.scroll_immediate(reverse_delta(d.y, reverse_layout), ch),
-                reverse_layout,
-            );
-            let result = repose_core::Vec2 {
-                x: d.x,
-                y: leftover_y_px,
-            };
-            let consumed = repose_core::Vec2 {
-                x: d.x - result.x,
-                y: d.y - result.y,
-            };
-            let after_parent = run_post_scroll(
-                &st.core.parent_connection,
-                consumed,
-                result,
-                NestedScrollSource::UserInput,
-            );
-            repose_core::Vec2 {
-                x: after_parent.x,
-                y: st.apply_overscroll(reverse_delta(after_parent.y, reverse_layout), ch),
-            }
-        })
+        Rc::new(
+            move |d: repose_core::Vec2,
+                  source: repose_core::input::ScrollSource|
+                  -> repose_core::Vec2 {
+                // Axis space already encodes reverse layout (offset grows
+                // toward the start). Touch deltas arrive as -finger_delta:
+                // finger-up must increase the axis offset in BOTH layouts
+                // (normal: toward newer, reverse: toward older). Wheel
+                // deltas arrive as visual scroll (positive = toward the
+                // end), so they flip in reverse layout. Mirrors Compose,
+                // where performScroll reverseIfNeeded()s the normalized
+                // delta and the lazy state interprets it in axis space.
+                let flip = reverse_layout && source != repose_core::input::ScrollSource::Touch;
+                let to_axis = |v: f32| if flip { -v } else { v };
+                let d = run_pre_scroll(&st.core.parent_connection, d);
+                let ch = st.core.axis.content.get();
+                let ch = if ch > 0.0 { ch } else { content_height_px };
+                let leftover_y_px = to_axis(st.scroll_immediate(to_axis(d.y), ch));
+                let result = repose_core::Vec2 {
+                    x: d.x,
+                    y: leftover_y_px,
+                };
+                let consumed = repose_core::Vec2 {
+                    x: d.x - result.x,
+                    y: d.y - result.y,
+                };
+                let after_parent = run_post_scroll(
+                    &st.core.parent_connection,
+                    consumed,
+                    result,
+                    NestedScrollSource::UserInput,
+                );
+                repose_core::Vec2 {
+                    x: after_parent.x,
+                    y: to_axis(st.apply_overscroll(to_axis(after_parent.y), ch)),
+                }
+            },
+        )
     };
 
     let set_viewport = {
@@ -751,11 +762,12 @@ where
         })
     };
 
-    let on_scroll: Option<Rc<dyn Fn(Vec2) -> Vec2>> = if user_scroll_enabled {
-        Some(on_scroll)
-    } else {
-        None
-    };
+    let on_scroll: Option<Rc<dyn Fn(Vec2, repose_core::input::ScrollSource) -> Vec2>> =
+        if user_scroll_enabled {
+            Some(on_scroll)
+        } else {
+            None
+        };
     let tick_scroll: Option<Rc<dyn Fn()>> = if user_scroll_enabled {
         Some(tick_scroll)
     } else {
@@ -767,8 +779,8 @@ where
         Rc::new(move |conn| st.set_nested_scroll_parent(conn))
     };
     let binding = ScrollAxisBinding {
-        on_scroll,
-        on_scroll_with_source: None,
+        on_scroll: None,
+        on_scroll_with_source: on_scroll,
         set_viewport_main: (!measured).then_some(set_viewport as Rc<dyn Fn(f32)>),
         set_content_main: (!measured).then_some(measured_h_px as Rc<dyn Fn(f32)>),
         get_offset_main: Some(get_scroll),
@@ -1213,29 +1225,30 @@ where
 
     let on_scroll = {
         let st = state.clone();
-        Rc::new(move |d: Vec2| -> Vec2 {
-            let d = run_pre_scroll(&st.core.parent_connection, d);
-            let ch = st.core.axis.content.get();
-            let ch = if ch > 0.0 { ch } else { content_height_px };
-            let result = Vec2 {
-                x: d.x,
-                y: reverse_delta(
-                    st.scroll_immediate(reverse_delta(d.y, reverse_layout), ch),
-                    reverse_layout,
-                ),
-            };
-            let consumed = d - result;
-            let after_parent = run_post_scroll(
-                &st.core.parent_connection,
-                consumed,
-                result,
-                NestedScrollSource::UserInput,
-            );
-            Vec2 {
-                x: after_parent.x,
-                y: st.apply_overscroll(reverse_delta(after_parent.y, reverse_layout), ch),
-            }
-        })
+        Rc::new(
+            move |d: Vec2, source: repose_core::input::ScrollSource| -> Vec2 {
+                let flip = reverse_layout && source != repose_core::input::ScrollSource::Touch;
+                let to_axis = |v: f32| if flip { -v } else { v };
+                let d = run_pre_scroll(&st.core.parent_connection, d);
+                let ch = st.core.axis.content.get();
+                let ch = if ch > 0.0 { ch } else { content_height_px };
+                let result = Vec2 {
+                    x: d.x,
+                    y: to_axis(st.scroll_immediate(to_axis(d.y), ch)),
+                };
+                let consumed = d - result;
+                let after_parent = run_post_scroll(
+                    &st.core.parent_connection,
+                    consumed,
+                    result,
+                    NestedScrollSource::UserInput,
+                );
+                Vec2 {
+                    x: after_parent.x,
+                    y: to_axis(st.apply_overscroll(to_axis(after_parent.y), ch)),
+                }
+            },
+        )
     };
 
     let set_viewport = {
@@ -1297,11 +1310,12 @@ where
         })
     };
 
-    let on_scroll: Option<Rc<dyn Fn(Vec2) -> Vec2>> = if user_scroll_enabled {
-        Some(on_scroll)
-    } else {
-        None
-    };
+    let on_scroll: Option<Rc<dyn Fn(Vec2, repose_core::input::ScrollSource) -> Vec2>> =
+        if user_scroll_enabled {
+            Some(on_scroll)
+        } else {
+            None
+        };
     let tick_scroll: Option<Rc<dyn Fn()>> = if user_scroll_enabled {
         Some(tick_scroll)
     } else {
@@ -1316,8 +1330,8 @@ where
     };
     View::new(0, ViewKind::Box)
         .modifier(modifier.vertical_scroll(ScrollAxisBinding {
-            on_scroll,
-            on_scroll_with_source: None,
+            on_scroll: None,
+            on_scroll_with_source: on_scroll,
             set_viewport_main: Some(set_viewport),
             set_content_main: Some(Rc::new(move |h| measured_h(h))),
             get_offset_main: Some(get_scroll),
@@ -1494,29 +1508,30 @@ where
 
     let on_scroll = {
         let st = state.clone();
-        Rc::new(move |d: Vec2| -> Vec2 {
-            let d = run_pre_scroll(&st.core.parent_connection, d);
-            let cw = st.core.axis.content.get();
-            let cw = if cw > 0.0 { cw } else { content_width_px };
-            let result = Vec2 {
-                x: reverse_delta(
-                    st.scroll_immediate(reverse_delta(d.x, reverse_layout), cw),
-                    reverse_layout,
-                ),
-                y: d.y,
-            };
-            let consumed = d - result;
-            let after_parent = run_post_scroll(
-                &st.core.parent_connection,
-                consumed,
-                result,
-                NestedScrollSource::UserInput,
-            );
-            Vec2 {
-                x: st.apply_overscroll(reverse_delta(after_parent.x, reverse_layout), cw),
-                y: after_parent.y,
-            }
-        })
+        Rc::new(
+            move |d: Vec2, source: repose_core::input::ScrollSource| -> Vec2 {
+                let flip = reverse_layout && source != repose_core::input::ScrollSource::Touch;
+                let to_axis = |v: f32| if flip { -v } else { v };
+                let d = run_pre_scroll(&st.core.parent_connection, d);
+                let cw = st.core.axis.content.get();
+                let cw = if cw > 0.0 { cw } else { content_width_px };
+                let result = Vec2 {
+                    x: to_axis(st.scroll_immediate(to_axis(d.x), cw)),
+                    y: d.y,
+                };
+                let consumed = d - result;
+                let after_parent = run_post_scroll(
+                    &st.core.parent_connection,
+                    consumed,
+                    result,
+                    NestedScrollSource::UserInput,
+                );
+                Vec2 {
+                    x: to_axis(st.apply_overscroll(to_axis(after_parent.x), cw)),
+                    y: after_parent.y,
+                }
+            },
+        )
     };
 
     let set_viewport_w = {
@@ -1578,11 +1593,12 @@ where
         })
     };
 
-    let on_scroll: Option<Rc<dyn Fn(Vec2) -> Vec2>> = if user_scroll_enabled {
-        Some(on_scroll)
-    } else {
-        None
-    };
+    let on_scroll: Option<Rc<dyn Fn(Vec2, repose_core::input::ScrollSource) -> Vec2>> =
+        if user_scroll_enabled {
+            Some(on_scroll)
+        } else {
+            None
+        };
     let tick_scroll: Option<Rc<dyn Fn()>> = if user_scroll_enabled {
         Some(tick_scroll)
     } else {
@@ -1598,8 +1614,8 @@ where
     };
     View::new(0, ViewKind::Box)
         .modifier(modifier.horizontal_scroll(ScrollAxisBinding {
-            on_scroll,
-            on_scroll_with_source: None,
+            on_scroll: None,
+            on_scroll_with_source: on_scroll,
             set_viewport_main: Some(set_viewport_w),
             set_content_main: Some(set_content_w),
             get_offset_main: Some(get_scroll),
@@ -1844,29 +1860,30 @@ where
 
     let on_scroll = {
         let st = state.clone();
-        Rc::new(move |d: Vec2| -> Vec2 {
-            let d = run_pre_scroll(&st.core.parent_connection, d);
-            let cw = st.core.axis.content.get();
-            let cw = if cw > 0.0 { cw } else { content_width_px };
-            let result = Vec2 {
-                x: reverse_delta(
-                    st.scroll_immediate(reverse_delta(d.x, reverse_layout), cw),
-                    reverse_layout,
-                ),
-                y: d.y,
-            };
-            let consumed = d - result;
-            let after_parent = run_post_scroll(
-                &st.core.parent_connection,
-                consumed,
-                result,
-                NestedScrollSource::UserInput,
-            );
-            Vec2 {
-                x: st.apply_overscroll(reverse_delta(after_parent.x, reverse_layout), cw),
-                y: after_parent.y,
-            }
-        })
+        Rc::new(
+            move |d: Vec2, source: repose_core::input::ScrollSource| -> Vec2 {
+                let flip = reverse_layout && source != repose_core::input::ScrollSource::Touch;
+                let to_axis = |v: f32| if flip { -v } else { v };
+                let d = run_pre_scroll(&st.core.parent_connection, d);
+                let cw = st.core.axis.content.get();
+                let cw = if cw > 0.0 { cw } else { content_width_px };
+                let result = Vec2 {
+                    x: to_axis(st.scroll_immediate(to_axis(d.x), cw)),
+                    y: d.y,
+                };
+                let consumed = d - result;
+                let after_parent = run_post_scroll(
+                    &st.core.parent_connection,
+                    consumed,
+                    result,
+                    NestedScrollSource::UserInput,
+                );
+                Vec2 {
+                    x: to_axis(st.apply_overscroll(to_axis(after_parent.x), cw)),
+                    y: after_parent.y,
+                }
+            },
+        )
     };
 
     let set_viewport_w = {
@@ -1928,11 +1945,12 @@ where
         })
     };
 
-    let on_scroll: Option<Rc<dyn Fn(Vec2) -> Vec2>> = if user_scroll_enabled {
-        Some(on_scroll)
-    } else {
-        None
-    };
+    let on_scroll: Option<Rc<dyn Fn(Vec2, repose_core::input::ScrollSource) -> Vec2>> =
+        if user_scroll_enabled {
+            Some(on_scroll)
+        } else {
+            None
+        };
     let tick_scroll: Option<Rc<dyn Fn()>> = if user_scroll_enabled {
         Some(tick_scroll)
     } else {
@@ -1947,8 +1965,8 @@ where
         Rc::new(move |conn| st.set_nested_scroll_parent(conn))
     };
     let binding = ScrollAxisBinding {
-        on_scroll,
-        on_scroll_with_source: None,
+        on_scroll: None,
+        on_scroll_with_source: on_scroll,
         set_viewport_main: Some(set_viewport_w),
         set_content_main: Some(set_content_w),
         get_offset_main: Some(get_scroll),
@@ -2226,28 +2244,29 @@ where
 
     let on_scroll = {
         let st = state.clone();
-        Rc::new(move |d: Vec2| -> Vec2 {
-            let d = run_pre_scroll(&st.core.parent_connection, d);
-            let ch = st.core.axis.content.get().max(st.core.axis.viewport.get());
-            let result = Vec2 {
-                x: d.x,
-                y: reverse_delta(
-                    st.scroll_immediate(reverse_delta(d.y, reverse_layout), ch),
-                    reverse_layout,
-                ),
-            };
-            let consumed = d - result;
-            let after_parent = run_post_scroll(
-                &st.core.parent_connection,
-                consumed,
-                result,
-                NestedScrollSource::UserInput,
-            );
-            Vec2 {
-                x: after_parent.x,
-                y: st.apply_overscroll(reverse_delta(after_parent.y, reverse_layout), ch),
-            }
-        })
+        Rc::new(
+            move |d: Vec2, source: repose_core::input::ScrollSource| -> Vec2 {
+                let flip = reverse_layout && source != repose_core::input::ScrollSource::Touch;
+                let to_axis = |v: f32| if flip { -v } else { v };
+                let d = run_pre_scroll(&st.core.parent_connection, d);
+                let ch = st.core.axis.content.get().max(st.core.axis.viewport.get());
+                let result = Vec2 {
+                    x: d.x,
+                    y: to_axis(st.scroll_immediate(to_axis(d.y), ch)),
+                };
+                let consumed = d - result;
+                let after_parent = run_post_scroll(
+                    &st.core.parent_connection,
+                    consumed,
+                    result,
+                    NestedScrollSource::UserInput,
+                );
+                Vec2 {
+                    x: after_parent.x,
+                    y: to_axis(st.apply_overscroll(to_axis(after_parent.y), ch)),
+                }
+            },
+        )
     };
 
     let set_viewport = {
@@ -2307,11 +2326,12 @@ where
         })
     };
 
-    let on_scroll: Option<Rc<dyn Fn(Vec2) -> Vec2>> = if user_scroll_enabled {
-        Some(on_scroll)
-    } else {
-        None
-    };
+    let on_scroll: Option<Rc<dyn Fn(Vec2, repose_core::input::ScrollSource) -> Vec2>> =
+        if user_scroll_enabled {
+            Some(on_scroll)
+        } else {
+            None
+        };
     let tick_scroll: Option<Rc<dyn Fn()>> = if user_scroll_enabled {
         Some(tick_scroll)
     } else {
@@ -2326,8 +2346,8 @@ where
     };
     View::new(0, ViewKind::Box)
         .modifier(modifier.vertical_scroll(ScrollAxisBinding {
-            on_scroll,
-            on_scroll_with_source: None,
+            on_scroll: None,
+            on_scroll_with_source: on_scroll,
             set_viewport_main: Some(set_viewport),
             set_content_main: Some(Rc::new(move |h| measured_h(h))),
             get_offset_main: Some(get_scroll),

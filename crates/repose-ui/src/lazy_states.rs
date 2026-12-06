@@ -333,7 +333,7 @@ impl LazyAxis {
             viewport: Cell::new(0.0),
             content: signal(0.0),
             overscroll: signal(0.0),
-            overscroll_enabled: Cell::new(true),
+            overscroll_enabled: Cell::new(cfg!(target_os = "ios")),
             last_axis_velocity: Cell::new(0.0),
         }
     }
@@ -1353,6 +1353,7 @@ mod tests {
     #[test]
     fn overscroll_absorbs_at_edge_and_decays() {
         let st = seeded();
+        st.set_overscroll_enabled(true);
         st.set_offset(0.0, 4000.0);
         // Push past the start edge: nothing left to consume.
         let leftover = st.apply_overscroll(-60.0, 4000.0);

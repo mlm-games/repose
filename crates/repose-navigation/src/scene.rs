@@ -125,8 +125,8 @@ pub fn SceneTransitionHostWithMotion<K: PartialEq + 'static>(
         .0;
     let reverse = state.direction == TransitionDir::Pop;
     let (enter_offset, exit_offset, enter_scale, exit_scale) = match (motion, reverse) {
-        (SceneMotion::Slide, true) => (-width, width, 1.0, 1.0),
-        (SceneMotion::Slide, false) => (width, -width / 3.0, 1.0, 1.0),
+        (SceneMotion::Slide, true) => (-width / 4.0, width, 1.0, 1.0),
+        (SceneMotion::Slide, false) => (width, -width / 4.0, 1.0, 1.0),
         (SceneMotion::Fade, _) => (0.0, 0.0, 1.0, 1.0),
         (SceneMotion::Scale, true) => (0.0, 0.0, 1.0, 1.0 - 0.10 * progress),
         (SceneMotion::Scale, false) => (0.0, 0.0, 0.90 + 0.10 * progress, 1.0),

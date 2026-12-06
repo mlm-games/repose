@@ -29,6 +29,12 @@ pub struct BackGesture {
     pub progress: f32,
     /// The screen edge the gesture started from.
     pub edge: SwipeEdge,
+    /// The finger's Y in window px, last reported by the platform.
+    ///
+    /// Retained after the finger lifts, like [`edge`](Self::edge), so a
+    /// settling view keeps following the gesture's last position. `0.0`
+    /// before any gesture.
+    pub touch_y: f32,
 }
 
 /// The edge a back gesture started from.
@@ -46,6 +52,7 @@ pub enum SwipeEdge {
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static EDGE_RIGHT: AtomicBool = AtomicBool::new(false);
 static PROGRESS_BITS: AtomicU32 = AtomicU32::new(0);
+static TOUCH_Y_BITS: AtomicU32 = AtomicU32::new(0);
 static SETTLE_BITS: AtomicU32 = AtomicU32::new(0);
 static SETTLE_START: Mutex<Option<web_time::Instant>> = Mutex::new(None);
 static COMMIT_BITS: AtomicU32 = AtomicU32::new(0);
@@ -63,6 +70,7 @@ pub fn gesture() -> BackGesture {
         active: active(),
         progress: progress(),
         edge: edge(),
+        touch_y: touch_y(),
     }
 }
 
@@ -87,6 +95,23 @@ pub fn edge() -> SwipeEdge {
 pub fn set_edge(edge: SwipeEdge) {
     let right = edge == SwipeEdge::Right;
     if EDGE_RIGHT.swap(right, Ordering::Relaxed) != right {
+        crate::request_frame();
+    }
+}
+
+/// The finger's most recently reported Y in window px.
+pub fn touch_y() -> f32 {
+    f32::from_bits(TOUCH_Y_BITS.load(Ordering::Relaxed))
+}
+
+/// Record the finger's current Y in window px.
+pub fn set_touch_y(touch_y: f32) {
+    let touch_y = if touch_y.is_finite() {
+        touch_y.max(0.0)
+    } else {
+        0.0
+    };
+    if TOUCH_Y_BITS.swap(touch_y.to_bits(), Ordering::Relaxed) != touch_y.to_bits() {
         crate::request_frame();
     }
 }

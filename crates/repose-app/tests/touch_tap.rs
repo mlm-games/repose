@@ -26,8 +26,10 @@ fn drag_region(id: u64, r: Rect) -> HitRegion {
     HitRegion {
         id,
         rect: r,
-        on_pointer_move: Some(Rc::new(move |_ev| *moved.borrow_mut() += 1)),
-        drag_owner: true,
+        on_pointer_move: Some(Rc::new(move |ev| {
+            *moved.borrow_mut() += 1;
+            ev.consume();
+        })),
         ..Default::default()
     }
 }

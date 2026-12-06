@@ -1927,16 +1927,11 @@ impl ReposeRuntime {
         if dnd::is_dragging() {
             return true;
         }
-        if let Some(cid) = self.touch_presses.get(&tid).map(|state| state.capture_id)
-            && self.frame_cache.as_ref().is_some_and(|frame| {
-                frame
-                    .hit_regions
-                    .iter()
-                    .any(|hit| hit.id == cid && hit.drag_owner)
-            })
-        {
-            return true;
-        }
+        // Ownership comes from actual consumption only (Compose parity):
+        // a child drag recognizer wins once IT consumes movement past its
+        // slop in its own orientation. Merely having an on_pointer_move
+        // handler (e.g. a horizontal swipe row) must not block an ancestor
+        // vertical scroll for the whole gesture.
         self.touch_move_consumers.contains(&tid)
     }
 

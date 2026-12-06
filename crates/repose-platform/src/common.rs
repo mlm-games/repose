@@ -54,17 +54,38 @@ use repose_core::input::Modifiers;
 use repose_core::runtime::Frame;
 use repose_core::{RenderBackend, Vec2};
 
+fn pack_fps(fps: Option<f32>) -> u32 {
+    fps.filter(|fps| fps.is_finite() && *fps > 0.0)
+        .map(|fps| fps.to_bits().max(1))
+        .unwrap_or(0)
+}
+
+fn unpack_fps(bits: u32) -> Option<f32> {
+    (bits != 0).then(|| f32::from_bits(bits))
+}
+
 pub(crate) struct FramePacer {
     last_render: Option<web_time::Instant>,
-    max_fps: Option<f32>,
+    /// Zero means no cap. A rate can be changed at runtime, which a host whose
+    /// guest core picks its own frame rate needs.
+    max_fps: std::sync::atomic::AtomicU32,
 }
 
 impl FramePacer {
     pub(crate) fn new(max_fps: Option<f32>) -> Self {
         Self {
             last_render: None,
-            max_fps,
+            max_fps: std::sync::atomic::AtomicU32::new(pack_fps(max_fps)),
         }
+    }
+
+    pub(crate) fn max_fps(&self) -> Option<f32> {
+        unpack_fps(self.max_fps.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    pub(crate) fn set_max_fps(&self, max_fps: Option<f32>) {
+        self.max_fps
+            .store(pack_fps(max_fps), std::sync::atomic::Ordering::Relaxed);
     }
 
     pub(crate) fn due(&self, now: web_time::Instant) -> bool {
@@ -73,7 +94,7 @@ impl FramePacer {
 
     pub(crate) fn deadline(&self, now: web_time::Instant) -> Option<web_time::Instant> {
         let interval = {
-            let fps = self.max_fps.filter(|fps| fps.is_finite() && *fps > 0.0)?;
+            let fps = self.max_fps().filter(|fps| fps.is_finite() && *fps > 0.0)?;
             web_time::Duration::from_secs_f64((1.0 / f64::from(fps)).clamp(0.0, 1.0))
         };
         let deadline = self.last_render.map(|last| last + interval)?;
@@ -278,6 +299,7 @@ pub fn sync_viewport(
     } else {
         width as f32 / size.width as f32
     };
+
     rt.set_viewport_and_scale(width, height, scale * fitted);
     if let Some(b) = backend.as_mut() {
         b.set_pixels_per_point(scale * fitted);

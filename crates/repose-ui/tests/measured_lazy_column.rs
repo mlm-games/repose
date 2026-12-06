@@ -96,8 +96,14 @@ fn measures_wrapped_rows_on_the_first_frame_and_across_reverse_scroll() {
             assert_eq!(*last, 0);
             assert!(((rect.y + rect.h) - 270.0).abs() <= 1.0, "{rect:?}");
         }
-        let scroll = hits.iter().find_map(|hit| hit.on_scroll.as_ref()).unwrap();
-        scroll(Vec2 { x: 0.0, y: -85.0 });
+        let scroll = hits
+            .iter()
+            .find_map(|hit| hit.on_scroll_with_source.as_ref())
+            .unwrap();
+        scroll(
+            Vec2 { x: 0.0, y: -85.0 },
+            repose_core::input::ScrollSource::Wheel,
+        );
     }
     assert!(shown.len() >= 7, "{shown:?}");
 }

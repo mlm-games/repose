@@ -1919,6 +1919,7 @@ impl Modifier {
         let drag_pos = crate::state::remember_mutable(Vec2::default);
         let press_pos = crate::state::remember_mutable(Vec2::default);
         let dragging = crate::state::remember_mutable(|| false);
+        let rejected = crate::state::remember_mutable(|| false);
         let last_time = crate::state::remember_mutable(|| None::<web_time::Instant>);
         let last_pos = crate::state::remember_mutable(|| None::<Vec2>);
         let velocity = crate::state::remember_mutable(|| 0.0f32);
@@ -1942,12 +1943,14 @@ impl Modifier {
         let finish_drag = {
             let pointer = pointer.clone();
             let dragging = dragging.clone();
+            let rejected = rejected.clone();
             let velocity = velocity.clone();
             Rc::new(move |event: PointerEvent| {
                 if pointer.get() != Some((event.kind, event.id)) {
                     return;
                 }
                 pointer.set(None);
+                rejected.set(false);
                 if *dragging.get() {
                     dragging.set(false);
                     on_drag_stopped(*velocity.get());
@@ -1959,6 +1962,7 @@ impl Modifier {
             let drag_pos = drag_pos.clone();
             let press_pos = press_pos.clone();
             let dragging = dragging.clone();
+            let rejected = rejected.clone();
             let last_time = last_time.clone();
             let last_pos = last_pos.clone();
             let velocity = velocity.clone();
@@ -1969,6 +1973,7 @@ impl Modifier {
                     return;
                 }
                 pointer.set(Some((ev.kind, ev.id)));
+                rejected.set(false);
                 press_pos.set(ev.position);
                 drag_pos.set(ev.position);
                 last_pos.set(Some(ev.position));
@@ -1983,6 +1988,7 @@ impl Modifier {
             let drag_pos = drag_pos.clone();
             let press_pos = press_pos.clone();
             let dragging = dragging.clone();
+            let rejected = rejected.clone();
             let last_time = last_time.clone();
             let last_pos = last_pos.clone();
             let velocity = velocity.clone();
@@ -1994,6 +2000,9 @@ impl Modifier {
                     return;
                 }
                 if !*dragging.get() {
+                    if *rejected.get() {
+                        return;
+                    }
                     let dx = ev.position.x - press_pos.get().x;
                     let dy = ev.position.y - press_pos.get().y;
                     let dist = match axis {
@@ -2004,11 +2013,26 @@ impl Modifier {
                     if dist < slop {
                         return;
                     }
+                    // Orientation lock (Compose awaitTouchSlopOrCancellation):
+                    // past slop in the wrong dominant axis loses this gesture
+                    // to the ancestor scroller for the rest of the pointer's
+                    // life; it must not claim later moves either.
+                    let dominant = match axis {
+                        Some(DragOrientation::Horizontal) => dx.abs() > dy.abs(),
+                        Some(DragOrientation::Vertical) => dy.abs() > dx.abs(),
+                        None => true,
+                    };
+                    if !dominant {
+                        rejected.set(true);
+                        pointer.set(None);
+                        return;
+                    }
                     dragging.set(true);
                     on_drag_started();
                     drag_pos.set(ev.position);
                     last_pos.set(Some(ev.position));
                     last_time.set(Some(web_time::Instant::now()));
+                    ev.consume();
                     return;
                 }
                 let prev = *drag_pos.get();
@@ -2032,6 +2056,7 @@ impl Modifier {
                     last_time.set(Some(now));
                 }
                 on_drag(delta);
+                ev.consume();
                 crate::frame_clock::request_frame();
             }
         })

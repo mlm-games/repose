@@ -48,6 +48,46 @@ pub fn set_continuous_redraw(enabled: bool) {
     }
 }
 
+/// Runtime cap on the presentation rate, overriding
+/// [`AndroidOptions::common.max_fps`]. `None` leaves the presentation uncapped.
+///
+/// A guest core that locks its simulation to its own preferred frame rate needs
+/// this: without the cap the host presents as fast as the device allows and the
+/// core's frame-locked logic runs that much faster than intended.
+#[cfg(target_os = "android")]
+static MAX_FPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(target_os = "android")]
+fn pack_fps(fps: Option<f32>) -> u32 {
+    fps.filter(|fps| fps.is_finite() && *fps > 0.0)
+        .map(|fps| fps.to_bits().max(1))
+        .unwrap_or(0)
+}
+
+#[cfg(target_os = "android")]
+fn unpack_fps(bits: u32) -> Option<f32> {
+    (bits != 0).then(|| f32::from_bits(bits))
+}
+
+/// Cap the presentation rate at runtime. `None` presents uncapped.
+#[cfg(target_os = "android")]
+pub fn set_max_fps(max_fps: Option<f32>) {
+    MAX_FPS.store(pack_fps(max_fps), Ordering::Relaxed);
+    repose_core::request_frame();
+    crate::wake_event_loop();
+}
+
+fn effective_max_fps(configured: Option<f32>) -> Option<f32> {
+    #[cfg(target_os = "android")]
+    {
+        unpack_fps(MAX_FPS.load(Ordering::Relaxed)).or(configured)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        configured
+    }
+}
+
 /// Gesture phases arrive on the Java main thread; the render loop owns all of
 /// the state they affect, so they are queued here and woken through the event
 /// loop proxy.
@@ -121,6 +161,20 @@ pub fn run_android_app_with_options(
     repose_core::animation::set_clock(Box::new(repose_core::animation::SystemClock));
     repose_core::back::set_gesture(false, 0.0);
     rlobkit_app_events::back::set_handled(false);
+    // Forward system insets into the locals defaults (the Repose analog of
+    // Compose providing LocalWindowInsets from the platform window).
+    // Scaffold consumes these; apps must not register their own callback
+    // (the subscriber is single).
+    rlobkit_app_events::insets::set_on_insets(|i| {
+        repose_core::locals::set_window_insets_default(repose_core::locals::WindowInsets {
+            top: i.top.max(i.display_cutout.top as f32),
+            bottom: i.bottom,
+            left: i.left.max(i.display_cutout.left as f32),
+            right: i.right.max(i.display_cutout.right as f32),
+            ime_bottom: i.ime_bottom.max(0.0),
+        });
+        crate::wake_event_loop();
+    });
     let event_loop = winit::event_loop::EventLoopBuilder::new()
         .with_android_app(app)
         .build()?;
@@ -199,9 +253,18 @@ pub fn run_android_app_with_options(
                 render_retry_pending: false,
                 render_retry_at: None,
 
-                frame_pacer: rc::FramePacer::new(options.common.max_fps),
+                frame_pacer: rc::FramePacer::new(effective_max_fps(options.common.max_fps)),
                 redraw_deferred: false,
                 pending_back: false,
+            }
+        }
+
+        /// Mirrors the runtime cap onto the pacer, which was built from the
+        /// static option and outlives any later override.
+        fn apply_max_fps(&self) {
+            let cap = effective_max_fps(self.options.common.max_fps);
+            if self.frame_pacer.max_fps() != cap {
+                self.frame_pacer.set_max_fps(cap);
             }
         }
 
@@ -510,14 +573,20 @@ pub fn run_android_app_with_options(
             }
             while let Some(event) = take_back_event() {
                 match event {
-                    rlobkit_app_events::back::BackEvent::Started { edge } => {
+                    rlobkit_app_events::back::BackEvent::Started { edge, touch_y } => {
                         self.flush_pending_back();
                         repose_core::back::set_edge(back_edge(edge));
+                        repose_core::back::set_touch_y(touch_y);
                         repose_core::back::set_gesture(true, 0.0);
                     }
-                    rlobkit_app_events::back::BackEvent::Progress { progress, edge } => {
+                    rlobkit_app_events::back::BackEvent::Progress {
+                        progress,
+                        edge,
+                        touch_y,
+                    } => {
                         self.flush_pending_back();
                         repose_core::back::set_edge(back_edge(edge));
+                        repose_core::back::set_touch_y(touch_y);
                         repose_core::back::set_gesture(true, progress);
                     }
                     rlobkit_app_events::back::BackEvent::Cancelled => {
@@ -1085,6 +1154,7 @@ pub fn run_android_app_with_options(
                 }
                 self.render_retry_pending = false;
                 self.render_retry_at = None;
+                self.apply_max_fps();
                 if self.frame_pacer.due(now) {
                     rc::request_redraw(&self.window);
                 } else if let Some(deadline) = self.frame_pacer.deadline(now) {

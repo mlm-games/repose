@@ -352,9 +352,15 @@ impl TransformableState {
             return false;
         }
         match gesture {
-            crate::shortcuts::Gesture::PinchWithCenter { delta_scale, .. } => {
+            crate::shortcuts::Gesture::PinchWithCenter {
+                delta_scale,
+                center,
+            } => {
                 self.last_pinch.set(Some(Instant::now()));
-                (self.on_transform)(*delta_scale, crate::Vec2::ZERO, 0.0);
+                // Second argument is the pinch centroid for pinch events
+                // (the pan delta for Pan events), so zoom can pivot on the
+                // fingers like Compose's TransformableState.
+                (self.on_transform)(*delta_scale, *center, 0.0);
                 request_frame();
                 true
             }
