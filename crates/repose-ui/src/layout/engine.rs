@@ -359,19 +359,23 @@ impl LayoutEngine {
                 let scope = self.tree.layout_content_scope(id);
                 let previous =
                     if self.taffy_map.contains_key(&id) || self.node_to_scope.contains_key(&id) {
-                        self.raw_layout_for_node(id).size
+                        Some(self.raw_layout_for_node(id).size)
                     } else {
-                        Default::default()
+                        None
                     };
                 let viewport = Vec2 {
-                    x: finite_or(
-                        scope.max_width.to_px().0,
-                        finite_or(previous.width, size_px.0 as f32),
-                    ),
-                    y: finite_or(
-                        scope.max_height.to_px().0,
-                        finite_or(previous.height, size_px.1 as f32),
-                    ),
+                    x: previous
+                        .filter(|size| size.width > 0.0 && size.width.is_finite())
+                        .map(|size| size.width)
+                        .unwrap_or_else(|| {
+                            finite_or(scope.max_width.to_px().0, size_px.0 as f32)
+                        }),
+                    y: previous
+                        .filter(|size| size.height > 0.0 && size.height.is_finite())
+                        .map(|size| size.height)
+                        .unwrap_or_else(|| {
+                            finite_or(scope.max_height.to_px().0, size_px.1 as f32)
+                        }),
                 };
                 let mut measure =
                     |view: &View, width: f32| Self::measure_height_at_width(view, width);
