@@ -374,8 +374,7 @@ fn fling_spline_position(t: f32) -> (f32, f32) {
     (distance_coefficient, velocity_coefficient)
 }
 
-/// Fling distance/duration for an initial velocity, ported from Compose's
-/// `FlingCalculator` ( signed distance follows the velocity sign ).
+/// Fling (signed distance, duration ns) for a velocity. Compose port.
 pub(crate) fn fling_params(velocity: f32, density: f32) -> (f32, u64) {
     if velocity == 0.0 || !velocity.is_finite() {
         return (0.0, 0);
@@ -506,8 +505,7 @@ enum DeltaVelocity {
     Wheel,
 }
 
-/// An in-flight spline fling: position follows the Android Scroller spline
-/// from `start_offset` over `duration_ns`, covering signed `distance`.
+/// In-flight spline fling state.
 #[derive(Clone, Copy)]
 struct FlingState {
     start_offset: f32,
@@ -516,14 +514,8 @@ struct FlingState {
     duration_ns: u64,
 }
 
-/// Handles velocity estimation from input deltas and spline fling decay
-/// (Compose's `splineBasedDecay`), edge snapping, and animation tracking.
-///
-/// Sign conventions: every velocity/offset here is in AXIS space (offset
-/// grows toward the end of the scroll range). Callers convert input deltas
-/// into axis space before recording (see the lazy lists' `to_axis`), and
-/// fling velocity keeps the axis sign end to end — flipping a sign anywhere
-/// in this path makes flings run opposite the drag.
+/// Velocity estimation and spline fling decay. All offsets/velocities are
+/// in axis space; callers convert input deltas before recording.
 #[derive(Clone)]
 pub struct ScrollPhysics {
     pub(crate) vel: f32,
@@ -545,8 +537,7 @@ pub struct ScrollPhysics {
     clamped_velocity: Option<f32>,
     /// Active spline fling, initialized on the first integrating tick.
     fling: Option<FlingState>,
-    /// Recent (time, cumulative consumed offset) samples for release
-    /// velocity estimation over Compose's 100ms tracker horizon.
+    /// Recent (time, cumulative offset) samples for release velocity.
     samples: std::collections::VecDeque<(Instant, f32)>,
     sample_cumulative: f32,
 }
@@ -611,9 +602,7 @@ impl ScrollPhysics {
         self.sample_cumulative = 0.0;
     }
 
-    /// Least-squares slope (px/s) over consumed-offset samples inside the
-    /// 100ms tracker horizon ending at the last sample, mirroring Compose's
-    /// `VelocityTracker` (IMSE) estimate at release.
+    /// Least-squares release velocity over the last 100ms of samples.
     fn estimated_velocity(&self) -> Option<f32> {
         let &(last_t, _) = self.samples.back()?;
         let (mut sum_t, mut sum_y, mut sum_tt, mut sum_ty, mut count) =
@@ -811,12 +800,8 @@ impl ScrollPhysics {
                 return None;
             }
             self.vel = seed;
-            // The fling clock starts at the last drag sample, not at this
-            // tick: initializing at tick time would swallow the first frame
-            // of travel and break release continuity. Credit at most one
-            // frame interval, though — if frames stalled between the last
-            // sample and this tick, Compose's clock (started at release)
-            // would not jump either.
+            // Clock starts at the last drag sample (credited at most one
+            // frame) so release does not lose or jump a frame of travel.
             let start_time = match Instant::now()
                 .checked_sub(std::time::Duration::from_secs_f32(self.last_dt))
             {
