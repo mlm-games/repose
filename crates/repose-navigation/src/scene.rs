@@ -39,7 +39,14 @@ pub fn SceneTransitionHost<K: PartialEq + 'static>(
     spec: AnimationSpec,
     content: View,
 ) -> View {
-    SceneTransitionHostWithMotion(host_key, scene_key, direction, SceneMotion::Slide, spec, content)
+    SceneTransitionHostWithMotion(
+        host_key,
+        scene_key,
+        direction,
+        SceneMotion::Slide,
+        spec,
+        content,
+    )
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
