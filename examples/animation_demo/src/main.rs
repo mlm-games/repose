@@ -28,7 +28,8 @@ fn app(s: &mut Scheduler, _rc: &RenderContext) -> View {
         repose_core::animation::AnimationSpec::fast(),
     );
 
-    let on_color = |target: Color| {        let state = target_color.clone();
+    let on_color = |target: Color| {
+        let state = target_color.clone();
         move || {
             *state.borrow_mut() = target;
             request_frame();
