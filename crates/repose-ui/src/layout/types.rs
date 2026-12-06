@@ -44,8 +44,10 @@ pub(crate) struct ScopeLayoutTree {
 
 impl ScopeLayoutTree {
     pub(crate) fn new() -> Self {
+        let mut taffy = TaffyTree::new();
+        taffy.disable_rounding();
         Self {
-            taffy: TaffyTree::new(),
+            taffy,
             taffy_map: FxHashMap::default(),
             reverse_map: FxHashMap::default(),
             root_taffy_id: None,

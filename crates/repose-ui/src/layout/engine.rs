@@ -460,9 +460,11 @@ impl LayoutEngine {
     }
 
     pub fn new() -> Self {
+        let mut taffy = TaffyTree::new();
+        taffy.disable_rounding();
         Self {
             tree: ViewTree::new(),
-            taffy: TaffyTree::new(),
+            taffy,
             taffy_map: FxHashMap::default(),
             reverse_map: FxHashMap::default(),
             scope_trees: HashMap::new(),

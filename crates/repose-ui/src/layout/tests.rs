@@ -2392,7 +2392,10 @@ fn image_reports_compose_intrinsic_size() {
 
     // Narrower than the source: the whole image scales down, aspect kept.
     let r = sized(Modifier::new().width(Dp(30.0))).expect("image rect");
-    assert_eq!((r.w, r.h), (30.0, 15.0), "width(30) scales the pair down");
+    assert!(
+        (r.w - 30.0).abs() < 1e-3 && (r.h - 15.0).abs() < 1e-3,
+        "width(30) scales the pair down, got {r:?}"
+    );
 
     let r = sized(Modifier::new().height(Dp(25.0))).expect("image rect");
     assert_eq!((r.w, r.h), (50.0, 25.0), "height(25) scales the pair down");
