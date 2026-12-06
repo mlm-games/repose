@@ -14,7 +14,7 @@
 use std::ops::Deref;
 
 use std::any::{Any, TypeId};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::OnceLock;
@@ -37,6 +37,7 @@ pub enum TextDirection {
 
 thread_local! {
     static LOCALS_STACK: RefCell<Vec<HashMap<TypeId, Rc<dyn Any>>>> = RefCell::new(Vec::new());
+    static THEME_FINGERPRINT: Cell<Option<(Theme, u64)>> = const { Cell::new(None) };
 }
 
 #[derive(Clone, Copy)]
@@ -271,9 +272,19 @@ fn fingerprint_color(value: &Color) -> u64 {
 }
 
 fn fingerprint_theme(value: &Theme) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    format!("{value:?}").hash(&mut hasher);
-    hasher.finish()
+    THEME_FINGERPRINT.with(|cache| {
+        if let Some((cached, fingerprint)) = cache.get()
+            && cached == *value
+        {
+            fingerprint
+        } else {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            format!("{value:?}").hash(&mut hasher);
+            let fingerprint = hasher.finish();
+            cache.set(Some((*value, fingerprint)));
+            fingerprint
+        }
+    })
 }
 
 fn fingerprint_text_size(value: Option<Sp>) -> u64 {
@@ -320,7 +331,7 @@ fn fingerprint_indication(value: &Option<Rc<dyn IndicationNodeFactory>>) -> u64 
         .unwrap_or(0)
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct ColorScheme {
     pub primary: Color,
@@ -516,7 +527,7 @@ impl Default for ColorScheme {
 }
 
 /// Material type scale. All sizes are [`Sp`] (Compose `Typography` uses `TextUnit`).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct Typography {
     pub display_large: Sp,
@@ -559,7 +570,7 @@ impl Default for Typography {
 }
 
 /// Corner radii in [`Dp`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct Shapes {
     pub extra_small: Dp,
@@ -582,7 +593,7 @@ impl Default for Shapes {
 }
 
 /// Layout gaps in [`Dp`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct Spacing {
     pub xs: Dp,
@@ -607,7 +618,7 @@ impl Default for Spacing {
 }
 
 /// Elevation levels in [`Dp`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct Elevation {
     pub level0: Dp,
@@ -632,7 +643,7 @@ impl Default for Elevation {
 }
 
 /// Centralized animation specs for M3 motion design.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct MotionScheme {
     /// Shape / size / bounds transitions (e.g., indicator position, elevation).
@@ -684,7 +695,7 @@ impl Default for MotionScheme {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct Theme {
     pub colors: ColorScheme,

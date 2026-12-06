@@ -70,7 +70,7 @@ fn scaled_elapsed(elapsed: Duration) -> Option<Duration> {
 }
 
 /// Physical spring parameters. Duration is emergent (determined by physics), not specified.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpringSpec {
     /// Damping ratio ζ: 0 = undamped, <1 = underdamped (overshoot), 1 = critically damped,
     /// >1 = overdamped.
@@ -126,7 +126,7 @@ impl SpringSpec {
 
 /// A cubic bezier curve with control points (p1x, p1y), (p2x, p2y).
 /// P0 = (0, 0) and P3 = (1, 1) are fixed.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CubicBezier {
     pub p1x: f32,
     pub p1y: f32,
@@ -145,7 +145,7 @@ pub const EASING_EMPHASIZED_DECELERATE: CubicBezier = CubicBezier::new(0.05, 0.7
 /// Compose Material3 StandardDecelerate: cubic-bezier(0.2, 0.0, 0.0, 1.0).
 pub const EASING_STANDARD_DECELERATE: CubicBezier = CubicBezier::new(0.2, 0.0, 0.0, 1.0);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Easing {
     Linear,
@@ -643,7 +643,7 @@ pub fn reduce_motion() -> bool {
     REDUCE_MOTION.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AnimationSpec {
     pub duration: Duration,
     pub easing: Easing,
@@ -836,7 +836,7 @@ impl SplineKeyframes {
 ///
 /// Wraps another animation spec and causes it to repeat.
 /// Default: infinite repeat with no reverse.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RepeatableSpec {
     /// Number of repetitions. `None` means infinite.
     pub iterations: Option<u32>,
