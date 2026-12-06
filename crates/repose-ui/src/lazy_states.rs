@@ -492,6 +492,9 @@ pub(crate) struct LazyScrollCore {
     spacing_main: Cell<f32>,
     uniform_main: Cell<f32>,
     visible: Signal<(usize, usize)>,
+    scroll_in_progress: Signal<bool>,
+    last_tick_paint_offset: Cell<f32>,
+    last_input: Cell<Option<Instant>>,
     item_count: Cell<usize>,
     /// The key that was first visible on the last composition, plus the
     /// distance from that item's start to the viewport start. Mirrors Compose's
@@ -551,6 +554,9 @@ impl LazyScrollCore {
             spacing_main: Cell::new(0.0),
             uniform_main: Cell::new(0.0),
             visible: signal((0, 0)),
+            scroll_in_progress: signal(false),
+            last_tick_paint_offset: Cell::new(0.0),
+            last_input: Cell::new(None),
             item_count: Cell::new(0),
             anchor: Cell::new(None),
             pending_fling: Rc::new(Cell::new(0.0)),
@@ -595,6 +601,20 @@ impl LazyScrollCore {
 
     pub fn visible_range_signal(&self) -> Signal<(usize, usize)> {
         self.visible.clone()
+    }
+
+    /// True while dragging, flinging, or animating scroll.
+    pub fn is_scroll_in_progress(&self) -> bool {
+        self.scroll_in_progress.get()
+    }
+
+    fn set_scroll_in_progress(&self, value: bool) {
+        self.scroll_in_progress.set_neq(value);
+    }
+
+    fn note_scroll_input(&self) {
+        self.last_input.set(Some(Instant::now()));
+        self.set_scroll_in_progress(true);
     }
 
     pub(crate) fn anchor(&self) -> Option<(u64, f32)> {
@@ -719,13 +739,23 @@ impl LazyScrollCore {
     pub(crate) fn scroll_immediate(&self, delta_px: f32, content_px: f32) -> f32 {
         self.fling_dispatched.set(false);
         self.clear_anchor();
-        self.axis
-            .scroll_immediate(delta_px, content_px, &self.physics)
+        let leftover = self
+            .axis
+            .scroll_immediate(delta_px, content_px, &self.physics);
+        if (delta_px - leftover).abs() > 0.0 {
+            self.note_scroll_input();
+        }
+        leftover
     }
 
     pub(crate) fn apply_overscroll(&self, leftover: f32, content_px: f32) -> f32 {
-        self.axis
-            .apply_overscroll(leftover, content_px, &self.physics)
+        let remaining = self
+            .axis
+            .apply_overscroll(leftover, content_px, &self.physics);
+        if (leftover - remaining).abs() > 0.0 {
+            self.note_scroll_input();
+        }
+        remaining
     }
 
     pub(crate) fn tick(&self, content_px: f32) -> bool {
@@ -748,6 +778,8 @@ impl LazyScrollCore {
                         repose_core::request_frame();
                     }
                     if active {
+                        self.last_tick_paint_offset.set(self.axis.paint_offset());
+                        self.set_scroll_in_progress(true);
                         return true;
                     }
                     true
@@ -791,6 +823,14 @@ impl LazyScrollCore {
         if let Some(velocity) = clamped {
             self.dispatch_post_fling(velocity);
         }
+        let paint_offset = self.axis.paint_offset();
+        let moved = (paint_offset - self.last_tick_paint_offset.get()).abs() > 0.5;
+        self.last_tick_paint_offset.set(paint_offset);
+        let recent_input = self.last_input.get().is_some_and(|t| {
+            t.elapsed() < web_time::Duration::from_millis(150)
+                && repose_core::scroll::touch_gesture_active()
+        });
+        self.set_scroll_in_progress(active || pending_active || moved || recent_input);
         active || pending_active
     }
 
@@ -918,6 +958,10 @@ impl LazyColumnState {
 
     pub fn tick(&self, content_height_px: f32) -> bool {
         self.core.tick(content_height_px)
+    }
+
+    pub fn is_scroll_in_progress(&self) -> bool {
+        self.core.is_scroll_in_progress()
     }
 
     pub(crate) fn set_content_padding(&self, pad_px: f32) {
@@ -1115,6 +1159,10 @@ impl LazyGridState {
     pub fn tick(&self, content_main_px: f32) -> bool {
         self.core.tick(content_main_px)
     }
+
+    pub fn is_scroll_in_progress(&self) -> bool {
+        self.core.is_scroll_in_progress()
+    }
 }
 
 pub struct LazyRowState {
@@ -1190,6 +1238,10 @@ impl LazyRowState {
 
     pub fn tick(&self, content_width_px: f32) -> bool {
         self.core.tick(content_width_px)
+    }
+
+    pub fn is_scroll_in_progress(&self) -> bool {
+        self.core.is_scroll_in_progress()
     }
 
     pub(crate) fn set_content_padding(&self, pad_px: f32) {
@@ -1309,6 +1361,10 @@ impl LazyVerticalStaggeredGridState {
     pub fn tick(&self, content_height_px: f32) -> bool {
         self.core.tick(content_height_px)
     }
+
+    pub fn is_scroll_in_progress(&self) -> bool {
+        self.core.is_scroll_in_progress()
+    }
 }
 
 #[cfg(test)]
@@ -1353,6 +1409,25 @@ mod tests {
         assert!(
             (got - expected).abs() < 1.0,
             "drag of {expected} moved {got}"
+        );
+    }
+
+    #[test]
+    fn scroll_in_progress_tracks_drag_and_settles() {
+        let st = seeded();
+        assert!(!st.is_scroll_in_progress());
+        st.scroll_immediate(30.0, 4000.0);
+        assert!(st.is_scroll_in_progress(), "drag input marks scrolling");
+        for _ in 0..300 {
+            frame();
+            st.tick(4000.0);
+            if !st.is_scroll_in_progress() {
+                break;
+            }
+        }
+        assert!(
+            !st.is_scroll_in_progress(),
+            "settled scroll must clear in-progress"
         );
     }
 
