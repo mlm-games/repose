@@ -1916,6 +1916,31 @@ impl ReposeRuntime {
         }
     }
 
+    /// Cancel the press captured by `tid`, for when scroll takes over the
+    /// gesture. Without this the pressed child's ripple stays at full
+    /// radius for the whole drag.
+    pub fn cancel_touch_press(&mut self, tid: u64) {
+        let Some(capture_id) = self.touch_presses.get(&tid).map(|s| s.capture_id) else {
+            return;
+        };
+        let Some(frame) = &self.frame_cache else {
+            return;
+        };
+        let Some(source) = frame
+            .hit_regions
+            .iter()
+            .find(|h| h.id == capture_id)
+            .and_then(|h| h.interaction_source.as_ref())
+        else {
+            return;
+        };
+        if source.collect_is_pressed()
+            && let Some(press_id) = source.collect_last_press_id()
+        {
+            source.to_mutable().emit(Interaction::Cancel(press_id));
+        }
+    }
+
     /// Does the touch captured by `tid` drive the gesture through pointer
     /// moves, so an ancestor scroll container must not also scroll?
     ///

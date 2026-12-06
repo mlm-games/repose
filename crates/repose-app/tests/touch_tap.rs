@@ -4,7 +4,7 @@ use std::rc::Rc;
 use repose_app::{ReposeRuntime, TouchGestureState};
 use repose_core::HitRegion;
 use repose_core::runtime::Frame;
-use repose_core::{Rect, Vec2};
+use repose_core::{Interaction, MutableInteractionSource, Rect, Vec2};
 
 const SCALE: f32 = 2.75;
 
@@ -122,4 +122,36 @@ fn dragging_the_page_scrolls() {
     g.touch_ended(&mut rt, 0, (100.0, 428.0), false);
 
     assert!(*scrolled.borrow() > 0.0, "page drag must scroll");
+}
+
+#[test]
+fn scrolling_cancels_child_press() {
+    let scrolled = Rc::new(RefCell::new(0.0f32));
+    let s = scrolled.clone();
+    let source = MutableInteractionSource::new();
+    let mutable = source.clone();
+    let mut press_region = click_region(2, rect(0.0, 0.0, 400.0, 200.0), Rc::new(|| {}));
+    press_region.interaction_source = Some(source.source());
+    press_region.on_pointer_down = Some(Rc::new(move |ev| {
+        mutable.emit(Interaction::new_press(ev.position));
+    }));
+    let mut rt = ReposeRuntime::new();
+    rt.cache_frame(frame(vec![
+        scroll_region(1, rect(0.0, 0.0, 400.0, 900.0), s),
+        press_region,
+    ]));
+
+    let mut g = TouchGestureState::default();
+    g.touch_started(&mut rt, 0, (100.0, 100.0));
+    assert!(source.source().collect_is_pressed(), "press registered");
+    for step in 1..=6 {
+        let y = 100.0 - step as f32 * 12.0;
+        g.touch_moved(&mut rt, 0, (100.0, y), SCALE);
+    }
+    assert!(*scrolled.borrow() > 0.0, "page drag must scroll");
+    assert!(
+        !source.source().collect_is_pressed(),
+        "scroll taking over must cancel the child press"
+    );
+    g.touch_ended(&mut rt, 0, (100.0, 28.0), false);
 }

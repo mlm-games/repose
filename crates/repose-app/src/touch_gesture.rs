@@ -362,6 +362,9 @@ impl TouchGestureState {
                     self.scroll_capture_id = cap;
 
                     if consumed {
+                        if !self.touch_scrolled {
+                            rt.cancel_touch_press(tid);
+                        }
                         self.touch_scrolled = true;
                     }
                 }
