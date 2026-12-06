@@ -367,15 +367,11 @@ impl LayoutEngine {
                     x: previous
                         .filter(|size| size.width > 0.0 && size.width.is_finite())
                         .map(|size| size.width)
-                        .unwrap_or_else(|| {
-                            finite_or(scope.max_width.to_px().0, size_px.0 as f32)
-                        }),
+                        .unwrap_or_else(|| finite_or(scope.max_width.to_px().0, size_px.0 as f32)),
                     y: previous
                         .filter(|size| size.height > 0.0 && size.height.is_finite())
                         .map(|size| size.height)
-                        .unwrap_or_else(|| {
-                            finite_or(scope.max_height.to_px().0, size_px.1 as f32)
-                        }),
+                        .unwrap_or_else(|| finite_or(scope.max_height.to_px().0, size_px.1 as f32)),
                 };
                 let mut measure =
                     |view: &View, width: f32| Self::measure_height_at_width(view, width);
