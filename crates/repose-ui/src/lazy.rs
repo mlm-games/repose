@@ -661,6 +661,14 @@ where
             .with_children(exit_views)
     };
 
+    // Sign convention (pinned by tests/reverse_scroll_direction.rs — do not
+    // "fix" by intuition): input deltas arrive in visual space (positive y
+    // = reveal below; touch sends -finger_delta from touch_moved). Axis
+    // offset grows toward the scroll-range end, so reverse layout flips
+    // exactly once here. Net effect in reverse: drag down (negative input)
+    // moves toward older items, drag up toward newer — matching Compose
+    // reverseLayout. Fling velocity is recorded in axis space from these
+    // same deltas, so it continues in the drag direction.
     let on_scroll = {
         let st = state.clone();
         Rc::new(move |d: repose_core::Vec2| -> repose_core::Vec2 {

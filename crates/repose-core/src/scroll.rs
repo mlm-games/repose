@@ -286,6 +286,111 @@ fn clamp_offset(off: f32, max: f32) -> f32 {
     }
 }
 
+/// Android `Scroller` fling spline (via Compose's `AndroidFlingSpline`):
+/// position/velocity coefficients sampled from the tension spline crossed
+/// at (0.35, 1). Ported so fling travel/duration match Compose exactly.
+const FLING_INFLECTION: f64 = 0.35;
+const FLING_START_TENSION: f64 = 0.5;
+const FLING_END_TENSION: f64 = 1.0;
+const FLING_NB_SAMPLES: usize = 100;
+/// `ViewConfiguration.getScrollFriction()`; every Compose platform uses it.
+const FLING_FRICTION: f64 = 0.015;
+fn fling_deceleration_rate() -> f64 {
+    0.78f64.ln() / 0.9f64.ln()
+}
+
+fn fling_spline_tables() -> &'static (Vec<f32>, Vec<f32>) {
+    static TABLES: std::sync::OnceLock<(Vec<f32>, Vec<f32>)> = std::sync::OnceLock::new();
+    TABLES.get_or_init(|| {
+        let mut positions = vec![0.0f32; FLING_NB_SAMPLES + 1];
+        let mut times = vec![0.0f32; FLING_NB_SAMPLES + 1];
+        let p1 = FLING_START_TENSION * FLING_INFLECTION;
+        let p2 = 1.0 - FLING_END_TENSION * (1.0 - FLING_INFLECTION);
+        let mut x_min = 0.0f64;
+        let mut y_min = 0.0f64;
+        for i in 0..FLING_NB_SAMPLES {
+            let alpha = i as f64 / FLING_NB_SAMPLES as f64;
+            let mut x_max = 1.0f64;
+            let mut x = 0.0f64;
+            let mut coef = 0.0f64;
+            loop {
+                x = x_min + (x_max - x_min) / 2.0;
+                coef = 3.0 * x * (1.0 - x);
+                let tx = coef * ((1.0 - x) * p1 + x * p2) + x * x * x;
+                if (tx - alpha).abs() < 1e-5 {
+                    break;
+                }
+                if tx > alpha {
+                    x_max = x;
+                } else {
+                    x_min = x;
+                }
+            }
+            positions[i] = (coef * ((1.0 - x) * FLING_START_TENSION + x) + x * x * x) as f32;
+            let mut y_max = 1.0f64;
+            let mut y = 0.0f64;
+            let mut dy = 0.0f64;
+            loop {
+                y = y_min + (y_max - y_min) / 2.0;
+                coef = 3.0 * y * (1.0 - y);
+                dy = coef * ((1.0 - y) * FLING_START_TENSION + y) + y * y * y;
+                if (dy - alpha).abs() < 1e-5 {
+                    break;
+                }
+                if dy > alpha {
+                    y_max = y;
+                } else {
+                    y_min = y;
+                }
+            }
+            times[i] = (coef * ((1.0 - y) * p2 + y) + y * y * y) as f32;
+            if dy > alpha {
+                y_max = y;
+            } else {
+                y_min = y;
+            }
+        }
+        positions[FLING_NB_SAMPLES] = 1.0;
+        times[FLING_NB_SAMPLES] = 1.0;
+        (positions, times)
+    })
+}
+
+/// `(distance_coefficient, velocity_coefficient)` at fling progress `t` in
+/// `[0, 1]`, matching `AndroidFlingSpline.flingPosition`.
+fn fling_spline_position(t: f32) -> (f32, f32) {
+    let (positions, _) = fling_spline_tables();
+    let clamped = t.clamp(0.0, 1.0);
+    let index = (FLING_NB_SAMPLES as f32 * clamped) as usize;
+    if index >= FLING_NB_SAMPLES {
+        return (1.0, 0.0);
+    }
+    let t_inf = index as f32 / FLING_NB_SAMPLES as f32;
+    let t_sup = (index + 1) as f32 / FLING_NB_SAMPLES as f32;
+    let d_inf = positions[index];
+    let d_sup = positions[index + 1];
+    let velocity_coefficient = (d_sup - d_inf) / (t_sup - t_inf);
+    let distance_coefficient = d_inf + (clamped - t_inf) * velocity_coefficient;
+    (distance_coefficient, velocity_coefficient)
+}
+
+/// Fling distance/duration for an initial velocity, ported from Compose's
+/// `FlingCalculator` ( signed distance follows the velocity sign ).
+pub(crate) fn fling_params(velocity: f32, density: f32) -> (f32, u64) {
+    if velocity == 0.0 || !velocity.is_finite() {
+        return (0.0, 0);
+    }
+    // magicPhysicalCoefficient = G * (in/m) * density * 160 * 0.84
+    let magic = 9.80665f64 * 39.37 * density as f64 * 160.0 * 0.84;
+    let coeff = FLING_FRICTION * magic;
+    let l = (FLING_INFLECTION * velocity.abs() as f64 / coeff).ln();
+    let rate = fling_deceleration_rate();
+    let decel_minus_one = rate - 1.0;
+    let distance = (coeff * (rate / decel_minus_one * l).exp()) as f32 * velocity.signum();
+    let duration_ns = (1_000_000_000f64 * (l / decel_minus_one).exp()) as u64;
+    (distance, duration_ns)
+}
+
 /// Asymptotic rubber band: never reaches `max`, so pulling harder always
 /// moves a little more without ever running away.
 pub fn rubber_band(amount: f32, max: f32) -> f32 {
@@ -401,8 +506,24 @@ enum DeltaVelocity {
     Wheel,
 }
 
-/// Handles velocity estimation from input deltas, frame-rate-independent
-/// exponential decay, edge snapping, and animation state tracking.
+/// An in-flight spline fling: position follows the Android Scroller spline
+/// from `start_offset` over `duration_ns`, covering signed `distance`.
+#[derive(Clone, Copy)]
+struct FlingState {
+    start_offset: f32,
+    start_time: Instant,
+    distance: f32,
+    duration_ns: u64,
+}
+
+/// Handles velocity estimation from input deltas and spline fling decay
+/// (Compose's `splineBasedDecay`), edge snapping, and animation tracking.
+///
+/// Sign conventions: every velocity/offset here is in AXIS space (offset
+/// grows toward the end of the scroll range). Callers convert input deltas
+/// into axis space before recording (see the lazy lists' `to_axis`), and
+/// fling velocity keeps the axis sign end to end — flipping a sign anywhere
+/// in this path makes flings run opposite the drag.
 #[derive(Clone)]
 pub struct ScrollPhysics {
     pub(crate) vel: f32,
@@ -412,6 +533,8 @@ pub struct ScrollPhysics {
     /// Set when a delta arrived since the last integration.
     input_pending: bool,
     last_dt: f32,
+    /// Retained tuning knob for API compatibility; spline decay supersedes it.
+    #[allow(dead_code)]
     decay_per_60hz: f32,
     stop_velocity: f32,
     input_activate_velocity: f32,
@@ -420,6 +543,12 @@ pub struct ScrollPhysics {
     /// Velocity the last integration step could not spend because it clamped
     /// at a boundary. Taken once by the post-fling chaining dispatch.
     clamped_velocity: Option<f32>,
+    /// Active spline fling, initialized on the first integrating tick.
+    fling: Option<FlingState>,
+    /// Recent (time, cumulative consumed offset) samples for release
+    /// velocity estimation over Compose's 100ms tracker horizon.
+    samples: std::collections::VecDeque<(Instant, f32)>,
+    sample_cumulative: f32,
 }
 
 impl Default for ScrollPhysics {
@@ -456,6 +585,9 @@ impl ScrollPhysics {
             generation: touch_gesture_generation(),
             touch_active: touch_gesture_active(),
             clamped_velocity: None,
+            fling: None,
+            samples: std::collections::VecDeque::new(),
+            sample_cumulative: 0.0,
         }
     }
 
@@ -467,7 +599,46 @@ impl ScrollPhysics {
             self.animating = false;
             self.input_pending = false;
             self.clamped_velocity = None;
+            self.fling = None;
+            self.samples.clear();
+            self.sample_cumulative = 0.0;
         }
+    }
+
+    fn clear_fling_state(&mut self) {
+        self.fling = None;
+        self.samples.clear();
+        self.sample_cumulative = 0.0;
+    }
+
+    /// Least-squares slope (px/s) over consumed-offset samples inside the
+    /// 100ms tracker horizon ending at the last sample, mirroring Compose's
+    /// `VelocityTracker` (IMSE) estimate at release.
+    fn estimated_velocity(&self) -> Option<f32> {
+        let &(last_t, _) = self.samples.back()?;
+        let (mut sum_t, mut sum_y, mut sum_tt, mut sum_ty, mut count) =
+            (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        for (t, y) in &self.samples {
+            let dt = last_t.duration_since(*t).as_secs_f64();
+            if dt > 0.100 {
+                continue;
+            }
+            let tt = -dt;
+            sum_t += tt;
+            sum_y += *y as f64;
+            sum_tt += tt * tt;
+            sum_ty += tt * *y as f64;
+            count += 1.0;
+        }
+        if count < 2.0 {
+            return None;
+        }
+        let denom = sum_tt - sum_t * sum_t / count;
+        if denom <= f64::EPSILON {
+            return None;
+        }
+        let slope = (sum_ty - sum_t * sum_y / count) / denom;
+        slope.is_finite().then_some(slope as f32)
     }
 
     /// A finger held still before lift must not leave a fling behind. The cutoff
@@ -483,6 +654,7 @@ impl ScrollPhysics {
             self.animating = false;
             self.input_pending = false;
             self.clamped_velocity = None;
+            self.clear_fling_state();
         }
         self.touch_active = active;
     }
@@ -495,6 +667,7 @@ impl ScrollPhysics {
         self.animating = false;
         self.input_pending = false;
         self.clamped_velocity = None;
+        self.clear_fling_state();
     }
 
     /// Seed a fling directly, used when a parent continues a child's clamped
@@ -505,6 +678,7 @@ impl ScrollPhysics {
         self.animating = self.vel.abs() > self.input_activate_velocity;
         self.input_pending = false;
         self.clamped_velocity = None;
+        self.clear_fling_state();
         let now = Instant::now();
         self.last_t = now;
         self.last_input_t = now;
@@ -547,6 +721,7 @@ impl ScrollPhysics {
 
     fn sample(&mut self, consumed: f32) -> (f32, bool) {
         let now = Instant::now();
+        self.record_sample(consumed, now);
         let raw_dt = (now - self.last_input_t).as_secs_f32();
         let dt = raw_dt.clamp(1.0 / 240.0, 1.0 / 15.0);
         self.last_dt = dt;
@@ -563,6 +738,22 @@ impl ScrollPhysics {
         self.vel = self.vel.clamp(-MAX_SCROLL_VELOCITY, MAX_SCROLL_VELOCITY);
         self.animating = self.vel.abs() > self.input_activate_velocity;
         self.input_pending = true;
+        // Any new consumed input cancels a running spline fling (Compose:
+        // a new touch takes over via MutatorMutex); the next release
+        // re-seeds from the fresh tracker samples.
+        self.fling = None;
+    }
+
+    fn record_sample(&mut self, consumed: f32, now: Instant) {
+        self.sample_cumulative += consumed;
+        self.samples.push_back((now, self.sample_cumulative));
+        while self
+            .samples
+            .front()
+            .is_some_and(|(t, _)| now.duration_since(*t).as_millis() > 150)
+        {
+            self.samples.pop_front();
+        }
     }
 
     fn dt(&mut self) -> f32 {
@@ -598,36 +789,76 @@ impl ScrollPhysics {
         if !self.animating {
             return None;
         }
-        if dt <= 0.0 {
-            return None;
+        let _ = dt;
+        // Initialize the spline fling on the first integrating tick after
+        // release, seeding velocity from the tracker samples (Compose's
+        // VelocityTracker) when available.
+        if self.fling.is_none() {
+            let seed = self
+                .estimated_velocity()
+                .unwrap_or(self.vel)
+                .clamp(-MAX_SCROLL_VELOCITY, MAX_SCROLL_VELOCITY);
+            if seed.abs() < self.stop_velocity {
+                self.vel = 0.0;
+                self.animating = false;
+                return None;
+            }
+            let density = crate::locals::effective_density_scale();
+            let (distance, duration_ns) = fling_params(seed, density);
+            if duration_ns == 0 || distance.abs() < 0.01 {
+                self.vel = 0.0;
+                self.animating = false;
+                return None;
+            }
+            self.vel = seed;
+            // The fling clock starts at the last drag sample, not at this
+            // tick: initializing at tick time would swallow the first frame
+            // of travel and break release continuity. Credit at most one
+            // frame interval, though — if frames stalled between the last
+            // sample and this tick, Compose's clock (started at release)
+            // would not jump either.
+            let start_time = match Instant::now()
+                .checked_sub(std::time::Duration::from_secs_f32(self.last_dt))
+            {
+                Some(floor) if self.last_input_t < floor => floor,
+                _ => self.last_input_t,
+            };
+            self.fling = Some(FlingState {
+                start_offset: current,
+                start_time,
+                distance,
+                duration_ns,
+            });
         }
-        let vel0 = self.vel;
-        if vel0.abs() < self.stop_velocity {
-            self.vel = 0.0;
-            self.animating = false;
-            return None;
-        }
-        let new = {
-            let raw = current + vel0 * dt;
-            let raw = if raw.is_finite() { raw } else { current };
-            raw.clamp(min, max.max(min))
+        let fling = self.fling.expect("fling just initialized");
+        let elapsed_ns = fling.start_time.elapsed().as_nanos() as u64;
+        let t = if fling.duration_ns > 0 {
+            (elapsed_ns as f64 / fling.duration_ns as f64).clamp(0.0, 1.0) as f32
+        } else {
+            1.0
         };
-        if (new - current).abs() < 0.01 && (current <= min || current >= max) {
-            self.clamped_velocity = Some(self.vel);
+        let (dist_coef, vel_coef) = fling_spline_position(t);
+        let raw = fling.start_offset + fling.distance * dist_coef;
+        let raw = if raw.is_finite() { raw } else { current };
+        let clamped_max = max.max(min);
+        let new = raw.clamp(min, clamped_max);
+        let spline_velocity = vel_coef * fling.distance / (fling.duration_ns as f32 / 1.0e9);
+        let finished = elapsed_ns >= fling.duration_ns;
+        let blocked = (new - current).abs() < 0.01 && (current <= min || current >= clamped_max);
+        if finished || blocked {
+            if raw != new {
+                self.clamped_velocity = Some(spline_velocity);
+            }
+            self.fling = None;
             self.vel = 0.0;
             self.animating = false;
-            return None;
+            return if (new - current).abs() > 0.0001 {
+                Some(new)
+            } else {
+                None
+            };
         }
-        let speed = self.vel.abs();
-        let t = (speed / 4000.0).min(1.0);
-        let effective_decay = (self.decay_per_60hz + t * 0.10).min(0.999);
-        let decay = effective_decay.powf(dt * 60.0);
-        self.vel = vel0 * decay;
-        if self.vel.abs() < self.stop_velocity {
-            self.vel = 0.0;
-            self.animating = false;
-            return None;
-        }
+        self.vel = spline_velocity;
         Some(new)
     }
 
@@ -1982,5 +2213,80 @@ mod fling_tests {
             st.get() > at_release,
             "fling must travel further after release"
         );
+    }
+
+    /// Reference values computed independently from Compose's
+    /// `FlingCalculator` (friction 0.015): these pin the port's math.
+    #[test]
+    fn fling_params_match_compose_fling_calculator() {
+        let (distance, duration_ns) = fling_params(2000.0, 2.75);
+        assert!((distance - 307.4).abs() < 2.0, "distance {distance}");
+        assert!(
+            (duration_ns as f64 / 1.0e6 - 439.0).abs() < 6.0,
+            "duration {}ms",
+            duration_ns as f64 / 1.0e6
+        );
+        let (distance, duration_ns) = fling_params(500.0, 2.75);
+        assert!((distance - 27.7).abs() < 1.0, "distance {distance}");
+        assert!(
+            (duration_ns as f64 / 1.0e6 - 158.0).abs() < 4.0,
+            "duration {}ms",
+            duration_ns as f64 / 1.0e6
+        );
+        let (distance, _) = fling_params(-2000.0, 2.75);
+        assert!((distance + 307.4).abs() < 2.0, "signed distance {distance}");
+    }
+
+    #[test]
+    fn spline_fling_travels_toward_velocity_and_settles() {
+        let density = crate::locals::effective_density_scale();
+        let (expected, _) = fling_params(2000.0, density);
+        let mut p = ScrollPhysics::new();
+        let mut current = 1000.0f32;
+        p.set_fling_velocity(2000.0);
+        let mut previous = current;
+        let mut steps = 0;
+        while let Some(next) = p.tick_integrate(current, 0.0, 100_000.0) {
+            assert!(
+                next >= previous,
+                "fling must not reverse: {previous} -> {next}"
+            );
+            previous = next;
+            current = next;
+            steps += 1;
+            assert!(steps < 400, "fling must settle");
+            std::thread::sleep(web_time::Duration::from_millis(4));
+        }
+        assert!(
+            (current - (1000.0 + expected.abs())).abs() < 2.0,
+            "settled at {current}, expected {}",
+            1000.0 + expected.abs()
+        );
+        assert!(!p.is_animating());
+    }
+
+    #[test]
+    fn spline_fling_negative_velocity_travels_backwards() {
+        let mut p = ScrollPhysics::new();
+        let mut current = 5000.0f32;
+        p.set_fling_velocity(-2000.0);
+        let mut previous = current;
+        let mut steps = 0;
+        while let Some(next) = p.tick_integrate(current, 0.0, 100_000.0) {
+            assert!(
+                next <= previous,
+                "fling must not reverse: {previous} -> {next}"
+            );
+            previous = next;
+            current = next;
+            steps += 1;
+            assert!(steps < 400, "fling must settle");
+            std::thread::sleep(web_time::Duration::from_millis(4));
+        }
+        assert!(
+            current < 5000.0 - 100.0,
+            "must travel backwards, at {current}"
+        );
+        assert!(!p.is_animating());
     }
 }

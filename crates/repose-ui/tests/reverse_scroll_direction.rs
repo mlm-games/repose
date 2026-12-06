@@ -78,6 +78,89 @@ fn reverse_lazy_column_scrolls_toward_older_items_on_drag_down() {
 }
 
 #[test]
+fn reverse_lazy_column_fling_after_drag_down_continues_in_drag_direction() {
+    let state = Rc::new(LazyColumnState::new());
+    state.set_vp_height(90.0);
+    let list = || {
+        MeasuredLazyColumn(
+            (0..6u64).collect::<Vec<_>>(),
+            |item: &u64| *item,
+            |item: u64, _| {
+                RBox(
+                    Modifier::new()
+                        .fill_max_width()
+                        .height(Dp(30.0))
+                        .background(Color::from_rgb(item as u8 * 30, 0, 0)),
+                )
+            },
+            LazyColumnConfig {
+                state: state.clone(),
+                modifier: Modifier::new().fill_max_size(),
+                reverse_layout: true,
+                ..Default::default()
+            },
+        )
+    };
+    let mut engine = LayoutEngine::new();
+    let frame = |engine: &mut LayoutEngine, view: &View| {
+        engine.layout_frame(
+            view,
+            (100, 90),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        )
+    };
+    let view = list();
+    let (_, hits, _) = frame(&mut engine, &view);
+    let scroll = hits
+        .iter()
+        .find_map(|h| h.on_scroll.as_ref())
+        .expect("scroll hit region")
+        .clone();
+    // Drag down toward older items (touch delta convention): eight small
+    // deltas building fling velocity without reaching the oldest edge.
+    // Frames interleave with the drag like a real finger stream, so the
+    // layout anchor tracks the drag instead of snapping back to it.
+    for _ in 0..8 {
+        scroll(Vec2 { x: 0.0, y: -6.0 });
+        std::thread::sleep(std::time::Duration::from_millis(8));
+        let _ = frame(&mut engine, &view);
+    }
+    let (scene, _, _) = frame(&mut engine, &view);
+    let after_drag = visible_data(&scene);
+    // After release the fling must keep travelling in the drag direction
+    // (first visible index keeps increasing for reverse layout, as in
+    // `reverse_lazy_column_scrolls_toward_older_items_on_drag_down`),
+    // never reversing back the way it came.
+    let mut last = after_drag.clone();
+    let mut continued = false;
+    for _ in 0..60 {
+        std::thread::sleep(std::time::Duration::from_millis(16));
+        let (scene, _, _) = frame(&mut engine, &view);
+        let now_visible = visible_data(&scene);
+        if now_visible.first() > last.first() {
+            continued = true;
+        }
+        if now_visible.first() < last.first() {
+            panic!("fling reversed against drag direction: {last:?} -> {now_visible:?}");
+        }
+        last = now_visible;
+    }
+    assert!(
+        continued,
+        "fling after drag down must continue in drag direction (after drag: {after_drag:?}, settled: {last:?})"
+    );
+    // Settled at the far edge: item 2 remains as a clipped sliver in the
+    // test's rect filter (its rect starts exactly at the viewport bottom).
+    assert_eq!(
+        last.first(),
+        Some(&2),
+        "fling should settle at far edge: {last:?}"
+    );
+}
+
+#[test]
 fn reverse_lazy_column_reports_first_item_from_bottom_padding() {
     let state = Rc::new(LazyColumnState::new());
     state.set_vp_height(90.0);

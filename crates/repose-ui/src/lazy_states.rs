@@ -779,7 +779,15 @@ impl LazyScrollCore {
                 pending_active = next != 0.0;
             }
         }
+        let offset_before_tick = self.axis.offset.get();
         let (active, clamped) = self.axis.tick(content_px, &self.physics, dt);
+        if self.axis.offset.get() != offset_before_tick {
+            // Fling integration moved the viewport on purpose: the layout
+            // anchor (which exists to survive item height changes) must not
+            // snap it back next frame. Drags already clear it via
+            // scroll_immediate; the fling path has to do the same.
+            self.clear_anchor();
+        }
         if let Some(velocity) = clamped {
             self.dispatch_post_fling(velocity);
         }
