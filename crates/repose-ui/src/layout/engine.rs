@@ -365,12 +365,12 @@ impl LayoutEngine {
                     };
                 let viewport = Vec2 {
                     x: finite_or(
-                        previous.width,
-                        finite_or(scope.max_width.to_px().0, size_px.0 as f32),
+                        scope.max_width.to_px().0,
+                        finite_or(previous.width, size_px.0 as f32),
                     ),
                     y: finite_or(
-                        previous.height,
-                        finite_or(scope.max_height.to_px().0, size_px.1 as f32),
+                        scope.max_height.to_px().0,
+                        finite_or(previous.height, size_px.1 as f32),
                     ),
                 };
                 let mut measure =
