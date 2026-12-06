@@ -493,7 +493,6 @@ pub(crate) struct LazyScrollCore {
     uniform_main: Cell<f32>,
     visible: Signal<(usize, usize)>,
     scroll_in_progress: Signal<bool>,
-    last_tick_paint_offset: Cell<f32>,
     last_input: Cell<Option<Instant>>,
     item_count: Cell<usize>,
     /// The key that was first visible on the last composition, plus the
@@ -555,7 +554,6 @@ impl LazyScrollCore {
             uniform_main: Cell::new(0.0),
             visible: signal((0, 0)),
             scroll_in_progress: signal(false),
-            last_tick_paint_offset: Cell::new(0.0),
             last_input: Cell::new(None),
             item_count: Cell::new(0),
             anchor: Cell::new(None),
@@ -778,7 +776,6 @@ impl LazyScrollCore {
                         repose_core::request_frame();
                     }
                     if active {
-                        self.last_tick_paint_offset.set(self.axis.paint_offset());
                         self.set_scroll_in_progress(true);
                         return true;
                     }
@@ -823,14 +820,11 @@ impl LazyScrollCore {
         if let Some(velocity) = clamped {
             self.dispatch_post_fling(velocity);
         }
-        let paint_offset = self.axis.paint_offset();
-        let moved = (paint_offset - self.last_tick_paint_offset.get()).abs() > 0.5;
-        self.last_tick_paint_offset.set(paint_offset);
         let recent_input = self.last_input.get().is_some_and(|t| {
             t.elapsed() < web_time::Duration::from_millis(150)
                 && repose_core::scroll::touch_gesture_active()
         });
-        self.set_scroll_in_progress(active || pending_active || moved || recent_input);
+        self.set_scroll_in_progress(active || pending_active || recent_input);
         active || pending_active
     }
 
