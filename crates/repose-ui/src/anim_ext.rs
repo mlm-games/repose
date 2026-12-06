@@ -322,8 +322,9 @@ fn exit_mod_fill() -> Modifier {
 }
 
 /// In-flow variant for exiting content in a Column/Row.
-fn exit_mod_flow(content: &View) -> Modifier {
-    flow_mod(content).hit_passthrough()
+fn exit_mod_flow(content: View) -> (Modifier, View) {
+    let (m, view) = animated_flow_mod(content);
+    (m.hit_passthrough(), view)
 }
 
 /// Which axis an expand/shrink transition animates.
@@ -1003,7 +1004,8 @@ fn apply_exit_inflow(
     match exit {
         ExitTransition::FadeOut => {
             let val = animate_f32_from(format!("{key}:v{version}:exit:fade"), 1.0, 0.0, *spec);
-            Box(exit_mod_flow(&view).alpha(val)).child(view)
+            let (m, view) = exit_mod_flow(view);
+            Box(m.alpha(val)).child(view)
         }
         ExitTransition::SlideOut { offset_x, offset_y } => {
             let offset = animate_vec2_from(
@@ -1015,16 +1017,14 @@ fn apply_exit_inflow(
                 },
                 *spec,
             );
-            Box(exit_mod_flow(&view).translate_vec2(offset)).child(view)
+            let (m, view) = exit_mod_flow(view);
+            Box(m.translate_vec2(offset)).child(view)
         }
         ExitTransition::ScaleOut { target } => {
             let s = animate_f32_from(format!("{key}:v{version}:exit:scale"), 1.0, *target, *spec);
             let a = animate_f32_from(format!("{key}:v{version}:exit:fade"), 1.0, 0.0, *spec);
-            Box(exit_mod_flow(&view)
-                .transform_origin(0.5, 0.5)
-                .scale(s)
-                .alpha(a))
-            .child(view)
+            let (m, view) = exit_mod_flow(view);
+            Box(m.transform_origin(0.5, 0.5).scale(s).alpha(a)).child(view)
         }
         ExitTransition::ShrinkVertically {
             clip,
@@ -1085,7 +1085,8 @@ fn apply_exit_inflow_single(
     match exit {
         ExitTransition::FadeOut => {
             let val = animate_f32_from(format!("{key}:v{version}:exit:fade"), 1.0, 0.0, *spec);
-            Box(exit_mod_flow(&view).alpha(val)).child(view)
+            let (m, view) = exit_mod_flow(view);
+            Box(m.alpha(val)).child(view)
         }
         ExitTransition::SlideOut { offset_x, offset_y } => {
             let offset = animate_vec2_from(
@@ -1097,11 +1098,13 @@ fn apply_exit_inflow_single(
                 },
                 *spec,
             );
-            Box(exit_mod_flow(&view).translate_vec2(offset)).child(view)
+            let (m, view) = exit_mod_flow(view);
+            Box(m.translate_vec2(offset)).child(view)
         }
         ExitTransition::ScaleOut { target } => {
             let s = animate_f32_from(format!("{key}:v{version}:exit:scale"), 1.0, *target, *spec);
-            Box(exit_mod_flow(&view).transform_origin(0.5, 0.5).scale(s)).child(view)
+            let (m, view) = exit_mod_flow(view);
+            Box(m.transform_origin(0.5, 0.5).scale(s)).child(view)
         }
         ExitTransition::ShrinkVertically {
             clip,

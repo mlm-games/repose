@@ -2729,6 +2729,87 @@ fn animated_visibility_overlay_fills_parent_height() {
 }
 
 #[test]
+fn animated_visibility_exit_keeps_absolute_offset() {
+    use crate::ZStack;
+    use crate::anim_ext::{
+        AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
+    };
+    use repose_core::animation::{SystemClock, TestClock, set_clock};
+    use repose_core::animation_driver;
+    use repose_core::runtime::ComposeGuard;
+    use repose_core::scope::Scope;
+    use web_time::{Duration, Instant};
+
+    let mut clock = TestClock { t: Instant::now() };
+    set_clock(Box::new(clock.clone()));
+    let config = AnimatedVisibilityConfig {
+        key: "abs-exit".into(),
+        enter: EnterTransition::fade_in().and(EnterTransition::scale_in(0.92)),
+        exit: ExitTransition::fade_out().and(ExitTransition::scale_out(0.92)),
+        ..Default::default()
+    };
+    let scope = Scope::new();
+    let red = Color::from_rgb(255, 0, 0);
+    let compose = |visible: bool| {
+        let guard = ComposeGuard::begin();
+        let view = scope.run(|| {
+            ZStack(Modifier::new().fill_max_size()).child(AnimatedVisibility(
+                visible,
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .absolute()
+                    .offset_top(Dp(12.0))
+                    .justify_content(JustifyContent::CENTER))
+                .child(RBox(
+                    Modifier::new().size(Dp(80.0), Dp(30.0)).background(red),
+                )),
+                config.clone(),
+            ))
+        });
+        drop(guard);
+        view
+    };
+    let rect_of = |view: &View| {
+        let mut engine = LayoutEngine::new();
+        let (scene, _, _) = engine.layout_frame(
+            view,
+            (400, 600),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        scene.nodes.iter().find_map(|n| match n {
+            SceneNode::Rect {
+                rect,
+                brush: Brush::Solid(b),
+                ..
+            } if *b == red => Some(*rect),
+            _ => None,
+        })
+    };
+
+    let _ = compose(false);
+    let _ = compose(true);
+    clock.t += Duration::from_secs(5);
+    set_clock(Box::new(clock.clone()));
+    animation_driver::tick();
+    let shown = compose(true);
+    let rect = rect_of(&shown).expect("chip painted while visible");
+    assert_eq!((rect.x, rect.y), (160.0, 12.0), "enter keeps top offset");
+
+    let hidden = compose(false);
+    let rect = rect_of(&hidden).expect("chip painted while exiting");
+    assert_eq!(
+        (rect.x, rect.y),
+        (160.0, 12.0),
+        "exit must keep the same top offset"
+    );
+
+    scope.dispose();
+    set_clock(Box::new(SystemClock));
+}
+
+#[test]
 fn zstack_centers_an_auto_sized_layer() {
     // A ZStack's children are out-of-flow, so without container-level
     // alignment every layer resolves to the start corner.
