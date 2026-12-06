@@ -59,6 +59,63 @@ fn fractional_max_width_caps_long_content_and_preserves_short_content() {
 }
 
 #[test]
+fn fractional_fill_width_sizes_box_in_zstack_row() {
+    let red = Color::from_rgb(255, 0, 0);
+    let width_of = |inner: View| {
+        let root = Column(
+            Modifier::new()
+                .width(Dp(600.0))
+                .height(Dp(200.0))
+                .align_items(AlignItems::START),
+        )
+        .child(inner);
+        let (scene, _, _) = LayoutEngine::new().layout_frame(
+            &root,
+            (600, 200),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        scene.nodes.iter().find_map(|node| match node {
+            SceneNode::Rect {
+                rect,
+                brush: Brush::Solid(fill),
+                ..
+            } if *fill == red => Some((rect.w, rect.h)),
+            _ => None,
+        })
+    };
+    let direct = crate::ZStack(
+        Modifier::new()
+            .width(Dp(300.0))
+            .height(Dp(42.0))
+            .background(Color::from_rgb(0, 0, 0)),
+    )
+    .child(RBox(
+        Modifier::new()
+            .fill_max_height()
+            .fill_max_width_frac(0.5)
+            .background(red),
+    ));
+    assert_eq!(width_of(direct), Some((150.0, 42.0)), "direct box");
+    let wrapped = crate::ZStack(
+        Modifier::new()
+            .width(Dp(300.0))
+            .height(Dp(42.0))
+            .background(Color::from_rgb(0, 0, 0)),
+    )
+    .child(
+        Row(Modifier::new().fill_max_size()).child(RBox(
+            Modifier::new()
+                .fill_max_height()
+                .fill_max_width_frac(0.5)
+                .background(red),
+        )),
+    );
+    assert_eq!(width_of(wrapped), Some((150.0, 42.0)), "row wrapped box");
+}
+
+#[test]
 fn test_render_z_index_paints_last() {
     // 1. A red box (painted first, no render_z_index)
     // 2. A blue box with render_z_index(100.0) (should be painted last)
