@@ -221,7 +221,9 @@ impl IndicationDrawNode for RippleDrawNode {
             Self::register_driver(&layer_driver_key, layer_alpha.clone());
         }
         let layer_a = *layer_alpha.borrow().get() * alpha;
-        if layer_a > 0.001 {
+        let press_phase_early = remember_state_with_key(format!("{}:ph", base), || 0u8);
+        let press_active = *press_phase_early.borrow() != 0;
+        if layer_a > 0.001 && !press_active {
             let layer_rect = Rect {
                 x: center_scene.x - target_radius,
                 y: center_scene.y - target_radius,
