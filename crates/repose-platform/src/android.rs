@@ -94,7 +94,6 @@ fn effective_max_fps(configured: Option<f32>) -> Option<f32> {
 static BACK_EVENTS: Mutex<VecDeque<rlobkit_app_events::back::BackEvent>> =
     Mutex::new(VecDeque::new());
 
-
 fn install_back_bridge() {
     rlobkit_app_events::back::set_on_back_event(|event| {
         BACK_EVENTS

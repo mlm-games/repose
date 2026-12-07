@@ -183,10 +183,7 @@ impl LayoutEngine {
                     s.padding = taffy::geometry::Rect::zero();
                     (s, self.context_from_node(node))
                 };
-                let style_unchanged = self
-                    .taffy
-                    .style(t_id)
-                    .is_ok_and(|cur| *cur == new_style);
+                let style_unchanged = self.taffy.style(t_id).is_ok_and(|cur| *cur == new_style);
                 if !style_unchanged {
                     let _ = self.taffy.set_style(t_id, new_style);
                 }

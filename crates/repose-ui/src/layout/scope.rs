@@ -199,10 +199,7 @@ impl LayoutEngine {
                 let _ = st.taffy.set_node_context(t_id, Some(ctx));
                 let _ = st.taffy.mark_dirty(t_id);
             }
-            let children_unchanged = st
-                .taffy
-                .children(t_id)
-                .is_ok_and(|cur| cur == child_tids);
+            let children_unchanged = st.taffy.children(t_id).is_ok_and(|cur| cur == child_tids);
             if !children_unchanged {
                 let _ = st.taffy.set_children(t_id, &child_tids);
             }
@@ -274,10 +271,7 @@ impl LayoutEngine {
                 let _ = st.taffy.set_node_context(t_id, Some(ctx));
                 let _ = st.taffy.mark_dirty(t_id);
             }
-            let children_unchanged = st
-                .taffy
-                .children(t_id)
-                .is_ok_and(|cur| cur.is_empty());
+            let children_unchanged = st.taffy.children(t_id).is_ok_and(|cur| cur.is_empty());
             if !children_unchanged {
                 let _ = st.taffy.set_children(t_id, &[]);
             }

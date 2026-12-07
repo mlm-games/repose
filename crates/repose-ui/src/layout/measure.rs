@@ -616,13 +616,10 @@ impl LayoutEngine {
             }) => {
                 let has_annotations = annotations.as_ref().is_some_and(|a| !a.is_empty());
                 let size_px_val = font_px(*font_sp);
-                let wrap_candidate = known
-                    .width
-                    .filter(|w| *w > 0.5)
-                    .or(match avail.width {
-                        AvailableSpace::Definite(w) if w > 0.5 => Some(w),
-                        _ => None,
-                    });
+                let wrap_candidate = known.width.filter(|w| *w > 0.5).or(match avail.width {
+                    AvailableSpace::Definite(w) if w > 0.5 => Some(w),
+                    _ => None,
+                });
                 let letter_spacing_px = font_px(*letter_spacing);
                 let lh = if line_height.0 > 0.0 {
                     font_px(*line_height)
@@ -651,11 +648,7 @@ impl LayoutEngine {
                     && cached.font_variation_settings == *font_variation_settings
                     && cached.annotations == *annotations
                 {
-                    let width = cached
-                        .line_widths
-                        .iter()
-                        .copied()
-                        .fold(0.0f32, f32::max);
+                    let width = cached.line_widths.iter().copied().fold(0.0f32, f32::max);
                     let height = if has_annotations && !cached.line_heights.is_empty() {
                         cached.line_heights.iter().sum()
                     } else {
