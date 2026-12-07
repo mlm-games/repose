@@ -76,4 +76,32 @@ fn predictive_back_follows_the_gesture_and_returns_to_rest() {
     assert_eq!(repose_core::back::progress(), 0.0);
     let details = ui.on_node_with_tag("screen:details").origin_in_window();
     assert!(details.x.abs() < 0.5, "screen did not return: {details:?}");
+
+    repose_core::back::set_gesture(true, 0.5);
+    ui.pump();
+    let released = ui.on_node_with_tag("screen:details").origin_in_window();
+    assert!(
+        (released.x - PAGE_WIDTH / 2.0).abs() < 0.5,
+        "current screen at {}",
+        released.x
+    );
+
+    repose_core::back::commit();
+    ui.advance_time_by(Duration::from_millis(100));
+
+    let progress = repose_core::back::progress();
+    assert!(progress > 0.5 && progress < 1.0, "progress at {progress}");
+    let details = ui.on_node_with_tag("screen:details").origin_in_window();
+    assert!(
+        (details.x - progress * PAGE_WIDTH).abs() < 1.0,
+        "committed screen at {} for progress {progress}",
+        details.x
+    );
+    assert!(
+        details.x > released.x,
+        "screen jumped back instead of continuing"
+    );
+
+    ui.advance_time_by(Duration::from_millis(300));
+    assert_eq!(repose_core::back::progress(), 1.0);
 }
