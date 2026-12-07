@@ -94,6 +94,7 @@ fn effective_max_fps(configured: Option<f32>) -> Option<f32> {
 static BACK_EVENTS: Mutex<VecDeque<rlobkit_app_events::back::BackEvent>> =
     Mutex::new(VecDeque::new());
 
+
 fn install_back_bridge() {
     rlobkit_app_events::back::set_on_back_event(|event| {
         BACK_EVENTS
@@ -990,9 +991,7 @@ pub fn run_android_app_with_options(
                     }
                     self.redraw_deferred = false;
                     let compose_requested = take_frame_request();
-                    let do_compose = compose_requested
-                        || self.continuous_redraw()
-                        || repose_core::animation_driver::is_active();
+                    let do_compose = compose_requested || self.continuous_redraw();
 
                     if !do_compose {
                         self.process_render_commands();

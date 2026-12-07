@@ -1364,8 +1364,7 @@ pub fn run_desktop_app_with_config(
                         return;
                     }
                     self.redraw_deferred = false;
-                    let compose_requested =
-                        take_frame_request() || repose_core::animation_driver::is_active();
+                    let compose_requested = take_frame_request();
 
                     self.process_a11y_actions();
                     self.process_render_commands();

@@ -1746,8 +1746,7 @@ impl ApplicationHandler<()> for App {
                     return;
                 }
                 self.redraw_deferred = false;
-                let compose_needed =
-                    take_frame_request() || repose_core::animation_driver::is_active();
+                let compose_needed = take_frame_request();
 
                 if !self.options.continuous_redraw && !compose_needed {
                     self.drain_render_commands();
