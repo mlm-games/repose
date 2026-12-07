@@ -1305,6 +1305,25 @@ fn push_font_family<'a>(
     }
     names.push(GenericFamily::SansSerif.into());
     names.push(GenericFamily::Emoji.into());
+    for fallback in [
+        "Noto Sans",
+        "Noto Sans CJK",
+        "Noto Naskh Arabic",
+        "Noto Sans Hebrew",
+        "Noto Sans Thai",
+        "Noto Sans Devanagari",
+        "Noto Sans Bengali",
+        "Noto Sans Tamil",
+        "Noto Sans Telugu",
+        "Noto Sans Kannada",
+        "Noto Sans Malayalam",
+        "Noto Sans Gujarati",
+        "Noto Sans Gurmukhi",
+        "Noto Sans Oriya",
+        "Noto Serif",
+    ] {
+        names.push(FontFamilyName::named(fallback));
+    }
     names.push(FontFamilyName::named("Noto Color Emoji"));
     names.push(FontFamilyName::named("Noto Sans Symbols 2"));
     names.push(FontFamilyName::named("Noto Sans Symbols2"));
