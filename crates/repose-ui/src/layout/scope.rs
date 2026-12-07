@@ -187,10 +187,25 @@ impl LayoutEngine {
         let is_root = self.scope_root_map.contains_key(&node_id);
         let st = self.scope_trees.get_mut(scope_key).unwrap();
         if let Some(&t_id) = st.taffy_map.get(&node_id) {
-            let _ = st.taffy.set_style(t_id, style);
-            let _ = st.taffy.set_node_context(t_id, Some(ctx));
-            let _ = st.taffy.mark_dirty(t_id);
-            let _ = st.taffy.set_children(t_id, &child_tids);
+            let style_unchanged = st.taffy.style(t_id).is_ok_and(|cur| *cur == style);
+            if !style_unchanged {
+                let _ = st.taffy.set_style(t_id, style);
+            }
+            let ctx_unchanged = st
+                .taffy
+                .get_node_context(t_id)
+                .is_some_and(|cur| context_layout_eq(cur, &ctx));
+            if !ctx_unchanged {
+                let _ = st.taffy.set_node_context(t_id, Some(ctx));
+                let _ = st.taffy.mark_dirty(t_id);
+            }
+            let children_unchanged = st
+                .taffy
+                .children(t_id)
+                .is_ok_and(|cur| cur == child_tids);
+            if !children_unchanged {
+                let _ = st.taffy.set_children(t_id, &child_tids);
+            }
             if is_root {
                 st.root_taffy_id = Some(t_id);
             }
@@ -247,9 +262,25 @@ impl LayoutEngine {
         let _ = node;
         let st = self.scope_trees.get_mut(scope_key).unwrap();
         if let Some(&t_id) = st.taffy_map.get(&node_id) {
-            let _ = st.taffy.set_style(t_id, style);
-            let _ = st.taffy.set_node_context(t_id, Some(ctx));
-            let _ = st.taffy.set_children(t_id, &[]);
+            let style_unchanged = st.taffy.style(t_id).is_ok_and(|cur| *cur == style);
+            if !style_unchanged {
+                let _ = st.taffy.set_style(t_id, style);
+            }
+            let ctx_unchanged = st
+                .taffy
+                .get_node_context(t_id)
+                .is_some_and(|cur| context_layout_eq(cur, &ctx));
+            if !ctx_unchanged {
+                let _ = st.taffy.set_node_context(t_id, Some(ctx));
+                let _ = st.taffy.mark_dirty(t_id);
+            }
+            let children_unchanged = st
+                .taffy
+                .children(t_id)
+                .is_ok_and(|cur| cur.is_empty());
+            if !children_unchanged {
+                let _ = st.taffy.set_children(t_id, &[]);
+            }
             t_id
         } else {
             let t_id = st.taffy.new_leaf_with_context(style, ctx).unwrap();

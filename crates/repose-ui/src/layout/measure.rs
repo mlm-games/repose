@@ -616,6 +616,13 @@ impl LayoutEngine {
             }) => {
                 let has_annotations = annotations.as_ref().is_some_and(|a| !a.is_empty());
                 let size_px_val = font_px(*font_sp);
+                let wrap_candidate = known
+                    .width
+                    .filter(|w| *w > 0.5)
+                    .or(match avail.width {
+                        AvailableSpace::Definite(w) if w > 0.5 => Some(w),
+                        _ => None,
+                    });
                 let letter_spacing_px = font_px(*letter_spacing);
                 let lh = if line_height.0 > 0.0 {
                     font_px(*line_height)
@@ -628,6 +635,34 @@ impl LayoutEngine {
                 } else {
                     line_h_px_val + TEXT_LINE_LEADING_PX
                 };
+                if let Some(wrap_w) = wrap_candidate
+                    && let Some(node_id) = reverse_map.get(&taffy_node)
+                    && let Some(cached) = text_cache.get(node_id)
+                    && cached.wrap_w_px == wrap_w
+                    && cached.size_px == size_px_val
+                    && cached.font_family == *font_family
+                    && cached.font_weight == *font_weight
+                    && cached.font_style == *font_style
+                    && cached.letter_spacing_px == letter_spacing_px
+                    && cached.regular_line_h == regular_line_h
+                    && cached.soft_wrap == *soft_wrap
+                    && cached.max_lines == *max_lines
+                    && cached.overflow == *overflow
+                    && cached.font_variation_settings == *font_variation_settings
+                    && cached.annotations == *annotations
+                {
+                    let width = cached
+                        .line_widths
+                        .iter()
+                        .copied()
+                        .fold(0.0f32, f32::max);
+                    let height = if has_annotations && !cached.line_heights.is_empty() {
+                        cached.line_heights.iter().sum()
+                    } else {
+                        cached.line_h_px * cached.lines.len().max(1) as f32
+                    };
+                    return taffy::geometry::Size { width, height };
+                }
                 let fw = font_weight.0;
                 let fs = if matches!(font_style, FontStyle::Italic) {
                     1
@@ -1095,6 +1130,17 @@ impl LayoutEngine {
                             lines: lines.clone(),
                             line_ranges,
                             size_px: size_px_val,
+                            wrap_w_px,
+                            font_family: *font_family,
+                            font_weight: *font_weight,
+                            font_style: *font_style,
+                            letter_spacing_px,
+                            regular_line_h,
+                            soft_wrap: *soft_wrap,
+                            max_lines: *max_lines,
+                            overflow: *overflow,
+                            font_variation_settings: font_variation_settings.clone(),
+                            annotations: annotations.clone(),
                             line_h_px: cache_line_h,
                             line_widths,
                             line_heights: if has_annotations {

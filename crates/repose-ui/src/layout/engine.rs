@@ -124,15 +124,17 @@ impl LayoutEngine {
 
         // 2. Determine layout need
         // 2a. Publish the current window size class as a default local so that
-        let class = locals::calculate_window_size_class(
-            (max_w_dp * density_scale) as u32,
-            (max_h_dp * density_scale) as u32,
-            density_scale,
-        );
-        if class != locals::window_size_class() {
-            locals::set_window_size_class_default(class);
+        if self.publish_window_locals {
+            let class = locals::calculate_window_size_class(
+                (max_w_dp * density_scale) as u32,
+                (max_h_dp * density_scale) as u32,
+                density_scale,
+            );
+            if class != locals::window_size_class() {
+                locals::set_window_size_class_default(class);
+            }
+            locals::set_window_container_size(max_w_dp, max_h_dp);
         }
-        locals::set_window_container_size(max_w_dp, max_h_dp);
         let mut need_layout =
             size_changed || !self.layout_valid || has_tree_mutation || locals_changed;
 
@@ -148,8 +150,10 @@ impl LayoutEngine {
             need_layout = true;
         }
 
-        // NOTE: Needed to ensure that text is always re-measured with the new available width
-        if size_changed {
+        // NOTE: Needed to ensure that text is always re-measured with the new available width.
+        // Locals changes that alter text measurement without changing styles or contexts
+        // (font generation, text scale) must dirty text nodes too, or Taffy serves cached sizes.
+        if size_changed || locals_changed {
             // Root tree text cache
             for &node_id in self.text_cache.keys() {
                 if let Some(&taffy_id) = self.taffy_map.get(&node_id) {
@@ -164,11 +168,6 @@ impl LayoutEngine {
                         let _ = st.taffy.mark_dirty(tid);
                     }
                 }
-                st.text_cache.clear();
-            }
-        }
-        if locals_changed {
-            for st in self.scope_trees.values_mut() {
                 st.text_cache.clear();
             }
         }
@@ -190,14 +189,6 @@ impl LayoutEngine {
                         st.text_cache.remove(&nid);
                     }
                 }
-                if let Some(&tid) = self.taffy_map.get(&nid) {
-                    let _ = self.taffy.mark_dirty(tid);
-                }
-                for st in self.scope_trees.values_mut() {
-                    if let Some(&tid) = st.taffy_map.get(&nid) {
-                        let _ = st.taffy.mark_dirty(tid);
-                    }
-                }
                 self.paint_cache.remove(&nid);
             }
         }
@@ -216,7 +207,12 @@ impl LayoutEngine {
         // 4. Compute Layout
         let taffy_root = self.taffy_map.get(&root_node_id).copied();
         if let Some(taffy_root) = taffy_root {
-            if need_layout {
+            let layout_clean = !size_changed
+                && !locals_changed
+                && self.layout_valid
+                && !self.taffy.dirty(taffy_root).unwrap_or(true)
+                && self.scope_trees.values().all(|st| st.valid);
+            if need_layout && !layout_clean {
                 if let Ok(mut style) = self.taffy.style(taffy_root).cloned() {
                     style.size.width = length(size_px.0 as f32);
                     style.size.height = length(size_px.1 as f32);
@@ -248,7 +244,6 @@ impl LayoutEngine {
                     &self.taffy_map,
                     &mut self.baseline_shifts,
                 );
-
                 // 4a. Store Taffy-computed sizes for non-scope + scope-root nodes
                 for (&node_id, &taffy_id) in &self.taffy_map {
                     if let Ok(layout) = self.taffy.layout(taffy_id) {
@@ -396,6 +391,7 @@ impl LayoutEngine {
     /// natural height.
     fn measure_height_at_width(view: &View, width_px: f32) -> f32 {
         let mut engine = LayoutEngine::new();
+        engine.publish_window_locals = false;
         let root = crate::Column(Modifier::new().fill_max_width()).child(view.clone());
         let _ = engine.layout_frame(
             &root,
@@ -478,6 +474,7 @@ impl LayoutEngine {
             node_to_scope: FxHashMap::default(),
             scope_root_ids: FxHashMap::default(),
             scope_maps_valid: false,
+            publish_window_locals: true,
             scroll_node_ids: Vec::new(),
             deferred_z_cache: FxHashMap::default(),
             transform_layer_cache: FxHashMap::default(),

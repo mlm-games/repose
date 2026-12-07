@@ -83,6 +83,7 @@ pub struct LayoutEngine {
 
     pub(crate) scope_root_ids: FxHashMap<String, Vec<NodeId>>,
     pub(crate) scope_maps_valid: bool,
+    pub(crate) publish_window_locals: bool,
     pub(crate) scroll_node_ids: Vec<NodeId>,
     pub(crate) deferred_z_cache: FxHashMap<NodeId, bool>,
     pub(crate) transform_layer_cache: FxHashMap<NodeId, bool>,
@@ -250,12 +251,89 @@ pub(crate) enum NodeContext {
     },
 }
 
+pub(crate) fn context_layout_eq(a: &NodeContext, b: &NodeContext) -> bool {
+    match (a, b) {
+        (
+            NodeContext::Text {
+                text: t1,
+                font_sp: fs1,
+                soft_wrap: sw1,
+                max_lines: ml1,
+                overflow: of1,
+                font_family: ff1,
+                font_weight: fw1,
+                font_style: fst1,
+                letter_spacing: ls1,
+                line_height: lh1,
+                font_variation_settings: fvs1,
+                annotations: an1,
+            },
+            NodeContext::Text {
+                text: t2,
+                font_sp: fs2,
+                soft_wrap: sw2,
+                max_lines: ml2,
+                overflow: of2,
+                font_family: ff2,
+                font_weight: fw2,
+                font_style: fst2,
+                letter_spacing: ls2,
+                line_height: lh2,
+                font_variation_settings: fvs2,
+                annotations: an2,
+            },
+        ) => {
+            t1 == t2
+                && fs1 == fs2
+                && sw1 == sw2
+                && ml1 == ml2
+                && of1 == of2
+                && ff1 == ff2
+                && fw1 == fw2
+                && fst1 == fst2
+                && ls1 == ls2
+                && lh1 == lh2
+                && fvs1 == fvs2
+                && an1 == an2
+        }
+        (NodeContext::TextInput { multiline: m1 }, NodeContext::TextInput { multiline: m2 }) => {
+            m1 == m2
+        }
+        (
+            NodeContext::Image {
+                w: w1,
+                h: h1,
+                fit: f1,
+            },
+            NodeContext::Image {
+                w: w2,
+                h: h2,
+                fit: f2,
+            },
+        ) => w1 == w2 && h1 == h2 && f1 == f2,
+        (NodeContext::Container, NodeContext::Container)
+        | (NodeContext::ScrollContainer, NodeContext::ScrollContainer) => true,
+        _ => false,
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct TextLayout {
     pub(crate) lines: Vec<String>,
     /// Byte ranges into the original text for each line (used for annotation splitting).
     pub(crate) line_ranges: Vec<(usize, usize)>,
     pub(crate) size_px: f32,
+    pub(crate) wrap_w_px: f32,
+    pub(crate) font_family: Option<&'static str>,
+    pub(crate) font_weight: FontWeight,
+    pub(crate) font_style: FontStyle,
+    pub(crate) letter_spacing_px: f32,
+    pub(crate) regular_line_h: f32,
+    pub(crate) soft_wrap: bool,
+    pub(crate) max_lines: Option<usize>,
+    pub(crate) overflow: TextOverflow,
+    pub(crate) font_variation_settings: Option<Arc<str>>,
+    pub(crate) annotations: Option<Arc<[TextSpan]>>,
     pub(crate) line_h_px: f32,
     /// Pre-measured width per line, in the same order as `lines`.
     pub(crate) line_widths: Vec<f32>,

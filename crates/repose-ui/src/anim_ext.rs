@@ -1345,3 +1345,72 @@ pub fn AnimatedVisibility(visible: bool, content: View, config: AnimatedVisibili
         exiting.unwrap_or_else(|| Box(Modifier::new().height(Dp::ZERO)))
     }
 }
+
+/// Like [`AnimatedVisibility`], but the content is built lazily: the closure
+/// runs only while visible (and once at the hide transition, to capture the
+/// exit snapshot), mirroring Compose, where the content lambda is not
+/// invoked at all once the exit has finished. Use when building the content
+/// has side effects that must not run while hidden.
+pub fn AnimatedVisibilityLazy<F>(
+    visible: bool,
+    mut content: F,
+    config: AnimatedVisibilityConfig,
+) -> View
+where
+    F: FnMut() -> View,
+{
+    let key = config.key;
+    let spec = config.spec;
+    let enter = config.enter;
+    let exit = config.exit;
+
+    let old_content = remember_with_key(format!("av_old:{key}"), || RefCell::new(None::<View>));
+    let version = remember_with_key(format!("av_ver:{key}"), || RefCell::new(0u64));
+    let prev = remember_with_key(format!("av_prev:{key}"), || RefCell::new(visible));
+
+    if *prev.borrow() != visible {
+        if !visible {
+            let mut captured = content();
+            captured.scope_key = None;
+            captured.modifier.repaint_boundary = true;
+            old_content.borrow_mut().replace(captured);
+        } else {
+            *old_content.borrow_mut() = None;
+        }
+        *version.borrow_mut() += 1;
+        prev.borrow_mut().clone_from(&visible);
+    }
+
+    let v = *version.borrow();
+
+    let exiting = {
+        let mut oc = old_content.borrow_mut();
+        if let Some(ref old) = *oc {
+            if exit_animation_done(&key, v, &exit) {
+                *oc = None;
+                None
+            } else {
+                let mut exit_view = apply_exit_inflow(&key, v, &exit, &spec, old.clone());
+                exit_view.modifier.key = Some(transition_child_key(&key, v, "av_exit"));
+                Some(exit_view)
+            }
+        } else {
+            None
+        }
+    };
+
+    if visible {
+        let mut content = content();
+        content.scope_key = None;
+        content.modifier.repaint_boundary = true;
+        let mut entering = if v > 0 {
+            apply_enter_inflow(&key, v, &enter, &spec, content)
+        } else {
+            content
+        };
+        entering.modifier.key = Some(transition_child_key(&key, v, "av_enter"));
+        entering
+    } else {
+        exiting.unwrap_or_else(|| Box(Modifier::new().height(Dp::ZERO)))
+    }
+}

@@ -66,13 +66,23 @@ fn determinate_value(key: String, value: f32) -> f32 {
     )
 }
 
+struct IndeterminateAnimation {
+    value: Rc<RefCell<AnimatedValue<f32>>>,
+}
+
+impl IndeterminateAnimation {
+    fn get(&self) -> f32 {
+        *self.value.borrow().get()
+    }
+}
+
 fn indeterminate_value(
     key: &str,
     initial: f32,
     spec: AnimationSpec,
     target: Option<f32>,
     keyframes: Option<KeyframesSpec<f32>>,
-) -> Rc<RefCell<AnimatedValue<f32>>> {
+) -> IndeterminateAnimation {
     let animation_key = format!("progress:driver:{key}");
     let animation = remember_state_with_key(animation_key.clone(), move || {
         let mut animation = AnimatedValue::new(initial, spec);
@@ -86,7 +96,7 @@ fn indeterminate_value(
     repose_core::animation_driver::touch(&animation_key);
     if !repose_core::animation_driver::is_registered(&animation_key) {
         let animation_for_driver = animation.clone();
-        repose_core::animation_driver::register(
+        repose_core::animation_driver::register_tracked(
             animation_key.clone(),
             Rc::new(RefCell::new(move || {
                 animation_for_driver.borrow_mut().update()
@@ -98,8 +108,7 @@ fn indeterminate_value(
     effect_once_with_key(cleanup_key, move || {
         on_unmount(move || animation_driver::unregister(&cleanup_animation_key))
     });
-    request_frame();
-    animation
+    IndeterminateAnimation { value: animation }
 }
 
 const LINEAR_INDETERMINATE_DURATION_MS: f32 = 1750.0;
@@ -267,11 +276,7 @@ pub fn CircularProgressIndicator(
                 if let (Some(global), Some(additional), Some(sweep)) =
                     (&global_animation, &add_animation, &sweep_animation)
                 {
-                    (
-                        *global.borrow().get(),
-                        *additional.borrow().get(),
-                        *sweep.borrow().get(),
-                    )
+                    (global.get(), additional.get(), sweep.get())
                 } else {
                     (0.0, 0.0, 0.0)
                 };
@@ -463,12 +468,7 @@ pub fn LinearProgressIndicator(value: Option<f32>, config: LinearProgressIndicat
             let (first_head, first_tail, second_head, second_tail) = motion
                 .as_ref()
                 .map(|(head_1, tail_1, head_2, tail_2)| {
-                    (
-                        *head_1.borrow().get(),
-                        *tail_1.borrow().get(),
-                        *head_2.borrow().get(),
-                        *tail_2.borrow().get(),
-                    )
+                    (head_1.get(), tail_1.get(), head_2.get(), tail_2.get())
                 })
                 .unwrap_or((0.0, 0.0, 0.0, 0.0));
             let mul_c = |c: Color| {
@@ -840,7 +840,7 @@ pub fn LoadingIndicator(progress: Option<f32>, config: LoadingIndicatorConfig) -
             ..Default::default()
         })
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
-            let t = driver.as_ref().map(|d| *d.borrow().get()).unwrap_or(0.0);
+            let t = driver.as_ref().map(|d| d.get()).unwrap_or(0.0);
             let cx = rect.x + rect.w * 0.5;
             let cy = rect.y + rect.h * 0.5;
             let radius = (rect.w.min(rect.h) * 0.5 - 4.0).max(1.0);
@@ -933,7 +933,7 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
             ..Default::default()
         })
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
-            let t = driver.as_ref().map(|d| *d.borrow().get()).unwrap_or(0.0);
+            let t = driver.as_ref().map(|d| d.get()).unwrap_or(0.0);
             let n = ((rect.w / 7.0) as usize).clamp(8, 96);
             let cy = rect.y + rect.h * 0.5;
             let paint = |c: Color, a: f32| {

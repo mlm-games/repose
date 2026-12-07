@@ -183,8 +183,21 @@ impl LayoutEngine {
                     s.padding = taffy::geometry::Rect::zero();
                     (s, self.context_from_node(node))
                 };
-                let _ = self.taffy.set_style(t_id, new_style);
-                let _ = self.taffy.set_node_context(t_id, Some(new_ctx));
+                let style_unchanged = self
+                    .taffy
+                    .style(t_id)
+                    .is_ok_and(|cur| *cur == new_style);
+                if !style_unchanged {
+                    let _ = self.taffy.set_style(t_id, new_style);
+                }
+                let ctx_unchanged = self
+                    .taffy
+                    .get_node_context(t_id)
+                    .is_some_and(|cur| context_layout_eq(cur, &new_ctx));
+                if !ctx_unchanged {
+                    let _ = self.taffy.set_node_context(t_id, Some(new_ctx));
+                    let _ = self.taffy.mark_dirty(t_id);
+                }
                 return t_id;
             }
             let (style, ctx) = {
@@ -302,9 +315,21 @@ impl LayoutEngine {
             )
         };
 
-        let _ = self.taffy.set_style(taffy_id, new_style);
-        let _ = self.taffy.set_node_context(taffy_id, Some(new_ctx));
-        let _ = self.taffy.mark_dirty(taffy_id);
+        let style_unchanged = self
+            .taffy
+            .style(taffy_id)
+            .is_ok_and(|cur| *cur == new_style);
+        if !style_unchanged {
+            let _ = self.taffy.set_style(taffy_id, new_style);
+        }
+        let ctx_unchanged = self
+            .taffy
+            .get_node_context(taffy_id)
+            .is_some_and(|cur| context_layout_eq(cur, &new_ctx));
+        if !ctx_unchanged {
+            let _ = self.taffy.set_node_context(taffy_id, Some(new_ctx));
+            let _ = self.taffy.mark_dirty(taffy_id);
+        }
 
         // If this node's parent is a ZStack, style_from_node just set
         // position back to Relative, clobbering the Absolute that the
@@ -318,7 +343,10 @@ impl LayoutEngine {
                 .and_then(|pid| self.tree.get(pid))
                 .is_some_and(|p| matches!(p.kind, ViewKind::ZStack))
         };
-        if parent_is_zstack && let Ok(cs) = self.taffy.style(taffy_id) {
+        if parent_is_zstack
+            && let Ok(cs) = self.taffy.style(taffy_id)
+            && cs.position != Position::Absolute
+        {
             let mut new_cs = cs.clone();
             new_cs.position = Position::Absolute;
             let _ = self.taffy.set_style(taffy_id, new_cs);
@@ -328,7 +356,13 @@ impl LayoutEngine {
             .iter()
             .map(|&child_id| self.update_taffy_node(child_id, font_px, updated_nodes))
             .collect();
-        let _ = self.taffy.set_children(taffy_id, &child_taffy_ids);
+        let children_unchanged = self
+            .taffy
+            .children(taffy_id)
+            .is_ok_and(|cur| cur == child_taffy_ids);
+        if !children_unchanged {
+            let _ = self.taffy.set_children(taffy_id, &child_taffy_ids);
+        }
 
         self.make_children_absolute(is_zstack, &child_taffy_ids);
         if let Some(axis) = scroll_axis {
@@ -352,7 +386,9 @@ impl LayoutEngine {
             return;
         }
         for &child_tid in child_taffy_ids {
-            if let Ok(cs) = taffy.style(child_tid) {
+            if let Ok(cs) = taffy.style(child_tid)
+                && cs.position != Position::Absolute
+            {
                 let mut new_cs = cs.clone();
                 new_cs.position = Position::Absolute;
                 let _ = taffy.set_style(child_tid, new_cs);
@@ -404,7 +440,9 @@ impl LayoutEngine {
                     new_cs.size.height = Dimension::auto();
                 }
             }
-            let _ = taffy.set_style(child_tid, new_cs);
+            if new_cs != *cs {
+                let _ = taffy.set_style(child_tid, new_cs);
+            }
         }
     }
 
