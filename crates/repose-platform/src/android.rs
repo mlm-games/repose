@@ -1010,6 +1010,9 @@ pub fn run_android_app_with_options(
                     let do_compose = compose_requested || self.continuous_redraw();
 
                     if !do_compose {
+                        if repose_core::animation_driver::is_active() {
+                            repose_core::animation_driver::tick();
+                        }
                         self.process_render_commands();
                         let scale = self.scale();
                         let dragging = repose_core::dnd::is_dragging();

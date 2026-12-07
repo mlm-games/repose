@@ -1749,6 +1749,9 @@ impl ApplicationHandler<()> for App {
                 let compose_needed = take_frame_request();
 
                 if !self.options.continuous_redraw && !compose_needed {
+                    if repose_core::animation_driver::is_active() {
+                        repose_core::animation_driver::tick();
+                    }
                     self.drain_render_commands();
                     let presented = if let (Some(backend), Some(frame)) = (
                         self.backend.borrow_mut().as_mut(),
