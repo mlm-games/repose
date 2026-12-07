@@ -357,11 +357,39 @@ fn apply_size_fraction(
     let full_w = remember_mutable_with_key(format!("{measure_key}:w"), || 0.0f32);
     let full_h = remember_mutable_with_key(format!("{measure_key}:h"), || 0.0f32);
 
-    let have = match axis {
+    let mut have = match axis {
         SizeAxis::Vertical => *full_h.get() > 0.5,
         SizeAxis::Horizontal => *full_w.get() > 0.5,
         SizeAxis::Both => *full_w.get() > 0.5 && *full_h.get() > 0.5,
     };
+    if !have {
+        let mut engine = crate::layout::LayoutEngine::new();
+        let (w_px, h_px) =
+            engine.intrinsic_size(&view, crate::layout::IntrinsicSizeMode::MaxContent);
+        let w = Px(w_px).to_dp().0;
+        let h = Px(h_px).to_dp().0;
+        match axis {
+            SizeAxis::Vertical => {
+                if h > 0.5 {
+                    full_h.set_neq(h);
+                    have = true;
+                }
+            }
+            SizeAxis::Horizontal => {
+                if w > 0.5 {
+                    full_w.set_neq(w);
+                    have = true;
+                }
+            }
+            SizeAxis::Both => {
+                if w > 0.5 && h > 0.5 {
+                    full_w.set_neq(w);
+                    full_h.set_neq(h);
+                    have = true;
+                }
+            }
+        }
+    }
 
     let progress = if have {
         animate_f32_from(anim_key, from, to, spec)
