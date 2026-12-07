@@ -6,7 +6,7 @@ use repose_material::material3::{
 };
 use repose_material::{Icon, material_symbols};
 use repose_ui::{
-    lazy::{LazyRow, MeasuredLazyColumn},
+    lazy::{LazyColumn, LazyRow},
     lazy_states::{LazyColumnConfig, LazyColumnState, LazyRowConfig, LazyRowState},
     *,
 };
@@ -82,7 +82,7 @@ pub fn screen() -> View {
 
     Page(vec![
         Section("LazyColumn (Vertical)", {
-            MeasuredLazyColumn(
+            LazyColumn(
                 items.get(),
                 |it: &Item| it.id as u64,
                 move |it, _| {
@@ -121,7 +121,7 @@ pub fn screen() -> View {
                 })
                 .collect();
             let hetero_scroll = remember_with_key("lazy_hetero", LazyColumnState::new);
-            MeasuredLazyColumn(
+            LazyColumn(
                 hetero_items,
                 |it: &Item| it.id as u64,
                 move |it, _| {

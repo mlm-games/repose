@@ -105,7 +105,7 @@ pub fn screen() -> View {
                     Spacer(),
                     TextButton(Modifier::new(), { let v = visible.clone(); move || v.update(|x| *x = !*x) }, ButtonConfig::default(), || Text("Toggle")),
                 )),
-                Box(Modifier::new().padding(sp::SM)).child(Box(Modifier::new()
+                Box(Modifier::new().fill_max_width().padding(sp::SM)).child(Box(Modifier::new()
                     .fill_max_width()
                     .max_width(Dp(220.0))
                     .height(Dp(120.0))
@@ -117,7 +117,7 @@ pub fn screen() -> View {
 
         Section("Crossfade", {
             Column(Modifier::new().padding(sp::MD).gap(sp::MD)).child((
-                Button(Modifier::new(), {
+                Button(Modifier::new().fill_max_width(), {
                     let c = cross.clone();
                     move || c.update(|x| *x = match x { CrossfadeState::A => CrossfadeState::B, CrossfadeState::B => CrossfadeState::A })
                 }, ButtonConfig::default(), || Text("Toggle")),
@@ -137,7 +137,7 @@ pub fn screen() -> View {
 
         Section("Animate Content Size", {
             Column(Modifier::new().padding(sp::MD).gap(sp::SM)).child((
-                Button(Modifier::new(), { let x = long_text.clone(); move || x.update(|v| *v = !*v) }, ButtonConfig::default(), || Text("Toggle Long Text")),
+                Button(Modifier::new().fill_max_width(), { let x = long_text.clone(); move || x.update(|v| *v = !*v) }, ButtonConfig::default(), || Text("Toggle Long Text")),
                 Box(Modifier::new()
                     .fill_max_width()
                     .animate_content_size(AnimationSpec::spring_gentle())
@@ -268,7 +268,7 @@ pub fn screen() -> View {
                     .max_height(Dp(220.0))
                     .border(Dp(1.0), theme().outline_variant, Dp(8.0))
                     .clip_rounded(Dp(8.0)))
-                .child(MeasuredLazyColumn(
+                .child(LazyColumn(
                     items,
                     |item: &ListItem| item.id,
                     move |item: ListItem, _idx| {

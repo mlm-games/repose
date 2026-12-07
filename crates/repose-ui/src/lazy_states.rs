@@ -194,6 +194,9 @@ pub struct LazyColumnConfig {
     pub spacing: Dp,
     pub sticky_keys: HashSet<u64>,
     pub content_type: Option<Rc<dyn Fn(usize) -> u64>>,
+    /// Placement of items on the cross axis, mirroring Compose's
+    /// `LazyColumn(horizontalAlignment = Alignment.Start)` default.
+    pub horizontal_alignment: HorizontalAlignment,
 }
 
 impl Default for LazyColumnConfig {
@@ -209,6 +212,7 @@ impl Default for LazyColumnConfig {
             spacing: Dp::ZERO,
             sticky_keys: HashSet::new(),
             content_type: None,
+            horizontal_alignment: HorizontalAlignment::Start,
         }
     }
 }

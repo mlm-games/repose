@@ -102,39 +102,6 @@ struct AnimState<T> {
     next_exit_version: u64,
 }
 
-/// Virtualized list with caller-supplied item heights.
-/// Use [`MeasuredLazyColumn`] when item sizes depend on their rendered content.
-///
-/// `item_height` may be a uniform `f32` (dp) or a per-item closure. For
-/// heterogeneous heights, pass `|item| item.height_dp` to compute each
-/// item's height from its data.
-///
-/// Optionally animates item enter/exit when items are added or removed.
-/// Provide `get_key` for stable item identity and `animate_spec` to enable
-/// fade-in for new items and fade-out for removed items.
-///
-/// When `animate_spec` is `None`, behavior is identical to the original
-/// (no item animations).
-#[allow(non_snake_case)]
-#[deprecated(
-    note = "caller-supplied heights cannot follow content; use MeasuredLazyColumn, removed in a future release"
-)]
-pub fn LazyColumn<T, F, K, H>(
-    items: Vec<T>,
-    item_height: H,
-    get_key: K,
-    item_builder: F,
-    config: LazyColumnConfig,
-) -> View
-where
-    T: Clone + 'static,
-    F: Fn(T, usize) -> View + 'static,
-    K: Fn(&T) -> u64 + 'static,
-    H: ItemHeight<T>,
-{
-    lazy_column(&items, item_height, get_key, item_builder, config, false)
-}
-
 fn lazy_column<T, F, K, H>(
     items: &[T],
     item_height: H,
@@ -160,7 +127,9 @@ where
         spacing,
         sticky_keys,
         content_type: _,
+        horizontal_alignment,
     } = config;
+    let item_justify = horizontal_alignment.to_justify_content();
     state.measured_layout.set(measured);
     state.core.set_scroll_axis(ScrollAxis::Vertical);
 
@@ -455,8 +424,13 @@ where
                     exit.key,
                     revision,
                     move || {
-                        crate::Box(Modifier::new().fill_max_width().height(Dp(height)))
-                            .child(item_builder_ref(exiting_item.clone(), data_index))
+                        crate::Box(
+                            Modifier::new()
+                                .fill_max_width()
+                                .height(Dp(height))
+                                .justify_content(item_justify),
+                        )
+                        .child(item_builder_ref(exiting_item.clone(), data_index))
                     },
                 );
                 exit_views.push(
@@ -564,6 +538,7 @@ where
             combined_children.push(
                 crate::Box(
                     measured_item_modifier()
+                        .justify_content(item_justify)
                         .key(key)
                         .alpha(alpha)
                         .height(Dp(height_dp))
@@ -581,6 +556,7 @@ where
                         Modifier::new()
                             .fill_max_width()
                             .height(Dp(height_dp))
+                            .justify_content(item_justify)
                             .alpha(alpha)
                             .absolute_offset(Dp::ZERO, placement_offset_dp),
                     )
@@ -801,11 +777,21 @@ where
             )
         };
         let sticky_view = if measured {
-            crate::Box(measured_item_modifier().key(key)).child(item_builder(item, data_index))
+            crate::Box(
+                measured_item_modifier()
+                    .justify_content(item_justify)
+                    .key(key),
+            )
+            .child(item_builder(item, data_index))
         } else {
             scoped_item_with_key(item_scope_key(state_id, key), key, revision, move || {
-                crate::Box(Modifier::new().fill_max_width().height(Dp(height_dp)))
-                    .child(item_builder(item, data_index))
+                crate::Box(
+                    Modifier::new()
+                        .fill_max_width()
+                        .height(Dp(height_dp))
+                        .justify_content(item_justify),
+                )
+                .child(item_builder(item, data_index))
             })
         };
         let pinned = Modifier::new().absolute().height(Dp(height_dp));
@@ -846,11 +832,27 @@ fn deferred_view() -> DeferredView {
     MovableContent::new(|build: std::boxed::Box<dyn FnOnce() -> View>| build())
 }
 
-struct MeasuredColumnCache {
+struct LazyColumnCache {
     constraints: (f32, f32, f32),
     heights: HashMap<u64, f32>,
     slots: HashMap<u64, DeferredView>,
     render: DeferredView,
+}
+
+#[deprecated(note = "use LazyColumn; MeasuredLazyColumn is a one-release alias")]
+#[allow(non_snake_case)]
+pub fn MeasuredLazyColumn<T, F, K>(
+    items: Vec<T>,
+    get_key: K,
+    item_builder: F,
+    config: LazyColumnConfig,
+) -> View
+where
+    T: Clone + 'static,
+    F: Fn(T, usize) -> View + 'static,
+    K: Fn(&T) -> u64,
+{
+    LazyColumn(items, get_key, item_builder, config)
 }
 
 /// A virtualized column that measures its items at the actual viewport width.
@@ -858,7 +860,7 @@ struct MeasuredColumnCache {
 /// and its buffer are composed. Offscreen sizes are estimated until measured.
 /// Give the column a bounded viewport, for example with `fill_max_size()`.
 #[allow(non_snake_case)]
-pub fn MeasuredLazyColumn<T, F, K>(
+pub fn LazyColumn<T, F, K>(
     items: Vec<T>,
     get_key: K,
     item_builder: F,
@@ -872,7 +874,7 @@ where
     config.state.measured_layout.set(true);
     let id = Rc::as_ptr(&config.state) as usize;
     let cache = remember_with_key(format!("measured_column:{id}"), || {
-        RefCell::new(MeasuredColumnCache {
+        RefCell::new(LazyColumnCache {
             constraints: (0.0, 0.0, 0.0),
             heights: HashMap::new(),
             slots: HashMap::new(),
@@ -894,7 +896,7 @@ where
     assert_eq!(
         keys.len(),
         key_indices.len(),
-        "Duplicate keys in MeasuredLazyColumn"
+        "Duplicate keys in LazyColumn"
     );
     let locals = locals::capture_local_context();
     let ambient_overlay = crate::overlay::ambient_overlay();
@@ -2365,7 +2367,7 @@ fn test_item_height_per_item_closure() {
 
 #[test]
 fn test_lazy_column_uniform_height_compiles() {
-    let v = MeasuredLazyColumn(
+    let v = LazyColumn(
         vec![1, 2, 3],
         |it: &i32| *it as u64,
         builder,
@@ -2379,7 +2381,7 @@ fn test_lazy_column_uniform_height_compiles() {
 
 #[test]
 fn test_lazy_column_heterogeneous_heights_compiles() {
-    let v = MeasuredLazyColumn(
+    let v = LazyColumn(
         vec![1, 2, 3, 4, 5],
         |it: &i32| *it as u64,
         builder,

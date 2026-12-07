@@ -1,8 +1,7 @@
 use repose_core::*;
 use repose_ui::layout::LayoutEngine;
 use repose_ui::{
-    Box as RBox, Column, Interactions, LazyColumnConfig, LazyColumnState, MeasuredLazyColumn, Text,
-    ViewExt,
+    Box as RBox, Column, Interactions, LazyColumn, LazyColumnConfig, LazyColumnState, Text, ViewExt,
 };
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -42,7 +41,7 @@ fn measures_wrapped_rows_on_the_first_frame_and_across_reverse_scroll() {
     state.set_overscroll_enabled(false);
     let count = Rc::new(Cell::new(0));
     let build_count = count.clone();
-    let view = RBox(Modifier::new()).child(MeasuredLazyColumn(
+    let view = RBox(Modifier::new()).child(LazyColumn(
         (0..100u8).collect(),
         |i| u64::from(*i),
         move |i, _| {
@@ -107,7 +106,7 @@ fn remeasures_after_resize_and_content_change_with_the_same_key() {
     let state = Rc::new(LazyColumnState::new());
     let compose =
         |repeat| {
-            MeasuredLazyColumn(
+            LazyColumn(
                 vec![0u8, 1],
                 |i| u64::from(*i),
                 move |i, _| {
@@ -144,10 +143,45 @@ fn remeasures_after_resize_and_content_change_with_the_same_key() {
 }
 
 #[test]
+fn horizontal_alignment_places_narrow_items() {
+    for (alignment, expected_x) in [
+        (HorizontalAlignment::Start, 0.0),
+        (HorizontalAlignment::Center, 100.0),
+        (HorizontalAlignment::End, 200.0),
+    ] {
+        let state = Rc::new(LazyColumnState::new());
+        let view = LazyColumn(
+            vec![7u8],
+            |i| u64::from(*i),
+            |_, _| {
+                RBox(
+                    Modifier::new()
+                        .width(Dp(50.0))
+                        .height(Dp(30.0))
+                        .background(Color(7, 47, 83, 255)),
+                )
+            },
+            LazyColumnConfig {
+                state: state.clone(),
+                modifier: Modifier::new().fill_max_size(),
+                horizontal_alignment: alignment,
+                ..Default::default()
+            },
+        );
+        let mut engine = LayoutEngine::new();
+        let (scene, _) = frame(&mut engine, &view, 250);
+        let rects = message_rects(&scene);
+        let (_, rect) = rects.iter().find(|(i, _)| *i == 7).expect("item painted");
+        assert_eq!(rect.x, expected_x, "{alignment:?}: {rect:?}");
+        assert_eq!(rect.w, 50.0);
+    }
+}
+
+#[test]
 fn distant_scroll_target_uses_measured_geometry_in_both_directions() {
     for reverse in [false, true] {
         let state = Rc::new(LazyColumnState::new());
-        let view = MeasuredLazyColumn(
+        let view = LazyColumn(
             (0..100u8).collect(),
             |i| u64::from(*i),
             |i, _| {
