@@ -1746,12 +1746,10 @@ impl ApplicationHandler<()> for App {
                     return;
                 }
                 self.redraw_deferred = false;
-                let compose_needed = take_frame_request();
+                let compose_needed =
+                    take_frame_request() || repose_core::animation_driver::is_active();
 
                 if !self.options.continuous_redraw && !compose_needed {
-                    if repose_core::animation_driver::is_active() {
-                        repose_core::animation_driver::tick();
-                    }
                     self.drain_render_commands();
                     let presented = if let (Some(backend), Some(frame)) = (
                         self.backend.borrow_mut().as_mut(),

@@ -990,12 +990,11 @@ pub fn run_android_app_with_options(
                     }
                     self.redraw_deferred = false;
                     let compose_requested = take_frame_request();
-                    let do_compose = compose_requested || self.continuous_redraw();
+                    let do_compose = compose_requested
+                        || self.continuous_redraw()
+                        || repose_core::animation_driver::is_active();
 
                     if !do_compose {
-                        if repose_core::animation_driver::is_active() {
-                            repose_core::animation_driver::tick();
-                        }
                         self.process_render_commands();
                         let scale = self.scale();
                         let dragging = repose_core::dnd::is_dragging();

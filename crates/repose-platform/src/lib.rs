@@ -1364,7 +1364,8 @@ pub fn run_desktop_app_with_config(
                         return;
                     }
                     self.redraw_deferred = false;
-                    let compose_requested = take_frame_request();
+                    let compose_requested =
+                        take_frame_request() || repose_core::animation_driver::is_active();
 
                     self.process_a11y_actions();
                     self.process_render_commands();
@@ -1373,9 +1374,6 @@ pub fn run_desktop_app_with_config(
                         return;
                     };
                     if !compose_requested {
-                        if repose_core::animation_driver::is_active() {
-                            repose_core::animation_driver::tick();
-                        }
                         if let (Some(backend), Some(frame)) =
                             (self.backend.as_mut(), self.rt.frame_cache.as_ref())
                         {

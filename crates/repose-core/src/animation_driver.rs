@@ -521,7 +521,9 @@ pub fn tick() -> bool {
                 }
             }
         };
-        for_each_owner(&key, crate::scope_cache::mark_scope_dirty);
+        if still {
+            for_each_owner(&key, crate::scope_cache::mark_scope_dirty);
+        }
         results.push((key, tick_fn, still, generation));
     }
 
