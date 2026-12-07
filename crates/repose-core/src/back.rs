@@ -62,7 +62,7 @@ static COMMITTED: AtomicBool = AtomicBool::new(false);
 /// How long one full predictive transition takes. Compose derives this from the
 /// transition's spring; both the cancel and the commit scale it by the fraction
 /// they have to cover.
-const TRANSITION_MS: f32 = 200.0;
+const TRANSITION_MS: f32 = 450.0;
 
 /// The current gesture, with `progress` already settled when it is inactive.
 pub fn gesture() -> BackGesture {
