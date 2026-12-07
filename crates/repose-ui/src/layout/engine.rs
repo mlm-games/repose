@@ -189,6 +189,14 @@ impl LayoutEngine {
                         st.text_cache.remove(&nid);
                     }
                 }
+                if let Some(&tid) = self.taffy_map.get(&nid) {
+                    let _ = self.taffy.mark_dirty(tid);
+                }
+                for st in self.scope_trees.values_mut() {
+                    if let Some(&tid) = st.taffy_map.get(&nid) {
+                        let _ = st.taffy.mark_dirty(tid);
+                    }
+                }
                 self.paint_cache.remove(&nid);
             }
         }
