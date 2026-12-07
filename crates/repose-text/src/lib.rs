@@ -922,6 +922,47 @@ pub fn register_font_as(bytes: &[u8], alias: &str) -> bool {
     true
 }
 
+/// Remove every face registered under `alias` (see [`register_font_as`]) and
+/// reload the system fonts so the platform's own faces for that family are
+/// reachable again. Returns `false` when nothing was registered under it.
+pub fn unregister_font_as(alias: &str) -> bool {
+    if alias.is_empty() {
+        return false;
+    }
+    let (font_cx, changed) = {
+        let mut p = provider().lock().unwrap();
+        let existing = p.collection_mut().family_by_name(alias).map(|info| {
+            (
+                info.id(),
+                info.fonts()
+                    .iter()
+                    .map(|font| (font.width(), font.style(), font.weight()))
+                    .collect::<Vec<_>>(),
+            )
+        });
+        let Some((id, faces)) = existing else {
+            return false;
+        };
+        for (width, style, weight) in faces {
+            p.collection_mut().unregister_font(id, width, style, weight);
+        }
+        p.load_bundled_fonts();
+        p.collection_mut().load_system_fonts();
+        if let Some(info) = p.collection_mut().family_by_name(alias) {
+            let restored = vec![(info.id(), info.fonts().to_vec())];
+            append_registered_families(p.collection_mut(), &restored);
+        }
+        configure_collection(p.collection_mut());
+        (p.new_parley_context(), true)
+    };
+    if changed {
+        let mut eng = engine().lock().unwrap();
+        eng.font_cx = font_cx;
+        clear_caches_for_fallback_in(&mut eng);
+    }
+    changed
+}
+
 fn font_source_bytes(font: &parley::fontique::FontInfo) -> Option<&[u8]> {
     match font.source().kind() {
         parley::fontique::SourceKind::Memory(blob) => Some(blob.as_ref()),
