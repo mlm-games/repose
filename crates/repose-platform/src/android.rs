@@ -620,6 +620,7 @@ pub fn run_android_app_with_options(
         }
 
         fn finish_back_dispatch(&mut self, gesture_played: bool) {
+            repose_core::back::take_committed();
             // Only a gesture that actually played the transition may skip the
             // pop animation: a plain back press still has to show one.
             if gesture_played {
@@ -627,7 +628,6 @@ pub fn run_android_app_with_options(
             }
             repose_core::back::set_gesture(false, 0.0);
             let handled = self.dispatch_back_request();
-            repose_core::back::take_committed();
             if handled {
                 self.request_redraw();
             } else {

@@ -191,6 +191,9 @@ pub fn set_gesture(active: bool, progress: f32) {
     } else {
         0.0
     };
+    if active {
+        COMMITTED.store(false, Ordering::Relaxed);
+    }
     let was_active = ACTIVE.swap(active, Ordering::Relaxed);
     let old_progress = PROGRESS_BITS.swap(progress.to_bits(), Ordering::Relaxed);
     SETTLE_START
