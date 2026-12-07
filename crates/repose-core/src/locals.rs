@@ -308,6 +308,7 @@ fn fingerprint_window_insets(value: &WindowInsets) -> u64 {
     value.left.to_bits().hash(&mut hasher);
     value.right.to_bits().hash(&mut hasher);
     value.ime_bottom.to_bits().hash(&mut hasher);
+    value.corner_radius.to_bits().hash(&mut hasher);
     hasher.finish()
 }
 
@@ -968,6 +969,9 @@ pub struct WindowInsets {
     /// Soft keyboard (IME) inset from bottom of screen. Set by platform runner
     /// when the keyboard opens/closes. Used by `imePadding()` modifier.
     pub ime_bottom: f32,
+    /// Physical corner radius of the display in px, or 0 when the platform
+    /// does not report one.
+    pub corner_radius: f32,
 }
 
 /// Set the global default window insets (platform should call this when insets change).
@@ -979,7 +983,8 @@ pub fn set_window_insets_default(insets: WindowInsets) {
             || old.bottom.to_bits() != insets.bottom.to_bits()
             || old.left.to_bits() != insets.left.to_bits()
             || old.right.to_bits() != insets.right.to_bits()
-            || old.ime_bottom.to_bits() != insets.ime_bottom.to_bits();
+            || old.ime_bottom.to_bits() != insets.ime_bottom.to_bits()
+            || old.corner_radius.to_bits() != insets.corner_radius.to_bits();
         defaults.window_insets = insets;
         changed
     };

@@ -172,6 +172,7 @@ pub fn run_android_app_with_options(
             left: i.left.max(i.display_cutout.left as f32),
             right: i.right.max(i.display_cutout.right as f32),
             ime_bottom: i.ime_bottom.max(0.0),
+            corner_radius: i.corner_radius.max(0.0),
         });
         crate::wake_event_loop();
     });
