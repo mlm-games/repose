@@ -83,20 +83,6 @@ fn owner_list(key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn has_live_owner(key: &str) -> bool {
-    OWNERS
-        .try_with(|owners| {
-            owners.try_borrow().ok().map(|owners| {
-                owners
-                    .get(key)
-                    .is_some_and(|set| set.iter().any(|owner| owner != GLOBAL_OWNER))
-            })
-        })
-        .ok()
-        .flatten()
-        .unwrap_or(false)
-}
-
 fn for_each_owner(key: &str, mut f: impl FnMut(&str)) {
     let _ = OWNERS.try_with(|owners| {
         if let Ok(owners) = owners.try_borrow()
@@ -428,7 +414,7 @@ pub fn tick() -> bool {
                 let mut next = FxHashMap::default();
                 let mut removed = Vec::new();
                 for (key, tick) in old {
-                    if touched.contains(&key) || has_live_owner(&key) {
+                    if touched.contains(&key) {
                         UNTOUCHED_STREAKS.with(|streaks| {
                             if let Ok(mut streaks) = streaks.try_borrow_mut() {
                                 streaks.remove(&key);
@@ -442,7 +428,7 @@ pub fn tick() -> bool {
                             *streak += 1;
                             *streak
                         });
-                        if streak <= 60 {
+                        if streak <= 180 {
                             next.insert(key, tick);
                         } else {
                             removed.push(key);
