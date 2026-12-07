@@ -1307,7 +1307,12 @@ fn push_font_family<'a>(
     names.push(GenericFamily::Emoji.into());
     for fallback in [
         "Noto Sans",
-        "Noto Sans CJK",
+        "Noto Sans CJK JP",
+        "Noto Sans CJK KR",
+        "Noto Sans CJK SC",
+        "Noto Sans CJK TC",
+        "Noto Sans CJK HK",
+        "Noto Sans Arabic",
         "Noto Naskh Arabic",
         "Noto Sans Hebrew",
         "Noto Sans Thai",
