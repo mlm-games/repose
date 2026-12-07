@@ -215,9 +215,7 @@ pub fn ensure_caret_visible_with_metrics(
             .copied()
             .unwrap_or(0.0);
         state.ensure_caret_visible(caret_x, wrap_width, Dp(2.0).to_px().0);
-        // Content extent is the caret-at-end position; the field must not
-        // scroll past it (Compose's `maximum`).
-        let content_w = measured.positions.last().copied().unwrap_or(0.0);
+        let content_w = measured.content_width();
         state.clamp_scroll(content_w, state.inner_height);
     }
 }
@@ -413,6 +411,22 @@ pub struct TextMetrics {
     pub positions: Vec<f32>, // px
     /// byte_offsets[i] = byte index of the i-th grapheme (last == text.len())
     pub byte_offsets: Vec<usize>,
+}
+
+impl TextMetrics {
+    pub fn content_width(&self) -> f32 {
+        let min = self.positions.iter().copied().fold(f32::INFINITY, f32::min);
+        let max = self
+            .positions
+            .iter()
+            .copied()
+            .fold(f32::NEG_INFINITY, f32::max);
+        if min.is_finite() && max.is_finite() {
+            (max - min).max(0.0)
+        } else {
+            0.0
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -3399,7 +3413,7 @@ pub(crate) fn paint_text_field(
                         let bottom = top + l.line_h_px;
                         let line_text = &display[s..e];
                         let m = measure_text(line_text, font_val, metrics.measure_config());
-                        let line_w = m.positions.last().copied().unwrap_or(0.0);
+                        let line_w = m.content_width();
                         TextLineInfo {
                             start: s,
                             end: e,
@@ -3417,7 +3431,7 @@ pub(crate) fn paint_text_field(
                 (lc, cw, ch, fb, lb, cw > rect.w, ch > rect.h, line_infos)
             } else {
                 let m = measure_text(&display, font_val, metrics.measure_config());
-                let w = m.positions.last().copied().unwrap_or(0.0);
+                let w = m.content_width();
                 let top = 0.0;
                 let bottom = line_h.max(font_val);
                 let baseline = bottom * 0.8;
@@ -3591,6 +3605,20 @@ mod tests {
             let b = m.byte_offsets[i];
             let _ = &t[..b];
         }
+    }
+
+    #[test]
+    fn content_width_uses_visual_extent() {
+        let rtl = TextMetrics {
+            positions: vec![30.0, 20.0, 0.0],
+            byte_offsets: vec![0, 1, 2],
+        };
+        assert_eq!(rtl.content_width(), 30.0);
+        let empty = TextMetrics {
+            positions: Vec::new(),
+            byte_offsets: Vec::new(),
+        };
+        assert_eq!(empty.content_width(), 0.0);
     }
 
     fn delete_op(

@@ -675,10 +675,7 @@ impl LayoutEngine {
                                 ..Default::default()
                             },
                         )
-                        .positions
-                        .last()
-                        .copied()
-                        .unwrap_or(0.0);
+                        .content_width();
                     }
                     let annos = annotations.as_ref().unwrap();
                     let mut width = 0.0f32;
@@ -705,10 +702,7 @@ impl LayoutEngine {
                                         ..Default::default()
                                     },
                                 )
-                                .positions
-                                .last()
-                                .copied()
-                                .unwrap_or(0.0);
+                                .content_width();
                             }
                         }
                         let seg_text = &text[seg_start..seg_end];
@@ -730,10 +724,7 @@ impl LayoutEngine {
                                     ..Default::default()
                                 },
                             )
-                            .positions
-                            .last()
-                            .copied()
-                            .unwrap_or(0.0);
+                            .content_width();
                             if let Some(
                                 repose_core::DrawStyle::Stroke { width: sw, .. }
                                 | repose_core::DrawStyle::FillAndStroke { width: sw, .. },
@@ -764,10 +755,7 @@ impl LayoutEngine {
                                     ..Default::default()
                                 },
                             )
-                            .positions
-                            .last()
-                            .copied()
-                            .unwrap_or(0.0);
+                            .content_width();
                         }
                     }
                     width += leading_expand.unwrap_or(0.0) + trailing_expand.unwrap_or(0.0);
@@ -796,10 +784,7 @@ impl LayoutEngine {
                             ..Default::default()
                         },
                     )
-                    .positions
-                    .last()
-                    .copied()
-                    .unwrap_or(0.0)
+                    .content_width()
                     .max(0.0)
                 };
 
@@ -833,10 +818,7 @@ impl LayoutEngine {
                                 ..Default::default()
                             },
                         )
-                        .positions
-                        .last()
-                        .copied()
-                        .unwrap_or(0.0);
+                        .content_width();
                         min_content_w = min_content_w.max(ww);
                     }
                     if min_content_w <= 0.0 {
@@ -1094,10 +1076,7 @@ impl LayoutEngine {
                                     ..Default::default()
                                 },
                             )
-                            .positions
-                            .last()
-                            .copied()
-                            .unwrap_or(0.0)
+                            .content_width()
                         })
                         .collect();
                     let hs = vec![regular_line_h; lines.len()];

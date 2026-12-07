@@ -2432,7 +2432,7 @@ impl LayoutEngine {
                             metrics.font_px,
                             metrics.measure_config(),
                         );
-                        let content_w = m.positions.last().copied().unwrap_or(0.0);
+                        let content_w = m.content_width();
                         let max_x = (content_w - st.inner_width).max(0.0);
 
                         let before = st.scroll_target;

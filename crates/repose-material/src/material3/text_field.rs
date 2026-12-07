@@ -735,7 +735,7 @@ fn outlined_field_decoration(
     let label_cutout = label_str.as_ref().map(|lbl| {
         let font_px = label_size.to_px().0;
         let m = measure_text(lbl, font_px, TextMeasureConfig::default());
-        let text_width_px = m.positions.last().copied().unwrap_or(0.0);
+        let text_width_px = m.content_width();
         let text_width_dp = Px(text_width_px).to_dp();
         let pad = Dp(1.0);
         // The notch follows the glyphs, not the line box, so a label resting

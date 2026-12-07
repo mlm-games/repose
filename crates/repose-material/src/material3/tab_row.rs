@@ -58,7 +58,7 @@ enum IndicatorWidth {
 
 fn content_width_px(label: &str, style_px: f32, has_icon: bool) -> f32 {
     let metrics = measure_text(label, style_px, TextMeasureConfig::default());
-    let text = metrics.positions.last().copied().unwrap_or_default();
+    let text = metrics.content_width();
     let icon = if has_icon { Dp(24.0).to_px().0 } else { 0.0 };
     text.max(icon).max(Dp(24.0).to_px().0)
 }
