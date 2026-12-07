@@ -24,6 +24,8 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
     static REGISTRATION_GENERATIONS: RefCell<FxHashMap<String, u64>> =
         RefCell::new(FxHashMap::default());
+    static UNTOUCHED_STREAKS: RefCell<FxHashMap<String, u32>> =
+        RefCell::new(FxHashMap::default());
     static LIVE_EPOCH: Cell<u64> = const { Cell::new(0) };
     static TICKING: Cell<bool> = const { Cell::new(false) };
     static SHUTTING_DOWN: Cell<bool> = const { Cell::new(false) };
@@ -81,13 +83,14 @@ fn owner_list(key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn has_owner(key: &str) -> bool {
+fn has_live_owner(key: &str) -> bool {
     OWNERS
         .try_with(|owners| {
-            owners
-                .try_borrow()
-                .ok()
-                .map(|owners| owners.get(key).is_some_and(|set| !set.is_empty()))
+            owners.try_borrow().ok().map(|owners| {
+                owners
+                    .get(key)
+                    .is_some_and(|set| set.iter().any(|owner| owner != GLOBAL_OWNER))
+            })
         })
         .ok()
         .flatten()
@@ -125,6 +128,11 @@ fn clear_key_state(key: &str) {
     let _ = REGISTRATION_GENERATIONS.try_with(|generations| {
         if let Ok(mut generations) = generations.try_borrow_mut() {
             generations.remove(key);
+        }
+    });
+    let _ = UNTOUCHED_STREAKS.try_with(|streaks| {
+        if let Ok(mut streaks) = streaks.try_borrow_mut() {
+            streaks.remove(key);
         }
     });
 }
@@ -420,10 +428,25 @@ pub fn tick() -> bool {
                 let mut next = FxHashMap::default();
                 let mut removed = Vec::new();
                 for (key, tick) in old {
-                    if touched.contains(&key) || has_owner(&key) {
+                    if touched.contains(&key) || has_live_owner(&key) {
+                        UNTOUCHED_STREAKS.with(|streaks| {
+                            if let Ok(mut streaks) = streaks.try_borrow_mut() {
+                                streaks.remove(&key);
+                            }
+                        });
                         next.insert(key, tick);
                     } else {
-                        removed.push(key);
+                        let streak = UNTOUCHED_STREAKS.with(|streaks| {
+                            let mut streaks = streaks.borrow_mut();
+                            let streak = streaks.entry(key.clone()).or_insert(0);
+                            *streak += 1;
+                            *streak
+                        });
+                        if streak <= 60 {
+                            next.insert(key, tick);
+                        } else {
+                            removed.push(key);
+                        }
                     }
                 }
                 *registry = next;
