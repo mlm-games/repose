@@ -303,25 +303,54 @@ pub fn Scroll(modifier: Modifier) -> View {
     }))
 }
 
+fn ambient_text_fields() -> (Sp, Option<&'static str>, FontWeight, FontStyle, Sp, Sp) {
+    let style = locals::text_style();
+    let size = locals::text_size().unwrap_or_else(|| match &style {
+        Some(s) if s.font_size != Sp::ZERO => s.font_size,
+        _ => Sp(16.0),
+    });
+    let weight = style
+        .as_ref()
+        .and_then(|s| s.font_weight)
+        .map(FontWeight)
+        .unwrap_or(FontWeight::NORMAL);
+    let font_style = match style.as_ref().and_then(|s| s.font_style) {
+        Some(1) => FontStyle::Italic,
+        _ => FontStyle::Normal,
+    };
+    let letter_spacing = style.as_ref().map(|s| s.letter_spacing).unwrap_or(Sp::ZERO);
+    let line_height = style.as_ref().map(|s| s.line_height).unwrap_or(Sp::ZERO);
+    (
+        size,
+        locals::font_family_default().or(Some("sans-serif")),
+        weight,
+        font_style,
+        letter_spacing,
+        line_height,
+    )
+}
+
 pub fn Text(text: impl Into<String>) -> View {
+    let (font_size, font_family, font_weight, font_style, letter_spacing, line_height) =
+        ambient_text_fields();
     View::new(
         0,
         ViewKind::Text {
             text: text.into(),
             color: locals::content_color(),
             // Sp (converted to px in layout/paint, including TextScale).
-            font_size: locals::text_size().unwrap_or(Sp(16.0)),
+            font_size,
             soft_wrap: true,
             max_lines: None,
             overflow: TextOverflow::Clip,
-            font_family: Some("sans-serif"),
+            font_family,
             annotations: None,
             text_align: TextAlign::Start,
-            font_weight: FontWeight::NORMAL,
-            font_style: FontStyle::Normal,
+            font_weight,
+            font_style,
             text_decoration: TextDecoration::default(),
-            letter_spacing: Sp::ZERO,
-            line_height: Sp::ZERO,
+            letter_spacing,
+            line_height,
             url: None,
             font_variation_settings: None,
             draw_style: DrawStyle::Fill,
@@ -338,23 +367,25 @@ pub fn AnnotatedText(annotated: AnnotatedString) -> View {
     } else {
         Some(annotated.spans.clone())
     };
+    let (font_size, font_family, font_weight, font_style, letter_spacing, line_height) =
+        ambient_text_fields();
     View::new(
         0,
         ViewKind::Text {
             text: annotated.text,
             color: locals::content_color(),
-            font_size: locals::text_size().unwrap_or(Sp(16.0)),
+            font_size,
             soft_wrap: true,
             max_lines: None,
             overflow: TextOverflow::Clip,
-            font_family: Some("sans-serif"),
+            font_family,
             annotations,
             text_align: TextAlign::Start,
-            font_weight: FontWeight::NORMAL,
-            font_style: FontStyle::Normal,
+            font_weight,
+            font_style,
             text_decoration: TextDecoration::default(),
-            letter_spacing: Sp::ZERO,
-            line_height: Sp::ZERO,
+            letter_spacing,
+            line_height,
             url: None,
             font_variation_settings: None,
             draw_style: DrawStyle::Fill,
