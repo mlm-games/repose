@@ -26,6 +26,7 @@ thread_local! {
         RefCell::new(FxHashMap::default());
     static UNTOUCHED_STREAKS: RefCell<FxHashMap<String, u32>> =
         RefCell::new(FxHashMap::default());
+    static TRACKED: RefCell<FxHashSet<String>> = RefCell::new(FxHashSet::default());
     static LIVE_EPOCH: Cell<u64> = const { Cell::new(0) };
     static TICKING: Cell<bool> = const { Cell::new(false) };
     static SHUTTING_DOWN: Cell<bool> = const { Cell::new(false) };
@@ -83,6 +84,31 @@ fn owner_list(key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn has_live_owner(key: &str) -> bool {
+    OWNERS
+        .try_with(|owners| {
+            owners.try_borrow().ok().map(|owners| {
+                owners
+                    .get(key)
+                    .is_some_and(|set| set.iter().any(|owner| owner != GLOBAL_OWNER))
+            })
+        })
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+}
+
+fn is_tracked(key: &str) -> bool {
+    TRACKED
+        .try_with(|tracked| {
+            tracked
+                .try_borrow()
+                .map(|tracked| tracked.contains(key))
+                .unwrap_or(false)
+        })
+        .unwrap_or(false)
+}
+
 fn for_each_owner(key: &str, mut f: impl FnMut(&str)) {
     let _ = OWNERS.try_with(|owners| {
         if let Ok(owners) = owners.try_borrow()
@@ -119,6 +145,11 @@ fn clear_key_state(key: &str) {
     let _ = UNTOUCHED_STREAKS.try_with(|streaks| {
         if let Ok(mut streaks) = streaks.try_borrow_mut() {
             streaks.remove(key);
+        }
+    });
+    let _ = TRACKED.try_with(|tracked| {
+        if let Ok(mut tracked) = tracked.try_borrow_mut() {
+            tracked.remove(key);
         }
     });
 }
@@ -268,6 +299,15 @@ fn flush_pending_registrations() {
 }
 
 pub fn register(key: String, tick: TickFn) {
+    register_for_owner(key, tick, current_owner());
+}
+
+pub fn register_tracked(key: String, tick: TickFn) {
+    TRACKED.with(|tracked| {
+        if let Ok(mut tracked) = tracked.try_borrow_mut() {
+            tracked.insert(key.clone());
+        }
+    });
     register_for_owner(key, tick, current_owner());
 }
 
@@ -428,7 +468,7 @@ pub fn tick() -> bool {
                             *streak += 1;
                             *streak
                         });
-                        if streak <= 180 {
+                        if streak <= 180 || (!is_tracked(&key) && has_live_owner(&key)) {
                             next.insert(key, tick);
                         } else {
                             removed.push(key);

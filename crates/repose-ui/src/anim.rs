@@ -36,7 +36,7 @@ pub fn animate_f32_from(
         // Register with AnimationDriver for pre-composition advancement.
         let reg_key = anim_key;
         let reg_anim = anim.clone();
-        animation_driver::register(
+        animation_driver::register_tracked(
             reg_key,
             Rc::new(RefCell::new(move || reg_anim.borrow_mut().update())),
         );
@@ -50,7 +50,7 @@ pub fn animate_f32_from(
         drop(a);
         if needs_reregister {
             let reg_anim = anim.clone();
-            animation_driver::register(
+            animation_driver::register_tracked(
                 anim_key,
                 Rc::new(RefCell::new(move || reg_anim.borrow_mut().update())),
             );
@@ -93,14 +93,14 @@ pub fn animate_f32_snapping(
             }
         }
         let registration = anim.clone();
-        animation_driver::register(
+        animation_driver::register_tracked(
             anim_key.clone(),
             Rc::new(RefCell::new(move || registration.borrow_mut().update())),
         );
         request_frame();
     } else if !animation_driver::is_registered(&anim_key) && anim.borrow().is_animating() {
         let registration = anim.clone();
-        animation_driver::register(
+        animation_driver::register_tracked(
             anim_key.clone(),
             Rc::new(RefCell::new(move || registration.borrow_mut().update())),
         );
@@ -136,7 +136,7 @@ macro_rules! animate_from_impl {
                 // Register with AnimationDriver
                 let reg_key = anim_key.clone();
                 let reg_anim = anim.clone();
-                repose_core::animation_driver::register(
+                repose_core::animation_driver::register_tracked(
                     reg_key,
                     std::rc::Rc::new(std::cell::RefCell::new(move || {
                         reg_anim.borrow_mut().update()
@@ -153,7 +153,7 @@ macro_rules! animate_from_impl {
                 drop(a);
                 if needs_reregister {
                     let reg_anim = anim.clone();
-                    repose_core::animation_driver::register(
+                    repose_core::animation_driver::register_tracked(
                         anim_key,
                         std::rc::Rc::new(std::cell::RefCell::new(move || {
                             reg_anim.borrow_mut().update()
@@ -206,7 +206,7 @@ pub fn animate_color_directional(
         *previous = Some((target, active));
         drop(previous);
         let registration = anim.clone();
-        animation_driver::register(
+        animation_driver::register_tracked(
             anim_key.clone(),
             Rc::new(RefCell::new(move || registration.borrow_mut().update())),
         );
@@ -218,7 +218,7 @@ pub fn animate_color_directional(
         drop(value);
         if needs_reregister {
             let registration = anim.clone();
-            animation_driver::register(
+            animation_driver::register_tracked(
                 anim_key,
                 Rc::new(RefCell::new(move || registration.borrow_mut().update())),
             );
@@ -280,7 +280,7 @@ pub fn animate_keyframes(
         *last.borrow_mut() = Some(fingerprint);
         drop(a);
         let reg_anim = anim.clone();
-        animation_driver::register(
+        animation_driver::register_tracked(
             anim_key.clone(),
             Rc::new(RefCell::new(move || reg_anim.borrow_mut().update())),
         );
@@ -292,7 +292,7 @@ pub fn animate_keyframes(
         drop(a);
         if needs_reregister {
             let reg_anim = anim.clone();
-            animation_driver::register(
+            animation_driver::register_tracked(
                 anim_key,
                 Rc::new(RefCell::new(move || reg_anim.borrow_mut().update())),
             );
@@ -346,7 +346,7 @@ pub fn animate_spline_keyframes(
             *spline.borrow_mut() = keyframes;
             drop(a);
             let reg_anim = anim.clone();
-            animation_driver::register(
+            animation_driver::register_tracked(
                 anim_key.clone(),
                 Rc::new(RefCell::new(move || reg_anim.borrow_mut().update())),
             );
@@ -358,7 +358,7 @@ pub fn animate_spline_keyframes(
             drop(a);
             if needs_reregister {
                 let reg_anim = anim.clone();
-                animation_driver::register(
+                animation_driver::register_tracked(
                     anim_key,
                     Rc::new(RefCell::new(move || reg_anim.borrow_mut().update())),
                 );

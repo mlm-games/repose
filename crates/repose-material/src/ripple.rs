@@ -117,7 +117,7 @@ impl RippleDrawNode {
     }
 
     fn register_driver(key: &str, anim: Rc<RefCell<AnimatedValue<f32>>>) {
-        animation_driver::register(
+        animation_driver::register_tracked(
             key.to_string(),
             Rc::new(RefCell::new(move || anim.borrow_mut().update())),
         );
