@@ -579,6 +579,8 @@ pub fn run_android_app_with_options(
                         repose_core::back::set_edge(back_edge(edge));
                         repose_core::back::set_touch_y(touch_y);
                         repose_core::back::set_gesture(true, 0.0);
+                        self.touch_gestures.cancel_all(&mut self.rt);
+                        crate::runner_common::sync_touch_points(&mut self.rt, &self.touch_gestures);
                     }
                     rlobkit_app_events::back::BackEvent::Progress {
                         progress,
@@ -838,8 +840,23 @@ pub fn run_android_app_with_options(
                     if t.phase == winit::event::TouchPhase::Started {
                         let pos_px = (t.location.x as f32, t.location.y as f32);
                         self.touch_gestures.contact_down(t.id, pos_px);
-                        self.touch_gestures
-                            .touch_started(&mut self.rt, t.id, pos_px);
+                        let in_gesture_zone = rlobkit_app_events::insets::last_window_insets()
+                            .is_some_and(|i| {
+                                let width = self
+                                    .window
+                                    .as_ref()
+                                    .map(|w| w.inner_size().width as f32)
+                                    .unwrap_or(0.0);
+                                (i.system_gestures.left > 0
+                                    && pos_px.0 < i.system_gestures.left as f32)
+                                    || (i.system_gestures.right > 0
+                                        && width > 0.0
+                                        && pos_px.0 > width - i.system_gestures.right as f32)
+                            });
+                        if !in_gesture_zone {
+                            self.touch_gestures
+                                .touch_started(&mut self.rt, t.id, pos_px);
+                        }
                         crate::runner_common::sync_touch_points(&mut self.rt, &self.touch_gestures);
                         let ime_allowed = self.current_ime_allowed();
                         self.update_ime_state(self.ime_force_for_touch(pos_px), ime_allowed);

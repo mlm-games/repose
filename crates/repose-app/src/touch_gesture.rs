@@ -466,6 +466,18 @@ impl TouchGestureState {
         self.active_touches.remove(&tid);
     }
 
+    pub fn cancel_all(&mut self, rt: &mut ReposeRuntime) {
+        let touches: Vec<(u64, (f32, f32))> = self
+            .active_touches
+            .iter()
+            .map(|(id, pos)| (*id, *pos))
+            .collect();
+        for (tid, pos) in touches {
+            self.touch_ended(rt, tid, pos, true);
+            self.contact_up(tid);
+        }
+    }
+
     pub fn multi_touch_info(&self) -> Option<MultiTouchDelta> {
         let state = self.gesture_state.as_ref()?;
         let prev = state.previous.unwrap_or(state.current);
