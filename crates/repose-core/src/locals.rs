@@ -55,7 +55,10 @@ pub(crate) enum LocalId {
     TextSize,
     Indication,
     InputMode,
+    TextStyle,
 }
+
+const LOCAL_COUNT: usize = LocalId::TextStyle as usize + 1;
 
 impl LocalId {
     fn index(self) -> usize {
@@ -546,6 +549,16 @@ pub struct Typography {
     pub label_large: Sp,
     pub label_medium: Sp,
     pub label_small: Sp,
+    /// Default font family for every style. `None` resolves to the platform
+    /// sans (`"sans-serif"`), matching Compose's `FontFamily.Default`.
+    pub font_family: Option<&'static str>,
+}
+
+impl Typography {
+    pub fn with_font_family(mut self, family: &'static str) -> Self {
+        self.font_family = Some(family);
+        self
+    }
 }
 
 impl Default for Typography {
@@ -566,6 +579,7 @@ impl Default for Typography {
             label_large: Sp(14.0),
             label_medium: Sp(12.0),
             label_small: Sp(11.0),
+            font_family: None,
         }
     }
 }
@@ -676,11 +690,13 @@ pub struct MotionScheme {
     pub slow_spatial: AnimationSpec,
     /// M3 FastEffects spring (1.0, 3800).
     pub fast_effects: AnimationSpec,
+    /// M3 SlowEffects spring (1.0, 800).
+    pub slow_effects: AnimationSpec,
 }
 
 impl Default for MotionScheme {
     fn default() -> Self {
-        Self {
+        let mut scheme = Self {
             shape: AnimationSpec::tween(Duration::from_millis(200), Easing::FastOutSlowIn),
             color: AnimationSpec::spring_crit(40.0),
             color_fast: AnimationSpec::spring(SpringSpec::new(1.0, 3800.0)),
@@ -692,6 +708,22 @@ impl Default for MotionScheme {
             fast_spatial: AnimationSpec::spring(SpringSpec::new(0.9, 1400.0)),
             slow_spatial: AnimationSpec::spring(SpringSpec::new(0.9, 300.0)),
             fast_effects: AnimationSpec::spring(SpringSpec::new(1.0, 3800.0)),
+            slow_effects: AnimationSpec::spring(SpringSpec::new(1.0, 800.0)),
+        };
+        scheme.fast_effects = scheme.color_fast;
+        scheme
+    }
+}
+
+impl MotionScheme {
+    /// Compose M3 expressive scheme tokens. The tween-shaped fields keep the
+    /// standard scheme's durations; only the spatial/effects springs differ.
+    pub fn expressive() -> Self {
+        Self {
+            default_spatial: AnimationSpec::spring(SpringSpec::new(0.8, 380.0)),
+            fast_spatial: AnimationSpec::spring(SpringSpec::new(0.6, 800.0)),
+            slow_spatial: AnimationSpec::spring(SpringSpec::new(0.8, 200.0)),
+            ..Self::default()
         }
     }
 }
@@ -893,6 +925,55 @@ pub fn text_size() -> Option<Sp> {
         fingerprint_text_size(*value)
     });
     value
+}
+
+/// Composition-local ambient text style (Compose `LocalTextStyle`). Bare
+/// `Text(...)` inherits family, weight, style, spacing and line height from
+/// it; an explicit `with_text_size` still wins for the size.
+#[derive(Clone, Debug)]
+pub struct LocalTextStyle(pub crate::text::TextStyle);
+
+fn fingerprint_text_style(value: &Option<crate::text::TextStyle>) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    format!("{value:?}").hash(&mut hasher);
+    hasher.finish()
+}
+
+pub fn with_text_style<R>(style: crate::text::TextStyle, f: impl FnOnce() -> R) -> R {
+    with_locals_frame(|| {
+        set_local_boxed(
+            TypeId::of::<LocalTextStyle>(),
+            Box::new(LocalTextStyle(style)),
+        );
+        f()
+    })
+}
+
+fn raw_text_style() -> Option<crate::text::TextStyle> {
+    LOCALS_STACK.with(|stack| {
+        for frame in stack.borrow().iter().rev() {
+            if let Some(value) = frame.get(&TypeId::of::<LocalTextStyle>())
+                && let Some(style) = value.downcast_ref::<LocalTextStyle>()
+            {
+                return Some(style.0.clone());
+            }
+        }
+        None
+    })
+}
+
+pub fn text_style() -> Option<crate::text::TextStyle> {
+    let value = raw_text_style();
+    record_local(LocalId::TextStyle, &value, fingerprint_text_style);
+    value
+}
+
+/// Ambient font family: local text style first, then the theme's typography
+/// family. `None` means the platform default (`"sans-serif"`).
+pub fn font_family_default() -> Option<&'static str> {
+    text_style()
+        .and_then(|style| style.font_family)
+        .or_else(|| theme().typography.font_family)
 }
 
 /// Composition-local default indication (ripple/highlight) factory.
@@ -1289,13 +1370,14 @@ pub(crate) fn local_fingerprint(id: usize) -> u64 {
         id if id == LocalId::InputMode.index() => {
             fingerprint_input_mode(crate::input::input_mode())
         }
+        id if id == LocalId::TextStyle.index() => fingerprint_text_style(&raw_text_style()),
         _ => 0,
     }
 }
 
 pub fn locals_stamp() -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for id in 0..=LocalId::InputMode.index() {
+    for id in 0..LOCAL_COUNT {
         id.hash(&mut hasher);
         local_fingerprint(id).hash(&mut hasher);
     }

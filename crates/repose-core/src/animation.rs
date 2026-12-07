@@ -85,6 +85,17 @@ pub struct SpringSpec {
 }
 
 impl SpringSpec {
+    pub const STIFFNESS_HIGH: f32 = 10_000.0;
+    pub const STIFFNESS_MEDIUM: f32 = 1500.0;
+    pub const STIFFNESS_MEDIUM_LOW: f32 = 400.0;
+    pub const STIFFNESS_LOW: f32 = 200.0;
+    pub const STIFFNESS_VERY_LOW: f32 = 50.0;
+    pub const DAMPING_RATIO_HIGH_BOUNCY: f32 = 0.2;
+    pub const DAMPING_RATIO_MEDIUM_BOUNCY: f32 = 0.5;
+    pub const DAMPING_RATIO_LOW_BOUNCY: f32 = 0.75;
+    pub const DAMPING_RATIO_NO_BOUNCY: f32 = 1.0;
+    pub const DEFAULT_DISPLACEMENT_THRESHOLD: f32 = 0.01;
+
     pub const fn new(damping_ratio: f32, stiffness: f32) -> Self {
         Self {
             damping_ratio,
@@ -92,6 +103,11 @@ impl SpringSpec {
             settle_progress: 0.005,
             settle_velocity: 0.1,
         }
+    }
+    /// Compose `spring()` defaults: `Spring.DampingRatioNoBouncy` at
+    /// `Spring.StiffnessMedium`.
+    pub const fn compose_default() -> Self {
+        Self::new(Self::DAMPING_RATIO_NO_BOUNCY, Self::STIFFNESS_MEDIUM)
     }
     /// Gentle preset: low overshoot, moderate speed.
     pub const fn gentle() -> Self {
@@ -144,6 +160,18 @@ impl CubicBezier {
 pub const EASING_EMPHASIZED_DECELERATE: CubicBezier = CubicBezier::new(0.05, 0.7, 0.1, 1.0);
 /// Compose Material3 StandardDecelerate: cubic-bezier(0.2, 0.0, 0.0, 1.0).
 pub const EASING_STANDARD_DECELERATE: CubicBezier = CubicBezier::new(0.2, 0.0, 0.0, 1.0);
+/// Compose Material3 Emphasized: cubic-bezier(0.2, 0.0, 0.0, 1.0).
+pub const EASING_EMPHASIZED: CubicBezier = CubicBezier::new(0.2, 0.0, 0.0, 1.0);
+/// Compose Material3 EmphasizedAccelerate: cubic-bezier(0.3, 0.0, 0.8, 0.15).
+pub const EASING_EMPHASIZED_ACCELERATE: CubicBezier = CubicBezier::new(0.3, 0.0, 0.8, 0.15);
+/// Compose Material3 Standard: cubic-bezier(0.2, 0.0, 0.0, 1.0).
+pub const EASING_STANDARD: CubicBezier = CubicBezier::new(0.2, 0.0, 0.0, 1.0);
+/// Compose Material3 StandardAccelerate: cubic-bezier(0.3, 0.0, 1.0, 1.0).
+pub const EASING_STANDARD_ACCELERATE: CubicBezier = CubicBezier::new(0.3, 0.0, 1.0, 1.0);
+/// Compose Material3 LegacyAccelerate: cubic-bezier(0.4, 0.0, 1.0, 1.0).
+pub const EASING_LEGACY_ACCELERATE: CubicBezier = CubicBezier::new(0.4, 0.0, 1.0, 1.0);
+/// Compose Material3 LegacyDecelerate: cubic-bezier(0.0, 0.0, 0.2, 1.0).
+pub const EASING_LEGACY_DECELERATE: CubicBezier = CubicBezier::new(0.0, 0.0, 0.2, 1.0);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
@@ -163,6 +191,12 @@ pub enum Easing {
     /// Android FastOutSlowIn: cubic-bezier(0.4, 0.0, 0.2, 1.0).
     /// Starts fast, decelerates through the middle, ends slow.
     FastOutSlowIn,
+    /// Android LinearOutSlowIn: cubic-bezier(0.0, 0.0, 0.2, 1.0).
+    /// Starts at peak velocity, decelerates to rest (entering elements).
+    LinearOutSlowIn,
+    /// Android FastOutLinearIn: cubic-bezier(0.4, 0.0, 1.0, 1.0).
+    /// Starts at rest, accelerates out (exiting elements).
+    FastOutLinearIn,
     /// Custom cubic-bezier easing with control points (p1x, p1y), (p2x, p2y).
     Custom(CubicBezier),
     // Godot-style transition families (TRANS_* × EASE_*), added for games
@@ -246,6 +280,8 @@ impl Easing {
             Easing::SpringGentle => spring_underdamped_normalized(t, 0.5, 8.0),
             Easing::SpringBouncy => spring_underdamped_normalized(t, 0.2, 12.0),
             Easing::FastOutSlowIn => eval_cubic_bezier(0.4, 0.0, 0.2, 1.0, t),
+            Easing::LinearOutSlowIn => eval_cubic_bezier(0.0, 0.0, 0.2, 1.0, t),
+            Easing::FastOutLinearIn => eval_cubic_bezier(0.4, 0.0, 1.0, 1.0, t),
             Easing::Custom(cb) => eval_cubic_bezier(cb.p1x, cb.p1y, cb.p2x, cb.p2y, t),
             Easing::CubicIn => t * t * t,
             Easing::CubicOut => {
@@ -1639,6 +1675,68 @@ mod tests {
         set_reduce_motion(true);
         assert_eq!(spec.effective_duration(), Duration::ZERO);
         set_reduce_motion(false);
+    }
+
+    #[test]
+    fn compose_spring_and_easing_constants_match_upstream() {
+        assert_eq!(SpringSpec::STIFFNESS_HIGH, 10_000.0);
+        assert_eq!(SpringSpec::STIFFNESS_MEDIUM, 1500.0);
+        assert_eq!(SpringSpec::STIFFNESS_MEDIUM_LOW, 400.0);
+        assert_eq!(SpringSpec::STIFFNESS_LOW, 200.0);
+        assert_eq!(SpringSpec::STIFFNESS_VERY_LOW, 50.0);
+        assert_eq!(SpringSpec::DAMPING_RATIO_HIGH_BOUNCY, 0.2);
+        assert_eq!(SpringSpec::DAMPING_RATIO_MEDIUM_BOUNCY, 0.5);
+        assert_eq!(SpringSpec::DAMPING_RATIO_LOW_BOUNCY, 0.75);
+        assert_eq!(SpringSpec::DAMPING_RATIO_NO_BOUNCY, 1.0);
+        let d = SpringSpec::compose_default();
+        assert_eq!((d.damping_ratio, d.stiffness), (1.0, 1500.0));
+
+        assert_eq!(EASING_EMPHASIZED, CubicBezier::new(0.2, 0.0, 0.0, 1.0));
+        assert_eq!(
+            EASING_EMPHASIZED_ACCELERATE,
+            CubicBezier::new(0.3, 0.0, 0.8, 0.15)
+        );
+        assert_eq!(
+            EASING_STANDARD_ACCELERATE,
+            CubicBezier::new(0.3, 0.0, 1.0, 1.0)
+        );
+        for ease in [Easing::LinearOutSlowIn, Easing::FastOutLinearIn] {
+            assert_in_out(ease);
+        }
+        assert!(
+            Easing::LinearOutSlowIn.interpolate(0.5) > 0.5,
+            "entering ease starts fast"
+        );
+        assert!(
+            Easing::FastOutLinearIn.interpolate(0.5) < 0.5,
+            "exiting ease starts slow"
+        );
+
+        let standard = crate::locals::MotionScheme::default();
+        let spring = |spec: &AnimationSpec| spec.spring.unwrap();
+        assert_eq!(
+            spring(&standard.default_spatial),
+            SpringSpec::new(0.9, 700.0)
+        );
+        assert_eq!(spring(&standard.fast_spatial), SpringSpec::new(0.9, 1400.0));
+        assert_eq!(spring(&standard.slow_spatial), SpringSpec::new(0.9, 300.0));
+        assert_eq!(spring(&standard.color), SpringSpec::new(1.0, 1600.0));
+        assert_eq!(spring(&standard.fast_effects), SpringSpec::new(1.0, 3800.0));
+        assert_eq!(spring(&standard.slow_effects), SpringSpec::new(1.0, 800.0));
+
+        let expressive = crate::locals::MotionScheme::expressive();
+        assert_eq!(
+            spring(&expressive.default_spatial),
+            SpringSpec::new(0.8, 380.0)
+        );
+        assert_eq!(
+            spring(&expressive.fast_spatial),
+            SpringSpec::new(0.6, 800.0)
+        );
+        assert_eq!(
+            spring(&expressive.slow_spatial),
+            SpringSpec::new(0.8, 200.0)
+        );
     }
 
     #[test]
