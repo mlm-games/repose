@@ -406,6 +406,11 @@ pub fn OutlinedTextField(
     };
     let is_focused = focus_tracker.get();
     let should_float = !value.is_empty() || is_focused;
+    let float_t = animate_f32(
+        anim_key.clone(),
+        if should_float { 1.0 } else { 0.0 },
+        theme().motion.color,
+    );
 
     let tf_placeholder = if has_label {
         if should_float {
@@ -432,6 +437,7 @@ pub fn OutlinedTextField(
                 focus_tracker: Some(focus_tracker),
                 value: value.clone(),
                 center_hint_when_empty: config.center_placeholder_when_empty,
+                hint_alpha: if has_label { float_t } else { 1.0 },
                 center_content_vertically: config.center_content_vertically,
                 visual_transformation: config.visual_transformation.clone(),
                 enabled: config.enabled,
@@ -462,6 +468,7 @@ pub fn OutlinedTextField(
         &config,
         is_focused,
         !value.is_empty(),
+        float_t,
         text_input,
     )
 }
@@ -487,6 +494,11 @@ pub fn OutlinedTextFieldState(
     let is_focused = focus_tracker.get();
     let has_content = !state.borrow().text.is_empty();
     let should_float = has_content || is_focused;
+    let float_t = animate_f32(
+        anim_key.clone(),
+        if should_float { 1.0 } else { 0.0 },
+        theme().motion.color,
+    );
 
     // Placeholder shows when there's no label, or when label is floating (focused/has content)
     let tf_placeholder = if has_label {
@@ -509,6 +521,7 @@ pub fn OutlinedTextFieldState(
         tf_placeholder,
         BasicTextFieldConfig {
             center_hint_when_empty: config.center_placeholder_when_empty,
+            hint_alpha: if has_label { float_t } else { 1.0 },
             line_limits: if config.single_line {
                 TextFieldLineLimits::SingleLine
             } else {
@@ -548,6 +561,7 @@ pub fn OutlinedTextFieldState(
         &config,
         is_focused,
         has_content,
+        float_t,
         text_input,
     )
 }
@@ -559,18 +573,12 @@ fn outlined_field_decoration(
     config: &OutlinedTextFieldConfig,
     is_focused: bool,
     has_content: bool,
+    float_t: f32,
     text_input: View,
 ) -> View {
     let th = theme();
     let has_label = label_str.is_some();
     let radius = config.shape_radius.unwrap_or(th.shapes.small);
-
-    let should_float = has_content || is_focused;
-    let float_t = animate_f32(
-        anim_key.clone(),
-        if should_float { 1.0 } else { 0.0 },
-        th.motion.color,
-    );
 
     let target_border_w = if config.is_error || is_focused {
         OutlinedTextFieldDefaults::FOCUSED_BORDER_THICKNESS.0

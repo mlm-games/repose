@@ -2205,6 +2205,7 @@ pub struct TextFieldConfig {
     pub text_obfuscation_character: char,
 
     pub center_hint_when_empty: bool,
+    pub hint_alpha: f32,
 
     // Legacy / reposé-specific (for migration convenience, kept in config)
     pub on_change: Option<Rc<dyn Fn(String)>>,
@@ -2236,6 +2237,7 @@ impl Default for TextFieldConfig {
             text_obfuscation_mode: repose_core::TextObfuscationMode::System,
             text_obfuscation_character: '\u{2022}',
             center_hint_when_empty: false,
+            hint_alpha: 1.0,
             on_change: None,
             on_submit: None,
             visual_transformation: None,
@@ -2386,6 +2388,7 @@ pub fn BasicTextField(
         Some(config.line_limits),
         decoration_box,
         config.center_hint_when_empty,
+        config.hint_alpha,
     )
 }
 
@@ -2936,7 +2939,15 @@ pub(crate) fn paint_text_field(
                     h: line_h,
                 },
                 text: Arc::from(render_txt),
-                color: mul_alpha_color(txt_col, alpha_accum),
+                color: mul_alpha_color(
+                    txt_col,
+                    alpha_accum
+                        * if display_src.is_empty() {
+                            text_input.hint_alpha
+                        } else {
+                            1.0
+                        },
+                ),
                 size: Px(font_val),
                 style: TextPaintStyle {
                     font_family: metrics.font_family,
@@ -3023,7 +3034,10 @@ pub(crate) fn paint_text_field(
                         h: line_h,
                     },
                     text: Arc::from(hint_line(text_input, &metrics, font_val, rect.w)),
-                    color: mul_alpha_color(ts.color.unwrap_or(th.on_surface_variant), alpha_accum),
+                    color: mul_alpha_color(
+                        ts.color.unwrap_or(th.on_surface_variant),
+                        alpha_accum * text_input.hint_alpha,
+                    ),
                     size: Px(font_val),
                     style: TextPaintStyle {
                         font_family: metrics.font_family,
@@ -3474,6 +3488,7 @@ fn text_field_view(
     line_limits: Option<repose_core::TextFieldLineLimits>,
     decoration_box: Option<Rc<dyn Fn(repose_core::View) -> repose_core::View>>,
     center_hint_when_empty: bool,
+    hint_alpha: f32,
 ) -> View {
     let mut modif = modifier.text_input(TextInputConfig {
         hint,
@@ -3503,6 +3518,7 @@ fn text_field_view(
         on_text_layout,
         text_style: Some(text_style),
         center_hint_when_empty,
+        hint_alpha,
         center_content_vertically: true,
         keyboard_actions: Some(keyboard_actions),
         interaction_source: interaction_source.as_ref().map(|s| s.source()),
