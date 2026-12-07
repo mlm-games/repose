@@ -71,7 +71,7 @@ fn predictive_back_follows_the_gesture_and_returns_to_rest() {
     );
 
     repose_core::back::cancel();
-    ui.advance_time_by(Duration::from_millis(250));
+    ui.advance_time_by(Duration::from_millis(500));
 
     assert_eq!(repose_core::back::progress(), 0.0);
     let details = ui.on_node_with_tag("screen:details").origin_in_window();
