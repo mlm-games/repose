@@ -47,7 +47,11 @@ fn task_card(task: Task) -> View {
                     .color(th.on_surface_variant),
                 Text(task.title).size(Sp(14.0)).color(th.on_surface),
             )),
-            Row(Modifier::new().align_items(AlignItems::CENTER).gap(sp::SM)).child((
+            Row(Modifier::new()
+                .fill_max_width()
+                .align_items(AlignItems::CENTER)
+                .gap(sp::SM))
+            .child((
                 Box(Modifier::new()
                     .padding(Dp(4.0))
                     .background(accent.with_alpha(36))

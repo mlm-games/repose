@@ -339,7 +339,13 @@ pub fn screen() -> View {
             "Spatial Focus (arrow keys)",
             Column(Modifier::new().padding(sp::MD).gap(sp::SM)).child((
                 Hint("Navigate the 3×3 grid with arrow keys"),
-                Column(Modifier::new().gap(Dp(6.0)).align_items(AlignItems::CENTER)).child(
+                Column(
+                    Modifier::new()
+                        .fill_max_width()
+                        .gap(Dp(6.0))
+                        .align_items(AlignItems::CENTER),
+                )
+                .child(
                     (0..3)
                         .map(|row| {
                             Row(Modifier::new()

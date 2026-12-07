@@ -1471,12 +1471,12 @@ fn test_row_baseline_alignment_grows_row() {
 
 #[test]
 fn reversed_lazy_column_anchors_short_content_to_bottom() {
-    use crate::{LazyColumnConfig, LazyColumnState, MeasuredLazyColumn};
+    use crate::{LazyColumn, LazyColumnConfig, LazyColumnState};
 
     let newest = Color::from_rgb(180, 30, 60);
     let state = std::rc::Rc::new(LazyColumnState::new());
     state.set_vp_height(100.0);
-    let list = MeasuredLazyColumn(
+    let list = LazyColumn(
         vec![1, 2],
         |item: &i32| *item as u64,
         move |item: i32, _| {
@@ -1547,12 +1547,12 @@ fn layout_content_uses_resolved_viewport_under_a_weighted_parent() {
 
 #[test]
 fn weighted_text_stays_within_lazy_row_bounds() {
-    use crate::{LazyColumnConfig, MeasuredLazyColumn};
+    use crate::{LazyColumn, LazyColumnConfig};
 
     let description = "supercalifragilisticexpialidocious-supercalifragilisticexpialidocious-supercalifragilisticexpialidocious-supercalifragilisticexpialidocious";
     let leading_color = Color::from_rgb(255, 0, 0);
     let action_color = Color::from_rgb(0, 0, 255);
-    let list = MeasuredLazyColumn(
+    let list = LazyColumn(
         vec![description],
         |text: &&str| text.len() as u64,
         move |text: &str, _| {
@@ -2524,12 +2524,11 @@ fn image_reports_compose_intrinsic_size() {
     );
 }
 
-/// Children fill the cross axis by default: a child sized only on the main
-/// axis still spans the parent's cross-axis extent. Shrink-wrapping is opt-in
-/// via `align_items` / `align_self`, since `AlignItems::FLEX_START` collapses a
-/// child with no intrinsic cross-axis size to zero.
+/// Compose parity: `Column` defaults to `Alignment.Start` on the cross axis,
+/// so a child keeps its own width instead of filling the parent. Stretching
+/// the cross axis is an explicit `align_items` / `align_self` choice.
 #[test]
-fn children_stretch_on_the_cross_axis_by_default() {
+fn children_do_not_stretch_on_the_cross_axis_by_default() {
     let root = Column(Modifier::new().size(Dp(200.0), Dp(200.0))).child(RBox(
         Modifier::new()
             .height(Dp(20.0))
@@ -2548,17 +2547,20 @@ fn children_stretch_on_the_cross_axis_by_default() {
         _ => None,
     });
     assert_eq!(
+        rect.map(|r| r.h),
+        Some(20.0),
+        "a child must keep its cross-axis height by default"
+    );
+    assert_eq!(
         rect.map(|r| r.w),
-        Some(200.0),
-        "a child must fill the parent's cross axis"
+        Some(0.0),
+        "a child without a width must not stretch to fill"
     );
 
-    // Opting out shrink-wraps, and a child with no cross-axis size then
-    // collapses to zero rather than silently filling.
-    let shrink = Column(
+    let stretch = Column(
         Modifier::new()
             .size(Dp(200.0), Dp(200.0))
-            .align_items(AlignItems::FLEX_START),
+            .align_items(AlignItems::STRETCH),
     )
     .child(RBox(
         Modifier::new()
@@ -2567,7 +2569,7 @@ fn children_stretch_on_the_cross_axis_by_default() {
     ));
     let mut eng = make_engine();
     let (scene, _, _) = eng.layout_frame(
-        &shrink,
+        &stretch,
         (200, 200),
         &HashMap::new(),
         &Interactions::default(),
@@ -2579,8 +2581,202 @@ fn children_stretch_on_the_cross_axis_by_default() {
     });
     assert_eq!(
         rect.map(|r| r.w),
-        Some(0.0),
-        "align_items(FLEX_START) must shrink-wrap"
+        Some(200.0),
+        "align_items(STRETCH) must fill the cross axis"
+    );
+}
+
+#[test]
+fn text_inherits_the_ambient_local_text_style() {
+    let themed = repose_core::Theme {
+        typography: repose_core::Typography::default().with_font_family("serif"),
+        ..repose_core::Theme::default()
+    };
+    let plain = crate::Text("x");
+    let (family, weight) = match &plain.kind {
+        ViewKind::Text {
+            font_family,
+            font_weight,
+            ..
+        } => (*font_family, *font_weight),
+        _ => panic!("expected text"),
+    };
+    assert_eq!(family, Some("sans-serif"));
+    assert_eq!(weight, FontWeight::NORMAL);
+
+    let styled = repose_core::locals::with_theme(themed, || {
+        repose_core::locals::with_text_style(
+            repose_core::TextStyle {
+                font_weight: Some(700),
+                ..Default::default()
+            },
+            || crate::Text("x"),
+        )
+    });
+    let (family, weight) = match &styled.kind {
+        ViewKind::Text {
+            font_family,
+            font_weight,
+            ..
+        } => (*font_family, *font_weight),
+        _ => panic!("expected text"),
+    };
+    assert_eq!(family, Some("sans-serif"), "explicit style family wins");
+    assert_eq!(weight, FontWeight(700));
+
+    let themed_only = repose_core::locals::with_theme(
+        repose_core::Theme {
+            typography: repose_core::Typography::default().with_font_family("serif"),
+            ..repose_core::Theme::default()
+        },
+        || crate::Text("x"),
+    );
+    let family = match &themed_only.kind {
+        ViewKind::Text { font_family, .. } => *font_family,
+        _ => panic!("expected text"),
+    };
+    assert_eq!(
+        family,
+        Some("serif"),
+        "theme typography family is the fallback"
+    );
+}
+
+#[test]
+fn weight_without_fill_keeps_the_intrinsic_basis() {
+    let root = Row(Modifier::new().size(Dp(200.0), Dp(40.0))).child((
+        RBox(
+            Modifier::new()
+                .width(Dp(50.0))
+                .height(Dp(40.0))
+                .weight_with_fill(1.0, false)
+                .background(Color::from_rgb(255, 0, 0)),
+        ),
+        RBox(
+            Modifier::new()
+                .height(Dp(40.0))
+                .weight(1.0)
+                .background(Color::from_rgb(0, 0, 255)),
+        ),
+    ));
+    let mut eng = make_engine();
+    let (scene, _, _) = eng.layout_frame(
+        &root,
+        (200, 40),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let widths: Vec<f32> = scene
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            SceneNode::Rect { rect, .. } => Some(rect.w),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        widths,
+        vec![125.0, 75.0],
+        "unfilled keeps basis, filled starts at zero"
+    );
+}
+
+#[test]
+fn weighted_text_keeps_its_intrinsic_cross_size() {
+    let root = Row(Modifier::new().size(Dp(300.0), Dp(10.0))).child(
+        Text("Package name")
+            .single_line()
+            .modifier(Modifier::new().weight(1.0)),
+    );
+    let mut eng = make_engine();
+    let (scene, _, _) = eng.layout_frame(
+        &root,
+        (300, 10),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let rect = scene.nodes.iter().find_map(|n| match n {
+        SceneNode::Text { rect, .. } => Some(*rect),
+        _ => None,
+    });
+    let rect = rect.expect("weighted text painted");
+    assert!(
+        rect.h >= 20.0,
+        "weighted text must not shrink below its line height: {rect:?}"
+    );
+    assert_eq!(
+        rect.w, 300.0,
+        "weighted text takes the row's main-axis share"
+    );
+}
+
+#[test]
+fn box_overlays_children_at_top_start_and_sizes_to_the_largest() {
+    let root = RBox(Modifier::new()).child((
+        RBox(
+            Modifier::new()
+                .size(Dp(100.0), Dp(20.0))
+                .background(Color::from_rgb(255, 0, 0)),
+        ),
+        RBox(
+            Modifier::new()
+                .size(Dp(40.0), Dp(60.0))
+                .background(Color::from_rgb(0, 0, 255)),
+        ),
+    ));
+    let mut eng = make_engine();
+    let (scene, _, _) = eng.layout_frame(
+        &root,
+        (200, 200),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let rects: Vec<(f32, f32, f32, f32)> = scene
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            SceneNode::Rect { rect, .. } => Some((rect.x, rect.y, rect.w, rect.h)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        rects.contains(&(0.0, 0.0, 100.0, 20.0)),
+        "first child at origin: {rects:?}"
+    );
+    assert!(
+        rects.contains(&(0.0, 0.0, 40.0, 60.0)),
+        "second child overlays at origin: {rects:?}"
+    );
+}
+
+#[test]
+fn zstack_defaults_to_top_start() {
+    use crate::ZStack;
+
+    let root = ZStack(Modifier::new().size(Dp(200.0), Dp(200.0))).child(RBox(
+        Modifier::new()
+            .size(Dp(50.0), Dp(50.0))
+            .background(Color::from_rgb(255, 0, 0)),
+    ));
+    let mut eng = make_engine();
+    let (scene, _, _) = eng.layout_frame(
+        &root,
+        (200, 200),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let rect = scene.nodes.iter().find_map(|n| match n {
+        SceneNode::Rect { rect, .. } => Some(*rect),
+        _ => None,
+    });
+    assert_eq!(
+        rect.map(|r| (r.x, r.y)),
+        Some((0.0, 0.0)),
+        "an auto-sized layer must sit at the top-start corner"
     );
 }
 
@@ -2811,11 +3007,14 @@ fn animated_visibility_exit_keeps_absolute_offset() {
 
 #[test]
 fn zstack_centers_an_auto_sized_layer() {
-    // A ZStack's children are out-of-flow, so without container-level
-    // alignment every layer resolves to the start corner.
     use crate::ZStack;
 
-    let root = ZStack(Modifier::new().fill_max_size()).child(RBox(
+    let root = ZStack(
+        Modifier::new()
+            .fill_max_size()
+            .content_alignment_safe(Alignment::Center),
+    )
+    .child(RBox(
         Modifier::new()
             .size(Dp(100.0), Dp(60.0))
             .background(Color::WHITE),

@@ -395,7 +395,12 @@ fn flexible_app_bar(
         Dp(expanded_height.0 + (TopAppBarDefaults::HEIGHT.0 - expanded_height.0) * fraction);
     let mut config = config;
     config.height = height;
-    let title_view = ZStack(Modifier::new().fill_max_width()).child((
+    let title_view = ZStack(
+        Modifier::new()
+            .fill_max_width()
+            .content_alignment_safe(Alignment::Center),
+    )
+    .child((
         Box(Modifier::new().alpha(1.0 - fraction)).child(
             Text(title.clone())
                 .size(expanded_title)

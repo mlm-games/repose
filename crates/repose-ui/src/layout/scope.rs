@@ -167,6 +167,8 @@ impl LayoutEngine {
         let ctx = self.context_from_node(node);
         let children = node.children.clone();
         let is_zstack = matches!(node.kind, ViewKind::ZStack);
+        let is_box =
+            super::taffy_sync::overlay_box(&node.kind, &node.modifier, node.children.len());
         let scroll_axis = node.modifier.scroll.as_ref().map(|s| s.axis());
         let viewport_main_is_definite = scroll_axis
             .map(|a| LayoutEngine::viewport_main_is_definite(&node.modifier, a))
@@ -208,7 +210,7 @@ impl LayoutEngine {
             }
             let _ = st;
             let st = self.scope_trees.get_mut(scope_key).unwrap();
-            Self::make_children_absolute_on(is_zstack, &child_tids, &mut st.taffy);
+            Self::make_children_absolute_on(is_zstack, is_box, &child_tids, &mut st.taffy);
             if let Some(axis) = scroll_axis {
                 Self::apply_scroll_content_styles(
                     axis,
@@ -233,7 +235,7 @@ impl LayoutEngine {
             }
             let _ = st;
             let st = self.scope_trees.get_mut(scope_key).unwrap();
-            Self::make_children_absolute_on(is_zstack, &child_tids, &mut st.taffy);
+            Self::make_children_absolute_on(is_zstack, is_box, &child_tids, &mut st.taffy);
             if let Some(axis) = scroll_axis {
                 Self::apply_scroll_content_styles(
                     axis,
@@ -254,7 +256,12 @@ impl LayoutEngine {
     ) -> taffy::NodeId {
         let _ = self.ensure_view_id(node_id);
         let node = self.tree.get(node_id).unwrap();
-        let style = self.style_from_node(node, font_px);
+        let mut style = self.style_from_node(node, font_px);
+        if matches!(node.kind, ViewKind::Box) {
+            style.display = taffy::Display::Flex;
+            style.grid_template_columns.clear();
+            style.grid_template_rows.clear();
+        }
         let ctx = self.context_from_node(node);
         let _ = node;
         let st = self.scope_trees.get_mut(scope_key).unwrap();

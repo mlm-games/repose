@@ -378,10 +378,9 @@ impl LayoutEngine {
     /// recompute so parents observe the taller row. Returns true if any
     /// style changed. Rows with an explicit `size`/`height`/`required_size`/
     /// `fill_max_h` keep their height (children clip, as in Compose).
-    /// Fit is measured against text *content* height, not layout height:
-    /// `Row` children default to `stretch`, so layout height follows the row
-    /// and would feed the growth back into itself (diverge). Content height
-    /// is stable across recomputes, so top-aligned rows settle after one.
+    /// Fit is measured against text *content* height, not layout height, so
+    /// a stretched child cannot feed the growth back into itself. Content
+    /// height is stable across recomputes, so top-aligned rows settle after one.
     /// Must run after `apply_baseline_shifts`, before final layouts are read.
     pub(crate) fn grow_rows_for_baseline_overflow(
         tree: &ViewTree,

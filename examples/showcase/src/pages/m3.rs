@@ -144,7 +144,7 @@ pub fn screen() -> View {
             "Modal Bottom Sheet",
             Column(Modifier::new().padding(sp::MD).gap(sp::SM)).child((
                 Button(
-                    Modifier::new(),
+                    Modifier::new().fill_max_width(),
                     {
                         let s = sheet_state.clone();
                         move || s.show()
@@ -177,7 +177,7 @@ pub fn screen() -> View {
             "Simple Bottom Sheet (animated)",
             Column(Modifier::new().padding(sp::MD).gap(sp::SM)).child((
                 Button(
-                    Modifier::new(),
+                    Modifier::new().fill_max_width(),
                     {
                         let s = old_sheet_state.clone();
                         move || s.set(!s.get())
@@ -207,7 +207,7 @@ pub fn screen() -> View {
             "DatePicker + TimePicker",
             Column(Modifier::new().padding(sp::MD).gap(sp::SM)).child((
                 Button(
-                    Modifier::new(),
+                    Modifier::new().fill_max_width(),
                     {
                         let s = date_dialog_state.clone();
                         move || s.show()
@@ -219,7 +219,7 @@ pub fn screen() -> View {
                     .color(th.on_surface)
                     .size(th.typography.body_medium),
                 Button(
-                    Modifier::new(),
+                    Modifier::new().fill_max_width(),
                     {
                         let s = time_dialog_state.clone();
                         move || s.show()
@@ -272,9 +272,11 @@ pub fn screen() -> View {
                 Text(format!("Selected: Item {}", rail_selected.get() + 1))
                     .color(th.on_surface)
                     .size(th.typography.body_medium),
-                Row(Modifier::new()
-                    .height(Dp(400.0))
-                    .border(Dp(1.0), th.outline, Dp(8.0)))
+                Row(Modifier::new().fill_max_width().height(Dp(400.0)).border(
+                    Dp(1.0),
+                    th.outline,
+                    Dp(8.0),
+                ))
                 .child(NavigationRail(
                     rail_selected.get(),
                     vec![
@@ -536,7 +538,7 @@ pub fn screen() -> View {
             "Animation: Tween (animate_f32)",
             Column(Modifier::new().padding(sp::MD).gap(sp::SM)).child((
                 Button(
-                    Modifier::new(),
+                    Modifier::new().fill_max_width(),
                     {
                         let t = anim_target.clone();
                         move || t.set(rand_val())
@@ -557,7 +559,7 @@ pub fn screen() -> View {
                 let font_family = remember(|| signal(None::<&'static str>));
                 (
                     Button(
-                        Modifier::new(),
+                        Modifier::new().fill_max_width(),
                         {
                             let fn2 = font_name.clone();
                             let ff2 = font_family.clone();

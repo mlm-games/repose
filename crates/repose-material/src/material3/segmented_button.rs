@@ -93,6 +93,7 @@ pub fn SegmentedButton(
 
     // Outer border wraps the entire group. Internal dividers are inside each segment Row.
     Row(Modifier::new()
+        .fill_max_width()
         .height(config.height)
         .border(Dp(1.0), config.border_color, shape_r)
         .then(config.modifier))

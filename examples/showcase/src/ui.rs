@@ -117,14 +117,21 @@ pub fn SectionWith(title: &str, subtitle: Option<&str>, body: View) -> View {
         header.push(Hint(s));
     }
 
-    Column(Modifier::new().gap(sp::SM)).child((
+    Column(Modifier::new().fill_max_width().gap(sp::SM)).child((
         Column(Modifier::new().gap(Dp(2.0)).padding(sp::XS)).with_children(header),
         ElevatedCard(
             CardConfig {
                 modifier: Modifier::new().fill_max_width().padding(sp::LG),
                 ..Default::default()
             },
-            || Column(Modifier::new().fill_max_size()).child(body),
+            || {
+                Column(
+                    Modifier::new()
+                        .fill_max_size()
+                        .align_items(AlignItems::STRETCH),
+                )
+                .child(body)
+            },
         ),
     ))
 }

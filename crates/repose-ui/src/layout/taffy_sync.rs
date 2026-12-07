@@ -49,6 +49,17 @@ fn wrap_content_axes(alignment: Alignment) -> (AxisAlign, AxisAlign) {
 
 /// Compose `wrapContentSize` alignment expressed for a flex container.
 /// `to_flex` is Row-oriented (cross = vertical), so Column swaps the axes.
+fn overlay_placement(style: &mut taffy::Style) {
+    style.grid_column = taffy::geometry::Line {
+        start: GridPlacement::Line(1i16.into()),
+        end: GridPlacement::Line(2i16.into()),
+    };
+    style.grid_row = taffy::geometry::Line {
+        start: GridPlacement::Line(1i16.into()),
+        end: GridPlacement::Line(2i16.into()),
+    };
+}
+
 fn wrap_content_alignment(alignment: Alignment, column: bool) -> (AlignItems, JustifyContent) {
     let (vertical, horizontal) = wrap_content_axes(alignment);
     if column {
@@ -58,6 +69,10 @@ fn wrap_content_alignment(alignment: Alignment, column: bool) -> (AlignItems, Ju
     }
 }
 
+pub(crate) fn overlay_box(kind: &ViewKind, m: &repose_core::Modifier, n_children: usize) -> bool {
+    matches!(kind, ViewKind::Box) && m.scroll.is_none() && m.grid.is_none() && n_children > 1
+}
+
 impl LayoutEngine {
     pub(crate) fn build_taffy_subtree(
         &self,
@@ -65,9 +80,10 @@ impl LayoutEngine {
         taffy: &mut taffy::TaffyTree<NodeContext>,
         font_px: &dyn Fn(Sp) -> f32,
     ) -> taffy::NodeId {
-        let style = self.style_from_kind(&view.kind, &view.modifier, font_px);
-        let ctx = Self::context_from_kind_or_modifier(&view.kind, &view.modifier);
         let is_zstack = matches!(view.kind, ViewKind::ZStack);
+        let is_box = overlay_box(&view.kind, &view.modifier, view.children.len());
+        let style = self.style_from_kind(&view.kind, &view.modifier, is_box, font_px);
+        let ctx = Self::context_from_kind_or_modifier(&view.kind, &view.modifier);
         let scroll_axis = view.modifier.scroll.as_ref().map(|s| s.axis());
 
         let child_tids: Vec<taffy::NodeId> = view
@@ -100,7 +116,7 @@ impl LayoutEngine {
             t
         };
 
-        Self::make_children_absolute_on(is_zstack, &child_tids, taffy);
+        Self::make_children_absolute_on(is_zstack, is_box, &child_tids, taffy);
         if let Some(axis) = scroll_axis {
             Self::apply_scroll_content_styles(
                 axis,
@@ -224,14 +240,16 @@ impl LayoutEngine {
             return t_id;
         }
 
-        let (style, ctx, children, is_zstack, scroll_axis, viewport_main_is_definite) = {
+        let (style, ctx, children, is_zstack, is_box, scroll_axis, viewport_main_is_definite) = {
             let node = self.tree.get(node_id).expect("Node missing in update");
             let children: Vec<NodeId> = node.children.to_vec();
+            let overlay_box = overlay_box(&node.kind, &node.modifier, children.len());
             (
                 self.style_from_node(node, font_px),
                 self.context_from_node(node),
                 children,
                 matches!(node.kind, ViewKind::ZStack),
+                overlay_box,
                 node.modifier.scroll.as_ref().map(|s| s.axis()),
                 node.modifier
                     .scroll
@@ -267,7 +285,7 @@ impl LayoutEngine {
                 }
             };
             let _ = self.taffy.set_node_context(t, Some(ctx));
-            self.make_children_absolute(is_zstack, &child_taffy_ids);
+            self.make_children_absolute(is_zstack, is_box, &child_taffy_ids);
             if let Some(axis) = scroll_axis {
                 LayoutEngine::apply_scroll_content_styles(
                     axis,
@@ -295,14 +313,24 @@ impl LayoutEngine {
         // Ensure this node has a stable view id
         let _ = self.ensure_view_id(node_id);
 
-        let (new_style, new_ctx, children, is_zstack, scroll_axis, viewport_main_is_definite) = {
+        let (
+            new_style,
+            new_ctx,
+            children,
+            is_zstack,
+            is_box,
+            scroll_axis,
+            viewport_main_is_definite,
+        ) = {
             let node = self.tree.get(node_id).unwrap();
             let children: Vec<NodeId> = node.children.to_vec();
+            let overlay_box = overlay_box(&node.kind, &node.modifier, children.len());
             (
                 self.style_from_node(node, font_px),
                 self.context_from_node(node),
                 children,
                 matches!(node.kind, ViewKind::ZStack),
+                overlay_box,
                 node.modifier.scroll.as_ref().map(|s| s.axis()),
                 node.modifier
                     .scroll
@@ -334,11 +362,13 @@ impl LayoutEngine {
         // Re-apply Absolute here so the child stays in the overlap layer
         // even when only the child is dirty (e.g. during a dialog's
         // fade/scale animation).
-        let parent_is_zstack = {
+        let (parent_is_zstack, parent_is_box) = {
             let node = self.tree.get(node_id).unwrap();
-            node.parent
-                .and_then(|pid| self.tree.get(pid))
-                .is_some_and(|p| matches!(p.kind, ViewKind::ZStack))
+            match node.parent.and_then(|pid| self.tree.get(pid)) {
+                Some(p) if matches!(p.kind, ViewKind::ZStack) => (true, false),
+                Some(p) if overlay_box(&p.kind, &p.modifier, p.children.len()) => (false, true),
+                _ => (false, false),
+            }
         };
         if parent_is_zstack
             && let Ok(cs) = self.taffy.style(taffy_id)
@@ -347,6 +377,16 @@ impl LayoutEngine {
             let mut new_cs = cs.clone();
             new_cs.position = Position::Absolute;
             let _ = self.taffy.set_style(taffy_id, new_cs);
+        }
+        if parent_is_box
+            && let Ok(cs) = self.taffy.style(taffy_id)
+            && cs.position != Position::Absolute
+        {
+            let mut new_cs = cs.clone();
+            overlay_placement(&mut new_cs);
+            if *cs != new_cs {
+                let _ = self.taffy.set_style(taffy_id, new_cs);
+            }
         }
 
         let child_taffy_ids: Vec<taffy::NodeId> = children
@@ -361,7 +401,7 @@ impl LayoutEngine {
             let _ = self.taffy.set_children(taffy_id, &child_taffy_ids);
         }
 
-        self.make_children_absolute(is_zstack, &child_taffy_ids);
+        self.make_children_absolute(is_zstack, is_box, &child_taffy_ids);
         if let Some(axis) = scroll_axis {
             LayoutEngine::apply_scroll_content_styles(
                 axis,
@@ -376,19 +416,25 @@ impl LayoutEngine {
 
     pub(crate) fn make_children_absolute_on(
         is_zstack: bool,
+        is_box: bool,
         child_taffy_ids: &[taffy::NodeId],
         taffy: &mut TaffyTree<NodeContext>,
     ) {
-        if !is_zstack {
+        if !is_zstack && !is_box {
             return;
         }
         for &child_tid in child_taffy_ids {
-            if let Ok(cs) = taffy.style(child_tid)
-                && cs.position != Position::Absolute
-            {
+            if let Ok(cs) = taffy.style(child_tid) {
                 let mut new_cs = cs.clone();
-                new_cs.position = Position::Absolute;
-                let _ = taffy.set_style(child_tid, new_cs);
+                if is_zstack && new_cs.position != Position::Absolute {
+                    new_cs.position = Position::Absolute;
+                }
+                if is_box && new_cs.position != Position::Absolute {
+                    overlay_placement(&mut new_cs);
+                }
+                if *cs != new_cs {
+                    let _ = taffy.set_style(child_tid, new_cs);
+                }
             }
         }
     }
@@ -424,9 +470,15 @@ impl LayoutEngine {
             match axis {
                 ScrollAxis::Vertical => {
                     new_cs.size.height = Dimension::auto();
+                    if new_cs.size.width.is_auto() {
+                        new_cs.size.width = percent(1.0_f32);
+                    }
                 }
                 ScrollAxis::Horizontal => {
                     new_cs.size.width = Dimension::auto();
+                    if new_cs.size.height.is_auto() {
+                        new_cs.size.height = percent(1.0_f32);
+                    }
                 }
                 ScrollAxis::Both => {
                     // NOTE: FORCED ASSYMETRY. Cross-axis `auto` resolves to the definite viewport width
@@ -449,7 +501,7 @@ impl LayoutEngine {
             || m.fill_max.is_some()
             || m.fill_max_h.is_some()
             || m.size.is_some_and(|s| s.height.is_finite())
-            || m.required_size.is_some()
+            || m.required_size.is_some_and(|s| s.height.0.is_finite())
     }
 
     fn horizontal_viewport_is_definite(m: &repose_core::Modifier) -> bool {
@@ -457,7 +509,7 @@ impl LayoutEngine {
             || m.fill_max.is_some()
             || m.fill_max_w.is_some()
             || m.size.is_some_and(|s| s.width.is_finite())
-            || m.required_size.is_some()
+            || m.required_size.is_some_and(|s| s.width.0.is_finite())
     }
 
     /// Content-sized scrollers keep their last item at its
@@ -474,9 +526,10 @@ impl LayoutEngine {
     pub(crate) fn make_children_absolute(
         &mut self,
         is_zstack: bool,
+        is_box: bool,
         child_taffy_ids: &[taffy::NodeId],
     ) {
-        Self::make_children_absolute_on(is_zstack, child_taffy_ids, &mut self.taffy);
+        Self::make_children_absolute_on(is_zstack, is_box, child_taffy_ids, &mut self.taffy);
     }
 
     pub(crate) fn style_from_node(
@@ -484,13 +537,15 @@ impl LayoutEngine {
         node: &TreeNode,
         font_px: &dyn Fn(Sp) -> f32,
     ) -> taffy::Style {
-        self.style_from_kind(&node.kind, &node.modifier, font_px)
+        let overlay_box = overlay_box(&node.kind, &node.modifier, node.children.len());
+        self.style_from_kind(&node.kind, &node.modifier, overlay_box, font_px)
     }
 
     pub(crate) fn style_from_kind(
         &self,
         kind: &ViewKind,
         m: &repose_core::Modifier,
+        overlay_box: bool,
         _font_px: &dyn Fn(Sp) -> f32,
     ) -> taffy::Style {
         // Taffy works in px; Modifier speaks Dp. Convert at this boundary.
@@ -520,6 +575,11 @@ impl LayoutEngine {
                 s.grid_template_columns = vec![GridTemplateComponent::Single(flex(1.0_f32))];
                 s.grid_template_rows = vec![GridTemplateComponent::Single(flex(1.0_f32))];
             }
+            ViewKind::Box if overlay_box => {
+                s.display = Display::Grid;
+                s.grid_template_columns = vec![GridTemplateComponent::Single(flex(1.0_f32))];
+                s.grid_template_rows = vec![GridTemplateComponent::Single(flex(1.0_f32))];
+            }
             _ => {}
         }
         // Modifier scroll overrides kind-based direction.
@@ -529,32 +589,29 @@ impl LayoutEngine {
                 ScrollAxis::Horizontal => s.flex_direction = FlexDirection::Row,
                 ScrollAxis::Both => s.flex_direction = FlexDirection::Column,
             }
+            if s.display == Display::Grid {
+                s.display = Display::Flex;
+            }
         }
 
-        // MAIN DIFF: Children fill the cross axis by default. A child with no intrinsic
-        // cross-axis size (a bare `Box` sized only on the main axis) collapses
-        // to zero under `FLEX_START`, so shrink-wrapping stays opt-in via
-        // `Modifier::align_items` / `align_self` rather than the container
-        // default. `grow_rows_for_baseline_overflow` also relies on `Row`
-        // children stretching.
-        s.align_items = AlignItems::STRETCH;
-        // Needed for 2D scroll.
-        let is_2d_scroll = matches!(m.scroll.as_ref().map(|s| s.axis()), Some(ScrollAxis::Both));
-        if is_2d_scroll {
+        let compose_container = matches!(
+            kind,
+            ViewKind::Row
+                | ViewKind::Column
+                | ViewKind::Box
+                | ViewKind::ZStack
+                | ViewKind::OverlayHost
+        );
+        if compose_container && m.grid.is_none() {
+            s.align_items = AlignItems::SAFE_START;
+            if matches!(kind, ViewKind::Box | ViewKind::ZStack) {
+                s.justify_items = AlignItems::SAFE_START;
+            }
+        } else {
             s.align_items = AlignItems::STRETCH;
         }
         if s.display != Display::Grid {
             s.justify_content = JustifyContent::FLEX_START;
-        }
-        // A `ZStack`'s layers are out-of-flow, so the container's own alignment
-        // positions them; taffy resolves `STRETCH` on an out-of-flow child to its
-        // start corner, which would never centre an auto-sized layer. An
-        // auto-sized `ZStack` is itself 0x0 (out-of-flow children do not contribute
-        // to its size), so the fallback has to be `safe` or the layer lands halfway
-        // outside its own container.
-        if matches!(kind, ViewKind::ZStack) {
-            s.align_items = AlignItems::SAFE_CENTER;
-            s.justify_items = AlignItems::SAFE_CENTER;
         }
 
         if matches!(kind, ViewKind::Image { .. }) {
@@ -589,6 +646,15 @@ impl LayoutEngine {
         }
         if let Some(j) = m.justify_content {
             s.justify_content = j;
+            if s.display == Display::Grid {
+                s.justify_items = match j.keyword() {
+                    taffy::style::AlignContentKeyword::Center => AlignItems::SAFE_CENTER,
+                    taffy::style::AlignContentKeyword::End
+                    | taffy::style::AlignContentKeyword::FlexEnd => AlignItems::SAFE_END,
+                    taffy::style::AlignContentKeyword::Stretch => AlignItems::STRETCH,
+                    _ => AlignItems::SAFE_START,
+                };
+            }
         }
         if let Some(ai) = m.align_items_container {
             s.align_items = ai;
@@ -863,7 +929,7 @@ impl LayoutEngine {
                 s.flex_direction,
                 FlexDirection::Column | FlexDirection::ColumnReverse
             );
-            if matches!(kind, ViewKind::ZStack) {
+            if s.display == Display::Grid {
                 // Grid: align-items is the block axis, justify-items the inline axis.
                 let (vertical, horizontal) = wrap_content_axes(alignment);
                 s.align_items = axis_align_items(vertical);

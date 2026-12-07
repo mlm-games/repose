@@ -77,7 +77,7 @@ pub fn screen() -> View {
                         sel.set(e.id);
                         pane.set(ListDetailPaneValue::Detail);
                     };
-                    Box(Modifier::new()
+                    Row(Modifier::new()
                         .fill_max_width()
                         .padding(sp::MD)
                         .gap(Dp(2.0))

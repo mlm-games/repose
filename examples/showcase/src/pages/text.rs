@@ -334,7 +334,7 @@ pub fn screen() -> View {
         Column(Modifier::new().padding(sp::SM).gap(sp::SM)).child((
             AnnotatedText(annotated).size(Sp(18.0)),
             Button(
-                Modifier::new(),
+                Modifier::new().fill_max_width(),
                 {
                     let t = toggle.clone();
                     move || t.update(|x| *x = !*x)

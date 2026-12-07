@@ -476,7 +476,7 @@ pub fn DatePicker(
         )),
         Box(Modifier::new().fill_max_width().height(Dp(12.0))),
         // Day grid
-        Column(Modifier::new()).child({
+        Column(Modifier::new().fill_max_width()).child({
             let mut rows: Vec<View> = Vec::new();
             // Day-of-week headers
             let dow_headers: Vec<View> = DOW_HEADERS
@@ -854,7 +854,7 @@ pub fn DateRangePicker(
             ),
         )),
         Box(Modifier::new().fill_max_width().height(Dp(12.0))),
-        Column(Modifier::new()).child({
+        Column(Modifier::new().fill_max_width()).child({
             let mut rows: Vec<View> = Vec::new();
             rows.push(
                 Row(Modifier::new()

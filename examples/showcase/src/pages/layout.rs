@@ -81,12 +81,14 @@ pub fn screen() -> View {
                         .border(Dp(1.0), theme().outline, Dp(12.0))
                         .clip_rounded(Dp(12.0))
                         .padding(sp::LG))
-                    .child((
-                        Text("graphics_layer(0.7)").size(Sp(20.0)).color(theme().on_secondary),
-                        Text("Subtree is rendered to an offscreen texture\nand composited at 70% alpha.")
-                            .size(Sp(12.0))
-                            .color(theme().on_secondary),
-                    )),
+                    .child(
+                        Row(Modifier::new().fill_max_width()).child((
+                            Text("graphics_layer(0.7)").size(Sp(20.0)).color(theme().on_secondary),
+                            Text("Subtree is rendered to an offscreen texture\nand composited at 70% alpha")
+                                .size(Sp(12.0))
+                                .color(theme().on_secondary),
+                        )),
+                    ),
                     Box(Modifier::new()
                         .fill_max_width()
                         .max_width(Dp(280.0))
