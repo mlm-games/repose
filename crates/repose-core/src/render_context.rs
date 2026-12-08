@@ -169,7 +169,6 @@ mod imp {
             request_present();
         }
 
-
         pub fn set_image_nv12(
             &self,
             handle: ImageHandle,
