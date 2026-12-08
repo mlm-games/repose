@@ -134,6 +134,19 @@ pub fn LargeFAB(icon: View, on_click: impl Fn() + 'static, config: FABConfig) ->
     )
 }
 
+/// M3 Medium FAB (80dp).
+pub fn MediumFAB(icon: View, on_click: impl Fn() + 'static, config: FABConfig) -> View {
+    fab_impl(
+        icon,
+        on_click,
+        variant_config(
+            config,
+            FABDefaults::MEDIUM_SIZE,
+            FABDefaults::MEDIUM_SHAPE_RADIUS,
+        ),
+    )
+}
+
 /// M3 Extended FAB - FAB with icon + label.
 pub fn ExtendedFAB(
     icon: Option<View>,
@@ -191,7 +204,7 @@ pub fn ExtendedFAB(
         .state_elevation(elev)
         .clip_rounded(config.shape_radius)
         .padding_values(PaddingValues {
-            left: Dp(20.0),
+            left: if has_icon { Dp(16.0) } else { Dp(20.0) },
             right: Dp(20.0),
             top: Dp(0.0),
             bottom: Dp(0.0),
@@ -259,32 +272,52 @@ pub fn FloatingActionButtonMenu(
         .map(|item| {
             let cb = item.on_click.clone();
             let closer = on_expanded_change.clone();
+            let item_source: Rc<MutableInteractionSource> = remember(MutableInteractionSource::new);
+            let pill_m = Modifier::new()
+                .min_height(Dp(56.0))
+                .background(th.primary_container)
+                .clip_rounded(Dp(28.0))
+                .padding_values(PaddingValues {
+                    left: Dp(24.0),
+                    right: Dp(24.0),
+                    top: Dp::ZERO,
+                    bottom: Dp::ZERO,
+                })
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER);
+            let pill_m = apply_m3_clickable(
+                pill_m,
+                &item_source,
+                th.on_primary_container,
+                true,
+                move || {
+                    cb();
+                    closer(false);
+                },
+            );
             repose_ui::Row(
                 Modifier::new()
                     .align_items(AlignItems::CENTER)
-                    .column_gap(Dp(12.0))
                     .justify_content(JustifyContent::END),
             )
-            .child((
-                Box(Modifier::new()
-                    .background(th.surface_container_high)
-                    .clip_rounded(Dp(8.0))
-                    .padding_values(PaddingValues {
-                        left: Dp(12.0),
-                        right: Dp(12.0),
-                        top: Dp(8.0),
-                        bottom: Dp(8.0),
-                    }))
-                .child(Text(item.label).size(th.typography.label_large)),
-                SmallFAB(
-                    item.icon,
-                    move || {
-                        cb();
-                        closer(false);
-                    },
-                    config.fab_config.clone(),
+            .child(
+                Box(pill_m).child(
+                    Row(Modifier::new().align_items(AlignItems::CENTER)).child((
+                        Box(Modifier::new()
+                            .size(Dp(24.0), Dp(24.0))
+                            .content_alignment(Alignment::Center))
+                        .child(super::util::icon_content_with_color(
+                            th.on_primary_container,
+                            item.icon,
+                        )),
+                        Box(Modifier::new().width(Dp(12.0))),
+                        Text(item.label)
+                            .color(th.on_primary_container)
+                            .size(th.typography.label_large)
+                            .single_line(),
+                    )),
                 ),
-            ))
+            )
         })
         .collect::<Vec<_>>();
     sub_views.push(FAB(

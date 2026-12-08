@@ -246,12 +246,19 @@ pub fn NavigationBar(
                                 with_content_color(fg_icon, move || item.icon),
                                 Box(pill_m),
                             )),
-                            Box(Modifier::new().height(Dp(8.0))),
-                            Text(item.label)
-                                .color(fg_label)
-                                .size(th.typography.label_medium)
-                                .single_line()
-                                .modifier(Modifier::new().alpha(label_alpha)),
+                            Box(Modifier::new()
+                                .height(Dp(24.0 * label_alpha))
+                                .clip_rounded(Dp::ZERO))
+                            .child(
+                                Column(Modifier::new()).child((
+                                    Box(Modifier::new().height(Dp(8.0))),
+                                    Text(item.label)
+                                        .color(fg_label)
+                                        .size(th.typography.label_medium)
+                                        .single_line()
+                                        .modifier(Modifier::new().alpha(label_alpha)),
+                                )),
+                            ),
                         )),
                     );
                     with_content_color(config.content_color, move || view)

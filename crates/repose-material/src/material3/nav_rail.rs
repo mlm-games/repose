@@ -260,18 +260,30 @@ pub fn NavigationRail(
                         })
                         .unwrap_or(Box(Modifier::new())),
                 )),
-                Box(Modifier::new().fill_max_width().height(Dp(4.0))),
-                Text(item.label)
-                    .color(fg_label)
-                    .size(th.typography.label_medium)
-                    .single_line()
-                    .modifier(Modifier::new().alpha(label_alpha)),
+                Box(Modifier::new()
+                    .fill_max_width()
+                    .height(Dp(20.0 * label_alpha))
+                    .clip_rounded(Dp::ZERO))
+                .child(
+                    Column(Modifier::new()).child((
+                        Box(Modifier::new().fill_max_width().height(Dp(4.0))),
+                        Text(item.label)
+                            .color(fg_label)
+                            .size(th.typography.label_medium)
+                            .single_line()
+                            .modifier(Modifier::new().alpha(label_alpha)),
+                    )),
+                ),
             )),
         );
     }
 
     Column(
         Modifier::new()
+            .padding_values(PaddingValues {
+                top: Dp(4.0),
+                ..PaddingValues::default()
+            })
             .min_width(config.width)
             .fill_max_height()
             .background(config.container_color)

@@ -504,7 +504,7 @@ pub fn InputChip(
 ) -> View {
     config.colors.leading_icon_color = theme().on_surface_variant;
     config.colors.selected_leading_icon_color = theme().primary;
-    config.start_padding = Some(if leading_icon.is_some() || avatar.is_some() {
+    config.start_padding = Some(if avatar.is_some() || leading_icon.is_none() {
         Dp(4.0)
     } else {
         Dp(8.0)

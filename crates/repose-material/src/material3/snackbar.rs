@@ -140,12 +140,16 @@ pub fn Snackbar(
     };
 
     let content = if config.action_on_new_line {
-        Column(Modifier::new().padding_values(PaddingValues {
-            left: Dp(16.0),
-            right: Dp(8.0),
-            top: Dp(0.0),
-            bottom: Dp(0.0),
-        }))
+        Column(
+            Modifier::new()
+                .min_height(Dp(68.0))
+                .padding_values(PaddingValues {
+                    left: Dp(16.0),
+                    right: Dp(8.0),
+                    top: Dp(0.0),
+                    bottom: Dp(0.0),
+                }),
+        )
         .child((
             Text(msg)
                 .modifier(Modifier::new().padding_values(PaddingValues {
@@ -155,9 +159,7 @@ pub fn Snackbar(
                     bottom: Dp(14.0),
                 }))
                 .color(fg)
-                .size(th.typography.body_medium)
-                .max_lines(2)
-                .overflow_ellipsize(),
+                .size(th.typography.body_medium),
             {
                 let mut action_children: Vec<View> = Vec::new();
                 if let Some(a) = action {
@@ -182,6 +184,12 @@ pub fn Snackbar(
                 }
                 Row(Modifier::new()
                     .fill_max_width()
+                    .padding_values(PaddingValues {
+                        left: Dp::ZERO,
+                        right: Dp::ZERO,
+                        top: Dp::ZERO,
+                        bottom: Dp(4.0),
+                    })
                     .justify_content(repose_core::JustifyContent::END))
                 .with_children(action_children)
             },
@@ -205,9 +213,7 @@ pub fn Snackbar(
                     bottom: Dp(14.0),
                 }))
                 .color(fg)
-                .size(th.typography.body_medium)
-                .max_lines(2)
-                .overflow_ellipsize(),
+                .size(th.typography.body_medium),
             Spacer(),
             action
                 .map(|a| {

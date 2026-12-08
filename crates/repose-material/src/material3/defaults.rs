@@ -865,6 +865,8 @@ impl FABDefaults {
     pub const SMALL_SHAPE_RADIUS: Dp = Dp(12.0);
     pub const SIZE: Dp = Dp(56.0);
     pub const SHAPE_RADIUS: Dp = Dp(16.0);
+    pub const MEDIUM_SIZE: Dp = Dp(80.0);
+    pub const MEDIUM_SHAPE_RADIUS: Dp = Dp(28.0);
     pub const LARGE_SIZE: Dp = Dp(96.0);
     pub const LARGE_SHAPE_RADIUS: Dp = Dp(28.0);
     pub const EXTENDED_SHAPE_RADIUS: Dp = Dp(16.0);
@@ -1031,7 +1033,7 @@ impl ScaffoldDefaults {
 pub struct NavigationDrawerDefaults;
 
 impl NavigationDrawerDefaults {
-    pub const WIDTH: Dp = Dp(300.0);
+    pub const WIDTH: Dp = Dp(360.0);
     pub const MIN_WIDTH: Dp = Dp(240.0);
     pub const MAX_WIDTH: Dp = Dp(360.0);
     pub const TONAL_ELEVATION: Dp = Dp(0.0);

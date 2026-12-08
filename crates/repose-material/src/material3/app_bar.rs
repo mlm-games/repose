@@ -23,11 +23,11 @@ pub struct TopAppBarColors {
 
 impl TopAppBarColors {
     pub fn container_color(&self, scroll_fraction: f32) -> Color {
-        lerp_color(
-            self.container_color,
-            self.scrolled_container_color,
-            scroll_fraction.clamp(0.0, 1.0),
-        )
+        if scroll_fraction > 0.01 {
+            self.scrolled_container_color
+        } else {
+            self.container_color
+        }
     }
 }
 
@@ -66,6 +66,7 @@ pub enum TopAppBarScrollMode {
 #[derive(Clone)]
 pub struct TopAppBarScrollBehavior {
     pub collapsed_offset: Signal<f32>,
+    pub overlapped: Signal<f32>,
     pub height: f32,
     pub collapsed_height: f32,
     pub mode: TopAppBarScrollMode,
@@ -87,6 +88,7 @@ impl TopAppBarScrollBehavior {
     pub fn new(height: f32, collapsed_height: f32, mode: TopAppBarScrollMode) -> Self {
         Self {
             collapsed_offset: signal(0.0),
+            overlapped: signal(0.0),
             height,
             collapsed_height,
             mode,
@@ -99,32 +101,69 @@ impl TopAppBarScrollBehavior {
     /// only expands once the nested content is back at the top.
     pub fn nested_scroll_connection(&self) -> NestedScrollConnection {
         let off = self.collapsed_offset.clone();
+        let ov = self.overlapped.clone();
         let max_collapse = -(self.height - self.collapsed_height);
 
         match self.mode {
-            TopAppBarScrollMode::Pinned => NestedScrollConnection::new(),
-            TopAppBarScrollMode::EnterAlways => {
-                NestedScrollConnection::new().on_pre_scroll(move |d: Vec2, _source| -> Vec2 {
-                    let mut consumed = Vec2::ZERO;
-                    let current = off.get();
-                    if d.y > 0.0 {
-                        // Scrolling down -> collapse bar
-                        if current > max_collapse {
-                            let consume = d.y.min(current - max_collapse);
-                            off.set(current - consume);
-                            consumed.y = consume;
+            TopAppBarScrollMode::Pinned => NestedScrollConnection::new()
+                .on_pre_scroll({
+                    let ov = ov.clone();
+                    move |d: Vec2, _source| -> Vec2 {
+                        if d.y > 0.0 {
+                            ov.set((ov.get() + d.y).max(0.0));
+                            repose_core::request_frame();
                         }
-                    } else if current < 0.0 {
-                        // Scrolling up -> expand bar
-                        let consume = (-d.y).min(-current);
-                        off.set(current + consume);
-                        consumed.y = consume;
+                        Vec2::ZERO
                     }
-                    if consumed.y != 0.0 {
+                })
+                .on_post_scroll(move |_consumed: Vec2, available: Vec2, _source| -> Vec2 {
+                    if available.y < 0.0 {
+                        ov.set((ov.get() + available.y).max(0.0));
                         repose_core::request_frame();
                     }
-                    consumed
-                })
+                    Vec2::ZERO
+                }),
+            TopAppBarScrollMode::EnterAlways => {
+                NestedScrollConnection::new()
+                    .on_pre_scroll(move |d: Vec2, _source| -> Vec2 {
+                        let mut consumed = Vec2::ZERO;
+                        let current = off.get();
+                        if d.y > 0.0 {
+                            // Scrolling down -> collapse bar
+                            if current > max_collapse {
+                                let consume = d.y.min(current - max_collapse);
+                                off.set(current - consume);
+                                consumed.y = consume;
+                            }
+                        } else if current < 0.0 {
+                            // Scrolling up -> expand bar
+                            let consume = (-d.y).min(-current);
+                            off.set(current + consume);
+                            consumed.y = consume;
+                        }
+                        if consumed.y != 0.0 {
+                            repose_core::request_frame();
+                        }
+                        consumed
+                    })
+                    .on_post_scroll({
+                        let ov = ov.clone();
+                        move |consumed: Vec2, available: Vec2, _source| -> Vec2 {
+                            let mut changed = false;
+                            if consumed.y > 0.0 {
+                                ov.set((ov.get() + consumed.y).max(0.0));
+                                changed = true;
+                            }
+                            if available.y < 0.0 {
+                                ov.set((ov.get() + available.y).max(0.0));
+                                changed = true;
+                            }
+                            if changed {
+                                repose_core::request_frame();
+                            }
+                            Vec2::ZERO
+                        }
+                    })
             }
             TopAppBarScrollMode::ExitUntilCollapsed => NestedScrollConnection::new()
                 .on_pre_scroll({
@@ -144,20 +183,31 @@ impl TopAppBarScrollBehavior {
                         consumed
                     }
                 })
-                .on_post_scroll(move |_consumed: Vec2, available: Vec2, _source| -> Vec2 {
-                    // Upward scroll leftover means the content is at the top,
-                    // so the bar may expand.
-                    let mut expanded = Vec2::ZERO;
-                    if available.y < 0.0 {
-                        let current = off.get();
-                        if current < 0.0 {
-                            let consume = (-available.y).min(-current);
-                            off.set(current + consume);
-                            expanded.y = consume;
+                .on_post_scroll({
+                    let ov = ov.clone();
+                    move |consumed: Vec2, available: Vec2, _source| -> Vec2 {
+                        if consumed.y > 0.0 {
+                            ov.set((ov.get() + consumed.y).max(0.0));
                             repose_core::request_frame();
                         }
+                        // Upward scroll leftover means the content is at the top,
+                        // so the bar may expand.
+                        let mut expanded = Vec2::ZERO;
+                        if available.y < 0.0 {
+                            let current = off.get();
+                            if current < 0.0 {
+                                let consume = (-available.y).min(-current);
+                                off.set(current + consume);
+                                expanded.y = consume;
+                                repose_core::request_frame();
+                            }
+                        }
+                        if available.y < 0.0 {
+                            ov.set((ov.get() + available.y).max(0.0));
+                            repose_core::request_frame();
+                        }
+                        expanded
                     }
-                    expanded
                 }),
         }
     }
@@ -170,6 +220,9 @@ impl TopAppBarScrollBehavior {
     /// Collapse progress in `0.0..=1.0` (`0` = expanded, `1` = fully collapsed).
     /// Drives the container color lerp so the scrolled color tracks the offset.
     pub fn collapsed_fraction(&self) -> f32 {
+        if self.overlapped.get() > 0.01 * self.height.max(f32::EPSILON) {
+            return 1.0;
+        }
         let range = (self.height - self.collapsed_height).max(f32::EPSILON);
         ((-self.collapsed_offset.get()) / range).clamp(0.0, 1.0)
     }
@@ -418,11 +471,14 @@ fn flexible_app_bar(
             .child(
                 Text(title.clone())
                     .size(expanded_title)
-                    .color(th.on_surface),
+                    .color(config.colors.title_content_color),
             ),
         ),
-        Box(Modifier::new().alpha(fraction))
-            .child(Text(title).size(collapsed_title).color(th.on_surface)),
+        Box(Modifier::new().alpha(fraction)).child(
+            Text(title)
+                .size(collapsed_title)
+                .color(config.colors.title_content_color),
+        ),
     ));
     top_app_bar_layout(title_view, None, navigation_icon, actions, config, false)
 }

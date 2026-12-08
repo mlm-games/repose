@@ -342,15 +342,30 @@ pub fn ModalDrawerSheet(modifier: Modifier, content: View) -> View {
         .min_width(NavigationDrawerDefaults::MIN_WIDTH)
         .max_width(NavigationDrawerDefaults::MAX_WIDTH)
         .background(NavigationDrawerDefaults::container_color())
+        .clip_rounded_radii([
+            Dp::ZERO,
+            NavigationDrawerDefaults::SHAPE_RADIUS,
+            NavigationDrawerDefaults::SHAPE_RADIUS,
+            Dp::ZERO,
+        ])
         .then(modifier)
         .semantics(Semantics::new(Role::Dialog)))
     .child(with_content_color(th.on_surface_variant, move || content))
 }
 
 pub fn DismissibleDrawerSheet(modifier: Modifier, content: View) -> View {
-    ModalDrawerSheet(modifier, content)
+    let th = theme();
+    Box(Modifier::new()
+        .fill_max_height()
+        .width(NavigationDrawerDefaults::WIDTH)
+        .min_width(NavigationDrawerDefaults::MIN_WIDTH)
+        .max_width(NavigationDrawerDefaults::MAX_WIDTH)
+        .background(th.surface)
+        .then(modifier)
+        .semantics(Semantics::new(Role::Dialog)))
+    .child(with_content_color(th.on_surface_variant, move || content))
 }
 
 pub fn PermanentDrawerSheet(modifier: Modifier, content: View) -> View {
-    ModalDrawerSheet(modifier, content)
+    DismissibleDrawerSheet(modifier, content)
 }

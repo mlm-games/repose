@@ -125,7 +125,9 @@ fn tab_cell(
     );
 
     Column(tab_m.gap(Dp(4.0))).child((
-        tab.icon.unwrap_or(Box(Modifier::new())),
+        tab.icon
+            .map(|icon| with_content_color(color, move || icon))
+            .unwrap_or(Box(Modifier::new())),
         Text(tab.label)
             .color(color)
             .size(th.typography.title_small)
@@ -259,9 +261,6 @@ pub fn SecondaryTabRow(selected_index: usize, tabs: Vec<Tab>, mut config: TabRow
     if config.selected_content_color == TabDefaults::selected_content_color() {
         config.selected_content_color = th.on_surface;
     }
-    if config.indicator_color == TabDefaults::indicator_color() {
-        config.indicator_color = th.on_surface;
-    }
     fixed_tab_row(selected_index, tabs, config, IndicatorWidth::Tab, false)
 }
 
@@ -321,6 +320,14 @@ pub fn ScrollableTabRow(
         IndicatorWidth::Content,
     );
     let edge_px = config.edge_padding.to_px().0;
+    let row_height = if tabs
+        .iter()
+        .any(|tab| tab.icon.is_some() && !tab.label.is_empty())
+    {
+        Dp(72.0)
+    } else {
+        config.height
+    };
 
     let total: f32 = cells.iter().sum::<f32>() + edge_px * 2.0;
     let vp = Dp(*viewport.get()).to_px().0;
@@ -344,7 +351,7 @@ pub fn ScrollableTabRow(
         selected_content_color: config.selected_content_color,
         unselected_content_color: config.unselected_content_color,
         indicator_color: config.indicator_color,
-        height: config.height,
+        height: row_height,
         indicator_height: config.indicator_height,
     };
     let mut children: Vec<View> = tabs
@@ -399,7 +406,7 @@ pub fn ScrollableTabRow(
         repose_ui::scroll::HorizontalScrollArea(
             Modifier::new()
                 .fill_max_width()
-                .height(config.height)
+                .height(row_height)
                 .on_size_changed({
                     let vp = viewport.clone();
                     move |size| vp.set_neq(size.x)

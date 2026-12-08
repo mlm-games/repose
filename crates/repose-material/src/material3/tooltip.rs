@@ -640,6 +640,32 @@ pub fn TooltipBox(
     content: View,
     config: TooltipConfig,
 ) -> View {
+    tooltip_box_impl(text, state, modifier, content, config, None, None)
+}
+
+/// Rich tooltip variant carrying a title and optional action, like Compose's
+/// arbitrary tooltip slot content.
+pub fn TooltipBoxRich(
+    text: impl Into<String>,
+    title: Option<View>,
+    action: Option<(String, Rc<dyn Fn()>)>,
+    state: Rc<TooltipState>,
+    modifier: Modifier,
+    content: View,
+    config: TooltipConfig,
+) -> View {
+    tooltip_box_impl(text, state, modifier, content, config, title, action)
+}
+
+fn tooltip_box_impl(
+    text: impl Into<String>,
+    state: Rc<TooltipState>,
+    modifier: Modifier,
+    content: View,
+    config: TooltipConfig,
+    title: Option<View>,
+    action: Option<(String, Rc<dyn Fn()>)>,
+) -> View {
     let overlay = ambient_overlay();
     let text: Rc<str> = Rc::from(text.into());
     let id = state.id();
@@ -721,11 +747,14 @@ pub fn TooltipBox(
             cached.text.as_ref() != text.as_ref()
                 || cached.config != config
                 || cached.theme != theme_key
+                || (config.kind == TooltipKind::Rich && (title.is_some() || action.is_some()))
         });
         if rebuild {
             let built = match config.kind {
                 TooltipKind::Plain => PlainTooltip(text.to_string(), &config),
-                TooltipKind::Rich => RichTooltip(text.to_string(), None, None, &config),
+                TooltipKind::Rich => {
+                    RichTooltip(text.to_string(), title.clone(), action.clone(), &config)
+                }
             };
             *body = Some(TooltipBodyCache {
                 text: text.clone(),

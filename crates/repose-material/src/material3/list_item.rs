@@ -257,7 +257,7 @@ pub fn ListItem(
     };
     let top_bottom_padding = match line_count {
         3 => 12.0,
-        _ => 10.0,
+        _ => 8.0,
     };
 
     let vert_align = if min_h >= config.three_line_height {
@@ -281,6 +281,11 @@ pub fn ListItem(
         None => {
             let radius = if is_selected && config.shape_radius == Dp(4.0) {
                 Dp(16.0)
+            } else if config.shape_radius == Dp(4.0)
+                && on_click.is_none()
+                && on_long_click.is_none()
+            {
+                Dp::ZERO
             } else {
                 config.shape_radius
             };
@@ -338,12 +343,18 @@ pub fn ListItem(
 
     let wrap_icon = |color: Color, v: View| -> View { with_content_color(color, move || v) };
 
+    let between_padding = if on_click.is_some() || on_long_click.is_some() {
+        Dp(12.0)
+    } else {
+        Dp(16.0)
+    };
+
     Row(modifier).child((
         leading
             .map(|v| {
                 Box(Modifier::new().padding_values(PaddingValues {
                     left: Dp(0.0),
-                    right: Dp(12.0),
+                    right: between_padding,
                     top: Dp(0.0),
                     bottom: Dp(0.0),
                 }))
@@ -369,19 +380,13 @@ pub fn ListItem(
                 .size(th.typography.body_large)
                 .single_line(),
             supporting_text
-                .map(|st| {
-                    Text(st)
-                        .color(sp_col)
-                        .size(th.typography.body_medium)
-                        .max_lines(2)
-                        .overflow_ellipsize()
-                })
+                .map(|st| Text(st).color(sp_col).size(th.typography.body_medium))
                 .unwrap_or(Box(Modifier::new())),
         )),
         trailing
             .map(|v| {
                 Box(Modifier::new().padding_values(PaddingValues {
-                    left: Dp(12.0),
+                    left: between_padding,
                     right: Dp(0.0),
                     top: Dp(0.0),
                     bottom: Dp(0.0),
@@ -476,7 +481,7 @@ pub fn SegmentedListItem(
     on_click: Option<Rc<dyn Fn()>>,
     mut config: ListItemConfig,
 ) -> View {
-    config.shape_radii = Some(segmented_item_radii(index, count, config.shape_radius));
+    config.shape_radii = Some(segmented_item_radii(index, count, Dp(16.0)));
     ListItem(
         headline,
         supporting_text,
@@ -503,7 +508,7 @@ pub fn SegmentedSelectableListItem(
     mut config: ListItemConfig,
 ) -> View {
     config.selected = selected;
-    config.shape_radii = Some(segmented_item_radii(index, count, config.shape_radius));
+    config.shape_radii = Some(segmented_item_radii(index, count, Dp(16.0)));
     let mut m = Modifier::new().semantics(Semantics::new(Role::RadioButton));
     m = m.then(config.modifier);
     config.modifier = m;
@@ -534,7 +539,7 @@ pub fn SegmentedToggleableListItem(
 ) -> View {
     let mut cfg = config.clone();
     cfg.selected = checked;
-    cfg.shape_radii = Some(segmented_item_radii(index, count, cfg.shape_radius));
+    cfg.shape_radii = Some(segmented_item_radii(index, count, Dp(16.0)));
     let cb2 = Rc::new(on_checked_change);
     let mut m = Modifier::new().semantics(Semantics::new(Role::Checkbox));
     m = m.then(cfg.modifier);
