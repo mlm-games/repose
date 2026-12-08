@@ -77,7 +77,7 @@ impl ToggleButtonDefaults {
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.12),
+            dragged: th.on_surface.with_alpha_f32(0.16),
             disabled: th.on_surface.with_alpha_f32(0.12),
         }
     }
@@ -203,7 +203,7 @@ impl ButtonDefaults {
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.12),
+            dragged: th.on_surface.with_alpha_f32(0.16),
             disabled: th.on_surface.with_alpha_f32(0.12),
         }
     }
@@ -384,7 +384,7 @@ impl IconButtonDefaults {
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.12),
+            dragged: th.on_surface.with_alpha_f32(0.16),
             disabled: Color::TRANSPARENT,
         }
     }
@@ -423,7 +423,7 @@ impl CheckboxDefaults {
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.12),
+            dragged: th.on_surface.with_alpha_f32(0.16),
             disabled: Color::TRANSPARENT,
         }
     }
@@ -455,7 +455,7 @@ impl RadioButtonDefaults {
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.12),
+            dragged: th.on_surface.with_alpha_f32(0.16),
             disabled: Color::TRANSPARENT,
         }
     }
@@ -493,22 +493,40 @@ impl SwitchDefaults {
         theme().surface
     }
     pub fn disabled_checked_track_color() -> Color {
-        theme().on_surface.with_alpha_f32(0.12)
+        theme()
+            .on_surface
+            .with_alpha_f32(0.12)
+            .composite_over(theme().surface)
     }
     pub fn disabled_checked_icon_color() -> Color {
-        theme().on_surface.with_alpha_f32(0.38)
+        theme()
+            .on_surface
+            .with_alpha_f32(0.38)
+            .composite_over(theme().surface)
     }
     pub fn disabled_unchecked_thumb_color() -> Color {
-        theme().on_surface.with_alpha_f32(0.38)
+        theme()
+            .on_surface
+            .with_alpha_f32(0.38)
+            .composite_over(theme().surface)
     }
     pub fn disabled_unchecked_track_color() -> Color {
-        theme().surface_container_highest.with_alpha_f32(0.12)
+        theme()
+            .surface_container_highest
+            .with_alpha_f32(0.12)
+            .composite_over(theme().surface)
     }
     pub fn disabled_unchecked_border_color() -> Color {
-        theme().on_surface.with_alpha_f32(0.12)
+        theme()
+            .on_surface
+            .with_alpha_f32(0.12)
+            .composite_over(theme().surface)
     }
     pub fn disabled_unchecked_icon_color() -> Color {
-        theme().surface_container_highest.with_alpha_f32(0.38)
+        theme()
+            .surface_container_highest
+            .with_alpha_f32(0.38)
+            .composite_over(theme().surface)
     }
     pub fn state_colors_default() -> StateColors {
         let th = theme();
@@ -517,7 +535,7 @@ impl SwitchDefaults {
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.12),
+            dragged: th.on_surface.with_alpha_f32(0.16),
             disabled: Color::TRANSPARENT,
         }
     }
@@ -691,7 +709,7 @@ impl ListItemDefaults {
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.12),
+            dragged: th.on_surface.with_alpha_f32(0.16),
             disabled: Color::TRANSPARENT,
         }
     }
@@ -834,7 +852,7 @@ impl SegmentedButtonDefaults {
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.12),
+            dragged: th.on_surface.with_alpha_f32(0.16),
             disabled: Color::TRANSPARENT,
         }
     }

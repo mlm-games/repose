@@ -96,7 +96,7 @@ fn resolve_colors(
     variant_defaults: IconButtonColors,
 ) -> IconButtonColors {
     if is_default_colors(&config.colors) {
-        return variant_defaults.ensuring_contrast();
+        return variant_defaults;
     }
     let mut c = config.colors;
     if c.content_color == Color::TRANSPARENT {
@@ -109,7 +109,7 @@ fn resolve_colors(
     if c.disabled_content_color == Color::TRANSPARENT {
         c.disabled_content_color = theme().on_surface.with_alpha_f32(0.38);
     }
-    c.ensuring_contrast()
+    c
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -203,7 +203,7 @@ pub fn IconButton(icon: View, on_click: impl Fn() + 'static, config: IconButtonC
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: cc.with_alpha_f32(0.12),
+            dragged: cc.with_alpha_f32(0.16),
             disabled: Color::TRANSPARENT,
         },
         true,
@@ -236,7 +236,7 @@ pub fn FilledIconButton(
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: content_color.with_alpha_f32(0.12),
+            dragged: content_color.with_alpha_f32(0.16),
             disabled: th.on_surface.with_alpha_f32(0.12),
         },
         true,
@@ -269,7 +269,7 @@ pub fn FilledTonalIconButton(
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: content_color.with_alpha_f32(0.12),
+            dragged: content_color.with_alpha_f32(0.16),
             disabled: th.on_surface.with_alpha_f32(0.12),
         },
         true,
@@ -304,7 +304,7 @@ pub fn OutlinedIconButton(
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: cc.with_alpha_f32(0.12),
+            dragged: cc.with_alpha_f32(0.16),
             disabled: Color::TRANSPARENT,
         },
         true,
@@ -335,8 +335,8 @@ pub fn IconToggleButton(
     let mut config = config;
     if checked {
         config.colors = IconButtonColors {
-            container_color: th.secondary_container,
-            content_color: th.on_secondary_container,
+            container_color: Color::TRANSPARENT,
+            content_color: th.primary,
             disabled_container_color: th.on_surface.with_alpha_f32(0.12),
             disabled_content_color: th.on_surface.with_alpha_f32(0.38),
         };
@@ -368,8 +368,8 @@ pub fn FilledIconToggleButton(
         };
     } else {
         config.colors = IconButtonColors {
-            container_color: th.surface_container_highest,
-            content_color: th.primary,
+            container_color: th.surface_container,
+            content_color: th.on_surface_variant,
             disabled_container_color: th.on_surface.with_alpha_f32(0.12),
             disabled_content_color: th.on_surface.with_alpha_f32(0.38),
         };
@@ -394,15 +394,15 @@ pub fn FilledTonalIconToggleButton(
     let mut config = config;
     if checked {
         config.colors = IconButtonColors {
-            container_color: th.secondary_container,
-            content_color: th.on_secondary_container,
+            container_color: th.secondary,
+            content_color: th.on_secondary,
             disabled_container_color: th.on_surface.with_alpha_f32(0.12),
             disabled_content_color: th.on_surface.with_alpha_f32(0.38),
         };
     } else {
         config.colors = IconButtonColors {
-            container_color: th.surface_container_highest,
-            content_color: th.on_surface_variant,
+            container_color: th.secondary_container,
+            content_color: th.on_secondary_container,
             disabled_container_color: th.on_surface.with_alpha_f32(0.12),
             disabled_content_color: th.on_surface.with_alpha_f32(0.38),
         };
@@ -424,16 +424,43 @@ pub fn OutlinedIconToggleButton(
     config: IconButtonConfig,
 ) -> View {
     let th = theme();
-    let mut config = config;
+    let enabled = config.enabled;
     if checked {
-        config.colors = IconButtonColors {
-            container_color: th.secondary_container,
-            content_color: th.on_secondary_container,
+        let colors = IconButtonColors {
+            container_color: th.inverse_surface,
+            content_color: th.inverse_on_surface,
             disabled_container_color: th.on_surface.with_alpha_f32(0.12),
             disabled_content_color: th.on_surface.with_alpha_f32(0.38),
         };
+        let sz = config
+            .container_size
+            .unwrap_or(IconButtonDefaults::CONTAINER_SIZE);
+        let bg = colors.container(enabled);
+        let content_color = colors.content(enabled);
+        return toggle_semantics(
+            icon_button_render(
+                icon,
+                move || on_checked_change(!checked),
+                &config,
+                colors,
+                sz,
+                Some(bg),
+                None,
+                StateColors {
+                    default: Color::TRANSPARENT,
+                    hovered: Color::TRANSPARENT,
+                    focused: Color::TRANSPARENT,
+                    pressed: Color::TRANSPARENT,
+                    dragged: content_color.with_alpha_f32(0.16),
+                    disabled: Color::TRANSPARENT,
+                },
+                true,
+            ),
+            checked,
+            enabled,
+            label,
+        );
     }
-    let enabled = config.enabled;
     toggle_semantics(
         OutlinedIconButton(icon, move || on_checked_change(!checked), config),
         checked,

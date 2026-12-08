@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use repose_core::*;
-use repose_ui::{Box, Row, Text, TextStyle, ViewExt, anim::animate_color};
+use repose_ui::{Box, Row, Text, TextStyle, ViewExt};
 
 use super::util::apply_m3_clickable;
 use super::*;
@@ -74,9 +74,14 @@ pub fn SegmentedButton(
 ) -> View {
     let th = theme();
     let count = segments.len();
-    let id = remember(|| SEGBUTTON_COUNTER.fetch_add(1, Ordering::Relaxed));
-    let spec = th.motion.color;
+    let _id = remember(|| SEGBUTTON_COUNTER.fetch_add(1, Ordering::Relaxed));
     let shape_r = config.shape_radius;
+    let all_disabled = segments.iter().all(|seg| !seg.enabled);
+    let border_color = if all_disabled {
+        th.outline.with_alpha_f32(0.12)
+    } else {
+        config.border_color
+    };
 
     // corner order: [BL, BR, TR, TL]
     let segment_radii = |i: usize| -> [Dp; 4] {
@@ -93,9 +98,8 @@ pub fn SegmentedButton(
 
     // Outer border wraps the entire group. Internal dividers are inside each segment Row.
     Row(Modifier::new()
-        .fill_max_width()
         .height(config.height)
-        .border(Dp(1.0), config.border_color, shape_r)
+        .border(Dp(1.0), border_color, shape_r)
         .then(config.modifier))
     .child(
         segments
@@ -105,26 +109,18 @@ pub fn SegmentedButton(
                 let is_selected = selected.contains(&i);
                 let is_enabled = seg.enabled;
 
-                let bg = animate_color(
-                    format!("sb_bg_{}_{}", id, i),
-                    if !is_enabled || !is_selected {
-                        Color::TRANSPARENT
-                    } else {
-                        config.selected_container_color
-                    },
-                    spec,
-                );
-                let fg = animate_color(
-                    format!("sb_fg_{}_{}", id, i),
-                    if !is_enabled {
-                        config.unselected_content_color.with_alpha_f32(0.38)
-                    } else if is_selected {
-                        config.selected_content_color
-                    } else {
-                        config.unselected_content_color
-                    },
-                    spec,
-                );
+                let bg = if is_selected {
+                    config.selected_container_color
+                } else {
+                    Color::TRANSPARENT
+                };
+                let fg = if !is_enabled {
+                    th.on_surface.with_alpha_f32(0.38)
+                } else if is_selected {
+                    config.selected_content_color
+                } else {
+                    config.unselected_content_color
+                };
 
                 let cb = seg.on_click.clone();
                 let radii = segment_radii(i);
@@ -136,6 +132,7 @@ pub fn SegmentedButton(
 
                 let state_colors = config.state_colors;
                 let content_modifier = Modifier::new()
+                    .min_width(Dp(58.0))
                     .flex_grow(1.0)
                     .fill_max_height()
                     .clip_rounded_radii(radii)
@@ -154,20 +151,35 @@ pub fn SegmentedButton(
                 );
 
                 let has_icon = seg.icon.is_some();
+                let icon_view: View = if is_selected {
+                    Box(Modifier::new()
+                        .size(Dp(18.0), Dp(18.0))
+                        .content_alignment(Alignment::Center))
+                    .child(Text("\u{2713}").size(Sp(18.0)).color(fg))
+                } else {
+                    seg.icon.unwrap_or(Box(Modifier::new()))
+                };
                 Row(Modifier::new().flex_grow(1.0).fill_max_height()).child((
                     Row(content_modifier).child((
-                        seg.icon.unwrap_or(Box(Modifier::new())),
-                        Box(Modifier::new().width(if has_icon { Dp(8.0) } else { Dp::ZERO })),
+                        icon_view,
+                        Box(Modifier::new().width(if has_icon || is_selected {
+                            Dp(8.0)
+                        } else {
+                            Dp::ZERO
+                        })),
                         Text(seg.label)
                             .color(fg)
                             .size(th.typography.label_large)
                             .single_line(),
                     )),
                     if i < count - 1 {
-                        Box(Modifier::new()
-                            .width(Dp(1.0))
-                            .fill_max_height()
-                            .background(th.outline))
+                        Box(Modifier::new().width(Dp(1.0)).fill_max_height().background(
+                            if is_enabled {
+                                th.outline
+                            } else {
+                                th.outline.with_alpha_f32(0.12)
+                            },
+                        ))
                     } else {
                         Box(Modifier::new())
                     },

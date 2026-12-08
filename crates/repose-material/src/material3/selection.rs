@@ -3,7 +3,6 @@
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{Icon, Symbol};
 use repose_core::*;
 use repose_ui::{
     Box, TextStyle, ViewExt,
@@ -74,6 +73,62 @@ pub fn CheckboxIndicator(checked: bool, config: CheckboxConfig) -> View {
     checkbox(checked, None, config)
 }
 
+fn check_segment(
+    a: (f32, f32),
+    b: (f32, f32),
+    extend_a: bool,
+    extend_b: bool,
+    color: Color,
+) -> View {
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let len = dx.hypot(dy).max(0.001);
+    let (ux, uy) = (dx / len, dy / len);
+    let half = 1.0;
+    let ea = if extend_a { half } else { 0.0 };
+    let eb = if extend_b { half } else { 0.0 };
+    let a2 = (a.0 - ux * ea, a.1 - uy * ea);
+    let b2 = (b.0 + ux * eb, b.1 + uy * eb);
+    let (nx, ny) = (-uy * half, ux * half);
+    let path = ShapePath::new()
+        .move_to(Dp(a2.0 + nx), Dp(a2.1 + ny))
+        .line_to(Dp(b2.0 + nx), Dp(b2.1 + ny))
+        .line_to(Dp(b2.0 - nx), Dp(b2.1 - ny))
+        .line_to(Dp(a2.0 - nx), Dp(a2.1 - ny))
+        .close();
+    Box(Modifier::new()
+        .size(Dp(18.0), Dp(18.0))
+        .background_shape_color(color, Shape::path(path)))
+}
+
+fn checkbox_check(fraction: f32, gravitation: f32, color: Color) -> View {
+    let size = 18.0f32;
+    let g = gravitation.clamp(0.0, 1.0);
+    let p0 = (size * 0.2, size * 0.5);
+    let p1 = (
+        size * (0.4 + (0.5 - 0.4) * g),
+        size * (0.7 + (0.5 - 0.7) * g),
+    );
+    let p2 = (size * 0.8, size * (0.3 + (0.5 - 0.3) * g));
+    let l1 = ((p1.0 - p0.0).powi(2) + (p1.1 - p0.1).powi(2)).sqrt();
+    let l2 = ((p2.0 - p1.0).powi(2) + (p2.1 - p1.1).powi(2)).sqrt();
+    let total = (l1 + l2).max(0.001);
+    let drawn = fraction.clamp(0.0, 1.0) * total;
+    let mut children: Vec<View> = Vec::new();
+    if drawn > 0.001 {
+        let d1 = drawn.min(l1);
+        let t1 = d1 / l1;
+        let mid = (p0.0 + (p1.0 - p0.0) * t1, p0.1 + (p1.1 - p0.1) * t1);
+        children.push(check_segment(p0, mid, true, drawn >= l1, color));
+        if drawn > l1 {
+            let t2 = ((drawn - l1) / l2).clamp(0.0, 1.0);
+            let end = (p1.0 + (p2.0 - p1.0) * t2, p1.1 + (p2.1 - p1.1) * t2);
+            children.push(check_segment(p1, end, false, true, color));
+        }
+    }
+    Box(Modifier::new().size(Dp(size), Dp(size))).with_children(children)
+}
+
 fn checkbox(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: CheckboxConfig) -> View {
     let th = theme();
     let sz = CheckboxDefaults::BOX_SIZE;
@@ -82,6 +137,17 @@ fn checkbox(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: Checkbox
     let spec = th.motion.color_fast;
 
     let is_enabled = config.enabled;
+
+    let interaction: Rc<MutableInteractionSource> = config
+        .interaction_source
+        .clone()
+        .map(Rc::new)
+        .unwrap_or_else(|| remember(MutableInteractionSource::new));
+    let hover_active = is_enabled
+        && on_change.is_some()
+        && (interaction.source().collect_is_hovered()
+            || interaction.source().collect_is_focused()
+            || interaction.source().collect_is_pressed());
 
     let fill = animate_color_directional(
         format!("cb_fill_{}", id),
@@ -123,6 +189,8 @@ fn checkbox(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: Checkbox
             }
         } else if checked {
             Color::TRANSPARENT
+        } else if hover_active {
+            th.on_surface
         } else {
             config.unchecked_border_color
         },
@@ -130,32 +198,34 @@ fn checkbox(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: Checkbox
         th.motion.color,
         th.motion.color_fast,
     );
-    let check_alpha = animate_f32(
+    let check_fraction = animate_f32_snapping(
         format!("cb_ca_{}", id),
         if checked { 1.0 } else { 0.0 },
-        spec,
+        !checked,
+        th.motion.default_spatial,
     );
-    let check_col = if !is_enabled {
-        config.disabled_checkmark_color
-    } else {
-        config.checkmark_color
-    };
+    let check_col = animate_color_directional(
+        format!("cb_cc_{}", id),
+        if !is_enabled {
+            config.disabled_checkmark_color
+        } else {
+            config.checkmark_color
+        },
+        checked,
+        th.motion.color,
+        th.motion.color_fast,
+    );
 
     let target_size = if on_change.is_some() {
         CheckboxDefaults::TOUCH_TARGET_SIZE
     } else {
-        Dp(24.0)
+        sz
     };
     let mut m = Modifier::new()
         .size(target_size, target_size)
         .content_alignment(Alignment::Center);
 
     if let Some(on_change) = on_change {
-        let interaction = config
-            .interaction_source
-            .clone()
-            .map(Rc::new)
-            .unwrap_or_else(|| remember(MutableInteractionSource::new));
         let ripple_color = if checked {
             config.checked_color
         } else {
@@ -186,16 +256,7 @@ fn checkbox(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: Checkbox
             .clip_rounded(CheckboxDefaults::CORNER_RADIUS)
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::CENTER))
-        .child(if check_alpha > 0.01 {
-            Box(Modifier::new().alpha(check_alpha)).child(
-                Icon(Symbol::new("done", '\u{E876}'))
-                    .color(check_col)
-                    // Icon size is a font size (Sp); numerically equals dp.
-                    .size(Sp(CheckboxDefaults::CHECK_ICON_SIZE.0)),
-            )
-        } else {
-            Box(Modifier::new())
-        }),
+        .child(checkbox_check(check_fraction, 0.0, check_col)),
     )
 }
 
@@ -224,6 +285,16 @@ pub fn TriStateCheckbox(
     let is_indeterminate = state == TriState::Indeterminate;
     let has_fill = is_checked || is_indeterminate;
     let is_enabled = config.enabled;
+
+    let tc_source: Rc<MutableInteractionSource> = config
+        .interaction_source
+        .clone()
+        .map(Rc::new)
+        .unwrap_or_else(|| remember(MutableInteractionSource::new));
+    let hover_active = is_enabled
+        && (tc_source.source().collect_is_hovered()
+            || tc_source.source().collect_is_focused()
+            || tc_source.source().collect_is_pressed());
 
     let fill = animate_color_directional(
         format!("tc_fill_{}", id),
@@ -267,6 +338,8 @@ pub fn TriStateCheckbox(
             }
         } else if has_fill {
             Color::TRANSPARENT
+        } else if hover_active {
+            th.on_surface
         } else {
             config.unchecked_border_color
         },
@@ -274,22 +347,22 @@ pub fn TriStateCheckbox(
         th.motion.color,
         th.motion.color_fast,
     );
-    let symbol_alpha = animate_f32(
+    let check_fraction = animate_f32_snapping(
         format!("tc_sa_{}", id),
         if has_fill { 1.0 } else { 0.0 },
-        spec,
+        !has_fill,
+        th.motion.default_spatial,
+    );
+    let gravitation = animate_f32(
+        format!("tc_gv_{}", id),
+        if is_indeterminate { 1.0 } else { 0.0 },
+        th.motion.default_spatial,
     );
     let symbol_col = if !is_enabled {
         config.disabled_checkmark_color
     } else {
         config.checkmark_color
     };
-
-    let tc_source: Rc<MutableInteractionSource> = config
-        .interaction_source
-        .clone()
-        .map(Rc::new)
-        .unwrap_or_else(|| remember(MutableInteractionSource::new));
 
     // Compose parity: state-layer color = indicator (checked container / on_surface).
     let ripple_col = if has_fill {
@@ -340,23 +413,7 @@ pub fn TriStateCheckbox(
             .clip_rounded(CheckboxDefaults::CORNER_RADIUS)
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::CENTER))
-        .child(if symbol_alpha > 0.01 {
-            Box(Modifier::new().alpha(symbol_alpha)).child(if is_indeterminate {
-                // Dash for indeterminate
-                Box(Modifier::new()
-                    .width(Dp(10.0))
-                    .height(Dp(2.0))
-                    .background(symbol_col)
-                    .clip_rounded(Dp(1.0)))
-            } else {
-                Icon(Symbol::new("done", '\u{E876}'))
-                    .color(symbol_col)
-                    // Icon size is a font size (Sp); numerically equals dp.
-                    .size(Sp(CheckboxDefaults::CHECK_ICON_SIZE.0))
-            })
-        } else {
-            Box(Modifier::new())
-        }),
+        .child(checkbox_check(check_fraction, gravitation, symbol_col)),
     )
 }
 
@@ -404,6 +461,16 @@ pub fn RadioButton(
     let id = remember(|| RADIO_COUNTER.fetch_add(1, Ordering::Relaxed));
     let spring = th.motion.fast_spatial;
 
+    let rb_source: Rc<MutableInteractionSource> = config
+        .interaction_source
+        .clone()
+        .map(Rc::new)
+        .unwrap_or_else(|| remember(MutableInteractionSource::new));
+    let hover_active = config.enabled
+        && (rb_source.source().collect_is_hovered()
+            || rb_source.source().collect_is_focused()
+            || rb_source.source().collect_is_pressed());
+
     let ring_col = animate_color(
         format!("rb_ring_{}", id),
         if !config.enabled {
@@ -414,6 +481,8 @@ pub fn RadioButton(
             }
         } else if selected {
             config.selected_color
+        } else if hover_active {
+            th.on_surface
         } else {
             config.unselected_color
         },
@@ -439,12 +508,6 @@ pub fn RadioButton(
             on_select()
         }
     };
-
-    let rb_source: Rc<MutableInteractionSource> = config
-        .interaction_source
-        .clone()
-        .map(Rc::new)
-        .unwrap_or_else(|| remember(MutableInteractionSource::new));
 
     // Compose parity: state-layer color = indicator (selected / on_surface).
     let ripple_col = if selected {
@@ -617,11 +680,21 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
     } else {
         config.unchecked_track_color
     };
+    let thumb_hover_active = is_enabled
+        && (sw_source.source().collect_is_hovered()
+            || sw_source.source().collect_is_focused()
+            || pressed);
     let thumb_bg = if !is_enabled {
         if checked {
             config.disabled_checked_thumb_color
         } else {
             config.disabled_unchecked_thumb_color
+        }
+    } else if thumb_hover_active {
+        if checked {
+            th.primary_container
+        } else {
+            th.on_surface_variant
         }
     } else if checked {
         config.checked_thumb_color

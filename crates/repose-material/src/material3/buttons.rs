@@ -1,9 +1,10 @@
 #![allow(non_snake_case)]
 
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use repose_core::*;
-use repose_ui::{Box, ViewExt};
+use repose_ui::{Box, ViewExt, anim::animate_f32};
 
 use super::util::{apply_m3_clickable, with_button_semantics};
 use super::*;
@@ -61,6 +62,7 @@ pub struct ButtonConfig {
     pub colors: Option<ButtonColors>,
     pub elevation: Option<ButtonElevation>,
     pub interaction_source: Option<MutableInteractionSource>,
+    pub leading_icon: bool,
 }
 
 impl Default for ButtonConfig {
@@ -79,6 +81,7 @@ impl Default for ButtonConfig {
             colors: None,
             elevation: None,
             interaction_source: None,
+            leading_icon: false,
         }
     }
 }
@@ -102,7 +105,7 @@ fn resolve_button_colors(
     let sc = if config.enabled {
         let mut sc = config.state_colors;
         if sc.dragged.3 == 0 {
-            sc.dragged = colors.content_color.with_alpha_f32(0.12);
+            sc.dragged = colors.content_color.with_alpha_f32(0.16);
         }
         sc
     } else {
@@ -209,16 +212,15 @@ pub fn Button(
     let def = ButtonColors {
         container_color: ButtonDefaults::container_color(),
         content_color: ButtonDefaults::content_color(),
-        disabled_container_color: th
-            .on_surface
-            .with_alpha_f32(0.10)
-            .composite_over(th.surface),
+        disabled_container_color: th.on_surface.with_alpha_f32(0.10),
         disabled_content_color: th.on_surface_variant.with_alpha_f32(0.38),
     };
     let (cc, bg, sc, se) = resolve_button_colors(&config, def);
-    let pad = config
-        .content_padding
-        .unwrap_or(ButtonDefaults::CONTENT_PADDING);
+    let pad = config.content_padding.unwrap_or(if config.leading_icon {
+        ButtonDefaults::ICON_CONTENT_PADDING
+    } else {
+        ButtonDefaults::CONTENT_PADDING
+    });
     button_impl(
         modifier.then(config.modifier),
         on_click,
@@ -247,16 +249,15 @@ pub fn FilledTonalButton(
     let def = ButtonColors {
         container_color: ButtonDefaults::tonal_container_color(),
         content_color: ButtonDefaults::tonal_content_color(),
-        disabled_container_color: th
-            .on_surface
-            .with_alpha_f32(0.12)
-            .composite_over(th.surface_container_low),
+        disabled_container_color: th.on_surface.with_alpha_f32(0.12),
         disabled_content_color: th.on_surface.with_alpha_f32(0.38),
     };
     let (cc, bg, sc, se) = resolve_button_colors(&config, def);
-    let pad = config
-        .content_padding
-        .unwrap_or(ButtonDefaults::CONTENT_PADDING);
+    let pad = config.content_padding.unwrap_or(if config.leading_icon {
+        ButtonDefaults::ICON_CONTENT_PADDING
+    } else {
+        ButtonDefaults::CONTENT_PADDING
+    });
     button_impl(
         modifier.then(config.modifier),
         on_click,
@@ -297,9 +298,11 @@ pub fn OutlinedButton(
         };
         (Dp(1.0), c, config.shape_radius)
     });
-    let pad = config
-        .content_padding
-        .unwrap_or(ButtonDefaults::CONTENT_PADDING);
+    let pad = config.content_padding.unwrap_or(if config.leading_icon {
+        ButtonDefaults::ICON_CONTENT_PADDING
+    } else {
+        ButtonDefaults::CONTENT_PADDING
+    });
     button_impl(
         modifier.then(config.modifier),
         on_click,
@@ -332,9 +335,11 @@ pub fn TextButton(
         disabled_content_color: th.on_surface_variant.with_alpha_f32(0.38),
     };
     let (cc, bg, sc, se) = resolve_button_colors(&config, def);
-    let pad = config
-        .content_padding
-        .unwrap_or(ButtonDefaults::TEXT_CONTENT_PADDING);
+    let pad = config.content_padding.unwrap_or(if config.leading_icon {
+        ButtonDefaults::TEXT_BUTTON_ICON_CONTENT_PADDING
+    } else {
+        ButtonDefaults::TEXT_CONTENT_PADDING
+    });
     button_impl(
         modifier.then(config.modifier),
         on_click,
@@ -367,9 +372,11 @@ pub fn ElevatedButton(
         disabled_content_color: th.on_surface_variant.with_alpha_f32(0.38),
     };
     let (cc, bg, sc, se) = resolve_button_colors(&config, def);
-    let pad = config
-        .content_padding
-        .unwrap_or(ButtonDefaults::CONTENT_PADDING);
+    let pad = config.content_padding.unwrap_or(if config.leading_icon {
+        ButtonDefaults::ICON_CONTENT_PADDING
+    } else {
+        ButtonDefaults::CONTENT_PADDING
+    });
     button_impl(
         modifier.then(config.modifier),
         on_click,
@@ -386,6 +393,8 @@ pub fn ElevatedButton(
         config.interaction_source.clone(),
     )
 }
+
+static TOGGLE_BUTTON_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Configuration for toggle button components.
 #[derive(Clone, Debug)]
@@ -442,8 +451,25 @@ fn toggle_button_impl(
     shape_radius: Dp,
     enabled: bool,
     interaction_source: Option<MutableInteractionSource>,
+    tonal: bool,
 ) -> View {
     let th = theme();
+    let tg_source: Rc<MutableInteractionSource> = interaction_source
+        .clone()
+        .map(Rc::new)
+        .unwrap_or_else(|| remember(MutableInteractionSource::new));
+    let pressed = tg_source.source().collect_is_pressed();
+    let radius_target = if pressed && enabled {
+        Dp(8.0)
+    } else {
+        shape_radius
+    };
+    let toggle_id = remember(|| TOGGLE_BUTTON_COUNTER.fetch_add(1, Ordering::Relaxed));
+    let animated_radius = Dp(animate_f32(
+        format!("tb_r_{}", toggle_id),
+        radius_target.0,
+        th.motion.shape,
+    ));
     let disabled_bg = {
         let enabled_bg = if checked {
             checked_container_color.unwrap_or(th.primary)
@@ -452,10 +478,10 @@ fn toggle_button_impl(
         };
         if enabled_bg.3 == 0 {
             Color::TRANSPARENT
+        } else if tonal {
+            th.on_surface.with_alpha_f32(0.12)
         } else {
-            th.on_surface
-                .with_alpha_f32(0.12)
-                .composite_over(th.surface)
+            th.on_surface.with_alpha_f32(0.10)
         }
     };
     let bg = if !enabled {
@@ -466,17 +492,21 @@ fn toggle_button_impl(
         container_color.unwrap_or(Color::TRANSPARENT)
     };
     let fg = if !enabled {
-        th.on_surface.with_alpha_f32(0.38)
+        if tonal {
+            th.on_surface.with_alpha_f32(0.38)
+        } else {
+            th.on_surface_variant.with_alpha_f32(0.38)
+        }
     } else if checked {
         checked_content_color.unwrap_or(th.on_primary)
     } else {
         content_color
     };
-    let border = border.map(|(w, c, r)| {
+    let border = border.map(|(w, c, _r)| {
         if !enabled {
-            (w, th.on_surface.with_alpha_f32(0.12), r)
+            (w, th.on_surface.with_alpha_f32(0.12), animated_radius)
         } else {
-            (w, c, r)
+            (w, c, animated_radius)
         }
     });
     let se = if enabled {
@@ -500,14 +530,11 @@ fn toggle_button_impl(
             bottom: Dp(8.0),
         })
         .background(bg)
-        .clip_rounded(shape_radius)
+        .clip_rounded(animated_radius)
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER)
         .state_colors(state_colors)
         .state_elevation(se);
-    let tg_source: Rc<MutableInteractionSource> = interaction_source
-        .map(Rc::new)
-        .unwrap_or_else(|| remember(MutableInteractionSource::new));
     if let Some((w, c, r)) = border {
         m = m.border(w, c, r);
     }
@@ -578,6 +605,7 @@ pub fn ToggleButton(
         },
         config.enabled,
         config.interaction_source.clone(),
+        false,
     )
 }
 
@@ -631,6 +659,7 @@ pub fn TonalToggleButton(
         },
         config.enabled,
         config.interaction_source.clone(),
+        true,
     )
 }
 
@@ -689,6 +718,7 @@ pub fn OutlinedToggleButton(
         },
         config.enabled,
         config.interaction_source.clone(),
+        false,
     )
 }
 
@@ -742,5 +772,6 @@ pub fn ElevatedToggleButton(
         },
         config.enabled,
         config.interaction_source.clone(),
+        false,
     )
 }

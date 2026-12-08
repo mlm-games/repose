@@ -123,10 +123,8 @@ pub fn SplitButtonLeadingButton(
     let def = super::ButtonColors {
         container_color: super::ButtonDefaults::container_color(),
         content_color: super::ButtonDefaults::content_color(),
-        disabled_container_color: super::ButtonDefaults::container_color()
-            .with_alpha_f32(0.12)
-            .composite_over(theme().surface_container_low),
-        disabled_content_color: super::ButtonDefaults::content_color().with_alpha_f32(0.38),
+        disabled_container_color: theme().on_surface.with_alpha_f32(0.10),
+        disabled_content_color: theme().on_surface_variant.with_alpha_f32(0.38),
     };
     let (cc, bg, sc, se) = resolve_button_colors(&config, def);
     let pad = config
@@ -158,10 +156,8 @@ pub fn SplitButtonTrailingButton(
     let def = super::ButtonColors {
         container_color: super::ButtonDefaults::container_color(),
         content_color: super::ButtonDefaults::content_color(),
-        disabled_container_color: super::ButtonDefaults::container_color()
-            .with_alpha_f32(0.12)
-            .composite_over(theme().surface_container_low),
-        disabled_content_color: super::ButtonDefaults::content_color().with_alpha_f32(0.38),
+        disabled_container_color: theme().on_surface.with_alpha_f32(0.10),
+        disabled_content_color: theme().on_surface_variant.with_alpha_f32(0.38),
     };
     let (cc, bg, sc, se) = resolve_button_colors(&config, def);
     let pad = config
@@ -201,12 +197,27 @@ pub fn SplitButtonTrailingToggleButton(
     let checked_bg = config
         .checked_container_color
         .unwrap_or_else(super::ToggleButtonDefaults::checked_container_color);
-    let bg = if checked {
+    let bg_base = if checked {
         checked_bg
     } else {
         config.container_color.unwrap_or(Color::TRANSPARENT)
     };
-    let fg = if checked { checked_cc } else { cc };
+    let bg = if !config.enabled {
+        if bg_base.3 == 0 {
+            Color::TRANSPARENT
+        } else {
+            theme().on_surface.with_alpha_f32(0.10)
+        }
+    } else {
+        bg_base
+    };
+    let fg = if !config.enabled {
+        theme().on_surface_variant.with_alpha_f32(0.38)
+    } else if checked {
+        checked_cc
+    } else {
+        cc
+    };
     let se = config
         .state_elevation
         .unwrap_or_else(super::ToggleButtonDefaults::state_elevation_default);
@@ -243,9 +254,6 @@ pub fn SplitButtonTrailingToggleButton(
     }
     let cb = on_checked_change;
     m = apply_m3_clickable(m, &tg_source, fg, config.enabled, move || cb(!checked));
-    if !config.enabled {
-        m = m.alpha(0.38);
-    }
     let radii = if checked {
         [super::SplitButtonDefaults::OUTER_CORNER_SIZE; 4]
     } else {
@@ -264,10 +272,7 @@ pub fn SplitButtonTonalLeadingButton(
     let def = super::ButtonColors {
         container_color: super::ButtonDefaults::tonal_container_color(),
         content_color: super::ButtonDefaults::tonal_content_color(),
-        disabled_container_color: theme()
-            .on_surface
-            .with_alpha_f32(0.12)
-            .composite_over(theme().surface_container_low),
+        disabled_container_color: theme().on_surface.with_alpha_f32(0.12),
         disabled_content_color: theme().on_surface.with_alpha_f32(0.38),
     };
     let (cc, bg, sc, se) = resolve_button_colors(&config, def);
@@ -308,12 +313,27 @@ pub fn SplitButtonTonalTrailingToggleButton(
     let checked_bg = config
         .checked_container_color
         .unwrap_or_else(super::ToggleButtonDefaults::tonal_checked_container_color);
-    let bg = if checked {
+    let bg_base = if checked {
         checked_bg
     } else {
         config.container_color.unwrap_or(Color::TRANSPARENT)
     };
-    let fg = if checked { checked_cc } else { cc };
+    let bg = if !config.enabled {
+        if bg_base.3 == 0 {
+            Color::TRANSPARENT
+        } else {
+            theme().on_surface.with_alpha_f32(0.12)
+        }
+    } else {
+        bg_base
+    };
+    let fg = if !config.enabled {
+        theme().on_surface_variant.with_alpha_f32(0.38)
+    } else if checked {
+        checked_cc
+    } else {
+        cc
+    };
     let se = config
         .state_elevation
         .unwrap_or_else(super::ToggleButtonDefaults::state_elevation_default);
@@ -350,9 +370,6 @@ pub fn SplitButtonTonalTrailingToggleButton(
     }
     let cb = on_checked_change;
     m = apply_m3_clickable(m, &tg_source, fg, config.enabled, move || cb(!checked));
-    if !config.enabled {
-        m = m.alpha(0.38);
-    }
     let radii = if checked {
         [super::SplitButtonDefaults::OUTER_CORNER_SIZE; 4]
     } else {
@@ -518,7 +535,7 @@ fn resolve_button_colors(
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: colors.content_color.with_alpha_f32(0.12),
+            dragged: colors.content_color.with_alpha_f32(0.16),
             disabled: Color::TRANSPARENT,
         };
         let se = config.elevation.map(|e| StateElevation {
