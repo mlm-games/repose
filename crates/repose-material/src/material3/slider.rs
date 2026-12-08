@@ -860,9 +860,9 @@ pub fn RangeSlider(
                 let is_active = da && (if idx == 0 { !at } else { at });
                 let is_focused_thumb = visual_state.focused
                     && (if idx == 0 {
-                        !focused_thumb_p.get()
+                        !*focused_thumb_p.get()
                     } else {
-                        focused_thumb_p.get()
+                        *focused_thumb_p.get()
                     });
                 let tw = if resize_thumb_on_drag && (is_active || is_focused_thumb) {
                     thumb_w * 0.5
@@ -1034,8 +1034,8 @@ pub fn RangeSlider(
             let on_finished = config.on_value_change_finished.clone();
             let key_changed = key_changed.clone();
             move |ke: KeyEvent| -> bool {
-                if en && ke.key == Key::Tab && ke.event_type == KeyEventType::Down && !ke.shift {
-                    if focused_thumb.get() {
+                if en && ke.key == Key::Tab && ke.event_type == KeyEventType::Down && !ke.modifiers.shift {
+                    if *focused_thumb.get() {
                         focused_thumb.set_neq(false);
                         active_thumb.set_neq(false);
                         return false;
