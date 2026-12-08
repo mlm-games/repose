@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use web_time::{Duration, Instant};
 
@@ -13,6 +14,10 @@ thread_local! {
 }
 
 static FRAME_EPOCH: OnceLock<Instant> = OnceLock::new();
+
+static GLOBAL_COMPOSE: AtomicBool = AtomicBool::new(false);
+static GLOBAL_PRESENT: AtomicBool = AtomicBool::new(false);
+static GLOBAL_SIGNAL: AtomicBool = AtomicBool::new(false);
 
 /// Run `f` on the next frame with the time elapsed since the first frame.
 ///
@@ -65,27 +70,44 @@ pub fn request_present() {
     NEEDS_PRESENT.set(true);
 }
 
+/// Request a frame from another thread. The loop thread observes it on its
+/// next wake; pair with the platform's event-loop wake so a sleeping loop
+/// returns promptly.
+#[inline]
+pub fn request_frame_globally() {
+    GLOBAL_COMPOSE.store(true, Ordering::Relaxed);
+    GLOBAL_PRESENT.store(true, Ordering::Relaxed);
+    request_frame();
+}
+
+/// Request a present-only frame from another thread.
+#[inline]
+pub fn request_present_globally() {
+    GLOBAL_PRESENT.store(true, Ordering::Relaxed);
+    request_present();
+}
+
 /// Returns true if a compose was requested since last check, and clears the flag.
 #[inline]
 pub fn take_frame_request() -> bool {
-    NEEDS_COMPOSE.replace(false)
+    NEEDS_COMPOSE.replace(false) || GLOBAL_COMPOSE.swap(false, Ordering::Relaxed)
 }
 
 /// Returns true if a present was requested since last check, and clears the flag.
 #[inline]
 pub fn take_present_request() -> bool {
-    NEEDS_PRESENT.replace(false)
+    NEEDS_PRESENT.replace(false) || GLOBAL_PRESENT.swap(false, Ordering::Relaxed)
 }
 
 #[inline]
 pub fn peek_present_request() -> bool {
-    NEEDS_PRESENT.get()
+    NEEDS_PRESENT.get() || GLOBAL_PRESENT.load(Ordering::Relaxed)
 }
 
 /// Non-consuming check (rarely needed).
 #[inline]
 pub fn peek_frame_request() -> bool {
-    NEEDS_COMPOSE.get()
+    NEEDS_COMPOSE.get() || GLOBAL_COMPOSE.load(Ordering::Relaxed)
 }
 
 /// Mark that a signal just fired (real data change).
@@ -94,10 +116,17 @@ pub fn signal_fired() {
     SIGNAL_FIRED.set(true);
 }
 
+/// Mark that a signal fired on another thread.
+#[inline]
+pub fn signal_fired_globally() {
+    GLOBAL_SIGNAL.store(true, Ordering::Relaxed);
+    signal_fired();
+}
+
 /// Returns true if `signal_fired()` was called since last check, and clears it.
 #[inline]
 pub fn take_signal_fired() -> bool {
-    SIGNAL_FIRED.replace(false)
+    SIGNAL_FIRED.replace(false) || GLOBAL_SIGNAL.swap(false, Ordering::Relaxed)
 }
 
 #[cfg(test)]

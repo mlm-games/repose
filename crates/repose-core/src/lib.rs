@@ -158,7 +158,8 @@ pub use effects::*;
 pub use effects_ext::*;
 pub use focus::*;
 pub use frame_clock::{
-    peek_frame_request, request_frame, request_present, signal_fired, take_frame_request,
+    peek_frame_request, request_frame, request_frame_globally, request_present,
+    request_present_globally, signal_fired, signal_fired_globally, take_frame_request,
     take_present_request, take_signal_fired,
 };
 pub use geometry::*;
