@@ -1104,8 +1104,13 @@ impl ScrollState {
         } else {
             let clamped_velocity = p.take_clamped_velocity();
             drop(p);
-            if let Some(v) = clamped_velocity {
-                self.dispatch_post_fling(Vec2 { x: 0.0, y: v });
+            if touch_gesture_active() {
+                // Drag still in progress; post-fling dispatch waits for release.
+            } else {
+                self.dispatch_post_fling(Vec2 {
+                    x: 0.0,
+                    y: clamped_velocity.unwrap_or(0.0),
+                });
             }
             false
         }
@@ -1423,8 +1428,13 @@ impl HorizontalScrollState {
         } else {
             let clamped_velocity = p.take_clamped_velocity();
             drop(p);
-            if let Some(v) = clamped_velocity {
-                self.dispatch_post_fling(Vec2 { x: v, y: 0.0 });
+            if touch_gesture_active() {
+                // Drag still in progress; post-fling dispatch waits for release.
+            } else {
+                self.dispatch_post_fling(Vec2 {
+                    x: clamped_velocity.unwrap_or(0.0),
+                    y: 0.0,
+                });
             }
             false
         }
@@ -1893,7 +1903,7 @@ impl ScrollStateXY {
         if running {
             request_frame();
         }
-        if clamped_x.is_some() || clamped_y.is_some() {
+        if clamped_x.is_some() || clamped_y.is_some() || (!running && !touch_gesture_active()) {
             self.dispatch_post_fling(Vec2 {
                 x: clamped_x.unwrap_or(0.0),
                 y: clamped_y.unwrap_or(0.0),

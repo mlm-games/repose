@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use repose_core::NestedScrollConnection;
@@ -67,10 +67,102 @@ pub enum TopAppBarScrollMode {
 pub struct TopAppBarScrollBehavior {
     pub collapsed_offset: Signal<f32>,
     pub overlapped: Signal<f32>,
+    settle: Rc<RefCell<Option<AppBarSettle>>>,
+    id: u64,
     pub height: f32,
     pub collapsed_height: f32,
     pub mode: TopAppBarScrollMode,
     _pending: Rc<Cell<f32>>,
+}
+
+struct AppBarSettle {
+    decay: repose_core::animation::AnimatedValue<f32>,
+    last_decay: f32,
+    snap: Option<repose_core::animation::AnimatedValue<f32>>,
+    max_collapse: f32,
+}
+
+fn appbar_settle_spec() -> repose_core::animation::AnimationSpec {
+    repose_core::animation::AnimationSpec::spring(repose_core::animation::SpringSpec::new(
+        1.0, 1600.0,
+    ))
+}
+
+fn tick_appbar_settle(settle: &Rc<RefCell<Option<AppBarSettle>>>, off: &Signal<f32>) -> bool {
+    let mut guard = settle.borrow_mut();
+    let Some(mut state) = guard.take() else {
+        return false;
+    };
+    let still = if state.snap.is_none() {
+        let still_animating = state.decay.update_decay(0.95, 0.5);
+        let value = *state.decay.get();
+        let delta = value - state.last_decay;
+        state.last_decay = value;
+        let current = off.get();
+        let new_offset = (current - delta).clamp(state.max_collapse, 0.0);
+        off.set(new_offset);
+        repose_core::request_frame();
+        let hit_limit = (new_offset - current + delta).abs() > 0.5;
+        if !still_animating || hit_limit {
+            let fraction = (-new_offset / -state.max_collapse.max(f32::EPSILON)).clamp(0.0, 1.0);
+            let target = if fraction < 0.5 {
+                0.0
+            } else {
+                state.max_collapse
+            };
+            let mut snap =
+                repose_core::animation::AnimatedValue::new(new_offset, appbar_settle_spec());
+            snap.set_target(target);
+            state.snap = Some(snap);
+        }
+        true
+    } else {
+        let snap = state.snap.as_mut().unwrap();
+        let still_animating = snap.update();
+        let value = (*snap.get()).clamp(state.max_collapse, 0.0);
+        off.set(value);
+        repose_core::request_frame();
+        still_animating
+    };
+    if still {
+        *guard = Some(state);
+    }
+    still
+}
+
+fn start_appbar_settle(
+    off: Signal<f32>,
+    settle: Rc<RefCell<Option<AppBarSettle>>>,
+    id: u64,
+    max_collapse: f32,
+    velocity: f32,
+) {
+    if max_collapse >= 0.0 {
+        return;
+    }
+    let fraction = (-off.get() / -max_collapse).clamp(0.0, 1.0);
+    if fraction < 0.01 || fraction >= 1.0 {
+        return;
+    }
+    let mut decay = repose_core::animation::AnimatedValue::new(0.0, appbar_settle_spec());
+    if velocity.abs() > 1.0 {
+        decay.set_target_with_velocity(1.0, velocity);
+    }
+    *settle.borrow_mut() = Some(AppBarSettle {
+        decay,
+        last_decay: 0.0,
+        snap: None,
+        max_collapse,
+    });
+    let settle_tick = settle.clone();
+    let off_tick = off.clone();
+    repose_core::animation_driver::register_tracked(
+        format!("appbar_settle_{id}"),
+        Rc::new(RefCell::new(move || {
+            tick_appbar_settle(&settle_tick, &off_tick)
+        })),
+    );
+    repose_core::request_frame();
 }
 
 impl std::fmt::Debug for TopAppBarScrollBehavior {
@@ -89,6 +181,8 @@ impl TopAppBarScrollBehavior {
         Self {
             collapsed_offset: signal(0.0),
             overlapped: signal(0.0),
+            settle: Rc::new(RefCell::new(None)),
+            id: unique_component_id(),
             height,
             collapsed_height,
             mode,
@@ -102,13 +196,37 @@ impl TopAppBarScrollBehavior {
     pub fn nested_scroll_connection(&self) -> NestedScrollConnection {
         let off = self.collapsed_offset.clone();
         let ov = self.overlapped.clone();
+        let settle = self.settle.clone();
+        let settle_id = self.id;
         let max_collapse = -(self.height - self.collapsed_height);
+        let settle_on_fling = {
+            let off = off.clone();
+            let settle = settle.clone();
+            move |available: Vec2| {
+                start_appbar_settle(
+                    off.clone(),
+                    settle.clone(),
+                    settle_id,
+                    max_collapse,
+                    available.y,
+                );
+            }
+        };
 
         match self.mode {
             TopAppBarScrollMode::Pinned => NestedScrollConnection::new()
+                .on_post_fling({
+                    let settle_on_fling = settle_on_fling.clone();
+                    move |_consumed: Vec2, available: Vec2, _source| -> Vec2 {
+                        settle_on_fling(available);
+                        Vec2::ZERO
+                    }
+                })
                 .on_pre_scroll({
                     let ov = ov.clone();
+                    let settle = settle.clone();
                     move |d: Vec2, _source| -> Vec2 {
+                        *settle.borrow_mut() = None;
                         if d.y > 0.0 {
                             ov.set((ov.get() + d.y).max(0.0));
                             repose_core::request_frame();
@@ -125,26 +243,37 @@ impl TopAppBarScrollBehavior {
                 }),
             TopAppBarScrollMode::EnterAlways => {
                 NestedScrollConnection::new()
-                    .on_pre_scroll(move |d: Vec2, _source| -> Vec2 {
-                        let mut consumed = Vec2::ZERO;
-                        let current = off.get();
-                        if d.y > 0.0 {
-                            // Scrolling down -> collapse bar
-                            if current > max_collapse {
-                                let consume = d.y.min(current - max_collapse);
-                                off.set(current - consume);
+                    .on_pre_scroll({
+                        let settle = settle.clone();
+                        move |d: Vec2, _source| -> Vec2 {
+                            *settle.borrow_mut() = None;
+                            let mut consumed = Vec2::ZERO;
+                            let current = off.get();
+                            if d.y > 0.0 {
+                                // Scrolling down -> collapse bar
+                                if current > max_collapse {
+                                    let consume = d.y.min(current - max_collapse);
+                                    off.set(current - consume);
+                                    consumed.y = consume;
+                                }
+                            } else if current < 0.0 {
+                                // Scrolling up -> expand bar
+                                let consume = (-d.y).min(-current);
+                                off.set(current + consume);
                                 consumed.y = consume;
                             }
-                        } else if current < 0.0 {
-                            // Scrolling up -> expand bar
-                            let consume = (-d.y).min(-current);
-                            off.set(current + consume);
-                            consumed.y = consume;
+                            if consumed.y != 0.0 {
+                                repose_core::request_frame();
+                            }
+                            consumed
                         }
-                        if consumed.y != 0.0 {
-                            repose_core::request_frame();
+                    })
+                    .on_post_fling({
+                        let settle_on_fling = settle_on_fling.clone();
+                        move |_consumed: Vec2, available: Vec2, _source| -> Vec2 {
+                            settle_on_fling(available);
+                            Vec2::ZERO
                         }
-                        consumed
                     })
                     .on_post_scroll({
                         let ov = ov.clone();
@@ -168,7 +297,9 @@ impl TopAppBarScrollBehavior {
             TopAppBarScrollMode::ExitUntilCollapsed => NestedScrollConnection::new()
                 .on_pre_scroll({
                     let off = off.clone();
+                    let settle = settle.clone();
                     move |d: Vec2, _source| -> Vec2 {
+                        *settle.borrow_mut() = None;
                         let mut consumed = Vec2::ZERO;
                         if d.y > 0.0 {
                             // Scrolling down -> collapse bar
@@ -207,6 +338,13 @@ impl TopAppBarScrollBehavior {
                             repose_core::request_frame();
                         }
                         expanded
+                    }
+                })
+                .on_post_fling({
+                    let settle_on_fling = settle_on_fling.clone();
+                    move |_consumed: Vec2, available: Vec2, _source| -> Vec2 {
+                        settle_on_fling(available);
+                        Vec2::ZERO
                     }
                 }),
         }
