@@ -387,7 +387,8 @@ pub fn DatePicker(
     };
     if slide_direction != 0.0 {
         prev_month_key.set(month_key);
-        slide_counter.set(*slide_counter.get() + 1);
+        let next_slide = *slide_counter.get() + 1;
+        slide_counter.set(next_slide);
     }
     let month_slide = animate_f32_from(
         state.key(&format!("slide-{}", *slide_counter.get())),
@@ -825,9 +826,11 @@ pub fn DatePicker(
     };
     let fade_counter = remember_mutable_with_key(state.key("fade-count"), || 0i32);
     let prev_mode = remember_mutable_with_key(state.key("prev-mode"), || String::new());
-    if *prev_mode.get() != mode_key {
+    let current_mode = prev_mode.get().clone();
+    if current_mode != mode_key {
         prev_mode.set(mode_key.to_string());
-        fade_counter.set(*fade_counter.get() + 1);
+        let next_fade = *fade_counter.get() + 1;
+        fade_counter.set(next_fade);
     }
     let content_fade = animate_f32_from(
         state.key(&format!("fade-{}", *fade_counter.get())),
