@@ -147,12 +147,18 @@ pub fn MediumFAB(icon: View, on_click: impl Fn() + 'static, config: FABConfig) -
     )
 }
 
-/// M3 Extended FAB - FAB with icon + label.
-pub fn ExtendedFAB(
+fn extended_fab_impl(
     icon: Option<View>,
-    label: impl Into<String>,
+    label: String,
     on_click: impl Fn() + 'static,
     config: FABConfig,
+    min_width: Dp,
+    pad_start_icon: Dp,
+    pad_start_no_icon: Dp,
+    pad_end: Dp,
+    icon_gap: Dp,
+    forced_icon_size: Option<Dp>,
+    text_size: Sp,
 ) -> View {
     let th = theme();
     let has_icon = icon.is_some();
@@ -191,38 +197,149 @@ pub fn ExtendedFAB(
 
     let mut m = Modifier::new()
         .height(config.size)
-        .min_width(config.size.max(Dp(80.0)))
+        .min_width(config.size.max(min_width))
         .background(bg)
         .state_colors(StateColors {
             default: Color::TRANSPARENT,
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: config.content_color.with_alpha_f32(0.12),
+            dragged: config.content_color.with_alpha_f32(0.16),
             disabled: theme().on_surface.with_alpha_f32(0.12),
         })
         .state_elevation(elev)
         .clip_rounded(config.shape_radius)
         .padding_values(PaddingValues {
-            left: if has_icon { Dp(16.0) } else { Dp(20.0) },
-            right: Dp(20.0),
-            top: Dp(0.0),
-            bottom: Dp(0.0),
+            left: if has_icon {
+                pad_start_icon
+            } else {
+                pad_start_no_icon
+            },
+            right: pad_end,
+            top: Dp::ZERO,
+            bottom: Dp::ZERO,
         })
         .align_items(AlignItems::CENTER);
 
     m = apply_m3_clickable(m, &source, content_color, is_enabled, on_click);
     m = with_button_semantics(m, is_enabled);
     m = m.then(config.modifier);
+    let icon_view = match (icon, forced_icon_size) {
+        (Some(v), Some(sz)) => Box(Modifier::new()
+            .size(sz, sz)
+            .content_alignment(Alignment::Center))
+        .child(super::util::icon_content_with_color(content_color, v)),
+        (Some(v), None) => super::util::icon_content_with_color(content_color, v),
+        (None, _) => Box(Modifier::new()),
+    };
     Row(m).child((
-        icon.map(|v| super::util::icon_content_with_color(content_color, v))
-            .unwrap_or(Box(Modifier::new())),
-        Box(Modifier::new().width(if has_icon { Dp(12.0) } else { Dp::ZERO })),
+        icon_view,
+        Box(Modifier::new().width(if has_icon { icon_gap } else { Dp::ZERO })),
         Text(label)
             .color(content_color)
-            .size(th.typography.label_large)
+            .size(text_size)
             .single_line(),
     ))
+}
+
+/// M3 Extended FAB - FAB with icon + label.
+pub fn ExtendedFAB(
+    icon: Option<View>,
+    label: impl Into<String>,
+    on_click: impl Fn() + 'static,
+    config: FABConfig,
+) -> View {
+    let text_size = theme().typography.label_large;
+    extended_fab_impl(
+        icon,
+        label.into(),
+        on_click,
+        config,
+        Dp(80.0),
+        Dp(16.0),
+        Dp(20.0),
+        Dp(20.0),
+        Dp(12.0),
+        None,
+        text_size,
+    )
+}
+
+/// M3 Small Extended FAB (56dp, 16dp paddings, TitleMedium label).
+pub fn SmallExtendedFAB(
+    icon: Option<View>,
+    label: impl Into<String>,
+    on_click: impl Fn() + 'static,
+    config: FABConfig,
+) -> View {
+    let text_size = theme().typography.title_medium;
+    extended_fab_impl(
+        icon,
+        label.into(),
+        on_click,
+        variant_config(config, FABDefaults::SIZE, FABDefaults::SHAPE_RADIUS),
+        FABDefaults::SIZE,
+        Dp(16.0),
+        Dp(16.0),
+        Dp(16.0),
+        Dp(8.0),
+        Some(Dp(24.0)),
+        text_size,
+    )
+}
+
+/// M3 Medium Extended FAB (80dp, 26dp paddings, TitleLarge label).
+pub fn MediumExtendedFAB(
+    icon: Option<View>,
+    label: impl Into<String>,
+    on_click: impl Fn() + 'static,
+    config: FABConfig,
+) -> View {
+    let text_size = theme().typography.title_large;
+    extended_fab_impl(
+        icon,
+        label.into(),
+        on_click,
+        variant_config(
+            config,
+            FABDefaults::EXTENDED_MEDIUM_SIZE,
+            FABDefaults::EXTENDED_MEDIUM_SHAPE_RADIUS,
+        ),
+        FABDefaults::EXTENDED_MEDIUM_SIZE,
+        Dp(26.0),
+        Dp(26.0),
+        Dp(26.0),
+        Dp(12.0),
+        Some(Dp(28.0)),
+        text_size,
+    )
+}
+
+/// M3 Large Extended FAB (96dp, 28dp paddings, HeadlineSmall label).
+pub fn LargeExtendedFAB(
+    icon: Option<View>,
+    label: impl Into<String>,
+    on_click: impl Fn() + 'static,
+    config: FABConfig,
+) -> View {
+    let text_size = theme().typography.headline_small;
+    extended_fab_impl(
+        icon,
+        label.into(),
+        on_click,
+        variant_config(
+            config,
+            FABDefaults::EXTENDED_LARGE_SIZE,
+            FABDefaults::EXTENDED_LARGE_SHAPE_RADIUS,
+        ),
+        FABDefaults::EXTENDED_LARGE_SIZE,
+        Dp(28.0),
+        Dp(28.0),
+        Dp(28.0),
+        Dp(16.0),
+        Some(Dp(32.0)),
+        text_size,
+    )
 }
 
 pub struct FABMenuItem {

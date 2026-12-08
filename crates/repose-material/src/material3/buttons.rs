@@ -86,6 +86,53 @@ impl Default for ButtonConfig {
     }
 }
 
+impl ButtonConfig {
+    /// Medium size preset: 56dp height, 24dp horizontal padding, full-round shape.
+    pub fn medium() -> Self {
+        Self {
+            height: Dp(56.0),
+            content_padding: Some(PaddingValues {
+                left: Dp(24.0),
+                right: Dp(24.0),
+                top: Dp(8.0),
+                bottom: Dp(8.0),
+            }),
+            shape_radius: Dp(28.0),
+            ..Default::default()
+        }
+    }
+
+    /// Large size preset: 96dp height, 48dp horizontal padding, full-round shape.
+    pub fn large() -> Self {
+        Self {
+            height: Dp(96.0),
+            content_padding: Some(PaddingValues {
+                left: Dp(48.0),
+                right: Dp(48.0),
+                top: Dp(8.0),
+                bottom: Dp(8.0),
+            }),
+            shape_radius: Dp(48.0),
+            ..Default::default()
+        }
+    }
+
+    /// Extra-large size preset: 136dp height, 64dp horizontal padding, full-round shape.
+    pub fn xlarge() -> Self {
+        Self {
+            height: Dp(136.0),
+            content_padding: Some(PaddingValues {
+                left: Dp(64.0),
+                right: Dp(64.0),
+                top: Dp(8.0),
+                bottom: Dp(8.0),
+            }),
+            shape_radius: Dp(68.0),
+            ..Default::default()
+        }
+    }
+}
+
 /// Resolve effective button colors from config, given the variant's default colors.
 /// When `config.colors` is set, it takes priority over individual fields.
 fn resolve_button_colors(

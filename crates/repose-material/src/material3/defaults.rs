@@ -873,6 +873,10 @@ impl FABDefaults {
     pub const LARGE_SIZE: Dp = Dp(96.0);
     pub const LARGE_SHAPE_RADIUS: Dp = Dp(28.0);
     pub const EXTENDED_SHAPE_RADIUS: Dp = Dp(16.0);
+    pub const EXTENDED_MEDIUM_SIZE: Dp = Dp(80.0);
+    pub const EXTENDED_MEDIUM_SHAPE_RADIUS: Dp = Dp(20.0);
+    pub const EXTENDED_LARGE_SIZE: Dp = Dp(96.0);
+    pub const EXTENDED_LARGE_SHAPE_RADIUS: Dp = Dp(28.0);
     pub fn container_color() -> Color {
         theme().primary_container
     }

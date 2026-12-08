@@ -84,6 +84,32 @@ impl Default for IconButtonConfig {
     }
 }
 
+impl IconButtonConfig {
+    /// Medium size preset: 56dp container.
+    pub fn medium() -> Self {
+        Self {
+            container_size: Some(Dp(56.0)),
+            ..Default::default()
+        }
+    }
+
+    /// Large size preset: 96dp container.
+    pub fn large() -> Self {
+        Self {
+            container_size: Some(Dp(96.0)),
+            ..Default::default()
+        }
+    }
+
+    /// Extra-large size preset: 136dp container.
+    pub fn xlarge() -> Self {
+        Self {
+            container_size: Some(Dp(136.0)),
+            ..Default::default()
+        }
+    }
+}
+
 fn is_default_colors(c: &IconButtonColors) -> bool {
     c.container_color == Color::TRANSPARENT
         && c.disabled_container_color == Color::TRANSPARENT
