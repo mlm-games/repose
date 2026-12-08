@@ -1013,7 +1013,9 @@ impl LazyColumnState {
     /// Whether the list can scroll toward its start (older items in a
     /// reversed timeline), mirroring Compose `LazyListState.canScrollBackward`.
     pub fn can_scroll_backward(&self) -> bool {
-        self.core.axis.can_scroll_backward(self.reverse_layout.get())
+        self.core
+            .axis
+            .can_scroll_backward(self.reverse_layout.get())
     }
 
     /// First visible item in data order and its signed offset from the
