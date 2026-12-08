@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use repose_core::*;
 use repose_ui::{
-    Box, Column, Row, Text, TextStyle, ViewExt,
+    Box, Column, Row, Spacer, Text, TextStyle, ViewExt,
     anim::{animate_color, animate_f32_from},
 };
 

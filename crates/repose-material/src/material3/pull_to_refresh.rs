@@ -4,10 +4,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use web_time::Duration;
 
-use crate::{Icon, Symbol};
 use repose_core::animation::{AnimationSpec, Easing, RepeatableSpec};
 use repose_core::*;
-use repose_ui::{Box, Column, TextStyle, ViewExt, anim::animate_f32_from};
+use repose_ui::{Box, ViewExt, anim::animate_f32_from};
 
 use super::*;
 
