@@ -54,11 +54,23 @@ pub enum DismissValue {
 }
 
 /// State for `SwipeToDismiss` - backed by a generic `SwipeableState<DismissValue>`.
+/// Swipe direction of the dismissible content, mirroring Compose
+/// `SwipeToDismissBoxState.dismissDirection`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum SwipeDirection {
+    #[default]
+    None,
+    StartToEnd,
+    EndToStart,
+}
+
 pub struct SwipeToDismissState {
     swipeable: RefCell<repose_core::SwipeableState<DismissValue>>,
     config: SwipeToDismissConfig,
     dismiss_offset: Cell<f32>,
     dismiss_latch: Cell<bool>,
+    dragging: Cell<bool>,
+    direction: Signal<SwipeDirection>,
 }
 
 impl Default for SwipeToDismissState {
@@ -107,6 +119,8 @@ impl SwipeToDismissState {
             config,
             dismiss_offset: Cell::new(dismiss_offset),
             dismiss_latch: Cell::new(false),
+            dragging: Cell::new(false),
+            direction: signal(SwipeDirection::None),
         }
     }
 
@@ -151,8 +165,20 @@ impl SwipeToDismissState {
         self.swipeable.borrow().current_value() != DismissValue::Default
     }
 
+    /// Current swipe direction from the resting offset sign.
+    pub fn direction(&self) -> SwipeDirection {
+        self.direction.get()
+    }
+
+    /// Whether the item has settled at a dismissed anchor (Compose
+    /// `settledValue` dismissed): gestures are disabled from here.
+    pub fn is_settled_dismissed(&self) -> bool {
+        self.dismiss_latch.get() && !self.dragging.get() && !self.swipeable.borrow().is_animating()
+    }
+
     /// Animate to the dismissed position.
     pub fn dismiss(&self) {
+        self.direction.set_neq(SwipeDirection::EndToStart);
         self.swipeable
             .borrow()
             .animate_to(&DismissValue::DismissedToStart);
@@ -160,6 +186,11 @@ impl SwipeToDismissState {
 
     /// Animate to the dismissed position with custom offset.
     pub fn dismiss_to(&self, offset: f32) {
+        self.direction.set_neq(if offset < 0.0 {
+            SwipeDirection::EndToStart
+        } else {
+            SwipeDirection::StartToEnd
+        });
         let value = if offset < 0.0 {
             DismissValue::DismissedToStart
         } else {
@@ -170,18 +201,16 @@ impl SwipeToDismissState {
 
     /// Animate back to origin.
     pub fn reset(&self) {
+        self.direction.set_neq(SwipeDirection::None);
         self.dismiss_latch.set(false);
         self.swipeable.borrow().animate_to(&DismissValue::Default);
     }
 
-    /// Fire the dismiss callback once when the spring settles past a given threshold.
-    fn try_handle_dismiss_with_threshold(
-        &self,
-        on_dismiss: &Option<Rc<dyn Fn()>>,
-        _threshold: f32,
-    ) {
+    /// Fire the dismiss callback once when settled at a dismissed anchor
+    /// (never mid-drag, mirroring Compose `settledValue` semantics).
+    fn try_handle_dismiss(&self, on_dismiss: &Option<Rc<dyn Fn()>>) {
         let swipeable = self.swipeable.borrow();
-        if !swipeable.is_animating() {
+        if !self.dragging.get() && !swipeable.is_animating() {
             let val = swipeable.current_value();
             if val == DismissValue::Default {
                 self.dismiss_latch.set(false);
@@ -209,14 +238,39 @@ pub fn SwipeToDismiss(
     config: SwipeToDismissConfig,
 ) -> View {
     let offset = state.offset();
-    state.try_handle_dismiss_with_threshold(&on_dismiss, config.dismiss_threshold);
+    state.try_handle_dismiss(&on_dismiss);
 
     let s1 = state.swipeable.clone();
     let s2 = state.swipeable.clone();
     let s3 = state.swipeable.clone();
-    let on_down = { move |e: PointerEvent| s1.borrow().on_pointer_down(e.position.x) };
-    let on_move = { move |e: PointerEvent| s2.borrow().on_pointer_move(e.position.x) };
-    let on_up = { move |_e: PointerEvent| s3.borrow().on_pointer_up() };
+    let on_down = {
+        let st = state.clone();
+        move |e: PointerEvent| {
+            st.dragging.set(true);
+            s1.borrow().on_pointer_down(e.position.x);
+        }
+    };
+    let on_move = {
+        let st = state.clone();
+        move |e: PointerEvent| {
+            s2.borrow().on_pointer_move(e.position.x);
+            let off = s2.borrow().offset();
+            st.direction.set_neq(if off > 0.5 {
+                SwipeDirection::StartToEnd
+            } else if off < -0.5 {
+                SwipeDirection::EndToStart
+            } else {
+                SwipeDirection::None
+            });
+        }
+    };
+    let on_up = {
+        let st = state.clone();
+        move |_e: PointerEvent| {
+            st.dragging.set(false);
+            s3.borrow().on_pointer_up();
+        }
+    };
 
     let active_offset = state.dismiss_offset();
     let display_offset = offset.max(-active_offset).min(active_offset);
@@ -234,7 +288,7 @@ pub fn SwipeToDismiss(
                     }
                 }
             });
-        if config.gestures_enabled {
+        if config.gestures_enabled && !state.is_settled_dismissed() {
             m = m
                 .on_pointer_down(on_down)
                 .on_pointer_move(on_move)

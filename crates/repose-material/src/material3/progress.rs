@@ -16,6 +16,8 @@ use super::*;
 /// Configuration for [`CircularProgressIndicator`].
 #[derive(Clone, Debug)]
 pub struct CircularProgressIndicatorConfig {
+    pub size: Dp,
+    pub spring_value: bool,
     pub modifier: Modifier,
     pub color: Color,
     pub track_color: Color,
@@ -39,6 +41,8 @@ impl Default for CircularProgressIndicatorConfig {
             stroke_cap: StrokeCap::Round,
             gap_size: ProgressIndicatorDefaults::CIRCULAR_TRACK_ACTIVE_SPACE,
             arc_gradient: None,
+            size: ProgressIndicatorDefaults::CIRCULAR_INDICATOR_SIZE,
+            spring_value: false,
         }
     }
 }
@@ -214,14 +218,18 @@ pub fn CircularProgressIndicator(
 ) -> View {
     let instance_id = remember(unique_component_id);
     let identity = progress_identity(&config.modifier, "circular", *instance_id);
-    let sz = ProgressIndicatorDefaults::CIRCULAR_INDICATOR_SIZE;
+    let sz = config.size;
     let val = value.map(|v| {
         let target = if v.is_nan() {
             f32::NAN
         } else {
             v.clamp(0.0, 1.0)
         };
-        determinate_value(format!("{identity}:circular-value"), target)
+        if config.spring_value {
+            determinate_value(format!("{identity}:circular-value"), target)
+        } else {
+            target
+        }
     });
     let (global_animation, add_animation, sweep_animation) = if value.is_none() {
         let spec = indeterminate_spec(Duration::from_millis(6000));
@@ -385,6 +393,7 @@ pub fn CircularProgressIndicator(
 /// Configuration for [`LinearProgressIndicator`].
 #[derive(Clone, Debug)]
 pub struct LinearProgressIndicatorConfig {
+    pub spring_value: bool,
     pub modifier: Modifier,
     pub color: Color,
     pub track_color: Color,
@@ -404,6 +413,7 @@ impl Default for LinearProgressIndicatorConfig {
             track_color: ProgressIndicatorDefaults::linear_track_color(),
             stroke_cap: StrokeCap::Round,
             gap_size: ProgressIndicatorDefaults::LINEAR_INDICATOR_GAP_SIZE,
+            spring_value: false,
             stop_size: ProgressIndicatorDefaults::LINEAR_TRACK_STOP_SIZE,
         }
     }
@@ -422,7 +432,11 @@ pub fn LinearProgressIndicator(value: Option<f32>, config: LinearProgressIndicat
         } else {
             v.clamp(0.0, 1.0)
         };
-        determinate_value(format!("{identity}:linear-value"), target)
+        if config.spring_value {
+            determinate_value(format!("{identity}:linear-value"), target)
+        } else {
+            target
+        }
     });
     let motion = if value.is_none() {
         let spec = indeterminate_spec(Duration::from_millis(1750));
@@ -460,11 +474,19 @@ pub fn LinearProgressIndicator(value: Option<f32>, config: LinearProgressIndicat
         None
     };
 
+    let rtl = repose_core::locals::text_direction() == repose_core::locals::TextDirection::Rtl;
     Box(Modifier::new()
         .width(ProgressIndicatorDefaults::LINEAR_INDICATOR_WIDTH)
         .height(ProgressIndicatorDefaults::LINEAR_INDICATOR_HEIGHT)
         .then(config.modifier)
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
+            let seg = |scene: &mut Scene, s: f32, e: f32, c: Color, cap: StrokeCap| {
+                if rtl {
+                    seg(scene, 1.0 - e, 1.0 - s, c, cap);
+                } else {
+                    seg(scene, s, e, c, cap);
+                }
+            };
             let (first_head, first_tail, second_head, second_tail) = motion
                 .as_ref()
                 .map(|(head_1, tail_1, head_2, tail_2)| {
@@ -496,17 +518,14 @@ pub fn LinearProgressIndicator(value: Option<f32>, config: LinearProgressIndicat
 
             if let Some(t) = value {
                 let track_start = t + t.min(gap_fraction);
-                draw_linear_progress_segment(
-                    scene,
-                    rect,
-                    track_start,
-                    1.0,
-                    track,
-                    config.stroke_cap,
-                );
-                draw_linear_progress_segment(scene, rect, 0.0, t, indicator, config.stroke_cap);
+                seg(scene, track_start, 1.0, track, config.stroke_cap);
+                seg(scene, 0.0, t, indicator, config.stroke_cap);
 
-                let stop_x = rect.x + rect.w - stop_size - stop_offset;
+                let stop_x = if rtl {
+                    rect.x + stop_offset
+                } else {
+                    rect.x + rect.w - stop_size - stop_offset
+                };
                 let stop_rect = Rect {
                     x: stop_x,
                     y: cy - stop_size * 0.5,
@@ -532,16 +551,9 @@ pub fn LinearProgressIndicator(value: Option<f32>, config: LinearProgressIndicat
                     } else {
                         0.0
                     };
-                    draw_linear_progress_segment(scene, rect, start, 1.0, track, config.stroke_cap);
+                    seg(scene, start, 1.0, track, config.stroke_cap);
                 }
-                draw_linear_progress_segment(
-                    scene,
-                    rect,
-                    first_tail,
-                    first_head,
-                    indicator,
-                    config.stroke_cap,
-                );
+                seg(scene, first_tail, first_head, indicator, config.stroke_cap);
                 if first_tail > gap_fraction {
                     let start = if second_head > 0.0 {
                         second_head + gap_fraction
@@ -553,11 +565,10 @@ pub fn LinearProgressIndicator(value: Option<f32>, config: LinearProgressIndicat
                     } else {
                         1.0
                     };
-                    draw_linear_progress_segment(scene, rect, start, end, track, config.stroke_cap);
+                    seg(scene, start, end, track, config.stroke_cap);
                 }
-                draw_linear_progress_segment(
+                seg(
                     scene,
-                    rect,
                     second_tail,
                     second_head,
                     indicator,
@@ -569,7 +580,7 @@ pub fn LinearProgressIndicator(value: Option<f32>, config: LinearProgressIndicat
                     } else {
                         1.0
                     };
-                    draw_linear_progress_segment(scene, rect, 0.0, end, track, config.stroke_cap);
+                    seg(scene, 0.0, end, track, config.stroke_cap);
                 }
             }
         }))

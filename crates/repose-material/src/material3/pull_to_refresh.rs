@@ -39,7 +39,7 @@ impl Default for PullToRefreshConfig {
 pub struct PullToRefreshState {
     refreshing: Signal<bool>,
     scroll_state: RefCell<Option<Rc<repose_ui::scroll::ScrollState>>>,
-    threshold: f32,
+    threshold: Cell<f32>,
     triggered: Cell<bool>,
     id: u64,
 }
@@ -55,7 +55,7 @@ impl PullToRefreshState {
         Self {
             refreshing: signal(false),
             scroll_state: RefCell::new(None),
-            threshold: PullToRefreshDefaults::THRESHOLD.to_px().0,
+            threshold: Cell::new(PullToRefreshDefaults::THRESHOLD.to_px().0),
             triggered: Cell::new(false),
             id: unique_component_id(),
         }
@@ -71,9 +71,10 @@ impl PullToRefreshState {
         *self.scroll_state.borrow_mut() = Some(state);
     }
 
-    /// Set the overscroll threshold that triggers a refresh (default 64px).
-    pub fn set_threshold(&mut self, px: f32) {
-        self.threshold = px;
+    /// Set the adjusted trigger threshold in px (default 80dp). The raw
+    /// overscroll required is twice this (Compose DragMultiplier 0.5).
+    pub fn set_threshold(&self, px: f32) {
+        self.threshold.set(px);
     }
 
     pub fn is_refreshing(&self) -> bool {
@@ -99,7 +100,7 @@ impl PullToRefreshState {
 
     /// Trigger a refresh if the gesture ended past the threshold.
     pub fn on_release(&self, on_refresh: impl Fn()) {
-        if !self.refreshing.get() && self.pull_offset() >= self.threshold {
+        if !self.refreshing.get() && self.pull_offset() * 0.5 >= self.threshold.get() {
             self.triggered.set(true);
             self.refreshing.set_neq(true);
             on_refresh();
@@ -131,38 +132,35 @@ pub fn PullToRefresh(
 ) -> View {
     let pull = state.pull_offset();
     let refreshing = state.is_refreshing();
-    let threshold = config.threshold;
-
-    if state.triggered.get() && !refreshing && pull < threshold {
+    let threshold = state.threshold.get();
+    if state.triggered.get() && !refreshing && pull * 0.5 < threshold {
         state.triggered.set(false);
     }
-
-    let frac_key = state.key("fraction");
+    let adjusted = pull * 0.5;
     let raw_frac = if refreshing {
         1.0
-    } else if pull > 0.0 {
-        pull / threshold
+    } else if threshold > 0.0 {
+        adjusted / threshold
     } else {
         0.0
     };
-    let distance_fraction = animate_f32_from(frac_key, 0.0, raw_frac, theme().motion.color);
-
+    let distance_fraction =
+        animate_f32_from(state.key("fraction"), 0.0, raw_frac, theme().motion.color);
     let adjusted_percent = (distance_fraction.min(1.0) - 0.4).max(0.0) * 5.0 / 3.0;
     let overshoot_percent = (distance_fraction - 1.0).max(0.0);
     let linear_tension = overshoot_percent.min(2.0);
     let tension_percent = linear_tension - linear_tension.powi(2) / 4.0;
-    let rotation_turns = (-0.25 + 0.4 * adjusted_percent + tension_percent) * 0.5;
-    // rotate by 360° to convert turns -> degrees, then to radians for the modifier
-    let spinner_rotation_rad = rotation_turns * std::f32::consts::TAU;
-
-    // Indicator at top (pushed into view by overscroll) + content below.
-    let indicator_h = distance_fraction * threshold;
-    let comp_scale = adjusted_percent.min(1.0);
-    let icon_size = if refreshing {
-        24.0
+    let disp_px = if refreshing {
+        threshold
+    } else if adjusted <= threshold {
+        adjusted
     } else {
-        (16.0 + comp_scale * 8.0).min(24.0)
+        threshold + threshold * tension_percent
     };
+    let disp_dp = Px(disp_px).to_dp().0;
+    let rotation_turns = (-0.25 + 0.4 * adjusted_percent + tension_percent) * 0.5;
+    let spinner_rotation_rad = rotation_turns * std::f32::consts::TAU;
+    let comp_scale = adjusted_percent.min(1.0);
     let rotation = if refreshing {
         animate_f32_from(
             state.key("spin"),
@@ -174,49 +172,142 @@ pub fn PullToRefresh(
     } else {
         spinner_rotation_rad
     };
-    let alpha = if refreshing || distance_fraction >= 1.0 {
+    let alpha_target = if refreshing || distance_fraction >= 1.0 {
         1.0
     } else {
         0.3
     };
-    let release_state = state.clone();
-    let release_cb = on_refresh.clone();
-    Column(
-        modifier
-            .align_items(config.content_alignment)
-            .on_pointer_up(move |e| {
-                if e.kind != PointerKind::Mouse {
-                    let cb = release_cb.clone();
-                    release_state.on_release(move || cb());
-                }
-            }),
-    )
-    .child((
-        if distance_fraction > 0.01 {
+    let alpha = animate_f32_from(state.key("alpha"), 0.3, alpha_target, theme().motion.color);
+
+    let glyph: View = if refreshing {
+        CircularProgressIndicator(
+            None,
+            CircularProgressIndicatorConfig {
+                size: Dp(16.0),
+                stroke_width: Dp(2.5),
+                color: config.indicator_color,
+                track_color: Color::TRANSPARENT,
+                indeterminate_track_color: Color::TRANSPARENT,
+                ..Default::default()
+            },
+        )
+    } else {
+        let arrow_color = config.indicator_color.with_alpha_f32(alpha);
+        let sweep_frac = (0.75 * comp_scale).clamp(0.15, 0.75);
+        Box(Modifier::new()
+            .size(Dp(24.0), Dp(24.0))
+            .rotate(rotation)
+            .painter(move |scene: &mut Scene, rect: Rect, _alpha: f32| {
+                let stroke_px = Dp(2.5).to_px().0;
+                let cx = rect.x + rect.w * 0.5;
+                let cy = rect.y + rect.h * 0.5;
+                let r = rect.w.min(rect.h) * 0.5 - stroke_px * 0.5;
+                let circle_rect = Rect {
+                    x: cx - r,
+                    y: cy - r,
+                    w: r * 2.0,
+                    h: r * 2.0,
+                };
+                let sweep = std::f32::consts::TAU * sweep_frac;
+                let start_angle = -std::f32::consts::FRAC_PI_2 - sweep * 0.5;
+                scene.nodes.push(SceneNode::Arc {
+                    rect: circle_rect,
+                    start_angle,
+                    sweep_angle: sweep,
+                    stroke_width: Px(stroke_px),
+                    brush: Brush::Solid(arrow_color),
+                    cap: StrokeCap::Round,
+                });
+                let end = start_angle + sweep;
+                let (dx, dy) = (end.cos(), end.sin());
+                let (tx, ty) = (-dy, dx);
+                let arrow_scale = 0.7 + 0.45 * comp_scale;
+                let along = Dp(5.0).to_px().0 * arrow_scale;
+                let half_w = Dp(5.0).to_px().0 * arrow_scale;
+                let tip = (cx + dx * r + tx * along, cy + dy * r + ty * along);
+                let back = (cx + dx * r - tx * along, cy + dy * r - ty * along);
+                let b1 = (back.0 + dx * half_w, back.1 + dy * half_w);
+                let b2 = (back.0 - dx * half_w, back.1 - dy * half_w);
+                let lp = |p: (f32, f32)| (Px(p.0 - rect.x).to_dp(), Px(p.1 - rect.y).to_dp());
+                let (t1, t2) = lp(tip);
+                let (a1, a2) = lp(b1);
+                let (a3, a4) = lp(b2);
+                let path = ShapePath::new()
+                    .move_to(t1, t2)
+                    .line_to(a1, a2)
+                    .line_to(a3, a4)
+                    .close();
+                scene.nodes.push(SceneNode::ShapeRect {
+                    rect,
+                    resolved: Shape::path(path).resolve(rect),
+                    brush: Brush::Solid(arrow_color),
+                });
+            }))
+    };
+
+    let indicator: View = if refreshing || distance_fraction > 0.01 {
+        let lift = theme().elevation.level2;
+        Box(Modifier::new()
+            .absolute()
+            .inset(None, Some(Dp(disp_dp - 40.0)), None, None)
+            .fill_max_width()
+            .height(Dp(40.0))
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::CENTER)
+            .hit_passthrough())
+        .child(
             Box(Modifier::new()
-                .fill_max_width()
-                .height(Px(indicator_h).to_dp())
-                .align_items(AlignItems::CENTER)
-                .justify_content(JustifyContent::CENTER))
-            .child(
-                Box(Modifier::new()
-                    .size(Dp(icon_size), Dp(icon_size))
-                    .align_items(AlignItems::CENTER)
-                    .justify_content(JustifyContent::CENTER)
-                    .rotate(rotation))
-                .child(if refreshing {
-                    Icon(Symbol::new("refresh", '\u{E5D5}'))
-                        .size(Sp(24.0))
-                        .color(config.indicator_color)
-                } else {
-                    Icon(Symbol::new("arrow_downward", '\u{E5DB}'))
-                        .size(Sp(icon_size))
-                        .color(config.indicator_color.with_alpha_f32(alpha))
-                }),
-            )
-        } else {
-            Box(Modifier::new())
-        },
-        content,
-    ))
+                .size(Dp(40.0), Dp(40.0))
+                .clip_rounded(Dp(20.0))
+                .background(theme().surface_container_high)
+                .state_elevation(StateElevation {
+                    default: lift,
+                    hovered: lift,
+                    focused: lift,
+                    pressed: lift,
+                    dragged: lift,
+                    disabled: Dp::ZERO,
+                })
+                .content_alignment(Alignment::Center)
+                .alpha(alpha))
+            .child(glyph),
+        )
+    } else {
+        Box(Modifier::new())
+    };
+
+    let velocity_sample = remember_with_key(state.key("vel"), || {
+        Cell::new(None::<(web_time::Instant, f32)>)
+    });
+    let move_sample = velocity_sample.clone();
+    let on_move = move |e: PointerEvent| {
+        move_sample.set(Some((web_time::Instant::now(), e.position.y)));
+    };
+    let up_state = state.clone();
+    let up_sample = velocity_sample.clone();
+    let release_cb = on_refresh.clone();
+    let on_up = move |e: PointerEvent| {
+        if e.kind != PointerKind::Mouse {
+            let upward_flick = match up_sample.get() {
+                Some((t0, y0)) => {
+                    let dt = web_time::Instant::now()
+                        .saturating_duration_since(t0)
+                        .as_secs_f32();
+                    dt > 0.001 && (e.position.y - y0) / dt < -30.0
+                }
+                None => false,
+            };
+            up_sample.set(None);
+            if !upward_flick {
+                let cb = release_cb.clone();
+                up_state.on_release(move || cb());
+            }
+        }
+    };
+
+    Box(modifier
+        .align_items(config.content_alignment)
+        .on_pointer_move(on_move)
+        .on_pointer_up(on_up))
+    .child((content, indicator))
 }

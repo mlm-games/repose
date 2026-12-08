@@ -12,6 +12,8 @@ pub enum FabPosition {
     #[default]
     End,
     Center,
+    Start,
+    EndOverlay,
 }
 
 #[derive(Clone)]
@@ -81,7 +83,7 @@ fn scaffold_inner(
     instance_id: u64,
 ) -> View {
     let insets = window_insets();
-    let (itop, ibottom, iime, ileft, iright) = if config.owns_window_insets {
+    let (itop, ibottom, _iime, ileft, iright) = if config.owns_window_insets {
         (
             Px(insets.top).to_dp(),
             Px(insets.bottom).to_dp(),
@@ -117,9 +119,9 @@ fn scaffold_inner(
         itop
     };
     let bottom_reserved = if has_bottom {
-        max_dp(ibottom + iime, ibottom + iime + Dp(measured_bottom))
+        max_dp(ibottom, ibottom + Dp(measured_bottom))
     } else {
-        ibottom + iime
+        ibottom
     };
     let content_padding = PaddingValues {
         top: top_reserved,
@@ -150,7 +152,7 @@ fn scaffold_inner(
                 Some(Dp::ZERO),
                 None,
                 Some(Dp::ZERO),
-                Some(ibottom + iime),
+                Some(ibottom),
             ),
         )
     });
@@ -169,6 +171,18 @@ fn scaffold_inner(
                 None,
                 Some(ScaffoldDefaults::FAB_MARGIN + iright),
                 Some(bottom),
+            ),
+            FabPosition::Start => Modifier::new().absolute().inset(
+                Some(ScaffoldDefaults::FAB_MARGIN + ileft),
+                None,
+                None,
+                Some(bottom),
+            ),
+            FabPosition::EndOverlay => Modifier::new().absolute().inset(
+                None,
+                None,
+                Some(ScaffoldDefaults::FAB_MARGIN + iright),
+                Some(ibottom + ScaffoldDefaults::FAB_MARGIN),
             ),
             FabPosition::Center => Modifier::new()
                 .absolute()
@@ -191,12 +205,9 @@ fn scaffold_inner(
     });
     let snackbar_bottom = if has_fab {
         let fab_height = measured_fab.max(config.floating_action_button_fallback_height.0);
-        bottom_reserved
-            + ScaffoldDefaults::FAB_MARGIN
-            + Dp(fab_height)
-            + ScaffoldDefaults::FAB_MARGIN
+        bottom_reserved + Dp(fab_height) + ScaffoldDefaults::FAB_MARGIN
     } else {
-        bottom_reserved + ScaffoldDefaults::FAB_MARGIN
+        bottom_reserved
     };
     let snackbar = config.snackbar_host.map(|host| {
         Box(Modifier::new()

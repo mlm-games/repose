@@ -98,24 +98,35 @@ impl Default for BadgedBoxConfig {
 
 /// Wraps `content` and shows a `badge` anchored to the top-end corner.
 pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
-    let (top, right) = if config.has_content {
+    let instance_id = remember(unique_component_id);
+    let badge_size =
+        remember_mutable_with_key(format!("badged_size_{instance_id}"), || (0.0f32, 0.0f32));
+    let (measured_w, measured_h) = *badge_size.get();
+    let has_content = config.has_content || measured_w > Dp(6.0).to_px().0;
+    let (top, right) = if has_content {
         (
-            (config.content_offset_y - BadgeDefaults::LABEL_HEIGHT).max(Dp::ZERO),
-            (config.content_offset_x - BadgeDefaults::LABEL_MIN_WIDTH).max(Dp::ZERO),
+            config.content_offset_y - Px(measured_h).to_dp(),
+            config.content_offset_x - Px(measured_w).to_dp(),
         )
     } else {
         (
-            (config.dot_offset_y - BadgeDefaults::DOT_SIZE).max(Dp::ZERO),
-            (config.dot_offset_x - BadgeDefaults::DOT_SIZE).max(Dp::ZERO),
+            config.dot_offset_y - Px(measured_h).to_dp(),
+            config.dot_offset_x - Px(measured_w).to_dp(),
         )
     };
-
+    let size_capture = badge_size.clone();
     Box(config.modifier.flex_shrink(0.0)).child((
         content,
         Box(Modifier::new()
             .absolute()
             .inset(None, Some(top), Some(right), None)
             .flex_shrink(0.0)
+            .on_size_changed(move |size| {
+                let current = *size_capture.get();
+                if current != (size.x, size.y) {
+                    size_capture.set((size.x, size.y));
+                }
+            })
             .hit_passthrough())
         .child(badge),
     ))

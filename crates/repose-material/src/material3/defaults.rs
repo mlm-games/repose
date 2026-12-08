@@ -276,7 +276,10 @@ impl CardDefaults {
         theme().on_surface
     }
     pub fn disabled_container_color() -> Color {
-        theme().surface_variant.with_alpha_f32(0.38)
+        theme()
+            .surface_variant
+            .with_alpha_f32(0.38)
+            .composite_over(theme().surface_container_highest)
     }
     pub fn disabled_content_color() -> Color {
         theme().on_surface.with_alpha_f32(0.38)

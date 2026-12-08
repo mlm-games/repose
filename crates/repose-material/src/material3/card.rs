@@ -60,13 +60,18 @@ pub fn Card(config: CardConfig, content: impl FnOnce() -> View) -> View {
         .clone()
         .map(Rc::new)
         .unwrap_or_else(|| remember(MutableInteractionSource::new));
+    let shape_radius = if config.shape_radius == CardDefaults::SHAPE_RADIUS {
+        theme().shapes.medium
+    } else {
+        config.shape_radius
+    };
     let mut m = config
         .modifier
         .background(bg)
-        .clip_rounded(config.shape_radius)
+        .clip_rounded(shape_radius)
         .interaction_source(&source);
     if let Some((w, c)) = config.border {
-        m = m.border(w, c, config.shape_radius);
+        m = m.border(w, c, shape_radius);
     }
     if let Some(se) = config.state_elevation {
         m = m.state_elevation(if config.enabled {
@@ -78,7 +83,7 @@ pub fn Card(config: CardConfig, content: impl FnOnce() -> View) -> View {
                 focused: Dp::ZERO,
                 pressed: Dp::ZERO,
                 dragged: Dp::ZERO,
-                disabled: Dp::ZERO,
+                disabled: se.disabled,
             }
         });
     } else if config.tonal_elevation.0 > 0.0 {
@@ -93,35 +98,59 @@ pub fn Card(config: CardConfig, content: impl FnOnce() -> View) -> View {
 /// M3 Elevated Card - card with elevation.
 pub fn ElevatedCard(config: CardConfig, content: impl FnOnce() -> View) -> View {
     let th = theme();
-    Card(
-        CardConfig {
-            disabled_container_color: theme().surface.with_alpha_f32(0.38),
-            container_color: CardDefaults::elevated_container_color(),
-            state_elevation: Some(StateElevation {
-                default: th.elevation.level1,
-                hovered: th.elevation.level2,
-                focused: th.elevation.level1,
-                pressed: th.elevation.level1,
-                dragged: th.elevation.level4,
-                disabled: Dp::ZERO,
-            }),
-            ..config
-        },
-        content,
-    )
+    let mut config = config;
+    if config.container_color == CardDefaults::filled_container_color() {
+        config.container_color = CardDefaults::elevated_container_color();
+    }
+    if config.disabled_container_color == CardDefaults::disabled_container_color() {
+        config.disabled_container_color = th.surface;
+    }
+    if config.state_elevation.is_none() {
+        config.state_elevation = Some(StateElevation {
+            default: th.elevation.level1,
+            hovered: th.elevation.level2,
+            focused: th.elevation.level1,
+            pressed: th.elevation.level1,
+            dragged: th.elevation.level4,
+            disabled: th.elevation.level1,
+        });
+    }
+    Card(config, content)
 }
 
 /// M3 Outlined Card - card with border outline.
 pub fn OutlinedCard(config: CardConfig, content: impl FnOnce() -> View) -> View {
-    Card(
-        CardConfig {
-            disabled_container_color: theme().surface,
-            container_color: CardDefaults::outlined_container_color(),
-            border: Some((Dp(1.0), CardDefaults::outlined_border_color())),
-            ..config
-        },
-        content,
-    )
+    let th = theme();
+    let mut config = config;
+    if config.container_color == CardDefaults::filled_container_color() {
+        config.container_color = CardDefaults::outlined_container_color();
+    }
+    if config.disabled_container_color == CardDefaults::disabled_container_color() {
+        config.disabled_container_color = th.surface;
+    }
+    if config.border.is_none() {
+        let border_color = if config.enabled {
+            CardDefaults::outlined_border_color()
+        } else {
+            th.outline
+                .with_alpha_f32(0.12)
+                .composite_over(th.surface_container_low)
+        };
+        config.border = Some((Dp(1.0), border_color));
+    }
+    Card(config, content)
+}
+
+fn card_clickable_elevation() -> StateElevation {
+    let th = theme();
+    StateElevation {
+        default: Dp::ZERO,
+        hovered: th.elevation.level1,
+        focused: Dp::ZERO,
+        pressed: Dp::ZERO,
+        dragged: th.elevation.level3,
+        disabled: Dp::ZERO,
+    }
 }
 
 fn card_state_colors(bg: Color) -> StateColors {
@@ -187,6 +216,10 @@ pub fn ClickableCard(
     } else {
         th.surface_container_highest
     };
+    let mut config = config;
+    if config.state_elevation.is_none() {
+        config.state_elevation = Some(card_clickable_elevation());
+    }
     clickable_card_impl(on_click, modifier, bg, th.shapes.medium, config, content)
 }
 
@@ -198,26 +231,26 @@ pub fn ClickableElevatedCard(
     content: impl FnOnce() -> View,
 ) -> View {
     let th = theme();
-    let cfg = CardConfig {
-        disabled_container_color: th.surface.with_alpha_f32(0.38),
-        state_elevation: Some(StateElevation {
+    let mut config = config;
+    if config.disabled_container_color == CardDefaults::disabled_container_color() {
+        config.disabled_container_color = th.surface;
+    }
+    if config.state_elevation.is_none() {
+        config.state_elevation = Some(StateElevation {
             default: th.elevation.level1,
             hovered: th.elevation.level2,
             focused: th.elevation.level1,
             pressed: th.elevation.level1,
             dragged: th.elevation.level4,
-            disabled: Dp::ZERO,
-        }),
-        ..config
+            disabled: th.elevation.level1,
+        });
+    }
+    let bg = if config.container_color == CardDefaults::filled_container_color() {
+        CardDefaults::elevated_container_color()
+    } else {
+        config.container_color
     };
-    clickable_card_impl(
-        on_click,
-        modifier,
-        th.surface_container_low,
-        th.shapes.medium,
-        cfg,
-        content,
-    )
+    clickable_card_impl(on_click, modifier, bg, th.shapes.medium, config, content)
 }
 
 /// M3 Clickable Outlined Card - interactive card with border.
@@ -228,16 +261,24 @@ pub fn ClickableOutlinedCard(
     content: impl FnOnce() -> View,
 ) -> View {
     let th = theme();
-    let cfg = CardConfig {
-        border: Some((Dp(1.0), th.outline_variant)),
-        ..config
+    let mut config = config;
+    if config.border.is_none() {
+        let border_color = if config.enabled {
+            th.outline_variant
+        } else {
+            th.outline
+                .with_alpha_f32(0.12)
+                .composite_over(th.surface_container_low)
+        };
+        config.border = Some((Dp(1.0), border_color));
+    }
+    if config.state_elevation.is_none() {
+        config.state_elevation = Some(card_clickable_elevation());
+    }
+    let bg = if config.container_color == CardDefaults::filled_container_color() {
+        th.surface
+    } else {
+        config.container_color
     };
-    clickable_card_impl(
-        on_click,
-        modifier,
-        th.surface,
-        th.shapes.medium,
-        cfg,
-        content,
-    )
+    clickable_card_impl(on_click, modifier, bg, th.shapes.medium, config, content)
 }
