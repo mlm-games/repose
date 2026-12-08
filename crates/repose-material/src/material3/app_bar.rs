@@ -88,10 +88,17 @@ fn appbar_settle_spec() -> repose_core::animation::AnimationSpec {
     ))
 }
 
+fn cancel_appbar_settle(settle: &Rc<RefCell<Option<AppBarSettle>>>) {
+    *settle.borrow_mut() = None;
+}
+
 fn tick_appbar_settle(settle: &Rc<RefCell<Option<AppBarSettle>>>, off: &Signal<f32>) -> bool {
-    let mut guard = settle.borrow_mut();
-    let Some(mut state) = guard.take() else {
-        return false;
+    let mut state = {
+        let mut guard = settle.borrow_mut();
+        let Some(state) = guard.take() else {
+            return false;
+        };
+        state
     };
     let still = if state.snap.is_none() {
         let still_animating = state.decay.update_decay(0.95, 0.5);
@@ -125,7 +132,10 @@ fn tick_appbar_settle(settle: &Rc<RefCell<Option<AppBarSettle>>>, off: &Signal<f
         still_animating
     };
     if still {
-        *guard = Some(state);
+        let mut guard = settle.borrow_mut();
+        if guard.is_none() {
+            *guard = Some(state);
+        }
     }
     still
 }
@@ -226,7 +236,7 @@ impl TopAppBarScrollBehavior {
                     let ov = ov.clone();
                     let settle = settle.clone();
                     move |d: Vec2, _source| -> Vec2 {
-                        *settle.borrow_mut() = None;
+                        cancel_appbar_settle(&settle);
                         if d.y > 0.0 {
                             ov.set((ov.get() + d.y).max(0.0));
                             repose_core::request_frame();
@@ -246,7 +256,7 @@ impl TopAppBarScrollBehavior {
                     .on_pre_scroll({
                         let settle = settle.clone();
                         move |d: Vec2, _source| -> Vec2 {
-                            *settle.borrow_mut() = None;
+                            cancel_appbar_settle(&settle);
                             let mut consumed = Vec2::ZERO;
                             let current = off.get();
                             if d.y > 0.0 {
@@ -299,7 +309,7 @@ impl TopAppBarScrollBehavior {
                     let off = off.clone();
                     let settle = settle.clone();
                     move |d: Vec2, _source| -> Vec2 {
-                        *settle.borrow_mut() = None;
+                        cancel_appbar_settle(&settle);
                         let mut consumed = Vec2::ZERO;
                         if d.y > 0.0 {
                             // Scrolling down -> collapse bar

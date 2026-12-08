@@ -71,6 +71,72 @@ static NAVRAIL_COUNTER: AtomicU64 = AtomicU64::new(0);
 ///
 /// Typically placed on the left side of the screen. Contains navigation items
 /// (icon + label) with animated selection indicator.
+fn rail_top_children(
+    header: Option<View>,
+    fab: Option<View>,
+    horizontal: Dp,
+    centered: bool,
+) -> Vec<View> {
+    let mut children: Vec<View> = Vec::new();
+    let has_header = header.is_some();
+    let has_fab = fab.is_some();
+    let align = |m: Modifier| {
+        if centered {
+            m.align_self(AlignSelf::CENTER)
+        } else {
+            m
+        }
+    };
+    if let Some(h) = header {
+        children.push(
+            Box(align(Modifier::new().padding_values(PaddingValues {
+                left: horizontal,
+                right: horizontal,
+                top: Dp(12.0),
+                bottom: Dp(12.0),
+            })))
+            .child(h),
+        );
+    }
+    if let Some(f) = fab {
+        children.push(
+            Box(align(Modifier::new().padding_values(PaddingValues {
+                left: horizontal,
+                right: horizontal,
+                top: Dp(8.0),
+                bottom: Dp(8.0),
+            })))
+            .child(f),
+        );
+    }
+    if has_header || has_fab {
+        children.push(Box(Modifier::new().fill_max_width().height(Dp(8.0))));
+    }
+    children
+}
+
+fn rail_item_colors(
+    config: &NavigationRailConfig,
+    selected: bool,
+    enabled: bool,
+) -> (Color, Color) {
+    let icon = if !enabled {
+        config.unselected_icon_color.with_alpha_f32(0.38)
+    } else if selected {
+        config.selected_icon_color
+    } else {
+        config.unselected_icon_color
+    };
+    let label = if !enabled {
+        config.unselected_text_color.with_alpha_f32(0.38)
+    } else if selected {
+        config.selected_text_color
+    } else {
+        config.unselected_text_color
+    };
+    (icon, label)
+}
+
 pub fn NavigationRail(
     selected_index: usize,
     items: Vec<NavRailItem>,
@@ -82,64 +148,14 @@ pub fn NavigationRail(
     let id = remember(|| NAVRAIL_COUNTER.fetch_add(1, Ordering::Relaxed));
     let default_effects = AnimationSpec::spring_crit(40.0);
 
-    let mut top_children: Vec<View> = Vec::new();
+    let top_children = rail_top_children(header, fab, Dp(12.0), true);
     let mut item_views: Vec<View> = Vec::new();
-
-    let has_header = header.is_some();
-    let has_fab = fab.is_some();
-
-    if let Some(h) = header {
-        top_children.push(
-            Box(Modifier::new()
-                .padding_values(PaddingValues {
-                    left: Dp(12.0),
-                    right: Dp(12.0),
-                    top: Dp(12.0),
-                    bottom: Dp(12.0),
-                })
-                .align_self(AlignSelf::CENTER))
-            .child(h),
-        );
-    }
-
-    if let Some(f) = fab {
-        top_children.push(
-            Box(Modifier::new()
-                .padding_values(PaddingValues {
-                    left: Dp(12.0),
-                    right: Dp(12.0),
-                    top: Dp(8.0),
-                    bottom: Dp(8.0),
-                })
-                .align_self(AlignSelf::CENTER))
-            .child(f),
-        );
-    }
-
-    if has_header || has_fab {
-        top_children.push(Box(Modifier::new().fill_max_width().height(Dp(8.0))));
-    }
 
     for (i, item) in items.into_iter().enumerate() {
         let selected = i == selected_index;
         let is_enabled = item.enabled;
 
-        let disabled_icon = config.unselected_icon_color.with_alpha_f32(0.38);
-        let disabled_text = config.unselected_text_color.with_alpha_f32(0.38);
-        let icon_target = if !is_enabled {
-            disabled_icon
-        } else if selected {
-            config.selected_icon_color
-        } else {
-            config.unselected_icon_color
-        };
-        let label_target = if !is_enabled {
-            disabled_text
-        } else if selected {
-            config.selected_text_color
-        } else {
-            config.unselected_text_color
-        };
+        let (icon_target, label_target) = rail_item_colors(&config, selected, is_enabled);
         let fg = animate_color(format!("nr_fg_{}_{}", id, i), icon_target, default_effects);
         let fg_label = animate_color(format!("nr_fl_{}_{}", id, i), label_target, default_effects);
         let bg = animate_color(
@@ -317,55 +333,13 @@ fn wide_expanded_rail(
     let default_effects = AnimationSpec::spring_crit(40.0);
     let width = Dp(config.width.0.clamp(220.0, 360.0));
 
-    let mut top_children: Vec<View> = Vec::new();
-    let has_header = header.is_some();
-    let has_fab = fab.is_some();
-    if let Some(h) = header {
-        top_children.push(
-            Box(Modifier::new().padding_values(PaddingValues {
-                left: Dp(16.0),
-                right: Dp(16.0),
-                top: Dp(12.0),
-                bottom: Dp(12.0),
-            }))
-            .child(h),
-        );
-    }
-    if let Some(f) = fab {
-        top_children.push(
-            Box(Modifier::new().padding_values(PaddingValues {
-                left: Dp(16.0),
-                right: Dp(16.0),
-                top: Dp(8.0),
-                bottom: Dp(8.0),
-            }))
-            .child(f),
-        );
-    }
-    if has_header || has_fab {
-        top_children.push(Box(Modifier::new().fill_max_width().height(Dp(8.0))));
-    }
+    let top_children = rail_top_children(header, fab, Dp(16.0), false);
 
     let mut item_views: Vec<View> = Vec::new();
     for (i, item) in items.into_iter().enumerate() {
         let selected = i == selected_index;
         let is_enabled = item.enabled;
-        let disabled_icon = config.unselected_icon_color.with_alpha_f32(0.38);
-        let disabled_text = config.unselected_text_color.with_alpha_f32(0.38);
-        let icon_target = if !is_enabled {
-            disabled_icon
-        } else if selected {
-            config.selected_icon_color
-        } else {
-            config.unselected_icon_color
-        };
-        let label_target = if !is_enabled {
-            disabled_text
-        } else if selected {
-            config.selected_text_color
-        } else {
-            config.unselected_text_color
-        };
+        let (icon_target, label_target) = rail_item_colors(&config, selected, is_enabled);
         let fg_icon = animate_color(format!("wr_fi_{}_{}", id, i), icon_target, default_effects);
         let fg_label = animate_color(format!("wr_fl_{}_{}", id, i), label_target, default_effects);
         let bg = animate_color(

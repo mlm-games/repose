@@ -1059,7 +1059,8 @@ impl ScrollState {
         if self.fling_dispatched.get() {
             return;
         }
-        if let Some(ref parent) = *self.parent_connection.borrow() {
+        let parent = self.parent_connection.borrow().clone();
+        if let Some(parent) = parent {
             self.fling_dispatched.set(true);
             parent.dispatch_post_fling(Vec2::ZERO, velocity, NestedScrollSource::UserInput);
         }
@@ -1389,7 +1390,8 @@ impl HorizontalScrollState {
         if self.fling_dispatched.get() {
             return;
         }
-        if let Some(ref parent) = *self.parent_connection.borrow() {
+        let parent = self.parent_connection.borrow().clone();
+        if let Some(parent) = parent {
             self.fling_dispatched.set(true);
             parent.dispatch_post_fling(Vec2::ZERO, velocity, NestedScrollSource::UserInput);
         }
@@ -1656,111 +1658,22 @@ impl ScrollStateXY {
     pub fn set_offset_xy(&self, x: f32, y: f32) {
         let max_x = (self.c_w.get() - self.vp_w.get()).max(0.0);
         let max_y = (self.c_h.get() - self.vp_h.get()).max(0.0);
-        self.off_x.set(clamp_offset(x, max_x));
-        self.off_y.set(clamp_offset(y, max_y));
-    }
-    fn clamp(&self) {
-        let max_x = (self.c_w.get() - self.vp_w.get()).max(0.0);
-        let max_y = (self.c_h.get() - self.vp_h.get()).max(0.0);
-        self.off_x.update(|x| *x = clamp_offset(*x, max_x));
-        self.off_y.update(|y| *y = clamp_offset(*y, max_y));
-    }
-    pub fn get(&self) -> (f32, f32) {
-        (self.off_x.get(), self.off_y.get())
-    }
-
-    fn os_scroll_axis(
-        off: &Signal<f32>,
-        os: &Signal<f32>,
-        overscroll_enabled: bool,
-        max_off: f32,
-        before: f32,
-        leftover: f32,
-        physics: &RefCell<ScrollPhysics>,
-    ) -> f32 {
-        if !overscroll_enabled || leftover.abs() < 0.001 {
-            return leftover;
-        }
-        let os_val = os.get();
-        // Recovering from an active rubber band: absorb the reverse delta first.
-        if os_val.abs() > 0.5 && os_val.signum() * leftover < 0.0 {
-            let reduction = leftover.abs().min(os_val.abs());
-            os.set(os_val - os_val.signum() * reduction);
-            let remainder = leftover - leftover.signum() * reduction;
-            if remainder.abs() > 0.5 {
-                let new_off = clamp_offset(before + remainder, max_off);
-                off.set(new_off);
-                let consumed = new_off - before;
-                physics.borrow_mut().record_nested_input(consumed);
-                return remainder - consumed;
-            }
-            return 0.0;
-        }
-
-        // At the edge, pushing further: stretch the rubber band.
-        let at_edge = (before <= 0.0 && leftover < 0.0) || (before >= max_off && leftover > 0.0);
-        if max_off > 5.0 && at_edge && leftover.abs() > 0.5 {
-            os.set(os_val + rubber_band(leftover, SCROLL_OVERSROLL_BAND_MAX));
-            physics.borrow_mut().record_nested_input(0.0);
-            return 0.0;
-        }
-        leftover
-    }
-    /// Apply a scroll delta from real user input; pre-empts any in-flight
-    /// fling. See [`ScrollState::scroll_immediate`].
-    pub fn scroll_immediate(&self, d: Vec2) -> Vec2 {
-        self.apply_delta(d, DeltaVelocity::User)
-    }
-
-    /// Apply leftover from a nested child without cancelling this container's
-    /// own fling. See [`ScrollState::scroll_nested`].
-    pub fn scroll_nested(&self, d: Vec2) -> Vec2 {
-        self.apply_delta(d, DeltaVelocity::Nested)
-    }
-
-    /// Source-aware delta application; wheel deltas never seed a fling.
-    pub fn apply_delta_with_source(&self, d: Vec2, source: ScrollSource) -> Vec2 {
-        let mode = if source == ScrollSource::Wheel {
-            DeltaVelocity::Wheel
-        } else {
-            DeltaVelocity::User
-        };
-        self.apply_delta(d, mode)
-    }
-
-    fn apply_delta(&self, d: Vec2, mode: DeltaVelocity) -> Vec2 {
-        let d = Vec2 {
-            x: if d.x.is_finite() { d.x } else { 0.0 },
-            y: if d.y.is_finite() { d.y } else { 0.0 },
-        };
-        let max_x = (self.c_w.get() - self.vp_w.get()).max(0.0);
-        let max_y = (self.c_h.get() - self.vp_h.get()).max(0.0);
         let (bx, by) = (self.off_x.get(), self.off_y.get());
-
-        let nx = clamp_offset(bx + d.x, max_x);
-        let ny = clamp_offset(by + d.y, max_y);
-        self.off_x.set(nx);
-        self.off_y.set(ny);
-        let (cx, cy) = (nx - bx, ny - by);
 
         let mut px = self.physics_x.borrow_mut();
         let mut py = self.physics_y.borrow_mut();
-        match mode {
-            DeltaVelocity::User => {
-                self.fling_dispatched.set(false);
-                px.record_user_input(cx);
-                py.record_user_input(cy);
-            }
-            DeltaVelocity::Nested => {
-                px.record_nested_input(cx);
-                py.record_nested_input(cy);
-            }
-            DeltaVelocity::Wheel => {
-                px.clear_velocity();
-                py.clear_velocity();
-            }
-        }
+        let new_x = px.tick_integrate(bx, 0.0, max_x);
+        let new_y = py.tick_integrate(by, 0.0, max_y);
+        let running = px.animating || py.animating;
+        let clamped_x = px.take_clamped_velocity();
+        let clamped_y = py.take_clamped_velocity();
         drop((px, py));
+        if let Some(v) = new_x {
+            self.off_x.set(v);
+        }
+        if let Some(v) = new_y {
+            self.off_y.set(v);
+        }
 
         Vec2 {
             x: d.x - cx,
@@ -1780,7 +1693,8 @@ impl ScrollStateXY {
         if self.fling_dispatched.get() {
             return;
         }
-        if let Some(ref parent) = *self.parent_connection.borrow() {
+        let parent = self.parent_connection.borrow().clone();
+        if let Some(parent) = parent {
             self.fling_dispatched.set(true);
             parent.dispatch_post_fling(Vec2::ZERO, velocity, NestedScrollSource::UserInput);
         }
@@ -1817,14 +1731,6 @@ impl ScrollStateXY {
         let dt = (now - self.prev_tick.get()).as_secs_f32().min(0.1);
         self.prev_tick.set(now);
 
-        {
-            let mut px = self.physics_x.borrow_mut();
-            let mut py = self.physics_y.borrow_mut();
-            px.sync_generation();
-            py.sync_generation();
-            px.settle_after_touch();
-            py.settle_after_touch();
-        }
         if touch_gesture_active() {
             return false;
         }
