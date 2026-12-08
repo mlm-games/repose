@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use repose_core::animation::AnimationSpec;
 use repose_core::*;
 use repose_ui::{
-    Box, Column, Text, TextStyle, ViewExt,
+    Box, Column, Row, Text, TextStyle, ViewExt,
     anim::{animate_color, animate_f32, animate_f32_from},
 };
 
@@ -305,6 +305,171 @@ pub fn NavigationRail(
     ))
 }
 
+fn wide_expanded_rail(
+    selected_index: usize,
+    items: Vec<NavRailItem>,
+    header: Option<View>,
+    fab: Option<View>,
+    config: NavigationRailConfig,
+) -> View {
+    let th = theme();
+    let id = remember(|| NAVRAIL_COUNTER.fetch_add(1, Ordering::Relaxed));
+    let default_effects = AnimationSpec::spring_crit(40.0);
+    let width = Dp(config.width.0.clamp(220.0, 360.0));
+
+    let mut top_children: Vec<View> = Vec::new();
+    let has_header = header.is_some();
+    let has_fab = fab.is_some();
+    if let Some(h) = header {
+        top_children.push(
+            Box(Modifier::new().padding_values(PaddingValues {
+                left: Dp(16.0),
+                right: Dp(16.0),
+                top: Dp(12.0),
+                bottom: Dp(12.0),
+            }))
+            .child(h),
+        );
+    }
+    if let Some(f) = fab {
+        top_children.push(
+            Box(Modifier::new().padding_values(PaddingValues {
+                left: Dp(16.0),
+                right: Dp(16.0),
+                top: Dp(8.0),
+                bottom: Dp(8.0),
+            }))
+            .child(f),
+        );
+    }
+    if has_header || has_fab {
+        top_children.push(Box(Modifier::new().fill_max_width().height(Dp(8.0))));
+    }
+
+    let mut item_views: Vec<View> = Vec::new();
+    for (i, item) in items.into_iter().enumerate() {
+        let selected = i == selected_index;
+        let is_enabled = item.enabled;
+        let disabled_icon = config.unselected_icon_color.with_alpha_f32(0.38);
+        let disabled_text = config.unselected_text_color.with_alpha_f32(0.38);
+        let icon_target = if !is_enabled {
+            disabled_icon
+        } else if selected {
+            config.selected_icon_color
+        } else {
+            config.unselected_icon_color
+        };
+        let label_target = if !is_enabled {
+            disabled_text
+        } else if selected {
+            config.selected_text_color
+        } else {
+            config.unselected_text_color
+        };
+        let fg_icon = animate_color(format!("wr_fi_{}_{}", id, i), icon_target, default_effects);
+        let fg_label = animate_color(format!("wr_fl_{}_{}", id, i), label_target, default_effects);
+        let bg = animate_color(
+            format!("wr_bg_{}_{}", id, i),
+            if selected {
+                config.indicator_color
+            } else {
+                Color::TRANSPARENT
+            },
+            default_effects,
+        );
+        let cb = item.on_click.clone();
+        let wr_source: Rc<MutableInteractionSource> = item
+            .interaction_source
+            .clone()
+            .map(Rc::new)
+            .unwrap_or_else(|| remember(MutableInteractionSource::new));
+        let badge = item.badge;
+        let label = item.label.clone();
+        let mut item_m = Modifier::new()
+            .fill_max_width()
+            .min_height(Dp(56.0))
+            .clip_rounded(Dp(28.0))
+            .semantics(Semantics::new(Role::Tab).with_label(&label));
+        item_m =
+            super::util::apply_m3_clickable(item_m, &wr_source, fg_icon, is_enabled, move || cb());
+        let row_children: View = Row(Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::CENTER)
+            .padding_values(PaddingValues {
+                left: Dp(20.0),
+                right: Dp(20.0),
+                top: Dp::ZERO,
+                bottom: Dp::ZERO,
+            }))
+        .child((
+            Box(Modifier::new()
+                .size(Dp(56.0), Dp(56.0))
+                .content_alignment(Alignment::Center))
+            .child(with_content_color(fg_icon, move || item.icon)),
+            Box(Modifier::new().width(Dp(8.0))),
+            Text(label)
+                .color(fg_label)
+                .size(th.typography.label_large)
+                .single_line(),
+            badge
+                .map(|b| {
+                    Box(Modifier::new().padding_values(PaddingValues {
+                        left: Dp(8.0),
+                        ..PaddingValues::default()
+                    }))
+                    .child(b)
+                })
+                .unwrap_or(Box(Modifier::new())),
+        ));
+        item_views.push(
+            Box(item_m).child((
+                Box(Modifier::new()
+                    .absolute()
+                    .inset(
+                        Some(Dp::ZERO),
+                        Some(Dp::ZERO),
+                        Some(Dp::ZERO),
+                        Some(Dp::ZERO),
+                    )
+                    .fill_max_size()
+                    .background(bg)
+                    .clip_rounded(Dp(28.0))),
+                row_children,
+            )),
+        );
+    }
+
+    Column(
+        Modifier::new()
+            .padding_values(PaddingValues {
+                top: Dp(4.0),
+                ..PaddingValues::default()
+            })
+            .width(width)
+            .fill_max_height()
+            .background(config.container_color)
+            .align_items(AlignItems::START)
+            .semantics(Semantics::new(Role::Container).with_selectable_group())
+            .then(config.modifier),
+    )
+    .child((
+        Column(Modifier::new()).with_children(top_children),
+        Box(Modifier::new().flex_grow(1.0)).child(
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .gap(config.item_spacing)
+                    .padding_values(PaddingValues {
+                        left: Dp(12.0),
+                        right: Dp(12.0),
+                        ..PaddingValues::default()
+                    }),
+            )
+            .with_children(item_views),
+        ),
+    ))
+}
+
 pub fn WideNavigationRail(
     selected_index: usize,
     items: Vec<NavRailItem>,
@@ -312,9 +477,12 @@ pub fn WideNavigationRail(
     fab: Option<View>,
     config: NavigationRailConfig,
 ) -> View {
+    if config.width >= NavigationRailDefaults::EXPANDED_MIN_WIDTH {
+        return wide_expanded_rail(selected_index, items, header, fab, config);
+    }
     let mut config = config;
-    if config.width.0 < 120.0 {
-        config.width = Dp(120.0);
+    if config.width < NavigationRailDefaults::COLLAPSED_WIDTH {
+        config.width = NavigationRailDefaults::COLLAPSED_WIDTH;
     }
     NavigationRail(selected_index, items, header, fab, config)
 }

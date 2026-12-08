@@ -796,6 +796,9 @@ pub struct NavigationRailDefaults;
 
 impl NavigationRailDefaults {
     pub const WIDTH: Dp = Dp(80.0);
+    pub const COLLAPSED_WIDTH: Dp = Dp(96.0);
+    pub const EXPANDED_MIN_WIDTH: Dp = Dp(220.0);
+    pub const EXPANDED_MAX_WIDTH: Dp = Dp(360.0);
     pub const ITEM_RADIUS: Dp = Dp(16.0);
     pub const ITEM_MIN_HEIGHT: Dp = Dp(56.0);
     pub const ITEM_ACTIVE_INDICATOR_OPACITY: f32 = 1.0;
