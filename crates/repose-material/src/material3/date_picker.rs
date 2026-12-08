@@ -4,7 +4,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use repose_core::*;
-use repose_ui::{Box, Column, Row, Text, TextStyle, ViewExt};
+use repose_ui::{
+    Box, Column, Row, Text, TextStyle, ViewExt,
+    anim::{animate_color, animate_f32_from},
+};
 
 use super::*;
 
@@ -245,7 +248,7 @@ const MONTH_NAMES: [&str; 12] = [
     "December",
 ];
 
-const DOW_HEADERS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
+const DOW_HEADERS: [&str; 7] = ["S", "M", "T", "W", "T", "F", "S"];
 
 const MONTH_ABBR: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -370,6 +373,26 @@ pub fn DatePicker(
     });
     let is_input_mode = input_mode.get();
     let year_open = year_picker_open.get();
+    let prev_month_key =
+        remember_mutable_with_key(state.key("prev-month"), || year * 12 + month as i32);
+    let month_key = year * 12 + month as i32;
+    let prev_month_val = *prev_month_key.get();
+    let slide_direction = if month_key > prev_month_val {
+        1.0
+    } else if month_key < prev_month_val {
+        -1.0
+    } else {
+        0.0
+    };
+    if slide_direction != 0.0 {
+        prev_month_key.set(month_key);
+    }
+    let month_slide = animate_f32_from(
+        format!("dp_slide_{}", month_key),
+        slide_direction * 40.0,
+        0.0,
+        th.motion.default_spatial,
+    );
 
     let prev_month = {
         let s = state.clone();
@@ -566,6 +589,8 @@ pub fn DatePicker(
         .child((month_button, arrows))
     };
 
+    let start_dow = (start_dow + 1) % 7;
+
     let content: View = if is_input_mode {
         Box(Modifier::new()
             .fill_max_width()
@@ -659,7 +684,12 @@ pub fn DatePicker(
             .child(rows),
         )
     } else {
-        Column(Modifier::new().fill_max_width()).child({
+        Column(
+            Modifier::new()
+                .fill_max_width()
+                .offset(Dp(month_slide), Dp(0.0)),
+        )
+        .child({
             let slot = Dp(48.0);
             let mut rows: Vec<View> = Vec::new();
             let dow_headers: Vec<View> = DOW_HEADERS
@@ -706,16 +736,26 @@ pub fn DatePicker(
                             } else {
                                 config.colors.day_color
                             };
+                            let cell_bg = animate_color(
+                                format!("dp_bg_{}_{}_{}", year, month, day_num),
+                                if is_selected {
+                                    config.colors.selected_day_container_color
+                                } else {
+                                    Color::TRANSPARENT
+                                },
+                                th.motion.color,
+                            );
+                            let cell_fg = animate_color(
+                                format!("dp_fg_{}_{}_{}", year, month, day_num),
+                                day_color,
+                                th.motion.color,
+                            );
                             let mut cell_mod = Modifier::new()
                                 .size(
                                     DatePickerDefaults::DATE_CELL_SIZE,
                                     DatePickerDefaults::DATE_CELL_SIZE,
                                 )
-                                .background(if is_selected {
-                                    config.colors.selected_day_container_color
-                                } else {
-                                    Color::TRANSPARENT
-                                })
+                                .background(cell_bg)
                                 .clip_rounded(DatePickerDefaults::DATE_CELL_SIZE * 0.5)
                                 .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
                                     color: Some(theme().on_surface),
@@ -753,7 +793,7 @@ pub fn DatePicker(
                                     Box(cell_mod).child(
                                         Text(day_num.to_string())
                                             .size(th.typography.body_large)
-                                            .color(day_color),
+                                            .color(cell_fg),
                                     ),
                                 ),
                             );
@@ -773,6 +813,22 @@ pub fn DatePicker(
             rows
         })
     };
+
+    let mode_key = if is_input_mode {
+        "input"
+    } else if year_open {
+        "years"
+    } else {
+        "calendar"
+    };
+    let content_fade = animate_f32_from(
+        format!("dp_fade_{}", mode_key),
+        0.0,
+        1.0,
+        th.motion.fast_effects,
+    );
+    let mut content = content;
+    content.modifier = content.modifier.alpha(content_fade);
 
     Column(
         config
@@ -970,7 +1026,7 @@ pub fn DateRangePicker(
     let year = state.year.get();
     let month = state.month.get().clamp(1, 12);
     let dim = days_in_month(year, month);
-    let start_dow = first_day_of_month(year, month);
+    let start_dow = (first_day_of_month(year, month) + 1) % 7;
     let today = today_date();
     let (start, end) = (state.start.get(), state.end.get());
     let (lo, hi) = match (start, end) {
@@ -1114,17 +1170,27 @@ pub fn DateRangePicker(
                             } else {
                                 config.colors.day_color
                             };
+                            let cell_bg = animate_color(
+                                format!("dr_bg_{}_{}_{}", year, month, day_num),
+                                if is_endpoint {
+                                    config.colors.selected_day_container_color
+                                } else {
+                                    Color::TRANSPARENT
+                                },
+                                th.motion.color,
+                            );
+                            let cell_fg = animate_color(
+                                format!("dr_fg_{}_{}_{}", year, month, day_num),
+                                day_color,
+                                th.motion.color,
+                            );
                             let bar = in_range || (is_endpoint && lo != hi);
                             let mut inner_mod = Modifier::new()
                                 .size(
                                     DatePickerDefaults::DATE_CELL_SIZE,
                                     DatePickerDefaults::DATE_CELL_SIZE,
                                 )
-                                .background(if is_endpoint {
-                                    config.colors.selected_day_container_color
-                                } else {
-                                    Color::TRANSPARENT
-                                })
+                                .background(cell_bg)
                                 .clip_rounded(DatePickerDefaults::DATE_CELL_SIZE * 0.5)
                                 .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
                                     color: Some(theme().on_surface),
@@ -1161,7 +1227,7 @@ pub fn DateRangePicker(
                                     Box(inner_mod).child(
                                         Text(day_num.to_string())
                                             .size(th.typography.body_large)
-                                            .color(day_color),
+                                            .color(cell_fg),
                                     ),
                                 ),
                             );

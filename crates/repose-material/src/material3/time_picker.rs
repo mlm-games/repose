@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use repose_core::*;
-use repose_ui::{Box, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack};
+use repose_ui::{Box, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack, anim::animate_f32};
 
 use super::*;
 
@@ -362,7 +362,34 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
         DialMode::Hour24 => (hour24 % 12, if hour24 >= 12 { inner } else { outer }),
         DialMode::Minute => (minute, outer),
     };
-    let (x, y) = point(sel_value, sel_radius);
+    let target_turns = sel_value as f32 / divisions as f32;
+    let mode_key = match mode {
+        DialMode::Hour12 => "h12",
+        DialMode::Hour24 => "h24",
+        DialMode::Minute => "min",
+    };
+    let unwrapped = remember_mutable_with_key(format!("tdial_unwrap_{mode_key}"), || target_turns);
+    let prev_turns = *unwrapped.get();
+    let mut delta_turns = (target_turns - prev_turns).rem_euclid(1.0);
+    if delta_turns > 0.5 {
+        delta_turns -= 1.0;
+    }
+    let adjusted_turns = prev_turns + delta_turns;
+    if (adjusted_turns - prev_turns).abs() > f32::EPSILON {
+        unwrapped.set(adjusted_turns);
+    }
+    let hand_spec = theme().motion.default_spatial;
+    let animated_turns = animate_f32(
+        format!("tdial_angle_{mode_key}"),
+        adjusted_turns,
+        hand_spec.clone(),
+    );
+    let animated_radius = animate_f32(format!("tdial_radius_{mode_key}"), sel_radius, hand_spec);
+    let hand_angle = animated_turns * std::f32::consts::TAU;
+    let (x, y) = (
+        hand_angle.sin() * animated_radius,
+        -hand_angle.cos() * animated_radius,
+    );
     let circle = |diameter: f32, cx: f32, cy: f32, color: Color| {
         Modifier::new()
             .size(Dp(diameter), Dp(diameter))
@@ -371,7 +398,7 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
             .background(color)
     };
     let center = dial_size / 2.0;
-    let (normal_x, normal_y) = (-y / sel_radius, x / sel_radius);
+    let (normal_x, normal_y) = (-y / animated_radius, x / animated_radius);
     let track = ShapePath::new()
         .move_to(Dp(center + normal_x), Dp(center + normal_y))
         .line_to(Dp(center + x + normal_x), Dp(center + y + normal_y))
