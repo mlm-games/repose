@@ -864,12 +864,13 @@ impl LayoutEngine {
                                     let mut out = Vec::new();
                                     let mut line_start = start;
                                     let mut best_break = line_start;
-                                    let mut unconsumed_start = start;
                                     let mut t = false;
-                                    for tok in text[line_start..end].split_word_bounds() {
-                                        let tok_abs_start = unconsumed_start;
-                                        let tok_abs_end = tok_abs_start + tok.len();
-                                        unconsumed_start = tok_abs_end;
+                                    let units =
+                                        repose_text::breakable_units(&text[line_start..end]);
+                                    for &(unit_start, unit_end) in &units {
+                                        let tok_abs_start = line_start + unit_start;
+                                        let tok_abs_end = line_start + unit_end;
+                                        let tok = &text[tok_abs_start..tok_abs_end];
                                         let w = width_of(line_start, tok_abs_end);
                                         if w <= wrap_w_px + 0.5 {
                                             best_break = tok_abs_end;

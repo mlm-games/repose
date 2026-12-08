@@ -3167,6 +3167,73 @@ fn push_trimmed_range_atomic(
     out.push((start, end));
 }
 
+fn is_closing_punctuation(ch: char) -> bool {
+    matches!(
+        ch,
+        ')' | ']'
+            | '}'
+            | '>'
+            | '.'
+            | ','
+            | ';'
+            | ':'
+            | '!'
+            | '?'
+            | '%'
+            | '\u{3009}'
+            | '\u{300B}'
+            | '\u{3015}'
+            | '\u{300D}'
+            | '\u{300F}'
+            | '\u{2019}'
+            | '\u{201D}'
+            | '\u{00BB}'
+            | '\u{203A}'
+            | '\u{2026}'
+    )
+}
+
+fn is_opening_punctuation(ch: char) -> bool {
+    matches!(
+        ch,
+        '(' | '['
+            | '{'
+            | '\u{3008}'
+            | '\u{300A}'
+            | '\u{3014}'
+            | '\u{300C}'
+            | '\u{300E}'
+            | '\u{00AB}'
+            | '\u{2039}'
+            | '\u{2018}'
+            | '\u{201C}'
+    )
+}
+
+/// Word-boundary tokens coalesced into units a line may break between.
+///
+/// UAX #14 forbids a break before closing punctuation and after opening
+/// punctuation, so `)` glues to the preceding word and `(` to the following
+/// one instead of becoming break opportunities of their own.
+pub fn breakable_units(text: &str) -> Vec<(usize, usize)> {
+    let mut units: Vec<(usize, usize)> = Vec::new();
+    for (start, token) in text.split_word_bound_indices() {
+        let end = start + token.len();
+        let trimmed = token.trim();
+        let closing = !trimmed.is_empty() && trimmed.chars().all(is_closing_punctuation);
+        let after_opening = units.last().is_some_and(|&(unit_start, unit_end)| {
+            let previous = text[unit_start..unit_end].trim();
+            !previous.is_empty() && previous.chars().all(is_opening_punctuation)
+        });
+        if (closing && !units.is_empty()) || after_opening {
+            units.last_mut().expect("unit exists").1 = end;
+        } else {
+            units.push((start, end));
+        }
+    }
+    units
+}
+
 fn wrap_one_hard_line_ranges(
     text: &str,
     max_width: f32,
@@ -3192,9 +3259,9 @@ fn wrap_one_hard_line_ranges(
     line_start = snap_start_to_atomic(atomic_ranges, line_start);
     let mut last_fit = Some(line_start);
 
-    for (raw_token_start, token) in text.split_word_bound_indices() {
+    for (raw_token_start, raw_token_end) in breakable_units(text) {
         let raw_token_start = raw_token_start.min(text.len());
-        let raw_token_end = (raw_token_start + token.len()).min(text.len());
+        let raw_token_end = raw_token_end.min(text.len());
         let token_start = snap_start_to_atomic(atomic_ranges, raw_token_start);
         let token_end = snap_end_to_atomic(atomic_ranges, raw_token_end).max(token_start);
         if token_end <= line_start {
@@ -3905,5 +3972,40 @@ mod tests {
             );
         });
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn wrap_never_breaks_before_closing_punctuation() {
+        let text = "Mages (Android - Xiaomi 2201116PI)";
+        let mut saw_two_line_wrap = false;
+        for width in (120..=400).map(|w| w as f32) {
+            let (ranges, _) = wrap_line_ranges_with_family(
+                text, 16.0, width, None, true, None, 400, 0, 0.0, None,
+            );
+            let lines: Vec<&str> = ranges
+                .iter()
+                .map(|&(start, end)| text[start..end].trim())
+                .filter(|line| !line.is_empty())
+                .collect();
+            for line in &lines {
+                let first = line.chars().next().expect("non-empty line");
+                assert!(
+                    !is_closing_punctuation(first),
+                    "line {line:?} starts with closing punctuation at width {width}"
+                );
+                let last = line.chars().last().expect("non-empty line");
+                assert!(
+                    !is_opening_punctuation(last),
+                    "line {line:?} ends with opening punctuation at width {width}"
+                );
+            }
+            if lines.len() == 2 && lines[1] == "2201116PI)" {
+                saw_two_line_wrap = true;
+            }
+        }
+        assert!(
+            saw_two_line_wrap,
+            "expected a width wrapping before the model token"
+        );
     }
 }
