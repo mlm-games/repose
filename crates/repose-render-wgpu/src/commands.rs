@@ -118,6 +118,20 @@ pub fn apply_render_commands(
                     handle, w, h, fds, fourcc, modifier, strides, offsets, color_info,
                 ),
             ),
+            RenderCommand::SetImageExternalTexture {
+                handle,
+                texture,
+                w,
+                h,
+            } => {
+                let result = match texture.0.downcast::<crate::ExternalTexturePayload>() {
+                    Ok(payload) => {
+                        renderer.set_image_external_texture(handle, payload.texture.clone(), w, h)
+                    }
+                    Err(_) => Err(anyhow::anyhow!("external texture payload type mismatch")),
+                };
+                ("SetImageExternalTexture", handle, result)
+            }
             RenderCommand::RemoveImage { handle } => {
                 renderer.remove_image(handle);
                 ("RemoveImage", handle, Ok(()))

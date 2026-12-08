@@ -46,6 +46,34 @@ fn mesh_uniform_stride(size: u64, base: u64) -> u64 {
 mod commands;
 pub use commands::RenderCommandFailure;
 pub use commands::RenderCommandReport;
+
+/// Payload carried through the render-command queue for images backed by a
+/// host-owned wgpu texture (for example a map renderer's frame). The
+/// renderer downcasts the queued `Arc<dyn Any>` to this type.
+pub struct ExternalTexturePayload {
+    pub texture: wgpu::Texture,
+}
+
+static CURRENT_DEVICE: std::sync::OnceLock<
+    std::sync::Mutex<Option<(wgpu::Device, wgpu::Queue, wgpu::TextureFormat)>>,
+> = std::sync::OnceLock::new();
+
+fn set_current_device(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat) {
+    let slot = CURRENT_DEVICE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some((device, queue, format));
+    }
+}
+
+/// The device, queue, and surface format of the most recently created
+/// renderer, for hosts that render into Repose's device (for example a
+/// map session presenting into an image). `None` before any renderer exists.
+pub fn current_device() -> Option<(wgpu::Device, wgpu::Queue, wgpu::TextureFormat)> {
+    CURRENT_DEVICE
+        .get()
+        .and_then(|slot| slot.lock().ok())
+        .and_then(|guard| guard.clone())
+}
 pub use commands::apply_render_commands;
 
 pub mod offscreen;
@@ -2445,6 +2473,16 @@ enum ImageTex {
         last_used_frame: u64,
         bytes: u64,
     },
+    /// Host-owned wgpu texture presented through the image path (for
+    /// example a map renderer's frame). Never evicted; replaced wholesale
+    /// by newer registrations under the same handle.
+    External {
+        tex: wgpu::Texture,
+        binds: ImageBinds,
+        w: u32,
+        h: u32,
+        last_used_frame: u64,
+    },
     Nv12 {
         tex_y: wgpu::Texture,
         tex_uv: wgpu::Texture,
@@ -2465,7 +2503,7 @@ impl ImageTex {
     fn evictable(&self) -> bool {
         match self {
             Self::Rgba { .. } => true,
-            Self::User { .. } => false,
+            Self::User { .. } | Self::External { .. } => false,
             Self::Nv12 { external, .. } => !*external,
         }
     }
@@ -4401,6 +4439,7 @@ impl WgpuSurfaceBackend {
             msaa_samples,
         )?
         .with_surface_format(format)?;
+        set_current_device(renderer.device.clone(), renderer.queue.clone(), format);
         let (fw, fh) = clamp_output_size(
             size.width,
             size.height,
@@ -4940,6 +4979,28 @@ impl WgpuSceneRenderer {
                 texture.height()
             );
         }
+        Ok(())
+    }
+
+    pub fn set_image_external_texture(
+        &mut self,
+        handle: u64,
+        texture: wgpu::Texture,
+        w: u32,
+        h: u32,
+    ) -> anyhow::Result<()> {
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let binds = self.create_image_binds(&view, "external image", None);
+        self.images.insert(
+            handle,
+            ImageTex::External {
+                tex: texture,
+                binds,
+                w,
+                h,
+                last_used_frame: self.frame_index,
+            },
+        );
         Ok(())
     }
 
@@ -5681,6 +5742,7 @@ impl WgpuSceneRenderer {
                 ImageTex::Rgba { bytes, .. }
                 | ImageTex::Nv12 { bytes, .. }
                 | ImageTex::User { bytes, .. } => *bytes,
+                ImageTex::External { .. } => 0,
             })
             .unwrap_or(0);
         let projected = self
@@ -5727,6 +5789,7 @@ impl WgpuSceneRenderer {
                 ImageTex::Rgba { bytes, .. } => *bytes,
                 ImageTex::Nv12 { bytes, .. } => *bytes,
                 ImageTex::User { bytes, .. } => *bytes,
+                ImageTex::External { .. } => 0,
             };
             self.image_bytes_total = self.image_bytes_total.saturating_sub(b);
         }
@@ -5745,6 +5808,7 @@ impl WgpuSceneRenderer {
             ImageTex::Rgba { bytes, .. } => *bytes,
             ImageTex::Nv12 { bytes, .. } => *bytes,
             ImageTex::User { bytes, .. } => *bytes,
+            ImageTex::External { .. } => 0,
         };
         self.image_bytes_total = self.image_bytes_total.saturating_sub(b);
         b
@@ -5814,6 +5878,15 @@ impl WgpuSceneRenderer {
                     Some((*w, *h, false))
                 }
                 ImageTex::User {
+                    w,
+                    h,
+                    last_used_frame,
+                    ..
+                } => {
+                    *last_used_frame = self.frame_index;
+                    Some((*w, *h, false))
+                }
+                ImageTex::External {
                     w,
                     h,
                     last_used_frame,
@@ -6016,6 +6089,9 @@ impl WgpuSceneRenderer {
                 ImageTex::User {
                     last_used_frame, ..
                 } => *last_used_frame,
+                ImageTex::External {
+                    last_used_frame, ..
+                } => *last_used_frame,
                 ImageTex::Nv12 {
                     last_used_frame, ..
                 } => *last_used_frame,
@@ -6113,6 +6189,9 @@ impl WgpuSceneRenderer {
                         bytes,
                         ..
                     } => (*last_used_frame, *bytes),
+                    ImageTex::External {
+                        last_used_frame, ..
+                    } => (*last_used_frame, 0),
                     ImageTex::Nv12 {
                         last_used_frame,
                         bytes,
@@ -13272,6 +13351,7 @@ impl WgpuSceneRenderer {
                         let bind_opt = match self.images.get(&handle) {
                             Some(ImageTex::Rgba { binds, .. }) => Some(binds.get(filter, tile)),
                             Some(ImageTex::User { binds, .. }) => Some(binds.get(filter, tile)),
+                            Some(ImageTex::External { binds, .. }) => Some(binds.get(filter, tile)),
                             _ => None,
                         };
                         if let Some(bind) = bind_opt {

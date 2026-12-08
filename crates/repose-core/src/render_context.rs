@@ -3,6 +3,14 @@ use std::sync::Arc;
 use crate::color::{ColorInfo, PixelFormat};
 use crate::{ImageHandle, request_present};
 
+pub struct ExternalTexturePayload(pub Arc<dyn std::any::Any + Send + Sync>);
+
+impl std::fmt::Debug for ExternalTexturePayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ExternalTexturePayload").finish()
+    }
+}
+
 #[derive(Debug)]
 pub enum RenderCommand {
     SetImageEncoded {
@@ -32,6 +40,12 @@ pub enum RenderCommand {
         pixel_format: PixelFormat,
         planes: Vec<Arc<[u8]>>,
         color_info: ColorInfo,
+    },
+    SetImageExternalTexture {
+        handle: ImageHandle,
+        texture: ExternalTexturePayload,
+        w: u32,
+        h: u32,
     },
     #[cfg(target_os = "linux")]
     SetImageDmaBuf {
@@ -132,6 +146,29 @@ mod imp {
             );
             request_present();
         }
+
+        pub fn set_image_external_texture(
+            &self,
+            handle: ImageHandle,
+            texture: ExternalTexturePayload,
+            w: u32,
+            h: u32,
+        ) {
+            crate::image_intrinsic::set_image_intrinsic_size(handle, w, h);
+            let mut q = self.q.lock().unwrap();
+            q.removals.remove(&handle);
+            q.updates.insert(
+                handle,
+                RenderCommand::SetImageExternalTexture {
+                    handle,
+                    texture,
+                    w,
+                    h,
+                },
+            );
+            request_present();
+        }
+
 
         pub fn set_image_nv12(
             &self,
@@ -317,6 +354,28 @@ mod imp {
                     h,
                     rgba,
                     srgb,
+                },
+            );
+            request_present();
+        }
+
+        pub fn set_image_external_texture(
+            &self,
+            handle: ImageHandle,
+            texture: ExternalTexturePayload,
+            w: u32,
+            h: u32,
+        ) {
+            crate::image_intrinsic::set_image_intrinsic_size(handle, w, h);
+            let mut s = self.inner.borrow_mut();
+            s.q.removals.remove(&handle);
+            s.q.updates.insert(
+                handle,
+                RenderCommand::SetImageExternalTexture {
+                    handle,
+                    texture,
+                    w,
+                    h,
                 },
             );
             request_present();
