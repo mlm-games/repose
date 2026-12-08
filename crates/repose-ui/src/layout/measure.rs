@@ -868,8 +868,8 @@ impl LayoutEngine {
                                     let units =
                                         repose_text::breakable_units(&text[line_start..end]);
                                     for &(unit_start, unit_end) in &units {
-                                        let tok_abs_start = line_start + unit_start;
-                                        let tok_abs_end = line_start + unit_end;
+                                        let tok_abs_start = start + unit_start;
+                                        let tok_abs_end = start + unit_end;
                                         let tok = &text[tok_abs_start..tok_abs_end];
                                         let w = width_of(line_start, tok_abs_end);
                                         if w <= wrap_w_px + 0.5 {
