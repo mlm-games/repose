@@ -965,8 +965,8 @@ pub fn TimeInput(state: Rc<TimePickerState>, config: TimeInputConfig) -> View {
     let st_minute = state.clone();
     let colors = TimePickerColors::default();
     Row(config.modifier.align_items(AlignItems::CENTER)).child((
-        OutlinedTextField(
-            Modifier::new().width(Dp(96.0)).height(Dp(72.0)),
+        Box(Modifier::new().width(Dp(96.0)).height(Dp(72.0))).child(OutlinedTextField(
+            Modifier::new().fill_max_width().fill_max_height(),
             hour_text,
             move |v| {
                 if let Ok(h) = v.trim().parse::<u32>() {
@@ -978,12 +978,12 @@ pub fn TimeInput(state: Rc<TimePickerState>, config: TimeInputConfig) -> View {
                 single_line: true,
                 ..Default::default()
             },
-        ),
+        )),
         Text(":")
             .size(theme().typography.display_large)
             .color(theme().on_surface),
-        OutlinedTextField(
-            Modifier::new().width(Dp(96.0)).height(Dp(72.0)),
+        Box(Modifier::new().width(Dp(96.0)).height(Dp(72.0))).child(OutlinedTextField(
+            Modifier::new().fill_max_width().fill_max_height(),
             minute_text,
             move |v| {
                 if let Ok(m) = v.trim().parse::<u32>() {
@@ -995,7 +995,7 @@ pub fn TimeInput(state: Rc<TimePickerState>, config: TimeInputConfig) -> View {
                 single_line: true,
                 ..Default::default()
             },
-        ),
+        )),
         Box(Modifier::new().width(Dp(4.0))),
         period_toggle(&state, &colors, false, 72.0),
     ))
