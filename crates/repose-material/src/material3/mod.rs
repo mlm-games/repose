@@ -98,6 +98,7 @@ pub(crate) fn alert_dialog_body(
     confirm_button: View,
     dismiss_button: Option<View>,
     horizontal_padding: Dp,
+    icon: Option<View>,
 ) -> View {
     let rtl = repose_core::locals::text_direction() == repose_core::locals::TextDirection::Rtl;
     let mut modifier = Modifier::new()
@@ -109,7 +110,12 @@ pub(crate) fn alert_dialog_body(
         })
         .fill_max_width();
     modifier.layout_content = Some(std::rc::Rc::new(move |viewport, measure| {
-        let title_box = Box(Modifier::new().fill_max_width().flex_shrink(0.0)).child(title.clone());
+        let has_icon = icon.is_some();
+        let mut title_modifier = Modifier::new().fill_max_width().flex_shrink(0.0);
+        if has_icon {
+            title_modifier = title_modifier.justify_content(JustifyContent::CENTER);
+        }
+        let title_box = Box(title_modifier).child(title.clone());
         let buttons = Row(Modifier::new()
             .fill_max_width()
             .flex_shrink(0.0)
@@ -138,22 +144,40 @@ pub(crate) fn alert_dialog_body(
                 left: Dp::ZERO,
                 right: Dp::ZERO,
                 top: Dp::ZERO,
-                bottom: Dp(24.0),
+                bottom: if text_h > 0.5 { Dp(24.0) } else { Dp::ZERO },
             });
         text_modifier = if text_h + pad24 > slot_avail + 0.5 {
             text_modifier.height(repose_core::Px(slot_avail.max(0.0)).to_dp())
         } else {
             text_modifier.weight_with_fill(1.0, false)
         };
-        vec![
-            title_box,
-            Box(Modifier::new()
+        let mut views = Vec::new();
+        if let Some(icon) = icon.clone() {
+            views.push(
+                Box(Modifier::new()
+                    .fill_max_width()
+                    .flex_shrink(0.0)
+                    .justify_content(JustifyContent::CENTER))
+                .child(repose_core::locals::with_content_color(
+                    repose_core::locals::theme().secondary,
+                    move || icon,
+                )),
+            );
+            views.push(Box(Modifier::new()
                 .fill_max_width()
                 .height(Dp(16.0))
-                .flex_shrink(0.0)),
-            Box(text_modifier).child(text.clone()),
-            buttons,
-        ]
+                .flex_shrink(0.0)));
+        }
+        views.push(title_box);
+        if title_h > 0.5 && text_h > 0.5 {
+            views.push(Box(Modifier::new()
+                .fill_max_width()
+                .height(Dp(16.0))
+                .flex_shrink(0.0)));
+        }
+        views.push(Box(text_modifier).child(text.clone()));
+        views.push(buttons);
+        views
     }));
     Column(modifier)
 }

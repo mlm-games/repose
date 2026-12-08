@@ -408,6 +408,7 @@ fn build_dialog(
     focus_requester: &FocusRequester,
     focus_pending: Rc<Cell<bool>>,
     th: Theme,
+    paint_surface: bool,
 ) -> View {
     let (platform_max_w, platform_max_h, _) = platform;
     let child_width = if modifier.fill_max_w.is_some() || modifier.width.is_some() {
@@ -438,30 +439,30 @@ fn build_dialog(
         .max_height(platform_max_h)
         .vertical_scroll(axis_binding))
     .child(content);
-    let dialog_modifier = clamp_dialog_modifier(
-        Modifier::new()
-            .min_width(super::DialogDefaults::MIN_WIDTH)
-            .max_width(super::DialogDefaults::MAX_WIDTH)
-            .then(modifier)
-            .justify_content(JustifyContent::CENTER)
+    let mut dialog_modifier = Modifier::new()
+        .min_width(super::DialogDefaults::MIN_WIDTH)
+        .max_width(super::DialogDefaults::MAX_WIDTH)
+        .then(modifier)
+        .justify_content(JustifyContent::CENTER)
+        .focus_group()
+        .clickable()
+        .focusable(true)
+        .semantics(Semantics {
+            role: Role::Dialog,
+            label: Some("Dialog".into()),
+            ..Default::default()
+        })
+        .on_preview_key_event({
+            let state = state.clone();
+            let props = props.clone();
+            move |event| dialog_preview_key(state.clone(), props.clone(), event)
+        });
+    if paint_surface {
+        dialog_modifier = dialog_modifier
             .background(th.surface_container_high)
-            .clip_rounded(th.shapes.extra_large)
-            .focus_group()
-            .clickable()
-            .focusable(true)
-            .semantics(Semantics {
-                role: Role::Dialog,
-                label: Some("Dialog".into()),
-                ..Default::default()
-            })
-            .on_preview_key_event({
-                let state = state.clone();
-                let props = props.clone();
-                move |event| dialog_preview_key(state.clone(), props.clone(), event)
-            }),
-        platform_max_w,
-        platform_max_h,
-    );
+            .clip_rounded(th.shapes.extra_large);
+    }
+    let dialog_modifier = clamp_dialog_modifier(dialog_modifier, platform_max_w, platform_max_h);
     Box(dialog_modifier).child(scrollable_body)
 }
 
@@ -484,6 +485,16 @@ pub fn Dialog(
     modifier: Modifier,
     properties: DialogProperties,
     content: View,
+) -> View {
+    dialog_impl(state, modifier, properties, content, true)
+}
+
+fn dialog_impl(
+    state: Rc<DialogState>,
+    modifier: Modifier,
+    properties: DialogProperties,
+    content: View,
+    paint_surface: bool,
 ) -> View {
     let overlay = ambient_overlay();
     let overlay_guard =
@@ -679,6 +690,7 @@ pub fn Dialog(
                         focus_requester.as_ref(),
                         focus_pending.clone(),
                         *current_theme.borrow(),
+                        paint_surface,
                     );
                     let mut animated_modifier = dialog.modifier.clone();
                     animated_modifier.alpha = Some(alpha_outer);
@@ -781,6 +793,7 @@ pub struct AlertDialogConfig {
     pub shape_radius: Option<Dp>,
     pub container_color: Color,
     pub tonal_elevation: Dp,
+    pub icon: Option<View>,
 }
 
 impl Default for AlertDialogConfig {
@@ -794,6 +807,7 @@ impl Default for AlertDialogConfig {
             shape_radius: None,
             container_color: theme().surface_container_high,
             tonal_elevation: Dp::ZERO,
+            icon: None,
         }
     }
 }
@@ -826,9 +840,10 @@ pub fn AlertDialog(
         confirm_button,
         dismiss_button,
         config.horizontal_padding,
+        config.icon.clone(),
     ));
 
-    Dialog(
+    dialog_impl(
         state,
         Modifier::new()
             .min_width(config.min_width)
@@ -844,6 +859,7 @@ pub fn AlertDialog(
             .then(config.modifier),
         DialogProperties::default(),
         content,
+        false,
     )
 }
 
@@ -1104,6 +1120,7 @@ mod tests {
                 &FocusRequester::new(),
                 Rc::new(Cell::new(false)),
                 theme(),
+                true,
             );
             let root = ZStack(Modifier::new().fill_max_size()).child(panel);
             let (scene, _, _) = LayoutEngine::new().layout_frame(
@@ -1192,6 +1209,7 @@ mod tests {
                 Box(Modifier::new().height(Dp(40.0)).background(marker)),
                 None,
                 Dp(24.0),
+                None,
             );
             let root = ZStack(Modifier::new().fill_max_size())
                 .child(Box(Modifier::new().max_height(Dp(600.0))).child(body));
@@ -1247,6 +1265,7 @@ mod tests {
                 .child(Box(Modifier::new())),
             ),
             Dp(24.0),
+            None,
         );
         let root = ZStack(Modifier::new().fill_max_size())
             .child(Box(Modifier::new().width(Dp(320.0)).max_height(Dp(600.0))).child(body));

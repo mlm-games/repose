@@ -1138,7 +1138,7 @@ impl DropdownMenuDefaults {
     pub const MIN_WIDTH: Dp = Dp(112.0);
     pub const ITEM_HEIGHT: Dp = Dp(48.0);
     pub const VERTICAL_MARGIN: Dp = Dp(48.0);
-    pub const HORIZONTAL_MARGIN: Dp = Dp(8.0);
+    pub const HORIZONTAL_MARGIN: Dp = Dp(0.0);
     pub const MAX_WIDTH: Dp = Dp(280.0);
     pub fn container_color() -> Color {
         theme().surface_container
@@ -1217,7 +1217,7 @@ impl AlertDialogDefaults {
     pub const MAX_WIDTH: Dp = Dp(560.0);
     pub const HORIZONTAL_PADDING: Dp = Dp(24.0);
     pub fn scrim_color() -> Color {
-        theme().scrim.with_alpha(82)
+        theme().scrim.with_alpha(153)
     }
 }
 

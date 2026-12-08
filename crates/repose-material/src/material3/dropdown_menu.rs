@@ -393,6 +393,11 @@ pub fn DropdownMenu(
                     );
 
                     let transform_origin_y = if place_below { 0.0 } else { 1.0 };
+                    let pivot_x = if menu_w > 0.0 {
+                        (((rect.x + rect.w * 0.5) - popup_x) / menu_w).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
 
                     let mut offset_modifier = Modifier::new();
                     if place_below {
@@ -418,7 +423,7 @@ pub fn DropdownMenu(
                         .z_index(DDM_CARD_Z)
                         .scale(scale)
                         .alpha(alpha)
-                        .transform_origin(0.0, transform_origin_y);
+                        .transform_origin(pivot_x, transform_origin_y);
                     let popup_size = root_popup_size.clone();
                     menu_modifier = menu_modifier.on_size_changed(move |size| {
                         if *popup_size.borrow() != size {
@@ -579,7 +584,7 @@ fn render_dropdown_item(
 
     let mut row_children: Vec<View> = Vec::new();
     if let Some(icon) = item.leading_icon.clone() {
-        row_children.push(icon);
+        row_children.push(Box(Modifier::new().min_width(Dp(24.0))).child(icon));
         row_children.push(Box(Modifier::new().width(DDM_ITEM_H_PAD)));
     }
     row_children.push(
@@ -593,7 +598,7 @@ fn render_dropdown_item(
     );
     if let Some(icon) = item.trailing_icon.clone() {
         row_children.push(Box(Modifier::new().width(DDM_ITEM_H_PAD)));
-        row_children.push(icon);
+        row_children.push(Box(Modifier::new().min_width(Dp(24.0))).child(icon));
     }
     Row(modifier).child(row_children)
 }
@@ -688,7 +693,7 @@ fn render_dropdown_submenu(
                 default: Color::TRANSPARENT,
                 hovered: Color::TRANSPARENT,
                 focused: Color::TRANSPARENT,
-                pressed: th.on_surface.with_alpha_f32(0.12),
+                pressed: Color::TRANSPARENT,
                 dragged: th.on_surface.with_alpha_f32(0.12),
                 disabled: Color::TRANSPARENT,
             })
@@ -931,13 +936,23 @@ fn render_dropdown_submenu(
                         }
                     });
                 let card = Box(card_modifier).child(items_column);
+                let pivot_x = if menu_w > 0.0 {
+                    (((anchor.x + anchor.w * 0.5) - x) / menu_w).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let pivot_y = if available_height > 0.0 {
+                    (((anchor.y + anchor.h * 0.5) - y) / available_height).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 let popup = Box(Modifier::new()
                     .absolute()
                     .z_index(DDM_SUBMENU_CARD_Z)
                     .inset(Some(Dp(x)), Some(Dp(y)), None, None)
                     .scale(scale)
                     .alpha(alpha)
-                    .transform_origin(0.0, 0.0))
+                    .transform_origin(pivot_x, pivot_y))
                 .child(card);
                 let scrim = Box(Modifier::new()
                     .z_index(DDM_SUBMENU_SCRIM_Z)
@@ -1004,7 +1019,6 @@ fn render_dropdown_divider(config: &DropdownMenuConfig) -> View {
     Box(Modifier::new()
         .fill_max_width()
         .height(Dp(1.0))
-        .margin_horizontal(Dp(12.0))
         .margin_vertical(Dp(2.0))
         .background(config.divider_color))
 }
