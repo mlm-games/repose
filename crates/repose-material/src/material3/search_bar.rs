@@ -245,7 +245,7 @@ impl Default for AppBarWithSearchConfig {
             shape_radius: SearchBarDefaults::SHAPE_RADIUS,
             tonal_elevation: SearchBarDefaults::TONAL_ELEVATION,
             shadow_elevation: SearchBarDefaults::SHADOW_ELEVATION,
-            content_padding: SearchBarDefaults::CONTENT_PADDING,
+            content_padding: PaddingValues::default(),
             window_insets: WindowInsets::default(),
             scroll_fraction: 0.0,
             scroll_offset: 0.0,
@@ -441,6 +441,42 @@ pub enum SearchBarValue {
     Expanded,
 }
 
+fn search_enter_spec() -> AnimationSpec {
+    let mut spec = AnimationSpec::tween(
+        Duration::from_millis(600),
+        Easing::Custom(repose_core::animation::CubicBezier::new(
+            0.05, 0.7, 0.1, 1.0,
+        )),
+    );
+    spec.delay = Duration::from_millis(100);
+    spec
+}
+
+fn search_exit_spec() -> AnimationSpec {
+    let mut spec = AnimationSpec::tween(
+        Duration::from_millis(350),
+        Easing::Custom(repose_core::animation::CubicBezier::new(0.0, 1.0, 0.0, 1.0)),
+    );
+    spec.delay = Duration::from_millis(100);
+    spec
+}
+
+fn search_content_enter_spec() -> AnimationSpec {
+    let mut spec = AnimationSpec::tween(
+        Duration::from_millis(100),
+        Easing::Custom(repose_core::animation::CubicBezier::new(0.3, 0.0, 1.0, 1.0)),
+    );
+    spec.delay = Duration::from_millis(50);
+    spec
+}
+
+fn search_content_exit_spec() -> AnimationSpec {
+    AnimationSpec::tween(
+        Duration::from_millis(100),
+        Easing::Custom(repose_core::animation::CubicBezier::new(0.2, 0.0, 0.0, 1.0)),
+    )
+}
+
 /// State for `SearchBar` -> manages expanded/collapsed progress, query text,
 /// active state, and collapsed layout coordinates for popup anchoring.
 pub struct SearchBarState {
@@ -528,6 +564,10 @@ impl SearchBarState {
         self.expanded.get()
     }
 
+    pub fn target_expanded(&self) -> bool {
+        self.anim_target.get() > 0.5
+    }
+
     fn drive(&self, key: &str, animation: &Rc<RefCell<AnimatedValue<f32>>>, output: &Signal<f32>) {
         repose_core::animation_driver::touch(key);
         let active = animation.borrow().is_animating();
@@ -556,9 +596,11 @@ impl SearchBarState {
         output: &Signal<f32>,
         target_cell: &Cell<f32>,
         target: f32,
+        spec: AnimationSpec,
     ) {
         let changed = target_cell.get().is_nan() || (target_cell.get() - target).abs() > 1e-6;
         if changed {
+            animation.borrow_mut().set_spec(spec);
             animation.borrow_mut().set_target(target);
             target_cell.set(target);
         }
@@ -573,6 +615,7 @@ impl SearchBarState {
             &self.anim_signal,
             &self.anim_target,
             1.0,
+            search_enter_spec(),
         );
         self.set_animation_target(
             &self.content_key,
@@ -580,6 +623,7 @@ impl SearchBarState {
             &self.content_signal,
             &self.content_target,
             1.0,
+            search_content_enter_spec(),
         );
     }
 
@@ -614,6 +658,7 @@ impl SearchBarState {
             &self.content_signal,
             &self.content_target,
             0.0,
+            search_content_exit_spec(),
         );
         self.set_animation_target(
             &self.anim_key,
@@ -621,6 +666,7 @@ impl SearchBarState {
             &self.anim_signal,
             &self.anim_target,
             0.0,
+            search_exit_spec(),
         );
         self.close_focus();
     }
@@ -638,6 +684,7 @@ impl SearchBarState {
             &self.anim_signal,
             &self.anim_target,
             1.0,
+            search_enter_spec(),
         );
         self.set_animation_target(
             &self.content_key,
@@ -645,6 +692,7 @@ impl SearchBarState {
             &self.content_signal,
             &self.content_target,
             1.0,
+            search_content_enter_spec(),
         );
     }
 
@@ -735,7 +783,7 @@ pub fn SearchBarInputField(
     placeholder: String,
     query: String,
     on_query_change: Rc<dyn Fn(String)>,
-    expanded: bool,
+    _expanded: bool,
     config: SearchBarInputFieldConfig,
 ) -> View {
     let source: Rc<MutableInteractionSource> = config
@@ -758,11 +806,19 @@ pub fn SearchBarInputField(
         remember_with_key::<FocusRequester>(state.key("restore_focus"), FocusRequester::new)
     });
 
+    let has_leading = config.leading_icon.is_some();
+    let has_trailing = config.trailing_icon.is_some();
     let mut input_m = Modifier::new()
         .flex_grow(1.0)
-        .padding(Dp(4.0))
-        .required_width_in(SearchBarDefaults::MIN_WIDTH, SearchBarDefaults::MAX_WIDTH)
-        .required_height_in(SearchBarDefaults::HEIGHT, SearchBarDefaults::HEIGHT)
+        .padding_values(PaddingValues {
+            left: if has_leading { Dp::ZERO } else { Dp(4.0) },
+            right: if has_trailing { Dp::ZERO } else { Dp(4.0) },
+            top: Dp(4.0),
+            bottom: Dp(4.0),
+        })
+        .min_width(SearchBarDefaults::MIN_WIDTH)
+        .max_width(SearchBarDefaults::MAX_WIDTH)
+        .min_height(SearchBarDefaults::HEIGHT)
         .interaction_source(&source)
         .on_key_event({
             let s = state.clone();
@@ -777,7 +833,8 @@ pub fn SearchBarInputField(
                     return false;
                 }
                 if is_key_down(&ev)
-                    && matches!(ev.key, Key::ArrowDown | Key::ArrowUp)
+                    && ev.key == Key::ArrowDown
+                    && repose_core::input::input_mode() == repose_core::input::InputMode::Keyboard
                     && let Some(ref s) = s
                     && !s.is_expanded()
                 {
@@ -787,28 +844,44 @@ pub fn SearchBarInputField(
                 false
             }
         });
+    input_m = input_m.on_pointer_down({
+        let s = state.clone();
+        move |_| {
+            if let Some(ref s) = s
+                && !s.is_expanded()
+            {
+                s.activate();
+            }
+        }
+    });
     if let Some(requester) = &restore_requester {
         input_m = input_m.focus_requester(requester.as_ref().clone());
     }
     if let Some(ref s) = state {
         let s2 = s.clone();
         let restore_requester = restore_requester.clone();
-        let was_expanded = expanded;
         input_m = input_m.on_focus_changed(move |focused| {
             if focused {
                 if let Some(requester) = &restore_requester {
                     s2.set_restore_focus(requester.as_ref().clone());
                 }
-                s2.activate();
-            } else if !was_expanded && s2.is_active() {
-                s2.deactivate();
+                if repose_core::input::input_mode() == repose_core::input::InputMode::Touch {
+                    s2.activate();
+                }
             }
         });
     }
 
     let on_qc = if let Some(state) = state.clone() {
         let on_query_change = on_query_change.clone();
+        let prev_len = std::cell::Cell::new(query.len());
+        let src = source.clone();
         Rc::new(move |text: String| {
+            let grew = text.len() > prev_len.get();
+            prev_len.set(text.len());
+            if grew && src.source().collect_is_focused() && !state.is_expanded() {
+                state.activate();
+            }
             state.set_query(text.clone());
             on_query_change(text);
         }) as Rc<dyn Fn(String)>
@@ -818,9 +891,11 @@ pub fn SearchBarInputField(
     let on_s = config.on_search.clone();
 
     // Always render the text field (focusable even when collapsed, matching CK).
-    let read_only = !expanded;
+    let read_only = false;
 
-    let display_color = if query.is_empty() {
+    let display_color = if !enabled {
+        theme().on_surface.with_alpha(97)
+    } else if query.is_empty() {
         config.placeholder_color
     } else {
         config.text_color
@@ -830,6 +905,7 @@ pub fn SearchBarInputField(
     let mut row_children: Vec<View> = Vec::new();
     if let Some(icon) = config.leading_icon {
         row_children.push(icon);
+        row_children.push(Box(Modifier::new().width(Dp(16.0))));
     }
     let on_qc2 = on_qc.clone();
     let text_field = BasicTextField(
@@ -903,7 +979,6 @@ pub fn SearchBar(
     trailing_icon: Option<View>,
     config: SearchBarConfig,
 ) -> View {
-    let th = theme();
     let colors = config.colors;
     let bar_color = colors.container_color;
     let insets = config.window_insets;
@@ -913,14 +988,6 @@ pub fn SearchBar(
         .min_width(config.min_width)
         .max_width(config.max_width)
         .height(config.height + Px(insets.top).to_dp() + Px(insets.bottom).to_dp())
-        .state_elevation(StateElevation {
-            default: config.tonal_elevation,
-            hovered: th.elevation.level2,
-            focused: th.elevation.level2,
-            pressed: th.elevation.level3,
-            dragged: th.elevation.level3,
-            disabled: Dp::ZERO,
-        })
         .shadow(config.shadow_elevation, Dp::ZERO)
         .padding_values(PaddingValues {
             left: config.content_padding.left + Px(insets.left).to_dp(),
@@ -939,30 +1006,28 @@ pub fn SearchBar(
                 }
             }
         })
-        .on_focus_changed({
-            let s = state.clone();
-            move |focused| {
-                if focused {
-                    s.activate();
-                }
-            }
-        })
         .background(bar_color)
         .clip_rounded(config.shape_radius)
         .then(track_collapsed_layout(&state));
 
     bar_m = apply_tonal_elevation(bar_m, config.tonal_elevation, bar_color);
 
+    let mut bar_children: Vec<View> = Vec::new();
+    if let Some(icon) = leading_icon {
+        bar_children.push(with_content_color(colors.content_color, move || icon));
+        bar_children.push(Box(Modifier::new().width(Dp(16.0))));
+    }
+    bar_children.push(with_content_color(colors.content_color, move || {
+        input_field
+    }));
+    if let Some(icon) = trailing_icon {
+        bar_children.push(with_content_color(colors.placeholder_color, move || icon));
+    }
     Box(bar_m).child(
         Row(Modifier::new()
             .fill_max_size()
             .align_items(AlignItems::CENTER))
-        .child((
-            leading_icon.unwrap_or(Box(Modifier::new().size(Dp(24.0), Dp(24.0)))),
-            Box(Modifier::new().width(Dp(4.0)).fill_max_height()),
-            with_content_color(colors.content_color, move || input_field),
-            trailing_icon.unwrap_or(Box(Modifier::new())),
-        )),
+        .child(bar_children),
     )
 }
 
@@ -989,9 +1054,9 @@ pub fn SearchBarWithContent(
     let animation_identity = search_animation_key(&modifier, "with-content", *instance_id);
     let th = theme();
     let anim_spec = if expanded {
-        th.motion.slow_spatial
+        search_enter_spec()
     } else {
-        th.motion.default_spatial
+        search_exit_spec()
     };
     let insets = config.window_insets;
     let width_target = if expanded {
@@ -1045,19 +1110,34 @@ pub fn SearchBarWithContent(
         format!("{animation_identity}:content-alpha"),
         if expanded { 1.0 } else { 0.0 },
         if expanded { 1.0 } else { 0.0 },
-        th.motion.color,
+        if expanded {
+            search_content_enter_spec()
+        } else {
+            search_content_exit_spec()
+        },
     );
 
+    let mut bar_children: Vec<View> = Vec::new();
+    if let Some(icon) = leading_icon {
+        bar_children.push(with_content_color(config.colors.content_color, move || {
+            icon
+        }));
+        bar_children.push(Box(Modifier::new().width(Dp(16.0))));
+    }
+    bar_children.push(with_content_color(config.colors.content_color, move || {
+        input_field
+    }));
+    if let Some(icon) = trailing_icon {
+        bar_children.push(with_content_color(
+            config.colors.placeholder_color,
+            move || icon,
+        ));
+    }
     let bar = Box(bar_m).child(
         Row(Modifier::new()
             .fill_max_size()
             .align_items(AlignItems::CENTER))
-        .child((
-            leading_icon.unwrap_or(Box(Modifier::new().size(Dp(24.0), Dp(24.0)))),
-            Box(Modifier::new().width(Dp(4.0)).fill_max_height()),
-            with_content_color(config.colors.content_color, move || input_field),
-            trailing_icon.unwrap_or(Box(Modifier::new())),
-        )),
+        .child(bar_children),
     );
 
     let show_content = expanded || content_alpha > 0.01;
@@ -1115,13 +1195,21 @@ pub fn DockedSearchBar(
         format!("{animation_identity}:height"),
         content_target,
         content_target,
-        theme().motion.default_spatial,
+        if expanded {
+            search_enter_spec()
+        } else {
+            search_exit_spec()
+        },
     );
     let content_alpha = animate_search_value(
         format!("{animation_identity}:alpha"),
         if expanded { 1.0 } else { 0.0 },
         if expanded { 1.0 } else { 0.0 },
-        theme().motion.color,
+        if expanded {
+            search_content_enter_spec()
+        } else {
+            search_content_exit_spec()
+        },
     );
     let bar_bg = if active {
         colors.active_container_color
@@ -1160,18 +1248,6 @@ pub fn DockedSearchBar(
         .min_width(config.min_width)
         .max_width(config.max_width)
         .height(config.height)
-        .state_elevation(StateElevation {
-            default: if active {
-                th.elevation.level3
-            } else {
-                config.tonal_elevation
-            },
-            hovered: th.elevation.level2,
-            focused: th.elevation.level2,
-            pressed: th.elevation.level3,
-            dragged: th.elevation.level3,
-            disabled: Dp::ZERO,
-        })
         .shadow(config.shadow_elevation, Dp::ZERO)
         .padding_values(config.content_padding)
         .on_key_event({
@@ -1196,16 +1272,20 @@ pub fn DockedSearchBar(
 
     bar_m = apply_tonal_elevation(bar_m, config.tonal_elevation, bar_bg);
 
+    let mut bar_children: Vec<View> = Vec::new();
+    if let Some(icon) = leading_icon {
+        bar_children.push(with_content_color(colors.content_color, move || icon));
+        bar_children.push(Box(Modifier::new().width(Dp(16.0))));
+    }
+    bar_children.push(with_content_color(colors.content_color, move || {
+        input_field
+    }));
+    bar_children.push(clear_btn);
     let bar = Box(bar_m).child(
         Row(Modifier::new()
             .fill_max_size()
             .align_items(AlignItems::CENTER))
-        .child((
-            leading_icon.unwrap_or(Box(Modifier::new().size(Dp(24.0), Dp(24.0)))),
-            Box(Modifier::new().width(Dp(4.0)).fill_max_height()),
-            with_content_color(colors.content_color, move || input_field),
-            clear_btn,
-        )),
+        .child(bar_children),
     );
 
     let show_content = expanded || content_height > 1.0;
@@ -1217,15 +1297,7 @@ pub fn DockedSearchBar(
                 .height(Dp(content_height))
                 .alpha(content_alpha)
                 .clip_rounded(th.shapes.small)
-                .background(colors.container_color)
-                .state_elevation(StateElevation {
-                    default: config.tonal_elevation,
-                    hovered: config.tonal_elevation,
-                    focused: config.tonal_elevation,
-                    pressed: config.tonal_elevation,
-                    dragged: config.tonal_elevation,
-                    disabled: Dp::ZERO,
-                }))
+                .background(colors.container_color))
             .child(
                 Column(Modifier::new().min_width(SearchBarDefaults::MIN_WIDTH)).child((
                     Box(Modifier::new()
@@ -1962,7 +2034,9 @@ pub fn AppBarWithSearch(
         None => (config.scroll_offset, config.scroll_fraction),
     };
 
-    let bg = config.colors.search_bar_container(scroll_fraction);
+    let bg = config
+        .colors
+        .search_bar_container(if scroll_fraction > 0.01 { 1.0 } else { 0.0 });
     let app_bar_bg = config
         .colors
         .app_bar_container(if scroll_behavior.is_some() {
@@ -1972,7 +2046,7 @@ pub fn AppBarWithSearch(
                 state.key("app-bar-color"),
                 scroll_fraction,
                 scroll_fraction,
-                AnimationSpec::default(),
+                theme().motion.color,
             )
         } else {
             scroll_fraction
@@ -1994,7 +2068,9 @@ pub fn AppBarWithSearch(
     };
 
     // Hide the collapsed bar when full-screen expanded (CK parity via expandsToFullScreen)
-    let hide_collapsed = state.expands_to_full_screen.get() && state.is_expanded();
+    let hide_collapsed = state.expands_to_full_screen.get()
+        && (state.is_expanded() || state.progress() > 0.01)
+        && !state.target_expanded();
     let collapsed_alpha = if hide_collapsed { 0.0 } else { 1.0 };
 
     let base_height = config.height + Px(insets.top).to_dp();
@@ -2049,11 +2125,11 @@ pub fn AppBarWithSearch(
     let row = Row(row_m).child({
         let mut children: Vec<View> = Vec::new();
         if let Some(nav) = navigation_icon {
+            children.push(Box(Modifier::new().width(Dp(4.0))));
             children.push(with_content_color(
                 config.colors.navigation_icon_content_color,
                 move || nav,
             ));
-            children.push(Box(Modifier::new().width(Dp(4.0))));
         }
         // Wrap input_field in collapsed SearchBar (CK parity)
         let sb_colors = &config.colors.search_bar_colors;
@@ -2079,7 +2155,18 @@ pub fn AppBarWithSearch(
                 ..Default::default()
             },
         );
-        children.push(Box(Modifier::new().flex_grow(1.0)).child(collapsed_bar));
+        children.push(
+            Box(Modifier::new()
+                .flex_grow(1.0)
+                .padding_values(PaddingValues {
+                    left: Dp(8.0),
+                    right: Dp(8.0),
+                    top: Dp(4.0),
+                    bottom: Dp(4.0),
+                })
+                .justify_content(JustifyContent::CENTER))
+            .child(collapsed_bar),
+        );
         if let Some(acts) = actions {
             children.push(Spacer());
             for a in acts {
@@ -2088,6 +2175,7 @@ pub fn AppBarWithSearch(
                     move || a,
                 ));
             }
+            children.push(Box(Modifier::new().width(Dp(4.0))));
         }
         children
     });
