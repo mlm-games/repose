@@ -482,9 +482,9 @@ pub fn LinearProgressIndicator(value: Option<f32>, config: LinearProgressIndicat
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
             let seg = |scene: &mut Scene, s: f32, e: f32, c: Color, cap: StrokeCap| {
                 if rtl {
-                    seg(scene, 1.0 - e, 1.0 - s, c, cap);
+                    draw_linear_progress_segment(scene, rect, 1.0 - e, 1.0 - s, c, cap);
                 } else {
-                    seg(scene, s, e, c, cap);
+                    draw_linear_progress_segment(scene, rect, s, e, c, cap);
                 }
             };
             let (first_head, first_tail, second_head, second_tail) = motion
