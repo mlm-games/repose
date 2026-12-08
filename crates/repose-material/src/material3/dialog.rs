@@ -1222,4 +1222,66 @@ mod tests {
         drop(guard);
         scope.dispose();
     }
+
+    #[test]
+    fn alert_body_buttons_wrap_confirm_first() {
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        let confirm_color = Color::from_rgb(255, 0, 127);
+        let dismiss_color = Color::from_rgb(0, 200, 0);
+        let body = crate::material3::alert_dialog_body(
+            Text("Title"),
+            Box(Modifier::new()
+                .fill_max_width()
+                .height(Dp(40.0))
+                .background(Color::from_rgb(0, 0, 255))),
+            Box(Modifier::new()
+                .width(Dp(200.0))
+                .height(Dp(40.0))
+                .background(confirm_color)),
+            Some(
+                Box(Modifier::new()
+                    .width(Dp(200.0))
+                    .height(Dp(40.0))
+                    .background(dismiss_color))
+                .child(Box(Modifier::new())),
+            ),
+            Dp(24.0),
+        );
+        let root = ZStack(Modifier::new().fill_max_size())
+            .child(Box(Modifier::new().width(Dp(320.0)).max_height(Dp(600.0))).child(body));
+        let (scene, _, _) = LayoutEngine::new().layout_frame(
+            &root,
+            (800, 600),
+            &HashMap::new(),
+            &repose_ui::Interactions::default(),
+            None,
+        );
+        let find = |color: Color| {
+            scene
+                .nodes
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::Rect {
+                        rect,
+                        brush: Brush::Solid(c),
+                        ..
+                    } if *c == color => Some(*rect),
+                    _ => None,
+                })
+                .expect("button marker")
+        };
+        let confirm = find(confirm_color);
+        let dismiss = find(dismiss_color);
+        assert!(
+            confirm.y < dismiss.y,
+            "confirm stacks above dismiss: confirm={confirm:?} dismiss={dismiss:?}"
+        );
+        assert!(
+            dismiss.y >= confirm.y + confirm.h + 7.0,
+            "stacked with 8dp cross spacing: confirm={confirm:?} dismiss={dismiss:?}"
+        );
+        drop(guard);
+        scope.dispose();
+    }
 }

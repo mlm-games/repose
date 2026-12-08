@@ -41,10 +41,12 @@ pub fn ScrollArea(modifier: Modifier, state: Rc<ScrollState>, content: View) -> 
         ScrollBinding::Vertical(b) => b.on_scroll_with_source.clone(),
         _ => unreachable!(),
     };
-    let modifier = modifier.vertical_scroll(match binding {
-        ScrollBinding::Vertical(b) => b,
-        _ => unreachable!(),
-    });
+    let modifier = modifier
+        .vertical_scroll(match binding {
+            ScrollBinding::Vertical(b) => b,
+            _ => unreachable!(),
+        })
+        .nested_scroll(state.connection());
     let modifier = match on_scroll_with_source {
         Some(handler) => modifier.on_scroll_with_source(move |d, s| handler(d, s)),
         None => modifier,
@@ -77,10 +79,12 @@ pub fn HorizontalScrollArea(
         ScrollBinding::Horizontal(b) => b.on_scroll_with_source.clone(),
         _ => unreachable!(),
     };
-    let modifier = modifier.horizontal_scroll(match binding {
-        ScrollBinding::Horizontal(b) => b,
-        _ => unreachable!(),
-    });
+    let modifier = modifier
+        .horizontal_scroll(match binding {
+            ScrollBinding::Horizontal(b) => b,
+            _ => unreachable!(),
+        })
+        .nested_scroll(state.connection());
     let modifier = match on_scroll_with_source {
         Some(handler) => modifier.on_scroll_with_source(move |d, s| handler(d, s)),
         None => modifier,
@@ -109,10 +113,12 @@ pub fn ScrollAreaXY(modifier: Modifier, state: Rc<ScrollStateXY>, content: View)
         ScrollBinding::Both(b) => b.on_scroll_with_source.clone(),
         _ => unreachable!(),
     };
-    let modifier = modifier.scrollable(match binding {
-        ScrollBinding::Both(b) => b,
-        _ => unreachable!(),
-    });
+    let modifier = modifier
+        .scrollable(match binding {
+            ScrollBinding::Both(b) => b,
+            _ => unreachable!(),
+        })
+        .nested_scroll(state.connection());
     let modifier = match on_scroll_with_source {
         Some(handler) => modifier.on_scroll_with_source(move |d, s| handler(d, s)),
         None => modifier,

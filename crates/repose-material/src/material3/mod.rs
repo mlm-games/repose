@@ -71,7 +71,8 @@ pub use time_picker::*;
 pub use tooltip::*;
 
 use repose_core::{
-    Dp, JustifyContent, Modifier, PaddingValues, Theme, View, with_local_indication, with_theme,
+    Dp, FlexDirection, FlexWrap, JustifyContent, Modifier, PaddingValues, Theme, View,
+    with_local_indication, with_theme,
 };
 use repose_ui::{Box, Column, Row, ViewExt};
 
@@ -98,6 +99,7 @@ pub(crate) fn alert_dialog_body(
     dismiss_button: Option<View>,
     horizontal_padding: Dp,
 ) -> View {
+    let rtl = repose_core::locals::text_direction() == repose_core::locals::TextDirection::Rtl;
     let mut modifier = Modifier::new()
         .padding_values(PaddingValues {
             left: horizontal_padding,
@@ -111,16 +113,23 @@ pub(crate) fn alert_dialog_body(
         let buttons = Row(Modifier::new()
             .fill_max_width()
             .flex_shrink(0.0)
-            .justify_content(JustifyContent::FLEX_END)
+            .flex_dir(if rtl {
+                FlexDirection::Row
+            } else {
+                FlexDirection::RowReverse
+            })
+            .flex_wrap(FlexWrap::Wrap)
+            .justify_content(JustifyContent::FLEX_START)
             .gap(Dp(8.0)))
         .child((
-            dismiss_button.clone().unwrap_or(Box(Modifier::new())),
             confirm_button.clone(),
+            dismiss_button.clone().unwrap_or(Box(Modifier::new())),
         ));
         let pad24 = Dp(24.0).to_px().0;
-        let title_h = measure(&title_box, viewport.x);
-        let buttons_h = measure(&buttons, viewport.x);
-        let text_h = measure(&text, viewport.x);
+        let content_w = (viewport.x - horizontal_padding.to_px().0 * 2.0).max(0.0);
+        let title_h = measure(&title_box, content_w);
+        let buttons_h = measure(&buttons, content_w);
+        let text_h = measure(&text, content_w);
         let slot_avail = viewport.y - (pad24 + title_h + Dp(16.0).to_px().0 + buttons_h + pad24);
         let mut text_modifier = Modifier::new()
             .fill_max_width()
