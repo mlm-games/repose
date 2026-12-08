@@ -153,9 +153,11 @@ pub fn SegmentedButton(
                     move || cb(),
                 );
 
+                let has_icon = seg.icon.is_some();
                 Row(Modifier::new().flex_grow(1.0).fill_max_height()).child((
                     Row(content_modifier).child((
                         seg.icon.unwrap_or(Box(Modifier::new())),
+                        Box(Modifier::new().width(if has_icon { Dp(8.0) } else { Dp::ZERO })),
                         Text(seg.label)
                             .color(fg)
                             .size(th.typography.label_large)

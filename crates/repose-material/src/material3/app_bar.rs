@@ -383,6 +383,7 @@ fn flexible_app_bar(
     expanded_height: Dp,
     expanded_title: Sp,
     collapsed_title: Sp,
+    expanded_title_bottom_padding: Dp,
 ) -> View {
     let th = theme();
     let fraction = config
@@ -398,13 +399,27 @@ fn flexible_app_bar(
     let title_view = ZStack(
         Modifier::new()
             .fill_max_width()
+            .height(height)
             .content_alignment_safe(Alignment::Center),
     )
     .child((
         Box(Modifier::new().alpha(1.0 - fraction)).child(
-            Text(title.clone())
-                .size(expanded_title)
-                .color(th.on_surface),
+            Column(
+                Modifier::new()
+                    .fill_max_size()
+                    .justify_content(JustifyContent::FLEX_END)
+                    .padding_values(PaddingValues {
+                        left: Dp::ZERO,
+                        right: Dp::ZERO,
+                        top: Dp::ZERO,
+                        bottom: expanded_title_bottom_padding,
+                    }),
+            )
+            .child(
+                Text(title.clone())
+                    .size(expanded_title)
+                    .color(th.on_surface),
+            ),
         ),
         Box(Modifier::new().alpha(fraction))
             .child(Text(title).size(collapsed_title).color(th.on_surface)),
@@ -426,6 +441,7 @@ pub fn MediumTopAppBar(
         Dp(112.0),
         Sp(24.0),
         Sp(22.0),
+        Dp(24.0),
     )
 }
 
@@ -443,6 +459,7 @@ pub fn LargeTopAppBar(
         Dp(152.0),
         Sp(28.0),
         Sp(22.0),
+        Dp(28.0),
     )
 }
 

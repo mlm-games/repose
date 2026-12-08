@@ -180,7 +180,7 @@ impl Default for ListItemConfig {
             tonal_elevation: Dp::ZERO,
             dragged_elevation: Dp::ZERO,
             shadow_elevation: Dp::ZERO,
-            shape_radius: Dp::ZERO,
+            shape_radius: Dp(4.0),
             shape_radii: None,
             horizontal_padding: ListItemDefaults::HORIZONTAL_PADDING,
             trailing_padding: ListItemDefaults::TRAILING_PADDING,
@@ -278,7 +278,14 @@ pub fn ListItem(
         .background(bg);
     match config.shape_radii {
         Some(r) => modifier = modifier.clip_rounded_radii(r),
-        None => modifier = modifier.clip_rounded(config.shape_radius),
+        None => {
+            let radius = if is_selected && config.shape_radius == Dp(4.0) {
+                Dp(16.0)
+            } else {
+                config.shape_radius
+            };
+            modifier = modifier.clip_rounded(radius);
+        }
     }
     modifier = modifier
         .state_colors(config.state_colors)
@@ -336,7 +343,7 @@ pub fn ListItem(
             .map(|v| {
                 Box(Modifier::new().padding_values(PaddingValues {
                     left: Dp(0.0),
-                    right: Dp(16.0),
+                    right: Dp(12.0),
                     top: Dp(0.0),
                     bottom: Dp(0.0),
                 }))
@@ -374,7 +381,7 @@ pub fn ListItem(
         trailing
             .map(|v| {
                 Box(Modifier::new().padding_values(PaddingValues {
-                    left: Dp(16.0),
+                    left: Dp(12.0),
                     right: Dp(0.0),
                     top: Dp(0.0),
                     bottom: Dp(0.0),

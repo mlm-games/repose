@@ -20,8 +20,11 @@ pub struct ToggleButtonDefaults;
 
 impl ToggleButtonDefaults {
     pub const HEIGHT: Dp = Dp(40.0);
-    pub const HORIZONTAL_PADDING: Dp = Dp(24.0);
+    pub const HORIZONTAL_PADDING: Dp = Dp(16.0);
     pub const SHAPE_RADIUS: Dp = Dp(20.0);
+    pub fn container_color() -> Color {
+        theme().surface_container
+    }
     pub fn content_color() -> Color {
         theme().on_surface_variant
     }
@@ -34,11 +37,14 @@ impl ToggleButtonDefaults {
     pub fn tonal_content_color() -> Color {
         theme().on_surface_variant
     }
-    pub fn tonal_checked_container_color() -> Color {
+    pub fn tonal_container_color() -> Color {
         theme().secondary_container
     }
+    pub fn tonal_checked_container_color() -> Color {
+        theme().secondary
+    }
     pub fn tonal_checked_content_color() -> Color {
-        theme().on_secondary_container
+        theme().on_secondary
     }
     pub fn outlined_content_color() -> Color {
         theme().on_surface_variant
@@ -47,19 +53,22 @@ impl ToggleButtonDefaults {
         theme().outline_variant
     }
     pub fn outlined_checked_container_color() -> Color {
-        theme().secondary_container
+        theme().inverse_surface
     }
     pub fn outlined_checked_content_color() -> Color {
-        theme().on_secondary_container
+        theme().inverse_on_surface
     }
     pub fn elevated_content_color() -> Color {
         theme().primary
     }
-    pub fn elevated_checked_container_color() -> Color {
+    pub fn elevated_container_color() -> Color {
         theme().surface_container_low
     }
-    pub fn elevated_checked_content_color() -> Color {
+    pub fn elevated_checked_container_color() -> Color {
         theme().primary
+    }
+    pub fn elevated_checked_content_color() -> Color {
+        theme().on_primary
     }
     pub fn state_colors_default() -> StateColors {
         let th = theme();
@@ -385,7 +394,7 @@ pub struct CheckboxDefaults;
 
 impl CheckboxDefaults {
     pub const TOUCH_TARGET_SIZE: Dp = Dp(48.0);
-    pub const BOX_SIZE: Dp = Dp(18.0);
+    pub const BOX_SIZE: Dp = Dp(20.0);
     pub const STROKE_WIDTH: Dp = Dp(2.0);
     pub const CORNER_RADIUS: Dp = Dp(2.0);
     pub const CHECK_ICON_SIZE: Dp = Dp(14.0);
@@ -425,7 +434,7 @@ pub struct RadioButtonDefaults;
 impl RadioButtonDefaults {
     pub const TOUCH_TARGET_SIZE: Dp = Dp(48.0);
     pub const OUTER_RADIUS: Dp = Dp(10.0);
-    pub const DOT_RADIUS: Dp = Dp(5.0);
+    pub const DOT_RADIUS: Dp = Dp(6.0);
     pub const STROKE_WIDTH: Dp = Dp(2.0);
     pub fn selected_color() -> Color {
         theme().primary

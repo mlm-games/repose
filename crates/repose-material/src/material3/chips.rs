@@ -116,6 +116,8 @@ pub struct ChipConfig {
     pub disabled_selected_border_color: Color,
     pub shape_radius: Dp,
     pub horizontal_padding: Dp,
+    pub start_padding: Option<Dp>,
+    pub end_padding: Option<Dp>,
     pub interaction_source: Option<MutableInteractionSource>,
 }
 
@@ -148,6 +150,8 @@ impl Default for ChipConfig {
             disabled_selected_border_color: ChipDefaults::disabled_selected_border_color(),
             shape_radius: ChipDefaults::SHAPE_RADIUS,
             horizontal_padding: ChipDefaults::HORIZONTAL_PADDING,
+            start_padding: None,
+            end_padding: None,
             interaction_source: None,
         }
     }
@@ -177,6 +181,8 @@ struct ChipContent {
     label: View,
     leading: Option<View>,
     trailing: Option<View>,
+    leading_gap: Dp,
+    trailing_gap: Dp,
 }
 
 fn chip_icon_slot(view: View, color: Color, gap: Dp, leading: bool) -> View {
@@ -201,6 +207,8 @@ fn chip_impl(
         label,
         leading: leading_icon,
         trailing: trailing_icon,
+        leading_gap,
+        trailing_gap,
     } = content;
     let th = theme();
     let spec = th.motion.color;
@@ -263,8 +271,8 @@ fn chip_impl(
 
     m = m
         .padding_values(PaddingValues {
-            left: config.horizontal_padding,
-            right: config.horizontal_padding,
+            left: config.start_padding.unwrap_or(config.horizontal_padding),
+            right: config.end_padding.unwrap_or(config.horizontal_padding),
             top: Dp(0.0),
             bottom: Dp(0.0),
         })
@@ -299,13 +307,13 @@ fn chip_impl(
     m = with_button_semantics(m, is_enabled);
 
     let lead = leading_icon
-        .map(|v| chip_icon_slot(v, leading_color, Dp(8.0), true))
+        .map(|v| chip_icon_slot(v, leading_color, leading_gap, true))
         .unwrap_or_else(|| Box(Modifier::new()));
     let row = Row(Modifier::new().align_items(AlignItems::CENTER));
 
     match trailing_icon {
         Some(v) => {
-            let trail = chip_icon_slot(v, trailing_color, Dp(8.0), false);
+            let trail = chip_icon_slot(v, trailing_color, trailing_gap, false);
             Box(m).child(row.child((lead, with_content_color(label_color, move || label), trail)))
         }
         None => Box(m).child(row.child((lead, with_content_color(label_color, move || label)))),
@@ -331,12 +339,28 @@ pub fn AssistChip(
             label,
             leading: leading_icon,
             trailing: trailing_icon,
+            leading_gap: Dp(8.0),
+            trailing_gap: Dp(8.0),
         },
         config,
     )
 }
 
 /// M3 Elevated Assist Chip - like [`AssistChip`] but with elevated container.
+fn apply_elevated_chip_defaults(config: &mut ChipConfig) {
+    config.colors.container_color = ChipDefaults::elevated_container_color();
+    config.colors.selected_container_color = ChipDefaults::elevated_selected_container_color();
+    config.colors.disabled_container_color = ChipDefaults::disabled_elevated_container_color();
+    config.elevation = ChipElevation {
+        default: ChipDefaults::elevated_elevation_default(),
+        hovered: ChipDefaults::elevated_elevation_hovered(),
+        focused: ChipDefaults::elevated_elevation_focused(),
+        pressed: ChipDefaults::elevated_elevation_pressed(),
+        dragged: ChipDefaults::elevated_elevation_dragged(),
+        disabled: ChipDefaults::elevated_elevation_disabled(),
+    };
+}
+
 pub fn ElevatedAssistChip(
     on_click: impl Fn() + 'static,
     label: View,
@@ -346,6 +370,7 @@ pub fn ElevatedAssistChip(
 ) -> View {
     config.colors.label_color = theme().on_surface;
     config.colors.trailing_icon_color = theme().primary;
+    apply_elevated_chip_defaults(&mut config);
     chip_impl(
         ChipStyle::Elevated,
         false,
@@ -355,6 +380,8 @@ pub fn ElevatedAssistChip(
             label,
             leading: leading_icon,
             trailing: trailing_icon,
+            leading_gap: Dp(8.0),
+            trailing_gap: Dp(8.0),
         },
         config,
     )
@@ -382,6 +409,8 @@ pub fn FilterChip(
             label,
             leading: leading_icon,
             trailing: trailing_icon,
+            leading_gap: Dp(8.0),
+            trailing_gap: Dp(8.0),
         },
         config,
     )
@@ -394,8 +423,9 @@ pub fn ElevatedFilterChip(
     label: View,
     leading_icon: Option<View>,
     trailing_icon: Option<View>,
-    config: ChipConfig,
+    mut config: ChipConfig,
 ) -> View {
+    apply_elevated_chip_defaults(&mut config);
     let id = remember(|| FILTERCHIP_COUNTER.fetch_add(1, Ordering::Relaxed));
     chip_impl(
         ChipStyle::Elevated,
@@ -410,6 +440,8 @@ pub fn ElevatedFilterChip(
             label,
             leading: leading_icon,
             trailing: trailing_icon,
+            leading_gap: Dp(8.0),
+            trailing_gap: Dp(8.0),
         },
         config,
     )
@@ -430,6 +462,8 @@ pub fn SuggestionChip(
             label,
             leading: icon,
             trailing: None,
+            leading_gap: Dp(8.0),
+            trailing_gap: Dp(8.0),
         },
         config,
     )
@@ -440,8 +474,9 @@ pub fn ElevatedSuggestionChip(
     on_click: impl Fn() + 'static,
     label: View,
     icon: Option<View>,
-    config: ChipConfig,
+    mut config: ChipConfig,
 ) -> View {
+    apply_elevated_chip_defaults(&mut config);
     chip_impl(
         ChipStyle::Elevated,
         false,
@@ -451,6 +486,8 @@ pub fn ElevatedSuggestionChip(
             label,
             leading: icon,
             trailing: None,
+            leading_gap: Dp(8.0),
+            trailing_gap: Dp(8.0),
         },
         config,
     )
@@ -467,6 +504,16 @@ pub fn InputChip(
 ) -> View {
     config.colors.leading_icon_color = theme().on_surface_variant;
     config.colors.selected_leading_icon_color = theme().primary;
+    config.start_padding = Some(if leading_icon.is_some() || avatar.is_some() {
+        Dp(4.0)
+    } else {
+        Dp(8.0)
+    });
+    config.end_padding = Some(if trailing_icon.is_some() {
+        Dp(8.0)
+    } else {
+        Dp(4.0)
+    });
     let id = remember(|| FILTERCHIP_COUNTER.fetch_add(1, Ordering::Relaxed));
     chip_impl(
         ChipStyle::Bordered,
@@ -481,6 +528,8 @@ pub fn InputChip(
             label,
             leading: avatar.or(leading_icon),
             trailing: trailing_icon,
+            leading_gap: Dp(4.0),
+            trailing_gap: Dp(4.0),
         },
         config,
     )

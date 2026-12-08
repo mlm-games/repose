@@ -254,7 +254,14 @@ pub fn PrimaryTabRow(selected_index: usize, tabs: Vec<Tab>, config: TabRowConfig
     fixed_tab_row(selected_index, tabs, config, IndicatorWidth::Content, false)
 }
 
-pub fn SecondaryTabRow(selected_index: usize, tabs: Vec<Tab>, config: TabRowConfig) -> View {
+pub fn SecondaryTabRow(selected_index: usize, tabs: Vec<Tab>, mut config: TabRowConfig) -> View {
+    let th = theme();
+    if config.selected_content_color == TabDefaults::selected_content_color() {
+        config.selected_content_color = th.on_surface;
+    }
+    if config.indicator_color == TabDefaults::indicator_color() {
+        config.indicator_color = th.on_surface;
+    }
     fixed_tab_row(selected_index, tabs, config, IndicatorWidth::Tab, false)
 }
 

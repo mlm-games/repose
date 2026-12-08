@@ -893,8 +893,8 @@ impl Default for WavyProgressIndicatorConfig {
             modifier: Modifier::new(),
             color: ProgressIndicatorDefaults::circular_color(),
             track_color: ProgressIndicatorDefaults::circular_track_color(),
-            amplitude: Dp(4.0),
-            wavelength: Dp(24.0),
+            amplitude: Dp(3.0),
+            wavelength: Dp(40.0),
         }
     }
 }
@@ -918,8 +918,8 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
     let amp = config.amplitude.to_px().0.max(1.0);
     let wave = config.wavelength.to_px().0.max(8.0);
     Box(Modifier::new()
-        .fill_max_width()
-        .height(config.amplitude * 2.0 + Dp(8.0))
+        .width(Dp(240.0))
+        .height(config.amplitude * 2.0 + Dp(4.0))
         .then(config.modifier)
         .semantics(Semantics {
             role: Role::ProgressBar,

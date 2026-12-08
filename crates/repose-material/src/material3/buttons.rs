@@ -558,7 +558,11 @@ pub fn ToggleButton(
         on_checked_change,
         content,
         cc,
-        None,
+        Some(
+            config
+                .container_color
+                .unwrap_or_else(ToggleButtonDefaults::container_color),
+        ),
         Some(checked_bg),
         Some(checked_cc),
         config.state_colors,
@@ -567,7 +571,11 @@ pub fn ToggleButton(
         pad_l,
         pad_r,
         config.height,
-        config.shape_radius,
+        if checked {
+            Dp(12.0)
+        } else {
+            config.shape_radius
+        },
         config.enabled,
         config.interaction_source.clone(),
     )
@@ -597,7 +605,11 @@ pub fn TonalToggleButton(
         on_checked_change,
         content,
         cc,
-        None,
+        Some(
+            config
+                .container_color
+                .unwrap_or_else(ToggleButtonDefaults::tonal_container_color),
+        ),
         Some(checked_bg),
         Some(checked_cc),
         config.state_colors,
@@ -612,7 +624,11 @@ pub fn TonalToggleButton(
             .map(|p| p.right)
             .unwrap_or(ToggleButtonDefaults::HORIZONTAL_PADDING),
         config.height,
-        config.shape_radius,
+        if checked {
+            Dp(12.0)
+        } else {
+            config.shape_radius
+        },
         config.enabled,
         config.interaction_source.clone(),
     )
@@ -651,7 +667,7 @@ pub fn OutlinedToggleButton(
         on_checked_change,
         content,
         cc,
-        None,
+        config.container_color,
         Some(checked_bg),
         Some(checked_cc),
         config.state_colors,
@@ -666,7 +682,11 @@ pub fn OutlinedToggleButton(
             .map(|p| p.right)
             .unwrap_or(ToggleButtonDefaults::HORIZONTAL_PADDING),
         config.height,
-        config.shape_radius,
+        if checked {
+            Dp(12.0)
+        } else {
+            config.shape_radius
+        },
         config.enabled,
         config.interaction_source.clone(),
     )
@@ -696,7 +716,11 @@ pub fn ElevatedToggleButton(
         on_checked_change,
         content,
         cc,
-        None,
+        Some(
+            config
+                .container_color
+                .unwrap_or_else(ToggleButtonDefaults::elevated_container_color),
+        ),
         Some(checked_bg),
         Some(checked_cc),
         config.state_colors,
@@ -711,7 +735,11 @@ pub fn ElevatedToggleButton(
             .map(|p| p.right)
             .unwrap_or(ToggleButtonDefaults::HORIZONTAL_PADDING),
         config.height,
-        config.shape_radius,
+        if checked {
+            Dp(12.0)
+        } else {
+            config.shape_radius
+        },
         config.enabled,
         config.interaction_source.clone(),
     )

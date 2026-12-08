@@ -249,7 +249,7 @@ impl TextFieldDefaults {
             error_text_color: th.on_surface,
             focused_container_color: th.surface_container_highest,
             unfocused_container_color: th.surface_container_highest,
-            disabled_container_color: th.surface_container_highest,
+            disabled_container_color: th.on_surface.with_alpha_f32(0.04),
             error_container_color: th.surface_container_highest,
             cursor_color: th.primary,
             error_cursor_color: th.error,
@@ -578,7 +578,7 @@ fn outlined_field_decoration(
 ) -> View {
     let th = theme();
     let has_label = label_str.is_some();
-    let radius = config.shape_radius.unwrap_or(th.shapes.small);
+    let radius = config.shape_radius.unwrap_or(th.shapes.extra_small);
 
     let target_border_w = if config.is_error || is_focused {
         OutlinedTextFieldDefaults::FOCUSED_BORDER_THICKNESS.0
@@ -600,14 +600,18 @@ fn outlined_field_decoration(
             )
         } else {
             (
-                if config.is_error {
+                if !config.enabled {
+                    th.on_surface.with_alpha_f32(0.12)
+                } else if config.is_error {
                     th.error
                 } else if is_focused {
                     th.primary
                 } else {
                     th.outline
                 },
-                if config.is_error {
+                if !config.enabled {
+                    th.on_surface.with_alpha_f32(0.38)
+                } else if config.is_error {
                     th.error
                 } else if is_focused {
                     th.primary
@@ -788,33 +792,36 @@ fn outlined_field_decoration(
                     bottom: bottom_pad,
                 })
                 .align_items(AlignItems::CENTER))
-            .child((
-                text_field_icon(lead_c, config.leading_icon.clone()),
-                Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
-                config
-                    .prefix
-                    .as_ref()
-                    .map(|p| {
-                        Text(p.clone())
+            .with_children({
+                let mut children = vec![
+                    text_field_icon(lead_c, config.leading_icon.clone()),
+                    Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
+                ];
+                if let Some(prefix) = config.prefix.as_ref() {
+                    children.push(
+                        Text(prefix.clone())
                             .color(prefix_color)
                             .size(th.typography.body_large)
-                            .single_line()
-                    })
-                    .unwrap_or(Box(Modifier::new())),
-                with_content_color(text_c, move || text_input),
-                config
-                    .suffix
-                    .as_ref()
-                    .map(|s| {
-                        Text(s.clone())
+                            .single_line(),
+                    );
+                    children.push(Box(Modifier::new().width(Dp(2.0))));
+                }
+                children.push(with_content_color(text_c, move || text_input));
+                if let Some(suffix) = config.suffix.as_ref() {
+                    children.push(Box(Modifier::new().width(Dp(2.0))));
+                    children.push(
+                        Text(suffix.clone())
                             .color(suffix_color)
                             .size(th.typography.body_large)
-                            .single_line()
-                    })
-                    .unwrap_or(Box(Modifier::new())),
-                Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
-                text_field_icon(trail_c, config.trailing_icon.clone()),
-            )),
+                            .single_line(),
+                    );
+                }
+                children.push(Box(
+                    Modifier::new().width(text_field_side_padding(has_trailing_icon))
+                ));
+                children.push(text_field_icon(trail_c, config.trailing_icon.clone()));
+                children
+            }),
             if let Some(lbl) = label_str {
                 Box(Modifier::new()
                     .fill_max_width()

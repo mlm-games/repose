@@ -342,8 +342,11 @@ pub fn ModalBottomSheet(
     state: Rc<SheetState>,
     modifier: Modifier,
     content: View,
-    config: BottomSheetConfig,
+    mut config: BottomSheetConfig,
 ) -> View {
+    if config.tonal_elevation == BottomSheetDefaults::TONAL_ELEVATION {
+        config.tonal_elevation = Dp::ZERO;
+    }
     let overlay = ambient_overlay();
     // Peek heights are Dp; the slide animation runs in px (pointer space).
     let peek_h = Dp(state.peek_height.get().max(config.peek_height.0));

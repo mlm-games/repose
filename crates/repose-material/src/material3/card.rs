@@ -95,13 +95,14 @@ pub fn ElevatedCard(config: CardConfig, content: impl FnOnce() -> View) -> View 
     let th = theme();
     Card(
         CardConfig {
+            disabled_container_color: theme().surface.with_alpha_f32(0.38),
             container_color: CardDefaults::elevated_container_color(),
             state_elevation: Some(StateElevation {
                 default: th.elevation.level1,
                 hovered: th.elevation.level2,
-                focused: th.elevation.level2,
-                pressed: th.elevation.level3,
-                dragged: th.elevation.level3,
+                focused: th.elevation.level1,
+                pressed: th.elevation.level1,
+                dragged: th.elevation.level4,
                 disabled: Dp::ZERO,
             }),
             ..config
@@ -114,6 +115,7 @@ pub fn ElevatedCard(config: CardConfig, content: impl FnOnce() -> View) -> View 
 pub fn OutlinedCard(config: CardConfig, content: impl FnOnce() -> View) -> View {
     Card(
         CardConfig {
+            disabled_container_color: theme().surface,
             container_color: CardDefaults::outlined_container_color(),
             border: Some((Dp(1.0), CardDefaults::outlined_border_color())),
             ..config
@@ -197,12 +199,13 @@ pub fn ClickableElevatedCard(
 ) -> View {
     let th = theme();
     let cfg = CardConfig {
+        disabled_container_color: th.surface.with_alpha_f32(0.38),
         state_elevation: Some(StateElevation {
             default: th.elevation.level1,
             hovered: th.elevation.level2,
-            focused: th.elevation.level2,
-            pressed: th.elevation.level3,
-            dragged: th.elevation.level3,
+            focused: th.elevation.level1,
+            pressed: th.elevation.level1,
+            dragged: th.elevation.level4,
             disabled: Dp::ZERO,
         }),
         ..config
@@ -210,7 +213,7 @@ pub fn ClickableElevatedCard(
     clickable_card_impl(
         on_click,
         modifier,
-        th.surface,
+        th.surface_container_low,
         th.shapes.medium,
         cfg,
         content,
