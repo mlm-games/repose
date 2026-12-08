@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use repose_core::*;
-use repose_ui::{Box, Center, Column, Row, Spacer, Text, TextStyle, ViewExt};
+use repose_ui::{Box, Column, Row, Text, TextStyle, ViewExt};
 
 use super::*;
 
@@ -366,7 +366,7 @@ pub fn DatePicker(
     let input_mode = remember_with_key(state.key("display-mode"), || signal(false));
     let year_picker_open = remember_with_key(state.key("year-picker"), || signal(false));
     let year_scroll = remember_with_key(state.key("year-scroll"), || {
-        Rc::new(repose_core::scroll::ScrollState::new())
+        repose_core::scroll::ScrollState::new()
     });
     let is_input_mode = input_mode.get();
     let year_open = year_picker_open.get();
