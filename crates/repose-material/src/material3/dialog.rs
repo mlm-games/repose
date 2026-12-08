@@ -1176,4 +1176,50 @@ mod tests {
             key_event(Key::Escape, Modifiers::default()),
         ));
     }
+
+    #[test]
+    fn alert_body_buttons_stay_inside_and_hug_short_text() {
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        let marker = Color::from_rgb(255, 0, 127);
+        let layout = |text_height: f32| {
+            let body = crate::material3::alert_dialog_body(
+                Text("Title"),
+                Box(Modifier::new()
+                    .fill_max_width()
+                    .height(Dp(text_height))
+                    .background(Color::from_rgb(0, 0, 255))),
+                Box(Modifier::new().height(Dp(40.0)).background(marker)),
+                None,
+                Dp(24.0),
+            );
+            let root = ZStack(Modifier::new().fill_max_size())
+                .child(Box(Modifier::new().max_height(Dp(600.0))).child(body));
+            let (scene, _, _) = LayoutEngine::new().layout_frame(
+                &root,
+                (800, 600),
+                &HashMap::new(),
+                &repose_ui::Interactions::default(),
+                None,
+            );
+            scene
+                .nodes
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::Rect {
+                        rect,
+                        brush: Brush::Solid(color),
+                        ..
+                    } if *color == marker => Some((rect.y, rect.h)),
+                    _ => None,
+                })
+                .expect("confirm button marker")
+        };
+        let long = layout(2000.0);
+        assert!(long.0 + long.1 <= 600.0, "long content: {long:?}");
+        let short = layout(40.0);
+        assert!(short.0 < 220.0, "short content: {short:?}");
+        drop(guard);
+        scope.dispose();
+    }
 }

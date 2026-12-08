@@ -98,40 +98,53 @@ pub(crate) fn alert_dialog_body(
     dismiss_button: Option<View>,
     horizontal_padding: Dp,
 ) -> View {
-    Column(
-        Modifier::new()
-            .padding_values(PaddingValues {
-                left: horizontal_padding,
-                right: horizontal_padding,
-                top: Dp(24.0),
-                bottom: Dp(24.0),
-            })
-            .fill_max_width(),
-    )
-    .child((
-        Box(Modifier::new().fill_max_width().flex_shrink(0.0)).child(title),
-        Box(Modifier::new()
-            .fill_max_width()
-            .height(Dp(16.0))
-            .flex_shrink(0.0)),
-        Box(Modifier::new()
-            .fill_max_width()
-            .flex_grow(1.0)
-            .flex_shrink(1.0)
-            .flex_basis(Dp::ZERO))
-        .child(text),
-        Box(Modifier::new()
-            .fill_max_width()
-            .height(Dp(24.0))
-            .flex_shrink(0.0)),
-        Row(Modifier::new()
+    let mut modifier = Modifier::new()
+        .padding_values(PaddingValues {
+            left: horizontal_padding,
+            right: horizontal_padding,
+            top: Dp(24.0),
+            bottom: Dp(24.0),
+        })
+        .fill_max_width();
+    modifier.layout_content = Some(std::rc::Rc::new(move |viewport, measure| {
+        let title_box = Box(Modifier::new().fill_max_width().flex_shrink(0.0)).child(title.clone());
+        let buttons = Row(Modifier::new()
             .fill_max_width()
             .flex_shrink(0.0)
             .justify_content(JustifyContent::FLEX_END)
             .gap(Dp(8.0)))
         .child((
-            dismiss_button.unwrap_or(Box(Modifier::new())),
-            confirm_button,
-        )),
-    ))
+            dismiss_button.clone().unwrap_or(Box(Modifier::new())),
+            confirm_button.clone(),
+        ));
+        let pad24 = Dp(24.0).to_px().0;
+        let title_h = measure(&title_box, viewport.x);
+        let buttons_h = measure(&buttons, viewport.x);
+        let text_h = measure(&text, viewport.x);
+        let slot_avail = viewport.y - (pad24 + title_h + Dp(16.0).to_px().0 + buttons_h + pad24);
+        let mut text_modifier = Modifier::new()
+            .fill_max_width()
+            .min_height(Dp::ZERO)
+            .padding_values(PaddingValues {
+                left: Dp::ZERO,
+                right: Dp::ZERO,
+                top: Dp::ZERO,
+                bottom: Dp(24.0),
+            });
+        text_modifier = if text_h + pad24 > slot_avail + 0.5 {
+            text_modifier.height(repose_core::Px(slot_avail.max(0.0)).to_dp())
+        } else {
+            text_modifier.weight_with_fill(1.0, false)
+        };
+        vec![
+            title_box,
+            Box(Modifier::new()
+                .fill_max_width()
+                .height(Dp(16.0))
+                .flex_shrink(0.0)),
+            Box(text_modifier).child(text.clone()),
+            buttons,
+        ]
+    }));
+    Column(modifier)
 }
