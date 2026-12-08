@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use repose_core::NestedScrollConnection;
 use repose_core::animation::AnimationSpec;
