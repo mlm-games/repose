@@ -404,9 +404,16 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
         -hand_angle.cos() * animated_radius,
     );
     let circle = |diameter: f32, cx: f32, cy: f32, color: Color| {
+        let c = dial_size / 2.0;
         Modifier::new()
             .size(Dp(diameter), Dp(diameter))
-            .offset(Dp(cx), Dp(cy))
+            .absolute()
+            .inset(
+                Some(Dp(c - diameter / 2.0 + cx)),
+                Some(Dp(c - diameter / 2.0 + cy)),
+                None,
+                None,
+            )
             .clip_rounded(Dp(diameter / 2.0))
             .background(color)
     };
@@ -470,7 +477,13 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
         face.push(
             Box(Modifier::new()
                 .size(Dp(48.0), Dp(48.0))
-                .offset(Dp(lx), Dp(ly))
+                .absolute()
+                .inset(
+                    Some(Dp(center - 24.0 + lx)),
+                    Some(Dp(center - 24.0 + ly)),
+                    None,
+                    None,
+                )
                 .content_alignment(Alignment::Center)
                 .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
                     color: Some(colors.clock_dial_unselected_content_color),
