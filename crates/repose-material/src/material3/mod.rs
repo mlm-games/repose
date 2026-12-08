@@ -100,6 +100,13 @@ pub(crate) fn alert_dialog_body(
     horizontal_padding: Dp,
     icon: Option<View>,
 ) -> View {
+    let th = repose_core::locals::theme();
+    let title = repose_core::locals::with_content_color(th.on_surface, move || {
+        repose_core::locals::with_text_size(th.typography.headline_small, || title)
+    });
+    let text = repose_core::locals::with_content_color(th.on_surface_variant, move || {
+        repose_core::locals::with_text_size(th.typography.body_medium, || text)
+    });
     let rtl = repose_core::locals::text_direction() == repose_core::locals::TextDirection::Rtl;
     let mut modifier = Modifier::new()
         .padding_values(PaddingValues {

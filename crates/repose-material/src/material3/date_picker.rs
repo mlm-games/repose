@@ -488,32 +488,42 @@ pub fn DatePicker(
             .fill_max_width()
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::SPACE_BETWEEN))
+        .child((Box(Modifier::new().padding_values(PaddingValues {
+            left: Dp(12.0),
+            right: Dp(12.0),
+            top: Dp(16.0),
+            bottom: Dp::ZERO,
+        }))
+        .child(
+            Text(title_text.to_string())
+                .size(th.typography.label_large)
+                .color(config.colors.header_color),
+        ),)),
+        Row(Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::END))
         .child((
             Box(Modifier::new().padding_values(PaddingValues {
                 left: Dp(12.0),
-                right: Dp(12.0),
-                top: Dp(16.0),
-                bottom: Dp::ZERO,
+                right: Dp::ZERO,
+                top: Dp::ZERO,
+                bottom: Dp(12.0),
             }))
             .child(
-                Text(title_text.to_string())
-                    .size(th.typography.label_large)
-                    .color(config.colors.header_color),
+                Text(headline_text)
+                    .size(th.typography.headline_large)
+                    .color(config.colors.header_color)
+                    .single_line(),
             ),
-            mode_toggle,
+            Spacer(),
+            Box(Modifier::new().padding_values(PaddingValues {
+                left: Dp::ZERO,
+                right: Dp(12.0),
+                top: Dp::ZERO,
+                bottom: Dp(12.0),
+            }))
+            .child(mode_toggle),
         )),
-        Box(Modifier::new().padding_values(PaddingValues {
-            left: Dp(12.0),
-            right: Dp(12.0),
-            top: Dp::ZERO,
-            bottom: Dp(12.0),
-        }))
-        .child(
-            Text(headline_text)
-                .size(th.typography.headline_large)
-                .color(config.colors.header_color)
-                .single_line(),
-        ),
     ));
 
     let divider = Box(Modifier::new()
@@ -867,7 +877,11 @@ pub fn DatePicker(
         Row(Modifier::new()
             .fill_max_width()
             .justify_content(JustifyContent::END)
-            .gap(Dp(8.0)))
+            .gap(Dp(8.0))
+            .padding_values(PaddingValues {
+                bottom: Dp(8.0),
+                ..PaddingValues::default()
+            }))
         .child((
             TextButton(
                 Modifier::new(),
@@ -1260,7 +1274,11 @@ pub fn DateRangePicker(
         Row(Modifier::new()
             .fill_max_width()
             .justify_content(JustifyContent::END)
-            .gap(Dp(8.0)))
+            .gap(Dp(8.0))
+            .padding_values(PaddingValues {
+                bottom: Dp(8.0),
+                ..PaddingValues::default()
+            }))
         .child((
             TextButton(
                 Modifier::new(),

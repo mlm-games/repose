@@ -32,6 +32,7 @@ pub struct BottomSheetConfig {
     pub gestures_enabled: bool,
     pub should_dismiss_on_back_press: bool,
     pub should_dismiss_on_click_outside: bool,
+    pub show_drag_handle: bool,
 }
 
 impl Default for BottomSheetConfig {
@@ -51,6 +52,7 @@ impl Default for BottomSheetConfig {
             gestures_enabled: true,
             should_dismiss_on_back_press: true,
             should_dismiss_on_click_outside: true,
+            show_drag_handle: true,
         }
     }
 }
@@ -62,6 +64,7 @@ pub fn BottomSheet(
     content: View,
     config: BottomSheetConfig,
 ) -> View {
+    let on_dismiss = Rc::new(on_dismiss);
     let instance_id = remember(unique_component_id);
     let identity = match modifier.key {
         Some(key) => format!("bottom-sheet:key:{key}"),
@@ -92,8 +95,23 @@ pub fn BottomSheet(
             disabled: Dp::ZERO,
         })
         .shadow(config.shadow_elevation, Dp::ZERO)
+        .padding_values(PaddingValues {
+            bottom: Px(repose_core::locals::window_insets().bottom).to_dp(),
+            ..PaddingValues::default()
+        })
         .clip_rounded_radii([config.shape_radius, config.shape_radius, Dp::ZERO, Dp::ZERO]))
-    .child(with_content_color(config.content_color, move || content));
+    .child(Column(Modifier::new().fill_max_width()).child((
+        if config.show_drag_handle {
+            let dismiss = on_dismiss.clone();
+            DragHandle(
+                Modifier::new().clickable().on_click(move || dismiss()),
+                Some(config.drag_handle_color),
+            )
+        } else {
+            Box(Modifier::new())
+        },
+        with_content_color(config.content_color, move || content),
+    )));
 
     let dismiss_target = if config.gestures_enabled {
         Box(Modifier::new()
@@ -111,7 +129,7 @@ pub fn BottomSheet(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SheetAnchor {
+pub enum SheetAnchor {
     Expanded,
     Partial,
     Hidden,
@@ -121,6 +139,7 @@ enum SheetAnchor {
 pub struct SheetState {
     anchor: Signal<SheetAnchor>,
     partial_expansion: bool,
+    confirm_value_change: RefCell<Option<Rc<dyn Fn(SheetAnchor) -> bool>>>,
     /// Peek height in [`Dp`] magnitudes.
     peek_height: Signal<f32>,
     id: u64,
@@ -130,7 +149,8 @@ impl SheetState {
     pub fn new(peek_height: Dp) -> Self {
         Self {
             anchor: signal(SheetAnchor::Hidden),
-            partial_expansion: false,
+            partial_expansion: true,
+            confirm_value_change: RefCell::new(None),
             peek_height: signal(peek_height.0),
             id: unique_component_id(),
         }
@@ -150,6 +170,28 @@ impl SheetState {
         self.anchor.get() != SheetAnchor::Hidden
     }
 
+    /// Gate anchor transitions (show/expand/dismiss/drag settle) like
+    /// Compose `confirmValueChange`: return false to veto a transition.
+    pub fn set_confirm_value_change(&self, f: Rc<dyn Fn(SheetAnchor) -> bool>) {
+        *self.confirm_value_change.borrow_mut() = Some(f);
+    }
+
+    pub fn allows_transition(&self, target: SheetAnchor) -> bool {
+        match self.confirm_value_change.borrow().as_ref() {
+            Some(f) => f(target),
+            None => true,
+        }
+    }
+
+    fn try_set_anchor(&self, target: SheetAnchor) -> bool {
+        if self.allows_transition(target) {
+            self.anchor.set_neq(target);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn show(&self) {
         if !self.is_visible() {
             let anchor = if self.partial_expansion {
@@ -157,16 +199,16 @@ impl SheetState {
             } else {
                 SheetAnchor::Expanded
             };
-            self.anchor.set_neq(anchor);
+            self.try_set_anchor(anchor);
         }
     }
 
     pub fn expand(&self) {
-        self.anchor.set_neq(SheetAnchor::Expanded);
+        self.try_set_anchor(SheetAnchor::Expanded);
     }
 
     pub fn dismiss(&self) {
-        self.anchor.set_neq(SheetAnchor::Hidden);
+        self.try_set_anchor(SheetAnchor::Hidden);
     }
 
     pub fn set_peek_height(&self, h: Dp) {
@@ -548,7 +590,9 @@ pub fn ModalBottomSheet(
                         .clone()
                         .fill_max_width()
                         .max_width(config.max_width)
-                        .max_height(Dp(viewport_height))
+                        .max_height(Dp((viewport_height
+                            - Px(repose_core::locals::window_insets().top).to_dp().0)
+                            .max(0.0)))
                         .align_self(AlignSelf::CENTER)
                         .translate(0.0, off)
                         .background(config.container_color)
@@ -860,6 +904,20 @@ pub fn ModalBottomSheet(
                                         positional_threshold_px,
                                         velocity_threshold_px,
                                     );
+                                    if !state.allows_transition(anchor) {
+                                        let start_off = *offset_at_drag_start.borrow();
+                                        {
+                                            let mut animation = anim.borrow_mut();
+                                            animation.set_spec(modal_sheet_spatial_spec(
+                                                start_off - current_off,
+                                            ));
+                                            animation.set_target_with_velocity(start_off, 0.0);
+                                        }
+                                        *last_target.borrow_mut() = start_off;
+                                        last_spatial_motion.set(true);
+                                        request_frame();
+                                        return;
+                                    }
                                     {
                                         let mut animation = anim.borrow_mut();
                                         animation.set_spec(modal_sheet_spatial_spec(
@@ -908,6 +966,20 @@ pub fn ModalBottomSheet(
                                         positional_threshold_px,
                                         velocity_threshold_px,
                                     );
+                                    if !state.allows_transition(anchor) {
+                                        let start_off = *offset_at_drag_start.borrow();
+                                        {
+                                            let mut animation = anim.borrow_mut();
+                                            animation.set_spec(modal_sheet_spatial_spec(
+                                                start_off - current,
+                                            ));
+                                            animation.set_target_with_velocity(start_off, 0.0);
+                                        }
+                                        *last_target.borrow_mut() = start_off;
+                                        last_spatial_motion.set(true);
+                                        request_frame();
+                                        return;
+                                    }
                                     {
                                         let mut animation = anim.borrow_mut();
                                         animation
@@ -923,15 +995,20 @@ pub fn ModalBottomSheet(
                             });
                     }
 
-                    let sheet_body =
-                        Box(sheet_mod).child(
-                            Column(Modifier::new().fill_max_width().padding_values(
-                                PaddingValues {
-                                    bottom: Px(repose_core::locals::window_insets().bottom).to_dp(),
+                    let sheet_body = Box(sheet_mod).child(
+                        Column(
+                            Modifier::new()
+                                .fill_max_width()
+                                .padding_values(PaddingValues {
+                                    bottom: Px(repose_core::locals::window_insets().bottom
+                                        + repose_core::locals::window_insets().ime_bottom)
+                                    .to_dp(),
                                     ..Default::default()
-                                },
-                            ))
-                            .child((
+                                }),
+                        )
+                        .child((
+                            if config.show_drag_handle {
+                                let state = state.clone();
                                 Row(Modifier::new()
                                     .fill_max_width()
                                     .justify_content(JustifyContent::CENTER))
@@ -942,10 +1019,18 @@ pub fn ModalBottomSheet(
                                     .background(config.drag_handle_color)
                                     .clip_rounded(Dp(2.0))
                                     .interaction_source(&dh_source)
-                                    .hit_passthrough())),
-                                with_content_color(config.content_color, move || content),
-                            )),
-                        );
+                                    .clickable()
+                                    .on_click(move || match state.anchor.get() {
+                                        SheetAnchor::Expanded => state.dismiss(),
+                                        SheetAnchor::Partial => state.expand(),
+                                        SheetAnchor::Hidden => state.show(),
+                                    })))
+                            } else {
+                                Box(Modifier::new())
+                            },
+                            with_content_color(config.content_color, move || content),
+                        )),
+                    );
 
                     let sheet = Column(
                         Modifier::new()
@@ -981,7 +1066,13 @@ pub fn ModalBottomSheet(
             let dismiss_on_back = config.should_dismiss_on_back_press;
             let back_handler: Rc<dyn Fn() -> bool> = Rc::new(move || {
                 if dismiss_on_back {
-                    back_state.dismiss();
+                    if back_state.anchor.get() == SheetAnchor::Expanded
+                        && back_state.partial_expansion
+                    {
+                        back_state.try_set_anchor(SheetAnchor::Partial);
+                    } else {
+                        back_state.dismiss();
+                    }
                 }
                 dismiss_on_back
             });

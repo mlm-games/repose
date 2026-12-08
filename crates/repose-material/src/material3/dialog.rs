@@ -783,7 +783,7 @@ fn dialog_impl(
 }
 
 /// Configuration for alert dialog (dimensions in [`Dp`]).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct AlertDialogConfig {
     pub modifier: Modifier,
     pub scrim_color: Color,
@@ -794,6 +794,7 @@ pub struct AlertDialogConfig {
     pub container_color: Color,
     pub tonal_elevation: Dp,
     pub icon: Option<View>,
+    pub properties: DialogProperties,
 }
 
 impl Default for AlertDialogConfig {
@@ -808,6 +809,7 @@ impl Default for AlertDialogConfig {
             container_color: theme().surface_container_high,
             tonal_elevation: Dp::ZERO,
             icon: None,
+            properties: DialogProperties::default(),
         }
     }
 }
@@ -857,7 +859,7 @@ pub fn AlertDialog(
                 disabled: Dp::ZERO,
             })
             .then(config.modifier),
-        DialogProperties::default(),
+        config.properties,
         content,
         false,
     )
@@ -871,6 +873,7 @@ pub struct DatePickerDialogConfig {
     pub colors: super::DatePickerColors,
     pub confirm_label: String,
     pub dismiss_label: String,
+    pub properties: DialogProperties,
 }
 
 impl Default for DatePickerDialogConfig {
@@ -881,6 +884,10 @@ impl Default for DatePickerDialogConfig {
             colors: super::DatePickerColors::default(),
             confirm_label: super::DatePickerDefaults::CONFIRM_LABEL.to_string(),
             dismiss_label: super::DatePickerDefaults::DISMISS_LABEL.to_string(),
+            properties: DialogProperties {
+                use_platform_default_width: false,
+                ..DialogProperties::default()
+            },
         }
     }
 }
@@ -929,14 +936,19 @@ pub fn DatePickerDialog(
         },
     ),)));
 
-    Dialog(
+    let mut properties = config.properties.clone();
+    if properties.on_dismiss_request.is_none() {
+        properties.on_dismiss_request = Some(dismiss.clone());
+    }
+    dialog_impl(
         state,
-        config.modifier,
-        DialogProperties {
-            on_dismiss_request: Some(dismiss.clone()),
-            ..DialogProperties::default()
-        },
+        Modifier::new()
+            .width(DatePickerDefaults::CONTAINER_WIDTH)
+            .max_height(DatePickerDefaults::CONTAINER_HEIGHT)
+            .then(config.modifier),
+        properties,
         content,
+        false,
     )
 }
 
@@ -949,6 +961,9 @@ pub struct TimePickerDialogConfig {
     pub colors: super::TimePickerColors,
     pub confirm_label: String,
     pub dismiss_label: String,
+    pub properties: DialogProperties,
+    pub title: Option<View>,
+    pub show_mode_toggle: bool,
 }
 
 impl Default for TimePickerDialogConfig {
@@ -960,6 +975,12 @@ impl Default for TimePickerDialogConfig {
             colors: super::TimePickerColors::default(),
             confirm_label: super::TimePickerDefaults::CONFIRM_LABEL.to_string(),
             dismiss_label: super::TimePickerDefaults::DISMISS_LABEL.to_string(),
+            properties: DialogProperties {
+                use_platform_default_width: false,
+                ..DialogProperties::default()
+            },
+            title: None,
+            show_mode_toggle: true,
         }
     }
 }
@@ -989,6 +1010,11 @@ pub fn TimePickerDialog(
         confirm_state.dismiss();
         confirm_callback(hour, minute);
     }) as Rc<dyn Fn(u32, u32)>;
+    let title_view = config.title.clone().unwrap_or_else(|| {
+        Text("Select time")
+            .size(theme().typography.label_large)
+            .color(theme().on_surface_variant)
+    });
     let content = Box(Modifier::new()
         .background(config.container_color)
         .clip_rounded(
@@ -996,27 +1022,35 @@ pub fn TimePickerDialog(
                 .shape_radius
                 .unwrap_or_else(|| theme().shapes.extra_large),
         ))
-    .child(Column(Modifier::new()).child((TimePicker(
-        picker_state.clone(),
-        confirm,
-        dismiss.clone(),
-        TimePickerConfig {
-            colors: config.colors,
-            confirm_label: config.confirm_label,
-            dismiss_label: config.dismiss_label,
-            ..TimePickerConfig::default()
-        },
-    ),)));
+    .child(
+        Column(Modifier::new()).child((
+            Box(Modifier::new().padding_values(PaddingValues {
+                left: Dp(24.0),
+                right: Dp::ZERO,
+                top: Dp(24.0),
+                bottom: Dp(20.0),
+            }))
+            .child(title_view),
+            TimePicker(
+                picker_state.clone(),
+                confirm,
+                dismiss.clone(),
+                TimePickerConfig {
+                    colors: config.colors,
+                    confirm_label: config.confirm_label,
+                    dismiss_label: config.dismiss_label,
+                    show_mode_toggle: config.show_mode_toggle,
+                    ..TimePickerConfig::default()
+                },
+            ),
+        )),
+    );
 
-    Dialog(
-        state,
-        config.modifier,
-        DialogProperties {
-            on_dismiss_request: Some(dismiss.clone()),
-            ..DialogProperties::default()
-        },
-        content,
-    )
+    let mut properties = config.properties.clone();
+    if properties.on_dismiss_request.is_none() {
+        properties.on_dismiss_request = Some(dismiss.clone());
+    }
+    dialog_impl(state, config.modifier, properties, content, false)
 }
 
 #[cfg(test)]

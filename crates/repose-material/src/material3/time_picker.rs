@@ -31,12 +31,20 @@ pub enum TimePickerField {
     Minute,
 }
 
+/// Whether [`TimePicker`] shows the dial or text input fields.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TimePickerDisplayMode {
+    Dial,
+    Input,
+}
+
 /// State for `TimePicker` - manages selected hour and minute.
 pub struct TimePickerState {
     pub hour: Signal<u32>,
     pub minute: Signal<u32>,
     pub is_am: Signal<bool>,
     pub selected_field: Signal<TimePickerField>,
+    pub display_mode: Signal<TimePickerDisplayMode>,
     id: u64,
     _parts: Rc<TimeParts>,
 }
@@ -56,6 +64,7 @@ impl TimePickerState {
             minute: signal(minute.min(59)),
             is_am: signal(is_am),
             selected_field: signal(TimePickerField::Hour),
+            display_mode: signal(TimePickerDisplayMode::Dial),
             id: unique_component_id(),
             _parts: parts,
         }
@@ -77,6 +86,10 @@ impl TimePickerState {
 
     pub fn key(&self, suffix: &str) -> String {
         format!("time-picker:{}_{}", self.id, suffix)
+    }
+
+    pub fn set_display_mode(&self, mode: TimePickerDisplayMode) {
+        self.display_mode.set_neq(mode);
     }
 
     pub fn set_period(&self, is_am: bool) {
@@ -170,6 +183,7 @@ pub struct TimePickerConfig {
     pub layout_type: TimePickerLayoutType,
     pub confirm_label: String,
     pub dismiss_label: String,
+    pub show_mode_toggle: bool,
 }
 
 impl Default for TimePickerConfig {
@@ -180,6 +194,7 @@ impl Default for TimePickerConfig {
             layout_type: TimePickerLayoutType::Vertical,
             confirm_label: TimePickerDefaults::CONFIRM_LABEL.to_string(),
             dismiss_label: TimePickerDefaults::DISMISS_LABEL.to_string(),
+            show_mode_toggle: true,
         }
     }
 }
@@ -659,41 +674,53 @@ pub fn TimePicker(
     } else {
         DialMode::Minute
     };
-    let content: View = match config.layout_type {
-        TimePickerLayoutType::Vertical => Column(
-            Modifier::new()
-                .align_items(AlignItems::CENTER)
-                .gap(Dp(36.0)),
-        )
-        .child((
-            Row(Modifier::new().align_items(AlignItems::CENTER)).child((
-                numbers,
-                Box(Modifier::new().width(Dp(4.0))),
-                period_toggle(&state, &colors, false, 80.0),
+    let content: View = if state.display_mode.get() == TimePickerDisplayMode::Input {
+        TimeInput(state.clone(), TimeInputConfig::default())
+    } else {
+        match config.layout_type {
+            TimePickerLayoutType::Vertical => Column(
+                Modifier::new()
+                    .align_items(AlignItems::CENTER)
+                    .gap(Dp(36.0)),
+            )
+            .child((
+                Row(Modifier::new().align_items(AlignItems::CENTER)).child((
+                    numbers,
+                    Box(Modifier::new().width(Dp(4.0))),
+                    period_toggle(&state, &colors, false, 80.0),
+                )),
+                clock_face(state.clone(), dial_mode, 256.0),
             )),
-            clock_face(state.clone(), dial_mode, 256.0),
-        )),
-        TimePickerLayoutType::Horizontal => {
-            let dial_size = horizontal_dial_size();
-            let left = Column(Modifier::new().align_items(AlignItems::START)).child((
-                numbers,
-                Box(Modifier::new().padding_values(PaddingValues {
-                    top: Dp(16.0),
-                    ..PaddingValues::default()
-                }))
-                .child(period_toggle(&state, &colors, true, 38.0)),
-            ));
-            Row(Modifier::new()
-                .align_items(AlignItems::CENTER)
-                .gap(Dp(36.0)))
-            .child((left, clock_face(state.clone(), dial_mode, dial_size)))
+            TimePickerLayoutType::Horizontal => {
+                let dial_size = horizontal_dial_size();
+                let left = Column(Modifier::new().align_items(AlignItems::START)).child((
+                    numbers,
+                    Box(Modifier::new().padding_values(PaddingValues {
+                        top: Dp(16.0),
+                        ..PaddingValues::default()
+                    }))
+                    .child(period_toggle(&state, &colors, true, 38.0)),
+                ));
+                Row(Modifier::new()
+                    .align_items(AlignItems::CENTER)
+                    .gap(Dp(36.0)))
+                .child((left, clock_face(state.clone(), dial_mode, dial_size)))
+            }
         }
     };
 
     Column(
         config
             .modifier
-            .padding(Dp(24.0))
+            .padding_values(PaddingValues {
+                left: Dp(24.0),
+                right: Dp(24.0),
+                top: Dp(24.0),
+                bottom: match config.layout_type {
+                    TimePickerLayoutType::Horizontal => Dp(8.0),
+                    TimePickerLayoutType::Vertical => Dp(24.0),
+                },
+            })
             .align_items(AlignItems::CENTER)
             .semantics(Semantics {
                 role: Role::Container,
@@ -708,60 +735,70 @@ pub fn TimePicker(
     .child((
         content,
         Box(Modifier::new().fill_max_width().height(Dp(16.0))),
-        Row(Modifier::new().fill_max_width()).child((
+        Row(Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::CENTER))
+        .child((
+            if config.show_mode_toggle {
+                let mode = state.display_mode.get();
+                let (glyph, label) = match mode {
+                    TimePickerDisplayMode::Dial => ("\u{2328}", "Switch to input"),
+                    TimePickerDisplayMode::Input => ("\u{25f7}", "Switch to picker"),
+                };
+                Box(Modifier::new()
+                    .padding(Dp(8.0))
+                    .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+                        color: Some(theme().on_surface),
+                        bounded: true,
+                        ..Default::default()
+                    }))
+                    .clickable()
+                    .on_click({
+                        let s = state.clone();
+                        move || {
+                            s.set_display_mode(match s.display_mode.get() {
+                                TimePickerDisplayMode::Dial => TimePickerDisplayMode::Input,
+                                TimePickerDisplayMode::Input => TimePickerDisplayMode::Dial,
+                            });
+                        }
+                    })
+                    .semantics(Semantics {
+                        role: Role::Button,
+                        label: Some(label.into()),
+                        enabled: true,
+                        ..Default::default()
+                    }))
+                .child(
+                    Text(glyph)
+                        .size(theme().typography.label_large)
+                        .color(config.colors.period_selector_unselected_content_color),
+                )
+            } else {
+                Box(Modifier::new())
+            },
             Spacer(),
-            Box(Modifier::new()
-                .padding(Dp(8.0))
-                .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
-                    color: Some(theme().on_surface),
-                    bounded: true,
-                    ..Default::default()
-                }))
-                .clickable()
-                .on_click({
+            TextButton(
+                Modifier::new(),
+                {
                     let on_dismiss = on_dismiss.clone();
                     move || on_dismiss()
-                })
-                .semantics(Semantics {
-                    role: Role::Button,
-                    label: Some(dismiss_label.clone()),
-                    enabled: true,
-                    ..Default::default()
-                }))
-            .child(
-                Text(dismiss_label)
-                    .color(config.colors.selector_color)
-                    .size(theme().typography.label_large)
-                    .single_line(),
+                },
+                ButtonConfig::default(),
+                move || Text(dismiss_label.clone()).single_line(),
             ),
             Box(Modifier::new().width(Dp(8.0)).height(Dp(1.0))),
-            Box(Modifier::new()
-                .padding(Dp(8.0))
-                .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
-                    color: Some(theme().on_surface),
-                    bounded: true,
-                    ..Default::default()
-                }))
-                .clickable()
-                .on_click({
+            TextButton(
+                Modifier::new(),
+                {
                     let on_confirm = on_confirm.clone();
                     let state = state.clone();
                     move || {
                         let (h, m) = state.selected_time();
                         on_confirm(h, m);
                     }
-                })
-                .semantics(Semantics {
-                    role: Role::Button,
-                    label: Some(confirm_label.clone()),
-                    enabled: true,
-                    ..Default::default()
-                }))
-            .child(
-                Text(confirm_label)
-                    .color(config.colors.selector_color)
-                    .size(theme().typography.label_large)
-                    .single_line(),
+                },
+                ButtonConfig::default(),
+                move || Text(confirm_label.clone()).single_line(),
             ),
         )),
     ))
