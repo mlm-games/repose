@@ -1034,7 +1034,11 @@ pub fn RangeSlider(
             let on_finished = config.on_value_change_finished.clone();
             let key_changed = key_changed.clone();
             move |ke: KeyEvent| -> bool {
-                if en && ke.key == Key::Tab && ke.event_type == KeyEventType::Down && !ke.modifiers.shift {
+                if en
+                    && ke.key == Key::Tab
+                    && ke.event_type == KeyEventType::Down
+                    && !ke.modifiers.shift
+                {
                     if *focused_thumb.get() {
                         focused_thumb.set_neq(false);
                         active_thumb.set_neq(false);

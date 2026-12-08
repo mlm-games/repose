@@ -247,6 +247,15 @@ const MONTH_NAMES: [&str; 12] = [
 
 const DOW_HEADERS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
 
+const MONTH_ABBR: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+const DOW_ABBR: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+const YEAR_RANGE_FIRST: i32 = 1900;
+const YEAR_RANGE_LAST: i32 = 2100;
+
 /// Colors for [`DatePicker`].
 #[derive(Clone)]
 pub struct DatePickerColors {
@@ -310,12 +319,18 @@ fn navigation_button(
     label: &'static str,
     glyph: &str,
     color: Color,
+    enabled: bool,
     on_click: impl Fn() + 'static,
 ) -> View {
     let source = remember_with_key(
         format!("{instance_key}:navigation:{label}"),
         MutableInteractionSource::new,
     );
+    let content_color = if enabled {
+        color
+    } else {
+        color.with_alpha_f32(0.38)
+    };
     let modifier = Modifier::new()
         .size(
             DatePickerDefaults::DATE_CELL_SIZE,
@@ -324,14 +339,14 @@ fn navigation_button(
         .semantics(Semantics {
             role: Role::Button,
             label: Some(label.into()),
-            enabled: true,
+            enabled,
             ..Default::default()
         });
-    let modifier = super::util::apply_m3_clickable(modifier, &source, color, true, on_click);
+    let modifier = super::util::apply_m3_clickable(modifier, &source, color, enabled, on_click);
     Box(modifier
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER))
-    .child(Text(glyph.to_string()).color(color).size(Sp(16.0)))
+    .child(Text(glyph.to_string()).color(content_color).size(Sp(24.0)))
 }
 
 /// M3 Date Picker with month/year navigation, proper calendar grid,
@@ -348,20 +363,13 @@ pub fn DatePicker(
     let dim = days_in_month(year, month);
     let start_dow = first_day_of_month(year, month);
 
-    let prev_year = {
-        let s = state.clone();
-        move || {
-            let next = s.year.get().saturating_sub(1);
-            s.set_year(next);
-        }
-    };
-    let next_year = {
-        let s = state.clone();
-        move || {
-            let next = s.year.get().saturating_add(1);
-            s.set_year(next);
-        }
-    };
+    let input_mode = remember_with_key(state.key("display-mode"), || signal(false));
+    let year_picker_open = remember_with_key(state.key("year-picker"), || signal(false));
+    let year_scroll = remember_with_key(state.key("year-scroll"), || {
+        Rc::new(repose_core::scroll::ScrollState::new())
+    });
+    let is_input_mode = input_mode.get();
+    let year_open = year_picker_open.get();
 
     let prev_month = {
         let s = state.clone();
@@ -375,7 +383,6 @@ pub fn DatePicker(
             s.set_date(next_y, next_m, d.min(days_in_month(next_y, next_m)));
         }
     };
-
     let next_month = {
         let s = state.clone();
         move || {
@@ -388,6 +395,8 @@ pub fn DatePicker(
             s.set_date(next_y, next_m, d.min(days_in_month(next_y, next_m)));
         }
     };
+    let prev_enabled = year >= YEAR_RANGE_FIRST && !(year == YEAR_RANGE_FIRST && month == 1);
+    let next_enabled = year <= YEAR_RANGE_LAST && !(year == YEAR_RANGE_LAST && month == 12);
 
     let today = today_date();
     let selected_value = format!("{year:04}-{month:02}-{day:02}");
@@ -396,95 +405,268 @@ pub fn DatePicker(
     let dismiss_semantics_label = dismiss_label.clone();
     let confirm_semantics_label = confirm_label.clone();
 
-    let year_controls: View = if config.show_mode_toggle {
-        Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
-            navigation_button(
-                &instance_key,
-                "Previous year",
-                "‹",
-                config.colors.navigation_color,
-                prev_year,
-            ),
-            Box(Modifier::new()
-                .size(Dp(72.0), Dp(36.0))
-                .background(config.colors.year_selected_container_color)
-                .clip_rounded(Dp(4.0)))
-            .child(
-                Center(Modifier::new().fill_max_size()).child(
-                    Text(year.to_string())
-                        .size(th.typography.body_large)
-                        .color(config.colors.year_selected_content_color),
-                ),
-            ),
-            navigation_button(
-                &instance_key,
-                "Next year",
-                "›",
-                config.colors.navigation_color,
-                next_year,
-            ),
-        ))
+    let dow_index = ((start_dow + day - 1) % 7) as usize;
+    let headline_text = format!(
+        "{}, {} {}, {}",
+        DOW_ABBR[dow_index],
+        MONTH_ABBR[(month - 1) as usize],
+        day,
+        year
+    );
+    let title_text = if is_input_mode {
+        "Enter date"
     } else {
-        Box(Modifier::new()).child(
-            Text(year.to_string())
-                .size(th.typography.body_large)
-                .color(config.colors.year_unselected_content_color),
+        "Select date"
+    };
+    let mode_toggle: View = if config.show_mode_toggle {
+        let (glyph, label) = if is_input_mode {
+            ("\u{229e}", "Switch to date picker")
+        } else {
+            ("\u{270e}", "Switch to input")
+        };
+        let toggle = input_mode.clone();
+        Box(Modifier::new()
+            .size(Dp(40.0), Dp(40.0))
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::CENTER)
+            .clip_rounded(Dp(20.0))
+            .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+                color: Some(theme().on_surface),
+                bounded: true,
+                ..Default::default()
+            }))
+            .clickable()
+            .on_click(move || toggle.set_neq(!toggle.get()))
+            .semantics(Semantics {
+                role: Role::Button,
+                label: Some(label.into()),
+                enabled: true,
+                ..Default::default()
+            }))
+        .child(
+            Text(glyph.to_string())
+                .size(Sp(18.0))
+                .color(config.colors.navigation_color),
         )
+    } else {
+        Box(Modifier::new())
     };
 
-    Column(
-        config
-            .modifier
-            .background(config.colors.container_color)
-            .min_width(DatePickerDefaults::CONTAINER_WIDTH)
-            .padding(DatePickerDefaults::HORIZONTAL_PADDING)
-            .semantics(Semantics {
-                role: Role::Container,
-                label: Some("Date picker".into()),
-                value: Some(selected_value),
-                ..Default::default()
-            }),
+    let header = Column(
+        Modifier::new()
+            .fill_max_width()
+            .min_height(DatePickerDefaults::HEADER_CONTAINER_HEIGHT),
     )
     .child((
-        // Month header
         Row(Modifier::new()
             .fill_max_width()
-            .align_items(AlignItems::CENTER))
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::SPACE_BETWEEN))
         .child((
-            navigation_button(
-                &instance_key,
-                "Previous month",
-                "◀",
-                config.colors.navigation_color,
-                prev_month,
-            ),
-            Spacer(),
-            Column(Modifier::new().align_items(AlignItems::CENTER)).child((
-                Text(MONTH_NAMES[(month - 1) as usize].to_string())
+            Box(Modifier::new().padding_values(PaddingValues {
+                left: Dp(12.0),
+                right: Dp(12.0),
+                top: Dp(16.0),
+                bottom: Dp::ZERO,
+            }))
+            .child(
+                Text(title_text.to_string())
                     .size(th.typography.label_large)
                     .color(config.colors.header_color),
-                year_controls,
-            )),
-            Spacer(),
-            navigation_button(
-                &instance_key,
-                "Next month",
-                "▶",
-                config.colors.navigation_color,
-                next_month,
             ),
+            mode_toggle,
         )),
-        Box(Modifier::new().fill_max_width().height(Dp(12.0))),
-        // Day grid
+        Box(Modifier::new().padding_values(PaddingValues {
+            left: Dp(12.0),
+            right: Dp(12.0),
+            top: Dp::ZERO,
+            bottom: Dp(12.0),
+        }))
+        .child(
+            Text(headline_text)
+                .size(th.typography.headline_large)
+                .color(config.colors.header_color)
+                .single_line(),
+        ),
+    ));
+
+    let divider = Box(Modifier::new()
+        .fill_max_width()
+        .height(Dp(1.0))
+        .background(theme().outline_variant));
+
+    let month_year_label = format!("{} {}", MONTH_NAMES[(month - 1) as usize], year);
+    let menu_label = month_year_label.clone();
+    let month_button = Box(Modifier::new()
+        .padding_values(PaddingValues {
+            left: Dp(12.0),
+            right: Dp(12.0),
+            top: Dp(8.0),
+            bottom: Dp(8.0),
+        })
+        .clip_rounded(Dp(20.0))
+        .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+            color: Some(theme().on_surface),
+            bounded: true,
+            ..Default::default()
+        }))
+        .clickable()
+        .on_click({
+            let y = year_picker_open.clone();
+            move || y.set_neq(!y.get())
+        })
+        .semantics(Semantics {
+            role: Role::Button,
+            label: Some(menu_label),
+            enabled: true,
+            ..Default::default()
+        }))
+    .child(
+        Row(Modifier::new().align_items(AlignItems::CENTER)).child((
+            Text(month_year_label)
+                .size(th.typography.body_large)
+                .color(config.colors.navigation_color),
+            Box(Modifier::new().width(Dp(8.0))),
+            Text(if year_open { "\u{25b2}" } else { "\u{25bc}" }.to_string())
+                .size(Sp(12.0))
+                .color(config.colors.navigation_color),
+        )),
+    );
+
+    let month_row: View = if is_input_mode {
+        Box(Modifier::new().fill_max_width().height(Dp(56.0)))
+    } else {
+        let arrows: View = if year_open {
+            Box(Modifier::new())
+        } else {
+            Row(Modifier::new().align_items(AlignItems::CENTER)).child((
+                navigation_button(
+                    &instance_key,
+                    "Previous month",
+                    "\u{2039}",
+                    config.colors.navigation_color,
+                    prev_enabled,
+                    prev_month,
+                ),
+                navigation_button(
+                    &instance_key,
+                    "Next month",
+                    "\u{203a}",
+                    config.colors.navigation_color,
+                    next_enabled,
+                    next_month,
+                ),
+            ))
+        };
+        Row(Modifier::new()
+            .fill_max_width()
+            .height(Dp(56.0))
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::SPACE_BETWEEN))
+        .child((month_button, arrows))
+    };
+
+    let content: View = if is_input_mode {
+        Box(Modifier::new()
+            .fill_max_width()
+            .height(Dp(336.0))
+            .padding_values(PaddingValues {
+                left: Dp(12.0),
+                right: Dp(12.0),
+                top: Dp(24.0),
+                bottom: Dp::ZERO,
+            }))
+        .child(DateInput(
+            state.clone(),
+            Modifier::new().fill_max_width(),
+            None,
+        ))
+    } else if year_open {
+        let sel_bg = config.colors.year_selected_container_color;
+        let sel_fg = config.colors.year_selected_content_color;
+        let unsel_fg = config.colors.year_unselected_content_color;
+        let border_color = config.colors.today_border_color;
+        let current_year = today.0;
+        let years: Vec<i32> = (YEAR_RANGE_FIRST..=YEAR_RANGE_LAST).collect();
+        let rows: Vec<View> = years
+            .chunks(3)
+            .map(|chunk| {
+                let cells: Vec<View> = chunk
+                    .iter()
+                    .map(|&y| {
+                        let selected = y == year;
+                        let s = state.clone();
+                        let yp = year_picker_open.clone();
+                        let mut m = Modifier::new()
+                            .size(
+                                DatePickerDefaults::YEAR_CELL_WIDTH,
+                                DatePickerDefaults::YEAR_CELL_HEIGHT,
+                            )
+                            .background(if selected { sel_bg } else { Color::TRANSPARENT })
+                            .clip_rounded(DatePickerDefaults::YEAR_CELL_HEIGHT * 0.5)
+                            .align_items(AlignItems::CENTER)
+                            .justify_content(JustifyContent::CENTER)
+                            .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+                                color: Some(theme().on_surface),
+                                bounded: true,
+                                ..Default::default()
+                            }))
+                            .clickable()
+                            .on_click(move || {
+                                s.set_year(y);
+                                yp.set_neq(false);
+                            })
+                            .semantics(Semantics {
+                                role: Role::Button,
+                                label: Some(y.to_string()),
+                                enabled: true,
+                                selected: Some(selected),
+                                ..Default::default()
+                            });
+                        if y == current_year && !selected {
+                            m = m.border(
+                                DatePickerDefaults::TODAY_BORDER_WIDTH,
+                                border_color,
+                                DatePickerDefaults::YEAR_CELL_HEIGHT * 0.5,
+                            );
+                        }
+                        Box(m).child(
+                            Text(y.to_string())
+                                .size(th.typography.body_large)
+                                .color(if selected { sel_fg } else { unsel_fg }),
+                        )
+                    })
+                    .collect();
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .justify_content(JustifyContent::SPACE_EVENLY))
+                .with_children(cells)
+            })
+            .collect();
+        repose_ui::scroll::ScrollArea(
+            Modifier::new().fill_max_width().height(Dp(336.0)),
+            year_scroll.clone(),
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .gap(Dp(16.0))
+                    .padding_values(PaddingValues {
+                        top: Dp(4.0),
+                        bottom: Dp(4.0),
+                        ..PaddingValues::default()
+                    }),
+            )
+            .child(rows),
+        )
+    } else {
         Column(Modifier::new().fill_max_width()).child({
+            let slot = Dp(48.0);
             let mut rows: Vec<View> = Vec::new();
-            // Day-of-week headers
             let dow_headers: Vec<View> = DOW_HEADERS
                 .iter()
                 .map(|d| {
                     Box(Modifier::new()
-                        .width(DatePickerDefaults::DATE_CELL_SIZE)
-                        .height(DatePickerDefaults::DATE_CELL_SIZE)
+                        .size(slot, slot)
                         .align_items(AlignItems::CENTER)
                         .justify_content(JustifyContent::CENTER))
                     .child(
@@ -497,21 +679,17 @@ pub fn DatePicker(
             rows.push(
                 Row(Modifier::new()
                     .fill_max_width()
+                    .height(slot)
                     .justify_content(JustifyContent::SPACE_EVENLY))
                 .with_children(dow_headers),
             );
 
-            // Proper calendar grid: offset by start_dow, 6 rows
-            let total_cells = start_dow + dim;
-            let num_rows = total_cells.div_ceil(7).min(6);
-            for w in 0..num_rows {
+            for w in 0..6u32 {
                 let mut week: Vec<View> = Vec::new();
-                for d in 0..7 {
+                for d in 0..7u32 {
                     let cell_idx = w * 7 + d;
                     if cell_idx < start_dow {
-                        week.push(Box(Modifier::new()
-                            .width(DatePickerDefaults::DATE_CELL_SIZE)
-                            .height(DatePickerDefaults::DATE_CELL_SIZE)));
+                        week.push(Box(Modifier::new().size(slot, slot)));
                     } else {
                         let day_num = (cell_idx - start_dow + 1) as i32;
                         if day_num <= dim as i32 {
@@ -528,78 +706,100 @@ pub fn DatePicker(
                             } else {
                                 config.colors.day_color
                             };
+                            let mut cell_mod = Modifier::new()
+                                .size(
+                                    DatePickerDefaults::DATE_CELL_SIZE,
+                                    DatePickerDefaults::DATE_CELL_SIZE,
+                                )
+                                .background(if is_selected {
+                                    config.colors.selected_day_container_color
+                                } else {
+                                    Color::TRANSPARENT
+                                })
+                                .clip_rounded(DatePickerDefaults::DATE_CELL_SIZE * 0.5)
+                                .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+                                    color: Some(theme().on_surface),
+                                    bounded: true,
+                                    ..Default::default()
+                                }))
+                                .align_items(AlignItems::CENTER)
+                                .justify_content(JustifyContent::CENTER)
+                                .clickable()
+                                .on_click(move || {
+                                    let (y, m, _) = s.selected_date();
+                                    s.set_date(y, m, day_num as u32);
+                                })
+                                .semantics(Semantics {
+                                    role: Role::Button,
+                                    label: Some(day_label),
+                                    enabled: true,
+                                    selected: Some(is_selected),
+                                    value: Some(day_value),
+                                    ..Default::default()
+                                });
+                            if is_today && !is_selected {
+                                cell_mod = cell_mod.border(
+                                    DatePickerDefaults::TODAY_BORDER_WIDTH,
+                                    config.colors.today_border_color,
+                                    DatePickerDefaults::DATE_CELL_SIZE * 0.5,
+                                );
+                            }
                             week.push(
                                 Box(Modifier::new()
-                                    .width(DatePickerDefaults::DATE_CELL_SIZE)
-                                    .height(DatePickerDefaults::DATE_CELL_SIZE)
-                                    .background(if is_selected {
-                                        config.colors.selected_day_container_color
-                                    } else {
-                                        Color::TRANSPARENT
-                                    })
-                                    .clip_rounded(DatePickerDefaults::DATE_CELL_SIZE * 0.5)
-                                    .indication(crate::ripple::ripple(
-                                        crate::ripple::RippleConfig {
-                                            color: Some(theme().on_surface),
-                                            bounded: true,
-                                            ..Default::default()
-                                        },
-                                    ))
+                                    .size(slot, slot)
                                     .align_items(AlignItems::CENTER)
-                                    .justify_content(JustifyContent::CENTER)
-                                    .clickable()
-                                    .on_click(move || {
-                                        let (y, m, _) = s.selected_date();
-                                        s.set_date(y, m, day_num as u32);
-                                    })
-                                    .semantics(Semantics {
-                                        role: Role::Button,
-                                        label: Some(day_label),
-                                        enabled: true,
-                                        selected: Some(is_selected),
-                                        value: Some(day_value),
-                                        ..Default::default()
-                                    }))
-                                .child({
-                                    let mut t = Text(day_num.to_string())
-                                        .size(th.typography.body_large)
-                                        .color(day_color);
-                                    if is_today && !is_selected {
-                                        t = t.modifier(Modifier::new().border(
-                                            DatePickerDefaults::TODAY_BORDER_WIDTH,
-                                            config.colors.today_border_color,
-                                            DatePickerDefaults::DATE_CELL_SIZE * 0.5,
-                                        ));
-                                    }
-                                    t
-                                }),
+                                    .justify_content(JustifyContent::CENTER))
+                                .child(
+                                    Box(cell_mod).child(
+                                        Text(day_num.to_string())
+                                            .size(th.typography.body_large)
+                                            .color(day_color),
+                                    ),
+                                ),
                             );
                         } else {
-                            week.push(Box(Modifier::new()
-                                .width(DatePickerDefaults::DATE_CELL_SIZE)
-                                .height(DatePickerDefaults::DATE_CELL_SIZE)));
+                            week.push(Box(Modifier::new().size(slot, slot)));
                         }
                     }
                 }
                 rows.push(
                     Row(Modifier::new()
                         .fill_max_width()
+                        .height(slot)
                         .justify_content(JustifyContent::SPACE_EVENLY))
                     .with_children(week),
                 );
             }
             rows
-        }),
-        Box(Modifier::new().fill_max_width().height(Dp(12.0))),
-        // Cancel / Confirm
+        })
+    };
+
+    Column(
+        config
+            .modifier
+            .background(config.colors.container_color)
+            .min_width(DatePickerDefaults::CONTAINER_WIDTH)
+            .padding_values(PaddingValues {
+                left: DatePickerDefaults::HORIZONTAL_PADDING,
+                right: DatePickerDefaults::HORIZONTAL_PADDING,
+                top: Dp::ZERO,
+                bottom: Dp::ZERO,
+            })
+            .semantics(Semantics {
+                role: Role::Container,
+                label: Some("Date picker".into()),
+                value: Some(selected_value),
+                ..Default::default()
+            }),
+    )
+    .child((
+        header,
+        divider,
+        month_row,
+        content,
         Row(Modifier::new()
             .fill_max_width()
             .justify_content(JustifyContent::END)
-            .padding_values(PaddingValues {
-                right: Dp(6.0),
-                bottom: Dp(8.0),
-                ..PaddingValues::default()
-            })
             .gap(Dp(8.0)))
         .child((
             TextButton(
@@ -617,7 +817,7 @@ pub fn DatePicker(
                 enabled: true,
                 ..Default::default()
             }),
-            Button(
+            TextButton(
                 Modifier::new(),
                 {
                     let on_confirm = on_confirm.clone();
@@ -806,21 +1006,30 @@ pub fn DateRangePicker(
             s.month.set_neq(next_m);
         }
     };
+    let prev_enabled = !(year == YEAR_RANGE_FIRST && month == 1);
+    let next_enabled = !(year == YEAR_RANGE_LAST && month == 12);
 
     let fmt = |d: CalendarDate| format!("{:04}-{:02}-{:02}", d.0, d.1, d.2);
     let value = match (lo, hi) {
-        (Some(l), Some(h)) => format!("{} – {}", fmt(l), fmt(h)),
+        (Some(l), Some(h)) => format!("{} \u{2013} {}", fmt(l), fmt(h)),
         _ => "No range selected".into(),
     };
     let dismiss_label = config.dismiss_label.clone();
     let confirm_label = config.confirm_label.clone();
+    let range_bg = theme().secondary_container;
+    let range_fg = theme().on_secondary_container;
 
     Column(
         config
             .modifier
             .background(config.colors.container_color)
             .min_width(DatePickerDefaults::CONTAINER_WIDTH)
-            .padding(DatePickerDefaults::HORIZONTAL_PADDING)
+            .padding_values(PaddingValues {
+                left: DatePickerDefaults::HORIZONTAL_PADDING,
+                right: DatePickerDefaults::HORIZONTAL_PADDING,
+                top: Dp::ZERO,
+                bottom: Dp::ZERO,
+            })
             .semantics(Semantics {
                 role: Role::Container,
                 label: Some("Date range picker".into()),
@@ -831,42 +1040,43 @@ pub fn DateRangePicker(
     .child((
         Row(Modifier::new()
             .fill_max_width()
-            .align_items(AlignItems::CENTER))
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::SPACE_BETWEEN))
         .child((
             navigation_button(
                 &instance_key,
                 "Previous month",
-                "◀",
+                "\u{2039}",
                 config.colors.navigation_color,
+                prev_enabled,
                 prev_month,
             ),
-            Spacer(),
             Text(format!("{} {}", MONTH_NAMES[(month - 1) as usize], year))
-                .size(th.typography.headline_large)
+                .size(th.typography.title_small)
                 .color(config.colors.header_color),
-            Spacer(),
             navigation_button(
                 &instance_key,
                 "Next month",
-                "▶",
+                "\u{203a}",
                 config.colors.navigation_color,
+                next_enabled,
                 next_month,
             ),
         )),
-        Box(Modifier::new().fill_max_width().height(Dp(12.0))),
         Column(Modifier::new().fill_max_width()).child({
+            let slot = Dp(48.0);
             let mut rows: Vec<View> = Vec::new();
             rows.push(
                 Row(Modifier::new()
                     .fill_max_width()
+                    .height(slot)
                     .justify_content(JustifyContent::SPACE_EVENLY))
                 .with_children(
                     DOW_HEADERS
                         .iter()
                         .map(|d| {
                             Box(Modifier::new()
-                                .width(DatePickerDefaults::DATE_CELL_SIZE)
-                                .height(DatePickerDefaults::DATE_CELL_SIZE)
+                                .size(slot, slot)
                                 .align_items(AlignItems::CENTER)
                                 .justify_content(JustifyContent::CENTER))
                             .child(
@@ -878,21 +1088,17 @@ pub fn DateRangePicker(
                         .collect(),
                 ),
             );
-            let total_cells = start_dow + dim;
-            let num_rows = total_cells.div_ceil(7).min(6);
-            for w in 0..num_rows {
+            for w in 0..6u32 {
                 let mut week: Vec<View> = Vec::new();
-                for d in 0..7 {
+                for d in 0..7u32 {
                     let cell_idx = w * 7 + d;
                     if cell_idx < start_dow {
-                        week.push(Box(Modifier::new()
-                            .width(DatePickerDefaults::DATE_CELL_SIZE)
-                            .height(DatePickerDefaults::DATE_CELL_SIZE)));
+                        week.push(Box(Modifier::new().size(slot, slot)));
                     } else {
                         let day_num = (cell_idx - start_dow + 1) as i32;
                         if day_num <= dim as i32 {
                             let date = (year, month, day_num as u32);
-                            let is_endpoint = lo == Some(date) || hi == Some(date) && lo != hi;
+                            let is_endpoint = lo == Some(date) || (hi == Some(date) && lo != hi);
                             let in_range = match (lo, hi) {
                                 (Some(l), Some(h)) => date > l && date < h,
                                 _ => false,
@@ -901,77 +1107,82 @@ pub fn DateRangePicker(
                             let s = state.clone();
                             let day_color = if is_endpoint {
                                 config.colors.selected_day_color
+                            } else if in_range {
+                                range_fg
                             } else if is_today {
                                 config.colors.today_content_color
                             } else {
                                 config.colors.day_color
                             };
+                            let bar = in_range || (is_endpoint && lo != hi);
+                            let mut inner_mod = Modifier::new()
+                                .size(
+                                    DatePickerDefaults::DATE_CELL_SIZE,
+                                    DatePickerDefaults::DATE_CELL_SIZE,
+                                )
+                                .background(if is_endpoint {
+                                    config.colors.selected_day_container_color
+                                } else {
+                                    Color::TRANSPARENT
+                                })
+                                .clip_rounded(DatePickerDefaults::DATE_CELL_SIZE * 0.5)
+                                .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+                                    color: Some(theme().on_surface),
+                                    radius: Some(DatePickerDefaults::DATE_CELL_SIZE * 0.5),
+                                    bounded: true,
+                                    ..Default::default()
+                                }))
+                                .align_items(AlignItems::CENTER)
+                                .justify_content(JustifyContent::CENTER)
+                                .clickable()
+                                .on_click(move || s.select(date))
+                                .semantics(Semantics {
+                                    role: Role::Button,
+                                    label: Some(day_num.to_string()),
+                                    enabled: true,
+                                    selected: Some(is_endpoint || in_range),
+                                    value: Some(fmt(date)),
+                                    ..Default::default()
+                                });
+                            if is_today && !is_endpoint {
+                                inner_mod = inner_mod.border(
+                                    DatePickerDefaults::TODAY_BORDER_WIDTH,
+                                    config.colors.today_border_color,
+                                    DatePickerDefaults::DATE_CELL_SIZE * 0.5,
+                                );
+                            }
                             week.push(
                                 Box(Modifier::new()
-                                    .width(DatePickerDefaults::DATE_CELL_SIZE)
-                                    .height(DatePickerDefaults::DATE_CELL_SIZE)
-                                    .background(if is_endpoint {
-                                        config.colors.selected_day_container_color
-                                    } else if in_range {
-                                        config
-                                            .colors
-                                            .selected_day_container_color
-                                            .with_alpha_f32(0.35)
-                                    } else {
-                                        Color::TRANSPARENT
-                                    })
-                                    .clip_rounded(DatePickerDefaults::DATE_CELL_SIZE * 0.5)
-                                    .indication(crate::ripple::ripple(
-                                        crate::ripple::RippleConfig {
-                                            color: Some(theme().on_surface),
-                                            radius: Some(DatePickerDefaults::DATE_CELL_SIZE * 0.5),
-                                            bounded: true,
-                                            ..Default::default()
-                                        },
-                                    ))
+                                    .size(slot, slot)
+                                    .background(if bar { range_bg } else { Color::TRANSPARENT })
                                     .align_items(AlignItems::CENTER)
-                                    .justify_content(JustifyContent::CENTER)
-                                    .clickable()
-                                    .on_click(move || s.select(date))
-                                    .semantics(Semantics {
-                                        role: Role::Button,
-                                        label: Some(day_num.to_string()),
-                                        enabled: true,
-                                        selected: Some(is_endpoint || in_range),
-                                        value: Some(fmt(date)),
-                                        ..Default::default()
-                                    }))
+                                    .justify_content(JustifyContent::CENTER))
                                 .child(
-                                    Text(day_num.to_string())
-                                        .size(th.typography.body_large)
-                                        .color(day_color),
+                                    Box(inner_mod).child(
+                                        Text(day_num.to_string())
+                                            .size(th.typography.body_large)
+                                            .color(day_color),
+                                    ),
                                 ),
                             );
                         } else {
-                            week.push(Box(Modifier::new()
-                                .width(DatePickerDefaults::DATE_CELL_SIZE)
-                                .height(DatePickerDefaults::DATE_CELL_SIZE)));
+                            week.push(Box(Modifier::new().size(slot, slot)));
                         }
                     }
                 }
                 rows.push(
                     Row(Modifier::new()
                         .fill_max_width()
+                        .height(slot)
                         .justify_content(JustifyContent::SPACE_EVENLY))
                     .with_children(week),
                 );
             }
             rows
         }),
-        Box(Modifier::new().fill_max_width().height(Dp(12.0))),
         Row(Modifier::new()
             .fill_max_width()
             .justify_content(JustifyContent::END)
-            .padding_values(PaddingValues {
-                right: Dp(6.0),
-                bottom: Dp(8.0),
-                ..PaddingValues::default()
-            })
             .gap(Dp(8.0)))
         .child((
             TextButton(
