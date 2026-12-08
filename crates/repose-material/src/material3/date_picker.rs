@@ -373,6 +373,7 @@ pub fn DatePicker(
     });
     let is_input_mode = input_mode.get();
     let year_open = year_picker_open.get();
+    let slide_counter = remember_mutable_with_key(state.key("slide-count"), || 0i32);
     let prev_month_key =
         remember_mutable_with_key(state.key("prev-month"), || year * 12 + month as i32);
     let month_key = year * 12 + month as i32;
@@ -386,9 +387,10 @@ pub fn DatePicker(
     };
     if slide_direction != 0.0 {
         prev_month_key.set(month_key);
+        slide_counter.set(*slide_counter.get() + 1);
     }
     let month_slide = animate_f32_from(
-        format!("dp_slide_{}", month_key),
+        state.key(&format!("slide-{}", *slide_counter.get())),
         slide_direction * 40.0,
         0.0,
         th.motion.default_spatial,
@@ -737,7 +739,7 @@ pub fn DatePicker(
                                 config.colors.day_color
                             };
                             let cell_bg = animate_color(
-                                format!("dp_bg_{}_{}_{}", year, month, day_num),
+                                s.key(&format!("bg-{}-{}-{}", year, month, day_num)),
                                 if is_selected {
                                     config.colors.selected_day_container_color
                                 } else {
@@ -746,7 +748,7 @@ pub fn DatePicker(
                                 th.motion.color,
                             );
                             let cell_fg = animate_color(
-                                format!("dp_fg_{}_{}_{}", year, month, day_num),
+                                s.key(&format!("fg-{}-{}-{}", year, month, day_num)),
                                 day_color,
                                 th.motion.color,
                             );
@@ -821,8 +823,14 @@ pub fn DatePicker(
     } else {
         "calendar"
     };
+    let fade_counter = remember_mutable_with_key(state.key("fade-count"), || 0i32);
+    let prev_mode = remember_mutable_with_key(state.key("prev-mode"), || String::new());
+    if *prev_mode.get() != mode_key {
+        prev_mode.set(mode_key.to_string());
+        fade_counter.set(*fade_counter.get() + 1);
+    }
     let content_fade = animate_f32_from(
-        format!("dp_fade_{}", mode_key),
+        state.key(&format!("fade-{}", *fade_counter.get())),
         0.0,
         1.0,
         th.motion.fast_effects,
@@ -1171,7 +1179,7 @@ pub fn DateRangePicker(
                                 config.colors.day_color
                             };
                             let cell_bg = animate_color(
-                                format!("dr_bg_{}_{}_{}", year, month, day_num),
+                                s.key(&format!("bg-{}-{}-{}", year, month, day_num)),
                                 if is_endpoint {
                                     config.colors.selected_day_container_color
                                 } else {
@@ -1180,7 +1188,7 @@ pub fn DateRangePicker(
                                 th.motion.color,
                             );
                             let cell_fg = animate_color(
-                                format!("dr_fg_{}_{}_{}", year, month, day_num),
+                                s.key(&format!("fg-{}-{}-{}", year, month, day_num)),
                                 day_color,
                                 th.motion.color,
                             );

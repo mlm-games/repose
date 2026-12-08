@@ -37,6 +37,7 @@ pub struct TimePickerState {
     pub minute: Signal<u32>,
     pub is_am: Signal<bool>,
     pub selected_field: Signal<TimePickerField>,
+    id: u64,
     _parts: Rc<TimeParts>,
 }
 
@@ -55,6 +56,7 @@ impl TimePickerState {
             minute: signal(minute.min(59)),
             is_am: signal(is_am),
             selected_field: signal(TimePickerField::Hour),
+            id: unique_component_id(),
             _parts: parts,
         }
     }
@@ -71,6 +73,10 @@ impl TimePickerState {
             self.minute.set_neq(minute.min(59));
             self.selected_field.set_neq(TimePickerField::Minute);
         });
+    }
+
+    pub fn key(&self, suffix: &str) -> String {
+        format!("time-picker:{}_{}", self.id, suffix)
     }
 
     pub fn set_period(&self, is_am: bool) {
@@ -368,7 +374,10 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
         DialMode::Hour24 => "h24",
         DialMode::Minute => "min",
     };
-    let unwrapped = remember_mutable_with_key(format!("tdial_unwrap_{mode_key}"), || target_turns);
+    let unwrapped =
+        remember_mutable_with_key(state.key(&format!("dial-unwrap-{mode_key}")), || {
+            target_turns
+        });
     let prev_turns = *unwrapped.get();
     let mut delta_turns = (target_turns - prev_turns).rem_euclid(1.0);
     if delta_turns > 0.5 {
@@ -380,11 +389,15 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
     }
     let hand_spec = theme().motion.default_spatial;
     let animated_turns = animate_f32(
-        format!("tdial_angle_{mode_key}"),
+        state.key(&format!("dial-angle-{mode_key}")),
         adjusted_turns,
         hand_spec.clone(),
     );
-    let animated_radius = animate_f32(format!("tdial_radius_{mode_key}"), sel_radius, hand_spec);
+    let animated_radius = animate_f32(
+        state.key(&format!("dial-radius-{mode_key}")),
+        sel_radius,
+        hand_spec,
+    );
     let hand_angle = animated_turns * std::f32::consts::TAU;
     let (x, y) = (
         hand_angle.sin() * animated_radius,
