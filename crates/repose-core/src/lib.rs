@@ -177,7 +177,9 @@ pub use prelude::*;
 pub use present_mode::*;
 pub use reactive::*;
 pub use render_api::*;
-pub use render_context::{ImageHandleGuard, RenderCommand, RenderContext};
+pub use render_context::{
+    ExternalTexturePayload, ImageHandleGuard, RenderCommand, RenderContext,
+};
 pub use runtime::*;
 pub use runtime::{FocusDirection, FocusManager, FocusRequester, take_focus_request};
 pub use semantics::*;
