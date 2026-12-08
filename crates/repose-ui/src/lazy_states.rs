@@ -355,6 +355,24 @@ impl LazyAxis {
         self.offset.get() + self.overscroll.get()
     }
 
+    fn scroll_position(&self, reverse: bool) -> f32 {
+        let max = (self.content.get() - self.viewport.get()).max(0.0);
+        if reverse {
+            max - self.paint_offset()
+        } else {
+            self.paint_offset()
+        }
+    }
+
+    pub(crate) fn can_scroll_forward(&self, reverse: bool) -> bool {
+        let max = (self.content.get() - self.viewport.get()).max(0.0);
+        self.scroll_position(reverse) < max - 0.5
+    }
+
+    pub(crate) fn can_scroll_backward(&self, reverse: bool) -> bool {
+        self.scroll_position(reverse) > 0.5
+    }
+
     /// Drops sub-pixel writes so layout jitter below half a pixel does not
     /// invalidate dependents.
     pub(crate) fn set_viewport(&self, px: f32) {
@@ -986,6 +1004,18 @@ impl LazyColumnState {
         self.core.visible_range_signal()
     }
 
+    /// Whether the list can scroll toward its end (newer items in a
+    /// reversed timeline), mirroring Compose `LazyListState.canScrollForward`.
+    pub fn can_scroll_forward(&self) -> bool {
+        self.core.axis.can_scroll_forward(self.reverse_layout.get())
+    }
+
+    /// Whether the list can scroll toward its start (older items in a
+    /// reversed timeline), mirroring Compose `LazyListState.canScrollBackward`.
+    pub fn can_scroll_backward(&self) -> bool {
+        self.core.axis.can_scroll_backward(self.reverse_layout.get())
+    }
+
     /// First visible item in data order and its signed offset from the
     /// viewport start, in physical pixels, excluding before-content padding.
     /// For a reversed column, the start is the bottom edge.
@@ -1525,6 +1555,34 @@ mod tests {
         set_clock(std::boxed::Box::new(SystemClock));
         assert_eq!(state.core.axis.offset.get(), 0.0);
         assert_eq!(state.core.anchor(), None);
+    }
+
+    #[test]
+    fn can_scroll_directions_follow_axis_position() {
+        let st = seeded();
+        st.core.axis.offset.set(0.0);
+        assert!(st.can_scroll_forward());
+        assert!(!st.can_scroll_backward());
+        st.core.axis.offset.set(3900.0);
+        assert!(!st.can_scroll_forward());
+        assert!(st.can_scroll_backward());
+        st.core.axis.overscroll.set(30.0);
+        assert!(
+            !st.can_scroll_forward(),
+            "overscroll past the end must not reopen forward scroll"
+        );
+
+        let reversed = seeded();
+        reversed.set_reverse_layout(true, 0.0);
+        reversed.core.axis.offset.set(0.0);
+        assert!(
+            !reversed.can_scroll_forward(),
+            "reversed list at the newest item cannot scroll forward"
+        );
+        assert!(reversed.can_scroll_backward());
+        reversed.core.axis.offset.set(3900.0);
+        assert!(reversed.can_scroll_forward());
+        assert!(!reversed.can_scroll_backward());
     }
 
     #[test]
