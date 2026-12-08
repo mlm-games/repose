@@ -149,8 +149,6 @@ impl Default for SliderConfig {
 
 static SLIDER_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-const MAX_SLIDER_TICKS: usize = 64;
-const MIN_TICK_GAP_FACTOR: f32 = 3.0;
 type SliderTickSignature = (u32, u32, Option<u32>);
 
 fn slider_tick_signature(min: f32, max: f32, step: Option<f32>) -> SliderTickSignature {
@@ -169,32 +167,9 @@ fn slider_tick_fractions(min: f32, max: f32, step: Option<f32>) -> Vec<f32> {
     if intervals <= 1 {
         return vec![0.0, 1.0];
     }
-    let max_intervals = MAX_SLIDER_TICKS.saturating_sub(1);
-    if intervals <= max_intervals {
-        return (0..=intervals)
-            .map(|interval| interval as f32 / intervals as f32)
-            .collect();
-    }
-    let stride = intervals.div_ceil(max_intervals).max(1);
-    let mut fractions = Vec::with_capacity(MAX_SLIDER_TICKS);
-    for interval in (0..intervals).step_by(stride) {
-        fractions.push(interval as f32 / intervals as f32);
-    }
-    if fractions.last().copied() != Some(1.0) {
-        fractions.push(1.0);
-    }
-    fractions
-}
-
-fn slider_tick_stride(count: usize, span: f32, min_gap: f32) -> usize {
-    if count <= 2 || !span.is_finite() || span <= 0.0 || min_gap <= 0.0 {
-        return 1;
-    }
-    let spacing = span / (count - 1) as f32;
-    if !spacing.is_finite() || spacing <= 0.0 {
-        return 1;
-    }
-    ((min_gap / spacing).ceil() as usize).max(1)
+    (0..=intervals)
+        .map(|interval| interval as f32 / intervals as f32)
+        .collect()
 }
 
 fn cached_slider_ticks(
@@ -327,9 +302,9 @@ pub fn Slider(
     // Compose's Slider track uses fillMaxWidth(), so the slider grows into
     // whatever horizontal space the parent gives it. Keep the 200dp floor.
     let mut host = Modifier::new()
-        .min_width(Dp(200.0))
+        .min_width(thumb_width)
         .fill_max_width()
-        .height(Dp(44.0))
+        .height(thumb_height.max(track_height))
         .interaction_source(&sl_source);
     if !is_enabled {
         host = host.enabled(false);
@@ -398,7 +373,7 @@ pub fn Slider(
                     &inactive_track_visuals,
                     visual_state,
                     mul_c(inact_trk),
-                    [Px::ZERO, Px(corner), Px(corner), Px::ZERO],
+                    [Px(dot_r), Px(corner), Px(corner), Px(dot_r)],
                 );
                 let sx = track_x + track_w - corner;
                 scene.nodes.push(SceneNode::Ellipse {
@@ -408,7 +383,7 @@ pub fn Slider(
                         w: dot_r * 2.0,
                         h: dot_r * 2.0,
                     },
-                    brush: Brush::Solid(mul_c(inact_tick)),
+                    brush: Brush::Solid(mul_c(act_trk)),
                 });
             }
             let fill_w = (kx - gap - track_x).max(0.0);
@@ -424,18 +399,12 @@ pub fn Slider(
                     &active_track_visuals,
                     visual_state,
                     mul_c(act_trk),
-                    [Px(corner), Px::ZERO, Px::ZERO, Px(corner)],
+                    [Px(corner), Px(dot_r), Px(dot_r), Px(corner)],
                 );
             }
             let tick_start = track_x + corner;
             let tick_end = track_x + track_w - corner;
-            let min_tick_gap = dot_r * MIN_TICK_GAP_FACTOR;
-            let tick_stride = slider_tick_stride(
-                tick_frac.len(),
-                (tick_end - tick_start).max(0.0),
-                min_tick_gap,
-            );
-            for i in (1..tick_frac.len().saturating_sub(1)).step_by(tick_stride) {
+            for i in 1..tick_frac.len().saturating_sub(1) {
                 let tf = tick_frac[i];
                 let tx = tick_start + tf * (tick_end - tick_start);
                 if tx >= kx - gap && tx <= kx + gap {
@@ -452,7 +421,8 @@ pub fn Slider(
                     brush: Brush::Solid(mul_c(if on_active { act_tick } else { inact_tick })),
                 });
             }
-            let tw = if da && resize_thumb_on_drag {
+            let tw = if resize_thumb_on_drag && (da || visual_state.pressed || visual_state.focused)
+            {
                 thumb_w * 0.5
             } else {
                 thumb_w
@@ -599,7 +569,12 @@ pub fn Slider(
                     return false;
                 }
                 let step_val = step.unwrap_or(((max - min) / 100.0).max(1e-6)).max(1e-6);
-                let page = step_val * 10.0;
+                let page = if let Some(st) = step {
+                    let steps_span = ((max - min) / st).round().max(0.0);
+                    step_val * (((steps_span + 1.0) / 10.0).floor()).clamp(1.0, 10.0)
+                } else {
+                    step_val * 10.0
+                };
                 let new_val = match &ke.key {
                     Key::ArrowLeft | Key::ArrowDown => snap_step(value - step_val, min, max, step),
                     Key::ArrowRight | Key::ArrowUp => snap_step(value + step_val, min, max, step),
@@ -613,7 +588,7 @@ pub fn Slider(
                 if changed {
                     (oc)(new_val);
                 }
-                key_changed.set(changed);
+                key_changed.set(if step.is_some() { true } else { changed });
                 true
             }
         })
@@ -657,6 +632,7 @@ pub fn RangeSlider(
     let track_rect = remember_state_with_key(format!("mrs_rect_{}", id), Rect::default);
     let drag_active = remember_mutable_with_key(format!("mrs_da_{}", id), || false);
     let active_thumb = remember_mutable_with_key(format!("mrs_at_{}", id), || false);
+    let focused_thumb = remember_mutable_with_key(format!("mrs_ft_{}", id), || false);
     let active_pointer: Rc<RefCell<Option<PointerId>>> =
         remember_with_key(format!("mrs_ptr_{}", id), || RefCell::new(None));
     let key_changed: Rc<Cell<bool>> =
@@ -706,6 +682,7 @@ pub fn RangeSlider(
     let track_rect_p = track_rect.clone();
     let drag_active_p = drag_active.clone();
     let active_thumb_p = active_thumb.clone();
+    let focused_thumb_p = focused_thumb.clone();
 
     let sl_source: Rc<MutableInteractionSource> = config
         .interaction_source
@@ -724,9 +701,9 @@ pub fn RangeSlider(
     // Compose's Slider track uses fillMaxWidth(), so the slider grows into
     // whatever horizontal space the parent gives it. Keep the 200dp floor.
     let mut host = Modifier::new()
-        .min_width(Dp(200.0))
+        .min_width(thumb_width)
         .fill_max_width()
-        .height(Dp(44.0))
+        .height(thumb_height.max(track_height))
         .interaction_source(&sl_source);
     if !is_enabled {
         host = host.enabled(false);
@@ -800,7 +777,7 @@ pub fn RangeSlider(
                     &inactive_track_visuals,
                     visual_state,
                     mul_c(inact_trk),
-                    [Px(corner), Px::ZERO, Px::ZERO, Px(corner)],
+                    [Px(corner), Px(dot_r), Px(dot_r), Px(corner)],
                 );
                 let sx0 = track_x + corner;
                 scene.nodes.push(SceneNode::Ellipse {
@@ -810,7 +787,7 @@ pub fn RangeSlider(
                         w: dot_r * 2.0,
                         h: dot_r * 2.0,
                     },
-                    brush: Brush::Solid(mul_c(inact_tick)),
+                    brush: Brush::Solid(mul_c(act_trk)),
                 });
             }
             let rinactive_x = (active_r + gap).min(track_x + track_w);
@@ -827,7 +804,7 @@ pub fn RangeSlider(
                     &inactive_track_visuals,
                     visual_state,
                     mul_c(inact_trk),
-                    [Px::ZERO, Px(corner), Px(corner), Px::ZERO],
+                    [Px(dot_r), Px(corner), Px(corner), Px(dot_r)],
                 );
                 let sx = track_x + track_w - corner;
                 scene.nodes.push(SceneNode::Ellipse {
@@ -837,7 +814,7 @@ pub fn RangeSlider(
                         w: dot_r * 2.0,
                         h: dot_r * 2.0,
                     },
-                    brush: Brush::Solid(mul_c(inact_tick)),
+                    brush: Brush::Solid(mul_c(act_trk)),
                 });
             }
             let active_w = (active_r - gap - (active_l + gap)).max(0.0);
@@ -853,18 +830,12 @@ pub fn RangeSlider(
                     &active_track_visuals,
                     visual_state,
                     mul_c(act_trk),
-                    [Px::ZERO; 4],
+                    [Px(dot_r); 4],
                 );
             }
             let tick_start = track_x + corner;
             let tick_end = track_x + track_w - corner;
-            let min_tick_gap = dot_r * MIN_TICK_GAP_FACTOR;
-            let tick_stride = slider_tick_stride(
-                tick_frac.len(),
-                (tick_end - tick_start).max(0.0),
-                min_tick_gap,
-            );
-            for i in (1..tick_frac.len().saturating_sub(1)).step_by(tick_stride) {
+            for i in 1..tick_frac.len().saturating_sub(1) {
                 let tf = tick_frac[i];
                 let tx = tick_start + tf * (tick_end - tick_start);
                 let in_lgap = tx >= active_l - gap && tx <= active_l + gap;
@@ -887,7 +858,13 @@ pub fn RangeSlider(
             let thumbs = [k0, k1];
             for (idx, &kx) in thumbs.iter().enumerate() {
                 let is_active = da && (if idx == 0 { !at } else { at });
-                let tw = if is_active && resize_thumb_on_drag {
+                let is_focused_thumb = visual_state.focused
+                    && (if idx == 0 {
+                        !focused_thumb_p.get()
+                    } else {
+                        focused_thumb_p.get()
+                    });
+                let tw = if resize_thumb_on_drag && (is_active || is_focused_thumb) {
                     thumb_w * 0.5
                 } else {
                     thumb_w
@@ -917,6 +894,7 @@ pub fn RangeSlider(
             let track_rect = track_rect.clone();
             let drag_active = drag_active.clone();
             let active_thumb = active_thumb.clone();
+            let focused_thumb = focused_thumb.clone();
             let active_pointer = active_pointer.clone();
             let en = is_enabled;
             move |pe: PointerEvent| {
@@ -932,6 +910,7 @@ pub fn RangeSlider(
                 let v = value_from_x(pe.position_in_window().x, r, min, max, step);
                 let use_end = (v - end).abs() < (v - start).abs();
                 active_thumb.set_neq(use_end);
+                focused_thumb.set_neq(use_end);
                 let (a, b) = if use_end {
                     (start, v.max(start))
                 } else {
@@ -1050,10 +1029,21 @@ pub fn RangeSlider(
         .on_key_event({
             let oc = oc.clone();
             let active_thumb = active_thumb.clone();
+            let focused_thumb = focused_thumb.clone();
             let en = is_enabled;
             let on_finished = config.on_value_change_finished.clone();
             let key_changed = key_changed.clone();
             move |ke: KeyEvent| -> bool {
+                if en && ke.key == Key::Tab && ke.event_type == KeyEventType::Down && !ke.shift {
+                    if focused_thumb.get() {
+                        focused_thumb.set_neq(false);
+                        active_thumb.set_neq(false);
+                        return false;
+                    }
+                    focused_thumb.set_neq(true);
+                    active_thumb.set_neq(true);
+                    return true;
+                }
                 if !en || !slider_key_handled(&ke.key) {
                     return false;
                 }
@@ -1069,7 +1059,12 @@ pub fn RangeSlider(
                     return false;
                 }
                 let step_val = step.unwrap_or(((max - min) / 100.0).max(1e-6)).max(1e-6);
-                let page = step_val * 10.0;
+                let page = if let Some(st) = step {
+                    let steps_span = ((max - min) / st).round().max(0.0);
+                    step_val * (((steps_span + 1.0) / 10.0).floor()).clamp(1.0, 10.0)
+                } else {
+                    step_val * 10.0
+                };
                 let use_end = *active_thumb.get();
                 let (a, b) = if use_end {
                     let new_b = match &ke.key {
@@ -1104,7 +1099,7 @@ pub fn RangeSlider(
                 if changed {
                     (oc)(a, b);
                 }
-                key_changed.set(changed);
+                key_changed.set(if step.is_some() { true } else { changed });
                 true
             }
         })
@@ -1137,17 +1132,15 @@ mod tests {
     use super::slider_tick_fractions;
 
     #[test]
-    fn capped_ticks_stay_on_the_step_grid() {
+    fn ticks_include_every_step() {
         let ticks = slider_tick_fractions(0.0, 1.0, Some(0.01));
-        assert!(ticks.len() <= 64);
+        assert_eq!(ticks.len(), 101);
         assert_eq!(ticks.first(), Some(&0.0));
         assert_eq!(ticks.last(), Some(&1.0));
         for pair in ticks.windows(2) {
             let interval = (pair[1] - pair[0]) * 100.0;
             assert!((interval - interval.round()).abs() < 1e-4);
         }
-        let stride = (ticks[1] - ticks[0]) * 100.0;
-        assert!((stride - stride.round()).abs() < 1e-4);
     }
 
     #[test]

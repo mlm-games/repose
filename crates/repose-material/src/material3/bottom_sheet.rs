@@ -263,11 +263,12 @@ fn modal_sheet_release_target(
 }
 
 fn modal_sheet_partial_offset(sheet_height: f32, viewport_height: f32) -> f32 {
-    (sheet_height - viewport_height * 0.5).max(0.0)
+    (sheet_height - sheet_height.min(viewport_height) * 0.5).max(0.0)
 }
 
 fn modal_sheet_drag_anchor(
     offset: f32,
+    origin: f32,
     distance: f32,
     partial: f32,
     velocity: f32,
@@ -308,10 +309,26 @@ fn modal_sheet_drag_anchor(
             .find(|(_, position)| *position < offset)
             .unwrap_or(anchors[0]);
     }
+    let dragged = offset - origin;
+    if dragged.abs() >= positional_threshold.max(0.0) {
+        if dragged > 0.0 {
+            return anchors
+                .iter()
+                .copied()
+                .find(|(_, position)| *position > origin + f32::EPSILON)
+                .unwrap_or(anchors[2]);
+        }
+        return anchors
+            .iter()
+            .copied()
+            .rev()
+            .find(|(_, position)| *position < origin - f32::EPSILON)
+            .unwrap_or(anchors[0]);
+    }
     anchors
         .into_iter()
         .min_by(|(_, first), (_, second)| {
-            (first - offset).abs().total_cmp(&(second - offset).abs())
+            (first - origin).abs().total_cmp(&(second - origin).abs())
         })
         .unwrap_or(anchors[0])
 }
@@ -368,9 +385,12 @@ pub fn ModalBottomSheet(
     let viewport_height_dp = remember_with_key(format!("mbs_viewport_{mbs_id}"), || Cell::new(0.0));
     viewport_height_dp.set(viewport_height);
     partial_offset_px.set(if state.partial_expansion {
-        Dp(modal_sheet_partial_offset(measured_height, viewport_height))
-            .to_px()
-            .0
+        Dp(modal_sheet_partial_offset(
+            measured_height,
+            Dp(viewport_height).to_px().0,
+        ))
+        .to_px()
+        .0
     } else {
         0.0
     });
@@ -528,6 +548,7 @@ pub fn ModalBottomSheet(
                         .clone()
                         .fill_max_width()
                         .max_width(config.max_width)
+                        .max_height(Dp(viewport_height))
                         .align_self(AlignSelf::CENTER)
                         .translate(0.0, off)
                         .background(config.container_color)
@@ -567,7 +588,7 @@ pub fn ModalBottomSheet(
                                         if state.partial_expansion {
                                             let partial = modal_sheet_partial_offset(
                                                 height,
-                                                viewport_height_dp.get(),
+                                                Dp(viewport_height_dp.get()).to_px().0,
                                             );
                                             partial_offset_px.set(Dp(partial).to_px().0);
                                         }
@@ -625,6 +646,7 @@ pub fn ModalBottomSheet(
                                 let current =
                                     modal_sheet_drag_offset(*anim.borrow().get(), distance_px);
                                 let (anchor, target) = modal_sheet_drag_anchor(
+                                    current,
                                     current,
                                     distance_px,
                                     partial.get(),
@@ -800,6 +822,7 @@ pub fn ModalBottomSheet(
                                 let anim = anim.clone();
                                 let is_dragging = is_dragging.clone();
                                 let state = state.clone();
+                                let offset_at_drag_start = offset_at_drag_start.clone();
                                 let anim_distance_px = drag_distance.clone();
 
                                 let drag_samples = drag_samples.clone();
@@ -830,6 +853,7 @@ pub fn ModalBottomSheet(
                                         modal_sheet_drag_offset(*anim.borrow().get(), distance);
                                     let (anchor, target) = modal_sheet_drag_anchor(
                                         current_off,
+                                        *offset_at_drag_start.borrow(),
                                         distance,
                                         partial_offset_px.get(),
                                         release_velocity,
@@ -854,6 +878,7 @@ pub fn ModalBottomSheet(
                             .on_pointer_cancel({
                                 let anim = anim.clone();
                                 let state = state.clone();
+                                let offset_at_drag_start = offset_at_drag_start.clone();
                                 let is_dragging = is_dragging.clone();
 
                                 let drag_samples = drag_samples.clone();
@@ -876,6 +901,7 @@ pub fn ModalBottomSheet(
                                         modal_sheet_drag_offset(*anim.borrow().get(), distance);
                                     let (anchor, target) = modal_sheet_drag_anchor(
                                         current,
+                                        *offset_at_drag_start.borrow(),
                                         distance,
                                         partial_offset_px.get(),
                                         0.0,
@@ -897,22 +923,29 @@ pub fn ModalBottomSheet(
                             });
                     }
 
-                    let sheet_body = Box(sheet_mod).child(
-                        Column(Modifier::new().fill_max_width()).child((
-                            Row(Modifier::new()
-                                .fill_max_width()
-                                .justify_content(JustifyContent::CENTER))
-                            .child(Box(Modifier::new()
-                                .margin_vertical(Dp(22.0))
-                                .width(config.drag_handle_width)
-                                .height(config.drag_handle_height)
-                                .background(config.drag_handle_color)
-                                .clip_rounded(Dp(2.0))
-                                .interaction_source(&dh_source)
-                                .hit_passthrough())),
-                            with_content_color(config.content_color, move || content),
-                        )),
-                    );
+                    let sheet_body =
+                        Box(sheet_mod).child(
+                            Column(Modifier::new().fill_max_width().padding_values(
+                                PaddingValues {
+                                    bottom: Px(repose_core::locals::window_insets().bottom).to_dp(),
+                                    ..Default::default()
+                                },
+                            ))
+                            .child((
+                                Row(Modifier::new()
+                                    .fill_max_width()
+                                    .justify_content(JustifyContent::CENTER))
+                                .child(Box(Modifier::new()
+                                    .margin_vertical(Dp(22.0))
+                                    .width(config.drag_handle_width)
+                                    .height(config.drag_handle_height)
+                                    .background(config.drag_handle_color)
+                                    .clip_rounded(Dp(2.0))
+                                    .interaction_source(&dh_source)
+                                    .hit_passthrough())),
+                                with_content_color(config.content_color, move || content),
+                            )),
+                        );
 
                     let sheet = Column(
                         Modifier::new()
@@ -1003,18 +1036,24 @@ mod tests {
     #[test]
     fn modal_sheet_partial_anchor_can_expand_and_dismiss() {
         let partial = modal_sheet_partial_offset(540.0, 600.0);
-        assert_eq!(partial, 240.0);
-        assert_eq!(modal_sheet_partial_offset(150.0, 600.0), 0.0);
+        assert_eq!(partial, 270.0);
+        assert_eq!(modal_sheet_partial_offset(150.0, 600.0), 75.0);
         assert_eq!(
-            modal_sheet_drag_anchor(40.0, 541.0, partial, -200.0, 56.0, 125.0),
+            modal_sheet_drag_anchor(40.0, 0.0, 541.0, partial, -200.0, 56.0, 125.0),
             (SheetAnchor::Expanded, 0.0)
         );
         assert_eq!(
-            modal_sheet_drag_anchor(250.0, 541.0, partial, 0.0, 56.0, 125.0),
+            modal_sheet_drag_anchor(250.0, partial, 541.0, partial, 0.0, 56.0, 125.0),
             (SheetAnchor::Partial, partial)
         );
         assert_eq!(
-            modal_sheet_drag_anchor(450.0, 541.0, partial, 0.0, 56.0, 125.0),
+            modal_sheet_drag_anchor(450.0, 450.0, 541.0, partial, 0.0, 56.0, 125.0),
+            (SheetAnchor::Hidden, 541.0)
+        );
+        // Slow release (below velocity threshold) past the 56dp positional
+        // threshold from Partial advances to Hidden instead of snapping back.
+        assert_eq!(
+            modal_sheet_drag_anchor(partial + 60.0, partial, 541.0, partial, 10.0, 56.0, 125.0),
             (SheetAnchor::Hidden, 541.0)
         );
     }
@@ -1084,13 +1123,13 @@ pub fn DragHandle(modifier: Modifier, color: Option<Color>) -> View {
             left: Dp::ZERO,
             right: Dp::ZERO,
             top: Dp(22.0),
-            bottom: Dp::ZERO,
+            bottom: Dp(22.0),
         })
         .then(modifier))
     .child(Box(Modifier::new()
         .width(Dp(32.0))
         .height(Dp(4.0))
-        .background(color.unwrap_or(th.on_surface_variant.with_alpha_f32(0.4)))
+        .background(color.unwrap_or(th.on_surface_variant))
         .clip_rounded(Dp(2.0))
         .hidden_from_accessibility()))
 }

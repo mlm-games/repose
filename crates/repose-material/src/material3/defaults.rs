@@ -394,7 +394,7 @@ pub struct CheckboxDefaults;
 
 impl CheckboxDefaults {
     pub const TOUCH_TARGET_SIZE: Dp = Dp(48.0);
-    pub const BOX_SIZE: Dp = Dp(20.0);
+    pub const BOX_SIZE: Dp = Dp(18.0);
     pub const STROKE_WIDTH: Dp = Dp(2.0);
     pub const CORNER_RADIUS: Dp = Dp(2.0);
     pub const CHECK_ICON_SIZE: Dp = Dp(14.0);
@@ -434,7 +434,7 @@ pub struct RadioButtonDefaults;
 impl RadioButtonDefaults {
     pub const TOUCH_TARGET_SIZE: Dp = Dp(48.0);
     pub const OUTER_RADIUS: Dp = Dp(10.0);
-    pub const DOT_RADIUS: Dp = Dp(6.0);
+    pub const DOT_RADIUS: Dp = Dp(5.0);
     pub const STROKE_WIDTH: Dp = Dp(2.0);
     pub fn selected_color() -> Color {
         theme().primary
@@ -549,7 +549,7 @@ impl SliderDefaults {
         theme().primary
     }
     pub fn disabled_thumb_color() -> Color {
-        theme().on_surface.with_alpha_f32(0.38)
+        super::util::lerp_color(theme().surface, theme().on_surface, 0.38)
     }
     pub fn disabled_active_track_color() -> Color {
         theme().on_surface.with_alpha_f32(0.38)

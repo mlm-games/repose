@@ -26,6 +26,56 @@ fn label_box_top(ink_center_px: f32, font_px: f32) -> Dp {
     Px(ink_center_px - (font_px + TEXT_LINE_LEADING_PX) / 2.0).to_dp()
 }
 
+fn resolved_field_text_color(
+    colors: &Option<TextFieldColors>,
+    enabled: bool,
+    is_error: bool,
+    focused: bool,
+    value_empty: bool,
+) -> Color {
+    let th = theme();
+    if value_empty {
+        colors
+            .as_ref()
+            .map(|c| c.placeholder_color(enabled, is_error, focused))
+            .unwrap_or(if enabled {
+                th.on_surface_variant
+            } else {
+                th.on_surface.with_alpha_f32(0.38)
+            })
+    } else {
+        colors
+            .as_ref()
+            .map(|c| c.text_color(enabled, is_error, focused))
+            .unwrap_or(if enabled {
+                th.on_surface
+            } else {
+                th.on_surface.with_alpha_f32(0.38)
+            })
+    }
+}
+
+fn resolved_cursor_color(colors: &Option<TextFieldColors>, is_error: bool) -> Color {
+    colors
+        .as_ref()
+        .map(|c| c.cursor_color(is_error))
+        .unwrap_or(if is_error {
+            theme().error
+        } else {
+            theme().primary
+        })
+}
+
+fn placeholder_alpha(anim_key: &str, value_empty: bool) -> f32 {
+    let target = if value_empty { 1.0 } else { 0.0 };
+    let spec = if value_empty {
+        theme().motion.slow_effects
+    } else {
+        theme().motion.fast_effects
+    };
+    animate_f32(format!("{anim_key}:placeholder"), target, spec)
+}
+
 const TEXT_FIELD_PADDING: Dp = Dp(16.0);
 const TEXT_FIELD_ICON_PADDING: Dp = Dp(4.0);
 const TEXT_FIELD_ICON_SLOT: Dp = IconButtonDefaults::MIN_INTERACTIVE_SIZE;
@@ -259,7 +309,7 @@ impl TextFieldDefaults {
             error_indicator_color: th.error,
             focused_leading_icon_color: th.on_surface_variant,
             unfocused_leading_icon_color: th.on_surface_variant,
-            disabled_leading_icon_color: th.on_surface.with_alpha_f32(0.38),
+            disabled_leading_icon_color: th.on_surface_variant.with_alpha_f32(0.38),
             error_leading_icon_color: th.on_surface_variant,
             focused_trailing_icon_color: th.on_surface_variant,
             unfocused_trailing_icon_color: th.on_surface_variant,
@@ -272,18 +322,18 @@ impl TextFieldDefaults {
             focused_placeholder_color: th.on_surface_variant,
             unfocused_placeholder_color: th.on_surface_variant,
             disabled_placeholder_color: th.on_surface.with_alpha_f32(0.38),
-            error_placeholder_color: th.error,
+            error_placeholder_color: th.on_surface_variant,
             focused_supporting_text_color: th.on_surface_variant,
             unfocused_supporting_text_color: th.on_surface_variant,
             disabled_supporting_text_color: th.on_surface.with_alpha_f32(0.38),
             error_supporting_text_color: th.error,
             focused_prefix_color: th.on_surface_variant,
             unfocused_prefix_color: th.on_surface_variant,
-            disabled_prefix_color: th.on_surface.with_alpha_f32(0.38),
+            disabled_prefix_color: th.on_surface_variant.with_alpha_f32(0.38),
             error_prefix_color: th.on_surface_variant,
             focused_suffix_color: th.on_surface_variant,
             unfocused_suffix_color: th.on_surface_variant,
-            disabled_suffix_color: th.on_surface.with_alpha_f32(0.38),
+            disabled_suffix_color: th.on_surface_variant.with_alpha_f32(0.38),
             error_suffix_color: th.on_surface_variant,
         }
     }
@@ -409,7 +459,7 @@ pub fn OutlinedTextField(
     let float_t = animate_f32(
         anim_key.clone(),
         if should_float { 1.0 } else { 0.0 },
-        theme().motion.color,
+        theme().motion.fast_spatial,
     );
 
     let tf_placeholder = if has_label {
@@ -425,31 +475,36 @@ pub fn OutlinedTextField(
     let mut input_modifier = Modifier::new().flex_grow(1.0);
     input_modifier.focus_requester = modifier.focus_requester.take();
     let text_input = View::new(0, ViewKind::Box)
-        .modifier(
-            input_modifier.text_input(TextInputConfig {
-                hint: tf_placeholder,
-                multiline: !config.single_line,
-                on_change: Some(Rc::new(on_value_change) as _),
-                on_submit: config.on_submit.clone().map(|f| {
-                    let f = f.clone();
-                    Rc::new(move |s| f(s)) as Rc<dyn Fn(String)>
-                }),
-                focus_tracker: Some(focus_tracker),
-                value: value.clone(),
-                center_hint_when_empty: config.center_placeholder_when_empty,
-                hint_alpha: if has_label { float_t } else { 1.0 },
-                center_content_vertically: config.center_content_vertically,
-                visual_transformation: config.visual_transformation.clone(),
-                enabled: config.enabled,
-                read_only: config.read_only,
-                sensitive: config.sensitive,
-                cursor_color: config
-                    .colors
-                    .as_ref()
-                    .map(|c| c.cursor_color(config.is_error)),
+        .modifier(input_modifier.text_input(TextInputConfig {
+            hint: tf_placeholder,
+            multiline: !config.single_line,
+            on_change: Some(Rc::new(on_value_change) as _),
+            on_submit: config.on_submit.clone().map(|f| {
+                let f = f.clone();
+                Rc::new(move |s| f(s)) as Rc<dyn Fn(String)>
+            }),
+            focus_tracker: Some(focus_tracker),
+            value: value.clone(),
+            center_hint_when_empty: config.center_placeholder_when_empty,
+            hint_alpha: placeholder_alpha(&anim_key, value.is_empty()),
+            center_content_vertically: config.center_content_vertically,
+            visual_transformation: config.visual_transformation.clone(),
+            enabled: config.enabled,
+            read_only: config.read_only,
+            sensitive: config.sensitive,
+            cursor_color: Some(resolved_cursor_color(&config.colors, config.is_error)),
+            text_style: Some(repose_core::TextStyle {
+                color: Some(resolved_field_text_color(
+                    &config.colors,
+                    config.enabled,
+                    config.is_error,
+                    is_focused,
+                    value.is_empty(),
+                )),
                 ..Default::default()
             }),
-        )
+            ..Default::default()
+        }))
         .semantics(Semantics {
             role: Role::TextField,
             label: config
@@ -497,7 +552,7 @@ pub fn OutlinedTextFieldState(
     let float_t = animate_f32(
         anim_key.clone(),
         if should_float { 1.0 } else { 0.0 },
-        theme().motion.color,
+        theme().motion.fast_spatial,
     );
 
     // Placeholder shows when there's no label, or when label is floating (focused/has content)
@@ -521,7 +576,21 @@ pub fn OutlinedTextFieldState(
         tf_placeholder,
         BasicTextFieldConfig {
             center_hint_when_empty: config.center_placeholder_when_empty,
-            hint_alpha: if has_label { float_t } else { 1.0 },
+            text_style: repose_core::TextStyle {
+                color: Some(resolved_field_text_color(
+                    &config.colors,
+                    config.enabled,
+                    config.is_error,
+                    is_focused,
+                    text_value.is_empty(),
+                )),
+                ..Default::default()
+            },
+            cursor_brush: Some(repose_core::Brush::Solid(resolved_cursor_color(
+                &config.colors,
+                config.is_error,
+            ))),
+            hint_alpha: placeholder_alpha(&anim_key, text_value.is_empty()),
             line_limits: if config.single_line {
                 TextFieldLineLimits::SingleLine
             } else {
@@ -580,16 +649,20 @@ fn outlined_field_decoration(
     let has_label = label_str.is_some();
     let radius = config.shape_radius.unwrap_or(th.shapes.extra_small);
 
-    let target_border_w = if config.is_error || is_focused {
+    let target_border_w = if config.enabled && is_focused {
         OutlinedTextFieldDefaults::FOCUSED_BORDER_THICKNESS.0
     } else {
         OutlinedTextFieldDefaults::UNFOCUSED_BORDER_THICKNESS.0
     };
-    let border_w = animate_f32(
-        format!("otf_bw_{}", anim_key),
-        target_border_w,
-        th.motion.color,
-    );
+    let border_w = if config.enabled {
+        animate_f32(
+            format!("otf_bw_{}", anim_key),
+            target_border_w,
+            th.motion.fast_spatial,
+        )
+    } else {
+        target_border_w
+    };
 
     let (border_color_target, label_color_target, container_bg) =
         if let Some(ref tc) = config.colors {
@@ -622,16 +695,24 @@ fn outlined_field_decoration(
             )
         };
 
-    let border_color = animate_color(
-        format!("otf_bc_{}", anim_key),
-        border_color_target,
-        th.motion.color,
-    );
-    let label_color = animate_color(
-        format!("otf_lc_{}", anim_key),
-        label_color_target,
-        th.motion.color,
-    );
+    let border_color = if config.enabled {
+        animate_color(
+            format!("otf_bc_{}", anim_key),
+            border_color_target,
+            th.motion.fast_effects,
+        )
+    } else {
+        border_color_target
+    };
+    let label_color = if config.enabled {
+        animate_color(
+            format!("otf_lc_{}", anim_key),
+            label_color_target,
+            th.motion.fast_effects,
+        )
+    } else {
+        label_color_target
+    };
 
     // Label font size: 16sp (expanded, inside) -> 12sp (minimized, at border)
     let label_size = Sp(16.0 - 4.0 * float_t);
@@ -678,7 +759,7 @@ fn outlined_field_decoration(
         let c = if config.enabled {
             th.on_surface_variant
         } else {
-            th.on_surface.with_alpha_f32(0.38)
+            th.on_surface_variant.with_alpha_f32(0.38)
         };
         (c, c)
     };
@@ -718,6 +799,8 @@ fn outlined_field_decoration(
     let supporting = config.supporting_text.as_ref().map(|st| {
         let c = if let Some(ref tc) = config.colors {
             tc.supporting_text_color(config.enabled, config.is_error, is_focused)
+        } else if !config.enabled {
+            th.on_surface.with_alpha_f32(0.38)
         } else if config.is_error {
             th.error
         } else {
@@ -741,7 +824,7 @@ fn outlined_field_decoration(
         let m = measure_text(lbl, font_px, TextMeasureConfig::default());
         let text_width_px = m.content_width();
         let text_width_dp = Px(text_width_px).to_dp();
-        let pad = Dp(1.0);
+        let pad = Dp(4.0);
         // The notch follows the glyphs, not the line box, so a label resting
         // inside the field does not nick the top border.
         let ink_top = label_y + Px(TEXT_LINE_LEADING_PX / 2.0).to_dp();
@@ -754,7 +837,15 @@ fn outlined_field_decoration(
         )
     });
 
-    Column(modifier.min_width(OutlinedTextFieldDefaults::MIN_WIDTH)).child((
+    Column(
+        modifier
+            .min_width(OutlinedTextFieldDefaults::MIN_WIDTH)
+            .padding_values(PaddingValues {
+                top: if has_label { Dp(8.0) } else { Dp::ZERO },
+                ..Default::default()
+            }),
+    )
+    .child((
         ZStack(
             Modifier::new()
                 .fill_max_width()
@@ -791,7 +882,11 @@ fn outlined_field_decoration(
                     top: top_pad,
                     bottom: bottom_pad,
                 })
-                .align_items(AlignItems::CENTER))
+                .align_items(if config.single_line {
+                    AlignItems::CENTER
+                } else {
+                    AlignItems::START
+                }))
             .with_children({
                 let mut children = vec![
                     text_field_icon(lead_c, config.leading_icon.clone()),
@@ -925,7 +1020,7 @@ pub fn TextField(
     let float_t = animate_f32(
         anim_key.clone(),
         if should_float { 1.0 } else { 0.0 },
-        th.motion.color,
+        th.motion.fast_spatial,
     );
 
     let (indicator_color_target, label_color_target, container_bg) =
@@ -958,16 +1053,34 @@ pub fn TextField(
             (ind, lb, bg)
         };
 
-    let indicator_color = animate_color(
-        format!("tf_ind_c_{}", anim_key),
-        indicator_color_target,
-        th.motion.color,
-    );
-    let label_color = animate_color(
-        format!("tf_lc_{}", anim_key),
-        label_color_target,
-        th.motion.color,
-    );
+    let indicator_color = if config.enabled {
+        animate_color(
+            format!("tf_ind_c_{}", anim_key),
+            indicator_color_target,
+            th.motion.fast_effects,
+        )
+    } else {
+        indicator_color_target
+    };
+    let label_color = if config.enabled {
+        animate_color(
+            format!("tf_lc_{}", anim_key),
+            label_color_target,
+            th.motion.fast_effects,
+        )
+    } else {
+        label_color_target
+    };
+
+    let container_bg = if config.enabled {
+        animate_color(
+            format!("tf_bg_{}", anim_key),
+            container_bg,
+            th.motion.fast_effects,
+        )
+    } else {
+        container_bg
+    };
 
     let label_size = Sp(16.0 - 4.0 * float_t);
 
@@ -1009,13 +1122,17 @@ pub fn TextField(
         config.placeholder.unwrap_or_default()
     };
 
-    let indicator_active = config.is_error || (config.enabled && is_focused);
+    let indicator_active = config.enabled && is_focused;
     let indicator_target_w = if indicator_active { 2.0 } else { 1.0 };
-    let indicator_w = animate_f32(
-        format!("tf_ind_w_{}", anim_key),
-        indicator_target_w,
-        th.motion.color,
-    );
+    let indicator_w = if config.enabled {
+        animate_f32(
+            format!("tf_ind_w_{}", anim_key),
+            indicator_target_w,
+            th.motion.fast_spatial,
+        )
+    } else {
+        indicator_target_w
+    };
 
     let (prefix_color, suffix_color) = if let Some(ref tc) = config.colors {
         (
@@ -1026,7 +1143,7 @@ pub fn TextField(
         let c = if config.enabled {
             th.on_surface_variant
         } else {
-            th.on_surface.with_alpha_f32(0.38)
+            th.on_surface_variant.with_alpha_f32(0.38)
         };
         (c, c)
     };
@@ -1066,6 +1183,8 @@ pub fn TextField(
     let supporting = config.supporting_text.as_ref().map(|st| {
         let c = if let Some(ref tc) = config.colors {
             tc.supporting_text_color(config.enabled, config.is_error, is_focused)
+        } else if !config.enabled {
+            th.on_surface.with_alpha_f32(0.38)
         } else if config.is_error {
             th.error
         } else {
@@ -1083,29 +1202,35 @@ pub fn TextField(
     });
 
     let text_input = View::new(0, ViewKind::Box)
-        .modifier(
-            Modifier::new().flex_grow(1.0).text_input(TextInputConfig {
-                hint: tf_placeholder,
-                multiline: !config.single_line,
-                on_change: Some(Rc::new(on_value_change) as _),
-                on_submit: config.on_submit.clone().map(|f| {
-                    let f = f.clone();
-                    Rc::new(move |s| f(s)) as Rc<dyn Fn(String)>
-                }),
-                focus_tracker: Some(focus_tracker),
-                value: value.clone(),
-                center_hint_when_empty: config.center_placeholder_when_empty,
-                visual_transformation: config.visual_transformation.clone(),
-                enabled: config.enabled,
-                read_only: config.read_only,
-                sensitive: config.sensitive,
-                cursor_color: config
-                    .colors
-                    .as_ref()
-                    .map(|c| c.cursor_color(config.is_error)),
+        .modifier(Modifier::new().flex_grow(1.0).text_input(TextInputConfig {
+            hint: tf_placeholder,
+            multiline: !config.single_line,
+            on_change: Some(Rc::new(on_value_change) as _),
+            on_submit: config.on_submit.clone().map(|f| {
+                let f = f.clone();
+                Rc::new(move |s| f(s)) as Rc<dyn Fn(String)>
+            }),
+            focus_tracker: Some(focus_tracker),
+            value: value.clone(),
+            center_hint_when_empty: config.center_placeholder_when_empty,
+            hint_alpha: placeholder_alpha(&anim_key, value.is_empty()),
+            visual_transformation: config.visual_transformation.clone(),
+            enabled: config.enabled,
+            read_only: config.read_only,
+            sensitive: config.sensitive,
+            cursor_color: Some(resolved_cursor_color(&config.colors, config.is_error)),
+            text_style: Some(repose_core::TextStyle {
+                color: Some(resolved_field_text_color(
+                    &config.colors,
+                    config.enabled,
+                    config.is_error,
+                    is_focused,
+                    value.is_empty(),
+                )),
                 ..Default::default()
             }),
-        )
+            ..Default::default()
+        }))
         .semantics(Semantics {
             role: Role::TextField,
             label: config
@@ -1152,7 +1277,11 @@ pub fn TextField(
                     },
                     bottom: bottom_pad,
                 })
-                .align_items(AlignItems::CENTER))
+                .align_items(if config.single_line {
+                    AlignItems::CENTER
+                } else {
+                    AlignItems::START
+                }))
             .child((
                 text_field_icon(lead_c, config.leading_icon.clone()),
                 Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
@@ -1164,6 +1293,10 @@ pub fn TextField(
                             .color(prefix_color)
                             .size(th.typography.body_large)
                             .single_line()
+                            .modifier(Modifier::new().padding_values(PaddingValues {
+                                right: Dp(2.0),
+                                ..Default::default()
+                            }))
                     })
                     .unwrap_or(Box(Modifier::new())),
                 with_content_color(text_c, move || text_input),
@@ -1175,6 +1308,10 @@ pub fn TextField(
                             .color(suffix_color)
                             .size(th.typography.body_large)
                             .single_line()
+                            .modifier(Modifier::new().padding_values(PaddingValues {
+                                left: Dp(2.0),
+                                ..Default::default()
+                            }))
                     })
                     .unwrap_or(Box(Modifier::new())),
                 Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
