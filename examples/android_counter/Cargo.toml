@@ -14,6 +14,7 @@ crate-type = ["cdylib"]
 [package.metadata.android]
 android_libs = [
     "org.jetbrains.kotlin:kotlin-bom:2.2.10!platform",
+    "org.jetbrains.kotlin:kotlin-stdlib:2.2.10",
     "androidx.core:core-splashscreen:1.0.1",
 ]
 resources = "android/res"
