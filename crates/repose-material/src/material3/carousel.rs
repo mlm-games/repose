@@ -1154,7 +1154,7 @@ where
     let spacing_px = config.item_spacing.to_px().0;
     let preferred_px = config.preferred_item_width.to_px().0;
     let available_px = *viewport_w.get();
-    eprintln!("mcarousel compose available={available_px}");
+    log::info!("mcarousel compose available={available_px}");
     let scroll_offset = state.get();
 
     let default_keylines = if available_px > 0.0 {
@@ -1324,7 +1324,7 @@ where
     let viewport_modifier = config.modifier.on_size_changed({
         let viewport_w = viewport_w.clone();
         move |size| {
-            eprintln!("mcarousel size callback {}x{}", size.x, size.y);
+            log::info!("mcarousel size callback {}x{}", size.x, size.y);
             if size.x.is_finite() {
                 viewport_w.set_neq(size.x);
             }
