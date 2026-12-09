@@ -12,7 +12,7 @@ use web_time::Duration;
 use super::AlertDialogDefaults;
 use super::DatePickerDefaults;
 use super::{DatePicker, DatePickerConfig, DatePickerState};
-use super::{TimePicker, TimePickerConfig, TimePickerState};
+use super::{TimePicker, TimePickerConfig, TimePickerDisplayMode, TimePickerState};
 
 /// State controlling dialog visibility.
 pub struct DialogState {
@@ -1012,8 +1012,12 @@ pub fn TimePickerDialog(
         confirm_callback(hour, minute);
     }) as Rc<dyn Fn(u32, u32)>;
     let title_view = config.title.clone().unwrap_or_else(|| {
-        Text("Select time")
-            .size(theme().typography.label_large)
+        let title_text = match picker_state.display_mode.get() {
+            TimePickerDisplayMode::Dial => "Select time",
+            TimePickerDisplayMode::Input => "Enter time",
+        };
+        Text(title_text)
+            .size(theme().typography.label_medium)
             .color(theme().on_surface_variant)
     });
     let content = Box(Modifier::new()
@@ -1032,7 +1036,13 @@ pub fn TimePickerDialog(
                 bottom: Dp(20.0),
             }))
             .child(title_view),
-            TimePicker(
+            Box(Modifier::new().padding_values(PaddingValues {
+                left: Dp(24.0),
+                right: Dp(24.0),
+                top: Dp::ZERO,
+                bottom: Dp(24.0),
+            }))
+            .child(TimePicker(
                 picker_state.clone(),
                 confirm,
                 dismiss.clone(),
@@ -1043,7 +1053,7 @@ pub fn TimePickerDialog(
                     show_mode_toggle: config.show_mode_toggle,
                     ..TimePickerConfig::default()
                 },
-            ),
+            )),
         )),
     );
 

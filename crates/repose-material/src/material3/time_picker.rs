@@ -712,15 +712,6 @@ pub fn TimePicker(
     Column(
         config
             .modifier
-            .padding_values(PaddingValues {
-                left: Dp(24.0),
-                right: Dp(24.0),
-                top: Dp(24.0),
-                bottom: match config.layout_type {
-                    TimePickerLayoutType::Horizontal => Dp(8.0),
-                    TimePickerLayoutType::Vertical => Dp(24.0),
-                },
-            })
             .align_items(AlignItems::CENTER)
             .semantics(Semantics {
                 role: Role::Container,
@@ -958,44 +949,160 @@ impl Default for TimeInputConfig {
     }
 }
 
+fn time_input_field(
+    state: &Rc<TimePickerState>,
+    field: TimePickerField,
+    text: String,
+    supporting_label: &str,
+    focus_tracker: Rc<Cell<bool>>,
+    selected: bool,
+    colors: &TimePickerColors,
+) -> View {
+    let th = theme();
+    let bg = if selected {
+        colors.time_selector_selected_container_color
+    } else {
+        colors.time_selector_unselected_container_color
+    };
+    let fg = if selected {
+        colors.time_selector_selected_content_color
+    } else {
+        colors.time_selector_unselected_content_color
+    };
+    let (border_width, border_color) = if selected {
+        (Dp(2.0), th.primary)
+    } else {
+        (Dp(1.0), th.outline)
+    };
+    let on_change: Rc<dyn Fn(String)> = {
+        let st = state.clone();
+        match field {
+            TimePickerField::Hour => Rc::new(move |v: String| {
+                if let Ok(h) = v.trim().parse::<u32>() {
+                    st.set_hour(h.min(23));
+                }
+            }),
+            TimePickerField::Minute => Rc::new(move |v: String| {
+                if let Ok(m) = v.trim().parse::<u32>() {
+                    st.set_minute(m.min(59));
+                }
+            }),
+        }
+    };
+    let label = match field {
+        TimePickerField::Hour => "Hour",
+        TimePickerField::Minute => "Minute",
+    };
+    let input_view = View::new(0, ViewKind::Box)
+        .modifier(
+            Modifier::new()
+                .size(Dp(96.0), Dp(72.0))
+                .text_input(TextInputConfig {
+                    hint: String::new(),
+                    multiline: false,
+                    on_change: Some(on_change),
+                    on_submit: None,
+                    focus_tracker: Some(focus_tracker),
+                    value: text.clone(),
+                    visual_transformation: None,
+                    keyboard_type: KeyboardType::Number,
+                    capitalization: KeyboardCapitalization::None,
+                    ime_action: match field {
+                        TimePickerField::Hour => ImeAction::Next,
+                        TimePickerField::Minute => ImeAction::Done,
+                    },
+                    auto_correct_enabled: Some(false),
+                    enabled: true,
+                    read_only: false,
+                    sensitive: false,
+                    max_lines: Some(1),
+                    min_lines: 1,
+                    cursor_color: Some(th.primary),
+                    on_text_layout: None,
+                    text_style: Some(repose_core::TextStyle {
+                        font_size: th.typography.display_medium,
+                        color: Some(fg),
+                        text_align: TextAlign::Center,
+                        ..Default::default()
+                    }),
+                    keyboard_actions: None,
+                    interaction_source: None,
+                    line_limits: Some(TextFieldLineLimits::SingleLine),
+                    center_hint_when_empty: false,
+                    hint_alpha: 1.0,
+                    center_content_vertically: true,
+                }),
+        )
+        .semantics(Semantics {
+            role: Role::TextField,
+            label: Some(label.into()),
+            enabled: true,
+            value: Some(text),
+            ..Default::default()
+        });
+    Column(Modifier::new().width(Dp(96.0)).gap(Dp(7.0))).child((
+        Box(Modifier::new()
+            .size(Dp(96.0), Dp(72.0))
+            .clip_rounded(th.shapes.small)
+            .background(bg)
+            .border(border_width, border_color, th.shapes.small)
+            .content_alignment(Alignment::Center))
+        .child(input_view),
+        Box(Modifier::new().fill_max_width().height(Dp(32.0))).child(
+            Text(supporting_label.to_string())
+                .size(th.typography.body_small)
+                .color(th.on_surface_variant),
+        ),
+    ))
+}
+
 pub fn TimeInput(state: Rc<TimePickerState>, config: TimeInputConfig) -> View {
     let hour_text = format!("{:02}", state.hour.get().min(23));
     let minute_text = format!("{:02}", state.minute.get().min(59));
-    let st_hour = state.clone();
-    let st_minute = state.clone();
     let colors = TimePickerColors::default();
-    Row(config.modifier.align_items(AlignItems::CENTER)).child((
-        Box(Modifier::new().width(Dp(96.0)).height(Dp(72.0))).child(OutlinedTextField(
-            Modifier::new().fill_max_width().fill_max_height(),
+    let hour_focus = remember_with_key(state.key("input-hour-focus"), || Cell::new(false));
+    let minute_focus = remember_with_key(state.key("input-minute-focus"), || Cell::new(false));
+    let any_focused = hour_focus.get() || minute_focus.get();
+    let selected_field = state.selected_field.get();
+    let hour_selected = if any_focused {
+        hour_focus.get()
+    } else {
+        selected_field == TimePickerField::Hour
+    };
+    let minute_selected = if any_focused {
+        minute_focus.get()
+    } else {
+        selected_field == TimePickerField::Minute
+    };
+    Row(config.modifier.align_items(AlignItems::START)).child((
+        time_input_field(
+            &state,
+            TimePickerField::Hour,
             hour_text,
-            move |v| {
-                if let Ok(h) = v.trim().parse::<u32>() {
-                    st_hour.set_hour(h.min(23));
-                }
-            },
-            OutlinedTextFieldConfig {
-                label: Some(config.hour_label.clone()),
-                single_line: true,
-                ..Default::default()
-            },
-        )),
-        Text(":")
-            .size(theme().typography.display_large)
-            .color(theme().on_surface),
-        Box(Modifier::new().width(Dp(96.0)).height(Dp(72.0))).child(OutlinedTextField(
-            Modifier::new().fill_max_width().fill_max_height(),
+            &config.hour_label,
+            hour_focus.clone(),
+            hour_selected,
+            &colors,
+        ),
+        Box(Modifier::new()
+            .width(Dp(24.0))
+            .height(Dp(72.0))
+            .content_alignment(Alignment::Center))
+        .child(
+            Text(":")
+                .size(theme().typography.display_large)
+                .color(theme().on_surface)
+                .modifier(Modifier::new().offset(Dp::ZERO, Dp(-4.0))),
+        ),
+        time_input_field(
+            &state,
+            TimePickerField::Minute,
             minute_text,
-            move |v| {
-                if let Ok(m) = v.trim().parse::<u32>() {
-                    st_minute.set_minute(m.min(59));
-                }
-            },
-            OutlinedTextFieldConfig {
-                label: Some(config.minute_label.clone()),
-                single_line: true,
-                ..Default::default()
-            },
-        )),
+            &config.minute_label,
+            minute_focus.clone(),
+            minute_selected,
+            &colors,
+        ),
         Box(Modifier::new().width(Dp(4.0))),
         period_toggle(&state, &colors, false, 72.0),
     ))
