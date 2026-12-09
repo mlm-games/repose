@@ -12,7 +12,10 @@ name = "android_counter"
 crate-type = ["cdylib"]
 
 [package.metadata.android]
-android_libs = ["androidx.core:core-splashscreen:1.0.1"]
+android_libs = [
+    "org.jetbrains.kotlin:kotlin-bom:2.2.10!platform",
+    "androidx.core:core-splashscreen:1.0.1",
+]
 resources = "android/res"
 package = "com.example.android_counter"
 apk_name = "android_counter"
