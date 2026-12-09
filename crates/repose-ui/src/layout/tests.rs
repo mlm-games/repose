@@ -160,7 +160,9 @@ fn weighted_text_ellipsizes_inside_weighted_column_row() {
         .nodes
         .iter()
         .filter_map(|node| match node {
-            SceneNode::Text { rect, text, .. } if text.as_ref() == long => Some(rect.w),
+            SceneNode::Text { rect, text, .. } if text.as_ref().starts_with("server:") => {
+                Some(rect.w)
+            }
             _ => None,
         })
         .collect();
