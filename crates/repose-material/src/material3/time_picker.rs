@@ -304,7 +304,7 @@ fn period_toggle(
                 .on_click(move || st.set_period(seg_am))
                 .semantics(Semantics {
                     role: Role::RadioButton,
-                    label: Some(label.into()),
+                    label: Some(label.clone()),
                     enabled: true,
                     selected: Some(selected),
                     checked: Some(selected),
