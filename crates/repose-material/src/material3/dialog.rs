@@ -487,7 +487,7 @@ pub fn Dialog(
     properties: DialogProperties,
     content: View,
 ) -> View {
-    dialog_impl(state, modifier, properties, content, true)
+    dialog_impl(state, modifier, properties, content, false)
 }
 
 fn dialog_impl(
@@ -1013,6 +1013,13 @@ pub fn TimePickerDialog(
         confirm_state.dismiss();
         confirm_callback(hour, minute);
     }) as Rc<dyn Fn(u32, u32)>;
+    let win_w = get_window_container_width();
+    let win_h = get_window_container_height();
+    let layout_type = if win_w > win_h && win_w >= 556.0 && win_h >= 340.0 {
+        super::TimePickerLayoutType::Horizontal
+    } else {
+        super::TimePickerLayoutType::Vertical
+    };
     let title_view = config.title.clone().unwrap_or_else(|| {
         let title_text = match picker_state.display_mode.get() {
             TimePickerDisplayMode::Dial => "Select time",
@@ -1042,7 +1049,10 @@ pub fn TimePickerDialog(
                 left: Dp(24.0),
                 right: Dp(24.0),
                 top: Dp::ZERO,
-                bottom: Dp(24.0),
+                bottom: match layout_type {
+                    super::TimePickerLayoutType::Horizontal => Dp(8.0),
+                    super::TimePickerLayoutType::Vertical => Dp(24.0),
+                },
             }))
             .child(TimePicker(
                 picker_state.clone(),
@@ -1050,6 +1060,7 @@ pub fn TimePickerDialog(
                 dismiss.clone(),
                 TimePickerConfig {
                     colors: config.colors,
+                    layout_type,
                     confirm_label: config.confirm_label,
                     dismiss_label: config.dismiss_label,
                     show_mode_toggle: config.show_mode_toggle,

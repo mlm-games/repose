@@ -893,6 +893,10 @@ pub fn TimePicker24HourDialog(
             actions,
         ))
     };
+    let content = Box(Modifier::new()
+        .background(theme().surface_container_high)
+        .clip_rounded(theme().shapes.extra_large))
+    .child(content);
     Dialog(
         dialog,
         Modifier::new().width(panel_width),
@@ -949,45 +953,70 @@ impl Default for TimeInputConfig {
     }
 }
 
+fn parse_hour_input(text: &str) -> Option<u32> {
+    let value = text.parse::<u32>().ok()?;
+    (1..=12).contains(&value).then_some(value)
+}
+
+fn parse_minute_input(text: &str) -> Option<u32> {
+    let value = text.parse::<u32>().ok()?;
+    (value <= 59).then_some(value)
+}
+
 fn time_input_field(
     state: &Rc<TimePickerState>,
     field: TimePickerField,
     text: String,
+    raw: Rc<Mutable<String>>,
     supporting_label: &str,
+    error_label: &str,
+    valid: bool,
     focus_tracker: Rc<Cell<bool>>,
     selected: bool,
     colors: &TimePickerColors,
 ) -> View {
     let th = theme();
-    let bg = if selected {
-        colors.time_selector_selected_container_color
+    let (bg, fg, border_width, border_color) = if !valid {
+        (
+            th.error_container,
+            th.on_error_container,
+            if selected { Dp(2.0) } else { Dp(1.0) },
+            th.error,
+        )
+    } else if selected {
+        (
+            colors.time_selector_selected_container_color,
+            colors.time_selector_selected_content_color,
+            Dp(2.0),
+            th.primary,
+        )
     } else {
-        colors.time_selector_unselected_container_color
-    };
-    let fg = if selected {
-        colors.time_selector_selected_content_color
-    } else {
-        colors.time_selector_unselected_content_color
-    };
-    let (border_width, border_color) = if selected {
-        (Dp(2.0), th.primary)
-    } else {
-        (Dp(1.0), th.outline)
+        (
+            colors.time_selector_unselected_container_color,
+            colors.time_selector_unselected_content_color,
+            Dp(1.0),
+            th.outline,
+        )
     };
     let on_change: Rc<dyn Fn(String)> = {
         let st = state.clone();
-        match field {
-            TimePickerField::Hour => Rc::new(move |v: String| {
-                if let Ok(h) = v.trim().parse::<u32>() {
-                    st.set_hour(h.min(23));
+        let raw = raw.clone();
+        Rc::new(move |v: String| {
+            let filtered: String = v.chars().filter(|c| c.is_ascii_digit()).take(2).collect();
+            raw.set(filtered.clone());
+            match field {
+                TimePickerField::Hour => {
+                    if let Some(h) = parse_hour_input(&filtered) {
+                        st.set_hour(h);
+                    }
                 }
-            }),
-            TimePickerField::Minute => Rc::new(move |v: String| {
-                if let Ok(m) = v.trim().parse::<u32>() {
-                    st.set_minute(m.min(59));
+                TimePickerField::Minute => {
+                    if let Some(m) = parse_minute_input(&filtered) {
+                        st.set_minute(m);
+                    }
                 }
-            }),
-        }
+            }
+        })
     };
     let label = match field {
         TimePickerField::Hour => "Hour",
@@ -1049,16 +1078,52 @@ fn time_input_field(
             .content_alignment(Alignment::Center))
         .child(input_view),
         Box(Modifier::new().fill_max_width().height(Dp(32.0))).child(
-            Text(supporting_label.to_string())
-                .size(th.typography.body_small)
-                .color(th.on_surface_variant),
+            Text(if valid {
+                supporting_label.to_string()
+            } else {
+                error_label.to_string()
+            })
+            .size(th.typography.body_small)
+            .color(if valid {
+                th.on_surface_variant
+            } else {
+                th.error
+            }),
         ),
     ))
 }
 
 pub fn TimeInput(state: Rc<TimePickerState>, config: TimeInputConfig) -> View {
-    let hour_text = format!("{:02}", state.hour.get().min(23));
-    let minute_text = format!("{:02}", state.minute.get().min(59));
+    let cur_hour = state.display_hour();
+    let cur_minute = state.minute.get().min(59);
+    let formatted_hour = format!("{cur_hour:02}");
+    let formatted_minute = format!("{cur_minute:02}");
+    let raw_hour = remember_mutable_with_key(state.key("input-hour-raw"), || {
+        format!("{:02}", state.display_hour())
+    });
+    let raw_minute = remember_mutable_with_key(state.key("input-minute-raw"), || {
+        format!("{:02}", state.minute.get().min(59))
+    });
+    let last_synced =
+        remember_mutable_with_key(state.key("input-synced"), || (cur_hour, cur_minute));
+    let last = *last_synced.get();
+    if last != (cur_hour, cur_minute) {
+        let mut next_hour = raw_hour.get().clone();
+        let mut next_minute = raw_minute.get().clone();
+        if parse_hour_input(&next_hour) != Some(cur_hour) {
+            next_hour = formatted_hour.clone();
+        }
+        if parse_minute_input(&next_minute) != Some(cur_minute) {
+            next_minute = formatted_minute.clone();
+        }
+        raw_hour.set(next_hour);
+        raw_minute.set(next_minute);
+        last_synced.set((cur_hour, cur_minute));
+    }
+    let hour_raw_text = raw_hour.get().clone();
+    let minute_raw_text = raw_minute.get().clone();
+    let hour_valid = parse_hour_input(&hour_raw_text).is_some();
+    let minute_valid = parse_minute_input(&minute_raw_text).is_some();
     let colors = TimePickerColors::default();
     let hour_focus = remember_with_key(state.key("input-hour-focus"), || Cell::new(false));
     let minute_focus = remember_with_key(state.key("input-minute-focus"), || Cell::new(false));
@@ -1078,8 +1143,11 @@ pub fn TimeInput(state: Rc<TimePickerState>, config: TimeInputConfig) -> View {
         time_input_field(
             &state,
             TimePickerField::Hour,
-            hour_text,
+            hour_raw_text,
+            raw_hour.clone(),
             &config.hour_label,
+            "Hour must be 1\u{2013}12",
+            hour_valid,
             hour_focus.clone(),
             hour_selected,
             &colors,
@@ -1097,8 +1165,11 @@ pub fn TimeInput(state: Rc<TimePickerState>, config: TimeInputConfig) -> View {
         time_input_field(
             &state,
             TimePickerField::Minute,
-            minute_text,
+            minute_raw_text,
+            raw_minute.clone(),
             &config.minute_label,
+            "Minute must be 0\u{2013}59",
+            minute_valid,
             minute_focus.clone(),
             minute_selected,
             &colors,

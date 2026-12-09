@@ -584,6 +584,13 @@ pub fn ModalBottomSheet(
                     let modifier = current_modifier.borrow().clone();
                     let config = current_config.borrow().clone();
                     let off = modal_sheet_offset(*anim.borrow().get(), anim_distance_px.get());
+                    let sheet_distance = anim_distance_px.get();
+                    let overflow = if off < 0.0 { -off } else { 0.0 };
+                    let scale_y = if overflow > 0.0 && sheet_distance > 1.0 {
+                        (sheet_distance - 1.0 + overflow) / (sheet_distance - 1.0)
+                    } else {
+                        1.0
+                    };
                     let content = current_content.borrow().clone();
 
                     let mut sheet_mod = modifier
@@ -995,42 +1002,47 @@ pub fn ModalBottomSheet(
                             });
                     }
 
-                    let sheet_body = Box(sheet_mod).child(
-                        Column(
-                            Modifier::new()
+                    if scale_y != 1.0 {
+                        sheet_mod = sheet_mod.scale2(1.0, scale_y).transform_origin(0.5, 0.0);
+                    }
+                    let mut content_column_mod =
+                        Modifier::new()
+                            .fill_max_width()
+                            .padding_values(PaddingValues {
+                                bottom: Px(repose_core::locals::window_insets().bottom
+                                    + repose_core::locals::window_insets().ime_bottom)
+                                .to_dp(),
+                                ..Default::default()
+                            });
+                    if scale_y != 1.0 {
+                        content_column_mod = content_column_mod
+                            .scale2(1.0, 1.0 / scale_y)
+                            .transform_origin(0.5, 0.0);
+                    }
+                    let sheet_body = Box(sheet_mod).child(Column(content_column_mod).child((
+                        if config.show_drag_handle {
+                            let state = state.clone();
+                            Row(Modifier::new()
                                 .fill_max_width()
-                                .padding_values(PaddingValues {
-                                    bottom: Px(repose_core::locals::window_insets().bottom
-                                        + repose_core::locals::window_insets().ime_bottom)
-                                    .to_dp(),
-                                    ..Default::default()
-                                }),
-                        )
-                        .child((
-                            if config.show_drag_handle {
-                                let state = state.clone();
-                                Row(Modifier::new()
-                                    .fill_max_width()
-                                    .justify_content(JustifyContent::CENTER))
-                                .child(Box(Modifier::new()
-                                    .margin_vertical(Dp(22.0))
-                                    .width(config.drag_handle_width)
-                                    .height(config.drag_handle_height)
-                                    .background(config.drag_handle_color)
-                                    .clip_rounded(Dp(2.0))
-                                    .interaction_source(&dh_source)
-                                    .clickable()
-                                    .on_click(move || match state.anchor.get() {
-                                        SheetAnchor::Expanded => state.dismiss(),
-                                        SheetAnchor::Partial => state.expand(),
-                                        SheetAnchor::Hidden => state.show(),
-                                    })))
-                            } else {
-                                Box(Modifier::new())
-                            },
-                            with_content_color(config.content_color, move || content),
-                        )),
-                    );
+                                .justify_content(JustifyContent::CENTER))
+                            .child(Box(Modifier::new()
+                                .margin_vertical(Dp(22.0))
+                                .width(config.drag_handle_width)
+                                .height(config.drag_handle_height)
+                                .background(config.drag_handle_color)
+                                .clip_rounded(Dp(2.0))
+                                .interaction_source(&dh_source)
+                                .clickable()
+                                .on_click(move || match state.anchor.get() {
+                                    SheetAnchor::Expanded => state.dismiss(),
+                                    SheetAnchor::Partial => state.expand(),
+                                    SheetAnchor::Hidden => state.show(),
+                                })))
+                        } else {
+                            Box(Modifier::new())
+                        },
+                        with_content_color(config.content_color, move || content),
+                    )));
 
                     let sheet = Column(
                         Modifier::new()

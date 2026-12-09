@@ -318,6 +318,8 @@ fn SettingsPanel(vm: SettingsVm) -> View {
             .padding(sp::XL)
             .fill_max_width()
             .max_width(Dp(440.0))
+            .background(th.surface_container_high)
+            .clip_rounded(th.shapes.extra_large)
             .gap(sp::LG),
     )
     .child((
