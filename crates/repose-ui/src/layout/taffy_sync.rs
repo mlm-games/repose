@@ -544,10 +544,12 @@ impl LayoutEngine {
         // parent offers. A shrink-wrapped container instead sizes to the
         // children's flex bases (zero for weighted children), collapsing them.
         if node.modifier.scroll.is_none()
-            && node
-                .children
-                .iter()
-                .any(|child| child.modifier.flex_grow.is_some_and(|g| g > 0.0))
+            && node.children.iter().any(|child_id| {
+                self.tree
+                    .get(*child_id)
+                    .and_then(|child| child.modifier.flex_grow)
+                    .is_some_and(|g| g > 0.0)
+            })
         {
             match s.flex_direction {
                 FlexDirection::Row | FlexDirection::RowReverse => {
