@@ -740,7 +740,7 @@ pub fn TimePicker(
                 let mode = state.display_mode.get();
                 let (symbol, label) = match mode {
                     TimePickerDisplayMode::Dial => (
-                        Symbol::new("keyboard", '\u{E31B}'),
+                        Symbol::new("keyboard", '\u{E312}'),
                         l10n::get(MaterialString::TimePickerToggleKeyboard),
                     ),
                     TimePickerDisplayMode::Input => (
