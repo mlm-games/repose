@@ -69,6 +69,8 @@ cargo rapk run --target aarch64-linux-android --lib
 
 `cargo rapk check` validates the manifest and `cargo rapk build` creates an APK; `run` additionally requires a connected device or emulator.
 
+**Splash screen:** a Repose app's first frame waits on wgpu initialization, so Android shows the splash theme in the meantime and exits it on the first presented frame. `examples/android_counter/android/res/values/` carries a ready `Theme.Repose.Splash` (customize `splash_background` and add `windowSplashScreenAnimatedIcon` for your icon); point `[package.metadata.android.application] theme` at it and add `androidx.core:core-splashscreen` to `android_libs`. To hold the splash past the first frame — e.g. until a saved session is restored — call `repose_platform::android::keep_splash_on_screen()` before the runner starts and `repose_platform::android::dismiss_splash()` when ready; by default the first presented frame dismisses it.
+
 ## Usage
 
 ```rust

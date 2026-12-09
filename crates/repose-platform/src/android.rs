@@ -88,6 +88,45 @@ fn effective_max_fps(configured: Option<f32>) -> Option<f32> {
     }
 }
 
+/// Splash manual latch: once an app calls [`keep_splash_on_screen`], the
+/// first presented frame no longer auto-dismisses the splash; the app
+/// dismisses it explicitly with [`dismiss_splash`].
+static SPLASH_MANUAL_KEEP: AtomicBool = AtomicBool::new(false);
+
+/// Hold the splash screen past the first frame until [`dismiss_splash`] is
+/// called (e.g. while a saved session is being restored). By default the
+/// splash exits on the first presented frame, covering wgpu initialization.
+/// No-op where the hosting Activity did not install the compat splash (the
+/// platform theme splash still auto-dismisses on first draw).
+pub fn keep_splash_on_screen() {
+    SPLASH_MANUAL_KEEP.store(true, Ordering::Relaxed);
+    splash_set_keep_on_screen(true);
+}
+
+/// Let the splash screen exit now.
+pub fn dismiss_splash() {
+    SPLASH_MANUAL_KEEP.store(false, Ordering::Relaxed);
+    splash_set_keep_on_screen(false);
+}
+
+fn splash_set_keep_on_screen(keep: bool) {
+    use jni::objects::JValue;
+    use jni::{jni_sig, jni_str};
+    let result = jni_min_helper::jni_with_env(|env| {
+        env.call_static_method(
+            jni_str!("rust/rlobkit/RlobKitMainActivity"),
+            jni_str!("setSplashKeepOnScreen"),
+            jni_sig!("(Z)V"),
+            &[JValue::Bool(keep)],
+        )?;
+        env.exception_catch()?;
+        Ok(())
+    });
+    if let Err(e) = result {
+        log::debug!("repose_platform::android: splash keep={keep} skipped: {e}");
+    }
+}
+
 /// Gesture phases arrive on the Java main thread; the render loop owns all of
 /// the state they affect, so they are queued here and woken through the event
 /// loop proxy.
@@ -208,6 +247,7 @@ pub fn run_android_app_with_options(
         gamepad: crate::gamepad::AndroidBackend,
 
         surface_active: bool,
+        first_frame_presented: bool,
         in_foreground: bool,
         occluded: bool,
         os_focused: bool,
@@ -245,6 +285,7 @@ pub fn run_android_app_with_options(
                 #[cfg(feature = "gamepad")]
                 gamepad: crate::gamepad::create_android_backend().expect("android gamepad backend"),
                 surface_active: false,
+                first_frame_presented: false,
                 in_foreground: false,
                 occluded: false,
                 os_focused: true,
@@ -409,6 +450,12 @@ pub fn run_android_app_with_options(
             if presented {
                 self.render_retry_pending = false;
                 self.render_retry_at = None;
+                if !self.first_frame_presented {
+                    self.first_frame_presented = true;
+                    if !SPLASH_MANUAL_KEEP.load(Ordering::Relaxed) {
+                        splash_set_keep_on_screen(false);
+                    }
+                }
             } else if self
                 .backend
                 .as_ref()
