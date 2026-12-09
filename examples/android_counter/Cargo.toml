@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 
 [package.metadata.android]
 android_libs = ["androidx.core:core-splashscreen:1.0.1"]
+resources = "android/res"
 package = "com.example.android_counter"
 apk_name = "android_counter"
 build_targets = ["aarch64-linux-android"]
