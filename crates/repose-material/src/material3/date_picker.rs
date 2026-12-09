@@ -402,6 +402,7 @@ pub fn DatePicker(
     let snap_counter = remember_mutable_with_key(state.key("snap-count"), || 0i32);
     let release_x = remember_mutable_with_key(state.key("release-x"), || 0.0f32);
     let dragging = remember_mutable_with_key(state.key("dragging"), || false);
+    let was_touch = remember_mutable_with_key(state.key("drag-was-touch"), || false);
     let finish_drag: Rc<dyn Fn(bool)> = {
         let drag_x = drag_x.clone();
         let drag_first = drag_first.clone();
@@ -459,9 +460,13 @@ pub fn DatePicker(
     let start_drag_watch: Rc<dyn Fn()> = {
         let finish_drag = finish_drag.clone();
         let dragging = dragging.clone();
+        let drag_last = drag_last.clone();
+        let was_touch = was_touch.clone();
         Rc::new(move || {
             let finish_drag = finish_drag.clone();
             let dragging = dragging.clone();
+            let drag_last = drag_last.clone();
+            let was_touch = was_touch.clone();
             let key = drag_watch_key.clone();
             repose_core::animation_driver::register_tracked(
                 key,
@@ -472,8 +477,15 @@ pub fn DatePicker(
                     if repose_core::scroll::touch_gesture_active() {
                         return true;
                     }
-                    finish_drag(true);
-                    false
+                    let (_, last_t) = drag_last.get().clone();
+                    let silent_ms = web_time::Instant::now()
+                        .saturating_duration_since(last_t)
+                        .as_millis();
+                    if *was_touch.get() || silent_ms >= 250 {
+                        finish_drag(true);
+                        return false;
+                    }
+                    true
                 })),
             );
         })
@@ -811,12 +823,14 @@ pub fn DatePicker(
                     let drag_first = drag_first.clone();
                     let drag_x = drag_x.clone();
                     let dragging = dragging.clone();
+                    let was_touch = was_touch.clone();
                     let start_drag_watch = start_drag_watch.clone();
                     move |e: PointerEvent| {
                         drag_start.set(e.position.x);
                         drag_first.set((e.position.x, web_time::Instant::now()));
                         drag_last.set((e.position.x, web_time::Instant::now()));
                         drag_x.set(0.0);
+                        was_touch.set(repose_core::scroll::touch_gesture_active());
                         dragging.set(true);
                         start_drag_watch();
                     }
@@ -827,10 +841,12 @@ pub fn DatePicker(
                     let drag_first = drag_first.clone();
                     let drag_x = drag_x.clone();
                     let dragging = dragging.clone();
+                    let was_touch = was_touch.clone();
                     let start_drag_watch = start_drag_watch.clone();
                     move |e: PointerEvent| {
                         if !*dragging.get() {
                             if repose_core::scroll::touch_gesture_active() {
+                                was_touch.set(true);
                                 dragging.set(true);
                                 drag_start.set(e.position.x);
                                 drag_first.set((e.position.x, web_time::Instant::now()));
