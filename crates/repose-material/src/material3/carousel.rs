@@ -178,6 +178,7 @@ where
         let vel = drag_vel.clone();
         move |e: PointerEvent| track_velocity(&last, &vel, e.position.x)
     };
+    let snap_key = format!("carousel_snap_{}", *instance_id);
     let on_up = move |e: PointerEvent| {
         track_velocity(&drag_last, &drag_vel, e.position.x);
         if count == 0 || item_w_px <= 0.0 {
@@ -187,8 +188,17 @@ where
         let boundaries: Vec<f32> = (0..count).map(|i| i as f32 * item_w_px).collect();
         let offset_velocity = -average_velocity(&drag_first, drag_vel.get(), e.position.x);
         let target = snap_target_index(current, &boundaries, offset_velocity, Dp(125.0).to_px().0);
-        snap_state.cancel_fling();
-        snap_state.animate_scroll_to_item(target, 0.0);
+        let st = snap_state.clone();
+        let key = snap_key.clone();
+        repose_core::animation_driver::register_tracked(
+            key,
+            Rc::new(RefCell::new(move || {
+                st.cancel_fling();
+                st.animate_scroll_to_item(target, 0.0);
+                false
+            })),
+        );
+        repose_core::request_frame();
     };
     let list = LazyRow(
         items,
@@ -272,6 +282,7 @@ where
         let vel = drag_vel.clone();
         move |e: PointerEvent| track_velocity(&last, &vel, e.position.y)
     };
+    let snap_key = format!("vcarousel_snap_{}", *instance_id);
     let on_up = move |e: PointerEvent| {
         track_velocity(&drag_last, &drag_vel, e.position.y);
         if count == 0 {
@@ -290,8 +301,17 @@ where
         }
         let offset_velocity = -average_velocity(&drag_first, drag_vel.get(), e.position.y);
         let target = snap_target_index(current, &boundaries, offset_velocity, Dp(125.0).to_px().0);
-        snap_state.cancel_fling();
-        snap_state.animate_scroll_to_item(target, 0.0);
+        let st = snap_state.clone();
+        let key = snap_key.clone();
+        repose_core::animation_driver::register_tracked(
+            key,
+            Rc::new(RefCell::new(move || {
+                st.cancel_fling();
+                st.animate_scroll_to_item(target, 0.0);
+                false
+            })),
+        );
+        repose_core::request_frame();
     };
     let list = LazyColumn(
         items,
