@@ -659,6 +659,10 @@ impl LazyScrollCore {
         self.pad_main.get() + index as f32 * (self.uniform_main.get() + self.spacing_main.get())
     }
 
+    pub(crate) fn cancel_fling(&self) {
+        self.physics.borrow_mut().clear_velocity();
+    }
+
     pub(crate) fn animate_offset_to(&self, target_px: f32, content_px: f32) {
         self.clear_anchor();
         let max = (content_px - self.axis.viewport.get()).max(0.0);
@@ -1100,6 +1104,10 @@ impl LazyColumnState {
         Some((index, offset))
     }
 
+    pub fn cancel_fling(&self) {
+        self.core.cancel_fling();
+    }
+
     pub fn animate_scroll_to_item(&self, index: usize, scroll_offset_px: f32) {
         if let Some(target) = self.scroll_target(index, scroll_offset_px) {
             self.core
@@ -1319,6 +1327,10 @@ impl LazyRowState {
             self.core
                 .set_offset(left + extra_offset_px, self.core.axis.content.get());
         }
+    }
+
+    pub fn cancel_fling(&self) {
+        self.core.cancel_fling();
     }
 
     pub fn animate_scroll_to_item(&self, index: usize, extra_offset_px: f32) {

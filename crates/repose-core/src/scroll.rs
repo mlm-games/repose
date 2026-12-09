@@ -650,7 +650,7 @@ impl ScrollPhysics {
 
     /// Apply a delta from a source that must not start a fling (mouse wheel /
     /// trackpad wheel). The offset still moves; only velocity is discarded.
-    pub(crate) fn clear_velocity(&mut self) {
+    pub fn clear_velocity(&mut self) {
         self.sync_generation();
         self.vel = 0.0;
         self.animating = false;

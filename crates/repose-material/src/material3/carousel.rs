@@ -187,6 +187,7 @@ where
         let boundaries: Vec<f32> = (0..count).map(|i| i as f32 * item_w_px).collect();
         let offset_velocity = -average_velocity(&drag_first, drag_vel.get(), e.position.x);
         let target = snap_target_index(current, &boundaries, offset_velocity, Dp(125.0).to_px().0);
+        snap_state.cancel_fling();
         snap_state.animate_scroll_to_item(target, 0.0);
     };
     let list = LazyRow(
@@ -289,6 +290,7 @@ where
         }
         let offset_velocity = -average_velocity(&drag_first, drag_vel.get(), e.position.y);
         let target = snap_target_index(current, &boundaries, offset_velocity, Dp(125.0).to_px().0);
+        snap_state.cancel_fling();
         snap_state.animate_scroll_to_item(target, 0.0);
     };
     let list = LazyColumn(
