@@ -32,6 +32,7 @@ fn register_offset_snap_watcher(
     key: String,
     registered: Rc<Cell<bool>>,
     initial_offset: f32,
+    velocity_threshold_px: f32,
     get_offset: Rc<dyn Fn() -> f32>,
     boundaries: Rc<dyn Fn() -> Vec<f32>>,
     snap_to: Rc<dyn Fn(usize)>,
@@ -43,6 +44,7 @@ fn register_offset_snap_watcher(
     let last_offset = Rc::new(RefCell::new(initial_offset));
     let last_change: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
     let episode_start = Rc::new(RefCell::new(initial_offset));
+    let episode_peak_velocity = Rc::new(Cell::new(0.0f32));
     let active = Rc::new(Cell::new(false));
     repose_core::animation_driver::register_tracked(
         key,
@@ -51,10 +53,20 @@ fn register_offset_snap_watcher(
             let offset = get_offset();
             {
                 let mut last = last_offset.borrow_mut();
-                if (*last - offset).abs() > 0.5 {
+                if (*last - offset).abs() > 0.05 {
+                    if let Some(previous_t) = last_change.get() {
+                        let dt = now.saturating_duration_since(previous_t).as_secs_f32();
+                        if dt > 0.001 {
+                            let velocity = (offset - *last) / dt;
+                            if velocity.abs() > episode_peak_velocity.get().abs() {
+                                episode_peak_velocity.set(velocity);
+                            }
+                        }
+                    }
                     if !active.get() {
                         active.set(true);
                         *episode_start.borrow_mut() = *last;
+                        episode_peak_velocity.set(0.0);
                     }
                     *last = offset;
                     last_change.set(Some(now));
@@ -81,10 +93,16 @@ fn register_offset_snap_watcher(
             }
             let start_offset = *episode_start.borrow();
             let start_index = nearest_boundary_index(start_offset, &boundaries);
-            let nearest = nearest_boundary_index(offset, &boundaries);
+            let peak_velocity = episode_peak_velocity.get();
+            let mut target = nearest_boundary_index(offset, &boundaries);
+            if peak_velocity > velocity_threshold_px {
+                target = target.max((start_index + 1).min(boundaries.len() - 1));
+            } else if peak_velocity < -velocity_threshold_px {
+                target = target.min(start_index);
+            }
             let lo = start_index.saturating_sub(1);
             let hi = (start_index + 1).min(boundaries.len() - 1);
-            let target = nearest.clamp(lo, hi);
+            let target = target.clamp(lo, hi);
             if (boundaries[target] - offset).abs() < 1.0 {
                 return true;
             }
@@ -191,6 +209,7 @@ where
         format!("carousel_watch_{}", *instance_id),
         registered,
         state.offset(),
+        Dp(125.0).to_px().0,
         get_offset,
         boundaries_fn,
         snap_to,
@@ -279,6 +298,7 @@ where
         format!("vcarousel_watch_{}", *instance_id),
         registered,
         state.offset(),
+        Dp(125.0).to_px().0,
         get_offset,
         boundaries_fn,
         snap_to,
@@ -362,6 +382,7 @@ where
         format!("mcarousel_watch_{}", *snap_id),
         registered,
         state.get(),
+        Dp(125.0).to_px().0,
         get_offset,
         boundaries_fn,
         snap_to,
