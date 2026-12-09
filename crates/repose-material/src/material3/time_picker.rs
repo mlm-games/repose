@@ -8,6 +8,7 @@ use repose_ui::{Box, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack, anim
 
 use super::l10n::{self, MaterialString};
 use super::*;
+use crate::{Icon, Symbol};
 
 struct TimeParts {
     hour: Signal<u32>,
@@ -737,14 +738,15 @@ pub fn TimePicker(
         .child((
             if config.show_mode_toggle {
                 let mode = state.display_mode.get();
-                let (glyph, label) = match mode {
+                let (symbol, label) = match mode {
                     TimePickerDisplayMode::Dial => (
-                        "\u{2328}",
+                        Symbol::new("keyboard", '\u{E31B}'),
                         l10n::get(MaterialString::TimePickerToggleKeyboard),
                     ),
-                    TimePickerDisplayMode::Input => {
-                        ("\u{25f7}", l10n::get(MaterialString::TimePickerToggleTouch))
-                    }
+                    TimePickerDisplayMode::Input => (
+                        Symbol::new("schedule", '\u{E8B5}'),
+                        l10n::get(MaterialString::TimePickerToggleTouch),
+                    ),
                 };
                 Box(Modifier::new()
                     .padding(Dp(8.0))
@@ -770,8 +772,8 @@ pub fn TimePicker(
                         ..Default::default()
                     }))
                 .child(
-                    Text(glyph)
-                        .size(theme().typography.label_large)
+                    Icon(symbol)
+                        .size(Sp(24.0))
                         .color(config.colors.period_selector_unselected_content_color),
                 )
             } else {

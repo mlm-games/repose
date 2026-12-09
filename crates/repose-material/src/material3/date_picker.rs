@@ -11,6 +11,7 @@ use repose_ui::{
 
 use super::l10n::{self, MaterialString};
 use super::*;
+use crate::{Icon, Symbol};
 
 struct DateParts {
     year: Signal<i32>,
@@ -298,7 +299,7 @@ impl Default for DatePickerConfig {
 fn navigation_button(
     instance_key: &str,
     label: String,
-    glyph: &str,
+    symbol: Symbol,
     color: Color,
     enabled: bool,
     on_click: impl Fn() + 'static,
@@ -327,7 +328,7 @@ fn navigation_button(
     Box(modifier
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER))
-    .child(Text(glyph.to_string()).color(content_color).size(Sp(24.0)))
+    .child(Icon(symbol).color(content_color).size(Sp(24.0)))
 }
 
 /// M3 Date Picker with month/year navigation, proper calendar grid,
@@ -540,14 +541,14 @@ pub fn DatePicker(
         l10n::get(MaterialString::DatePickerTitle)
     };
     let mode_toggle: View = if config.show_mode_toggle {
-        let (glyph, label) = if is_input_mode {
+        let (symbol, label) = if is_input_mode {
             (
-                "\u{229e}",
+                Symbol::new("date_range", '\u{E916}'),
                 l10n::get(MaterialString::DatePickerSwitchToCalendarMode),
             )
         } else {
             (
-                "\u{270e}",
+                Symbol::new("edit", '\u{E3C9}'),
                 l10n::get(MaterialString::DatePickerSwitchToInputMode),
             )
         };
@@ -571,9 +572,9 @@ pub fn DatePicker(
                 ..Default::default()
             }))
         .child(
-            Text(glyph.to_string())
-                .size(Sp(18.0))
-                .color(config.colors.navigation_color),
+            Icon(symbol)
+                .size(Sp(24.0))
+                .color(config.colors.header_color),
         )
     } else {
         Box(Modifier::new())
@@ -632,11 +633,6 @@ pub fn DatePicker(
         )),
     ));
 
-    let divider = Box(Modifier::new()
-        .fill_max_width()
-        .height(Dp(1.0))
-        .background(theme().outline_variant));
-
     let month_year_label = format!(
         "{} {}",
         l10n::date_data().months_long[(month - 1) as usize],
@@ -673,9 +669,13 @@ pub fn DatePicker(
                 .size(th.typography.body_large)
                 .color(config.colors.navigation_color),
             Box(Modifier::new().width(Dp(8.0))),
-            Text(if year_open { "\u{25b2}" } else { "\u{25bc}" }.to_string())
-                .size(Sp(12.0))
-                .color(config.colors.navigation_color),
+            Icon(if year_open {
+                Symbol::new("arrow_drop_up", '\u{E5C7}')
+            } else {
+                Symbol::new("arrow_drop_down", '\u{E5C5}')
+            })
+            .size(Sp(24.0))
+            .color(config.colors.navigation_color),
         )),
     );
 
@@ -689,7 +689,7 @@ pub fn DatePicker(
                 navigation_button(
                     &instance_key,
                     l10n::get(MaterialString::DatePickerSwitchToPreviousMonth),
-                    "\u{2039}",
+                    Symbol::new("keyboard_arrow_left", '\u{E314}'),
                     config.colors.navigation_color,
                     prev_enabled,
                     prev_month,
@@ -697,7 +697,7 @@ pub fn DatePicker(
                 navigation_button(
                     &instance_key,
                     l10n::get(MaterialString::DatePickerSwitchToNextMonth),
-                    "\u{203a}",
+                    Symbol::new("keyboard_arrow_right", '\u{E315}'),
                     config.colors.navigation_color,
                     next_enabled,
                     next_month,
@@ -1054,7 +1054,6 @@ pub fn DatePicker(
     )
     .child((
         header,
-        divider,
         month_row,
         content,
         Row(Modifier::new()
@@ -1310,7 +1309,7 @@ pub fn DateRangePicker(
             navigation_button(
                 &instance_key,
                 l10n::get(MaterialString::DatePickerSwitchToPreviousMonth),
-                "\u{2039}",
+                Symbol::new("keyboard_arrow_left", '\u{E314}'),
                 config.colors.navigation_color,
                 prev_enabled,
                 prev_month,
@@ -1325,7 +1324,7 @@ pub fn DateRangePicker(
             navigation_button(
                 &instance_key,
                 l10n::get(MaterialString::DatePickerSwitchToNextMonth),
-                "\u{203a}",
+                Symbol::new("keyboard_arrow_right", '\u{E315}'),
                 config.colors.navigation_color,
                 next_enabled,
                 next_month,
