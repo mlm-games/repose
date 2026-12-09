@@ -395,13 +395,89 @@ pub fn DatePicker(
     let drag_last = remember_mutable_with_key(state.key("drag-last"), || {
         (0.0f32, web_time::Instant::now())
     });
-    let drag_velocity = remember_mutable_with_key(state.key("drag-vel"), || 0.0f32);
     let drag_first = remember_mutable_with_key(state.key("drag-first"), || {
         (0.0f32, web_time::Instant::now())
     });
     let snap_from = remember_mutable_with_key(state.key("snap-from"), || 0.0f32);
     let snap_counter = remember_mutable_with_key(state.key("snap-count"), || 0i32);
     let release_x = remember_mutable_with_key(state.key("release-x"), || 0.0f32);
+    let dragging = remember_mutable_with_key(state.key("dragging"), || false);
+    let finish_drag: Rc<dyn Fn(bool)> = {
+        let drag_x = drag_x.clone();
+        let drag_first = drag_first.clone();
+        let drag_last = drag_last.clone();
+        let snap_from = snap_from.clone();
+        let snap_counter = snap_counter.clone();
+        let release_x = release_x.clone();
+        let dragging = dragging.clone();
+        let st = state.clone();
+        Rc::new(move |allow_advance: bool| {
+            if !*dragging.get() {
+                return;
+            }
+            dragging.set(false);
+            let delta_dp = Px(*drag_x.get()).to_dp().0;
+            let (first_x, first_t) = drag_first.get().clone();
+            let (last_x, last_t) = drag_last.get().clone();
+            let elapsed = last_t.saturating_duration_since(first_t).as_secs_f32();
+            let vel_dp = if elapsed > 0.001 {
+                Px((last_x - first_x) / elapsed).to_dp().0
+            } else {
+                0.0
+            };
+            let threshold = 336.0f32 * 0.5;
+            let vel_threshold = 125.0f32;
+            let (y, m, d) = st.selected_date();
+            let next_available = y <= YEAR_RANGE_LAST && !(y == YEAR_RANGE_LAST && m == 12);
+            let prev_available = y >= YEAR_RANGE_FIRST && !(y == YEAR_RANGE_FIRST && m == 1);
+            let advance_next = allow_advance
+                && next_available
+                && (delta_dp <= -threshold || (vel_dp <= -vel_threshold && delta_dp < 0.0));
+            let advance_prev = allow_advance
+                && prev_available
+                && (delta_dp >= threshold || (vel_dp >= vel_threshold && delta_dp > 0.0));
+            if advance_next || advance_prev {
+                release_x.set(*drag_x.get());
+                drag_x.set(0.0);
+                let (next_y, next_m) = if advance_next {
+                    if m == 12 { (y + 1, 1) } else { (y, m + 1) }
+                } else if m == 1 {
+                    (y - 1, 12)
+                } else {
+                    (y, m - 1)
+                };
+                st.set_date(next_y, next_m, d.min(days_in_month(next_y, next_m)));
+            } else {
+                snap_from.set(*drag_x.get());
+                let next_snap = *snap_counter.get() + 1;
+                snap_counter.set(next_snap);
+                drag_x.set(0.0);
+            }
+        })
+    };
+    let drag_watch_key = state.key("drag-watch");
+    let start_drag_watch: Rc<dyn Fn()> = {
+        let finish_drag = finish_drag.clone();
+        let dragging = dragging.clone();
+        Rc::new(move || {
+            let finish_drag = finish_drag.clone();
+            let dragging = dragging.clone();
+            let key = drag_watch_key.clone();
+            repose_core::animation_driver::register_tracked(
+                key,
+                Rc::new(RefCell::new(move || {
+                    if !*dragging.get() {
+                        return false;
+                    }
+                    if repose_core::scroll::touch_gesture_active() {
+                        return true;
+                    }
+                    finish_drag(true);
+                    false
+                })),
+            );
+        })
+    };
     let release_start = *release_x.get();
     let slide_initial = if slide_direction != 0.0 && release_start != 0.0 {
         release_start
@@ -732,94 +808,56 @@ pub fn DatePicker(
                 .on_pointer_down({
                     let drag_start = drag_start.clone();
                     let drag_last = drag_last.clone();
-                    let drag_velocity = drag_velocity.clone();
                     let drag_first = drag_first.clone();
+                    let drag_x = drag_x.clone();
+                    let dragging = dragging.clone();
+                    let start_drag_watch = start_drag_watch.clone();
                     move |e: PointerEvent| {
                         drag_start.set(e.position.x);
-                        drag_last.set((e.position.x, web_time::Instant::now()));
                         drag_first.set((e.position.x, web_time::Instant::now()));
-                        drag_velocity.set(0.0);
+                        drag_last.set((e.position.x, web_time::Instant::now()));
+                        drag_x.set(0.0);
+                        dragging.set(true);
+                        start_drag_watch();
                     }
                 })
                 .on_pointer_move({
                     let drag_start = drag_start.clone();
                     let drag_last = drag_last.clone();
-                    let drag_velocity = drag_velocity.clone();
+                    let drag_first = drag_first.clone();
                     let drag_x = drag_x.clone();
+                    let dragging = dragging.clone();
+                    let start_drag_watch = start_drag_watch.clone();
                     move |e: PointerEvent| {
+                        if !*dragging.get() {
+                            if repose_core::scroll::touch_gesture_active() {
+                                dragging.set(true);
+                                drag_start.set(e.position.x);
+                                drag_first.set((e.position.x, web_time::Instant::now()));
+                                drag_last.set((e.position.x, web_time::Instant::now()));
+                                drag_x.set(0.0);
+                                start_drag_watch();
+                            }
+                            return;
+                        }
                         let start = *drag_start.get();
                         let page_w_px = Dp(336.0).to_px().0;
                         drag_x.set((e.position.x - start).clamp(-page_w_px, page_w_px));
-                        let (last_x, last_t) = drag_last.get().clone();
-                        let now = web_time::Instant::now();
-                        let dt = now.saturating_duration_since(last_t).as_secs_f32();
-                        if dt > 0.001 {
-                            drag_velocity.set((e.position.x - last_x) / dt);
-                        }
-                        drag_last.set((e.position.x, now));
+                        drag_last.set((e.position.x, web_time::Instant::now()));
                     }
                 })
                 .on_pointer_up({
-                    let drag_x = drag_x.clone();
-                    let drag_velocity = drag_velocity.clone();
-                    let snap_from = snap_from.clone();
-                    let snap_counter = snap_counter.clone();
-                    let release_x = release_x.clone();
-                    let drag_first = drag_first.clone();
-                    let st = state.clone();
+                    let drag_last = drag_last.clone();
+                    let finish_drag = finish_drag.clone();
                     move |e: PointerEvent| {
-                        let delta_dp = Px(*drag_x.get()).to_dp().0;
-                        let (first_x, first_t) = drag_first.get().clone();
-                        let elapsed = web_time::Instant::now()
-                            .saturating_duration_since(first_t)
-                            .as_secs_f32();
-                        let avg_vel_px = if elapsed > 0.001 {
-                            (e.position.x - first_x) / elapsed
-                        } else {
-                            0.0
-                        };
-                        let vel_dp = Px(avg_vel_px).to_dp().0;
-                        let threshold = 336.0f32 * 0.5;
-                        let vel_threshold = 125.0f32;
-                        let (y, m, d) = st.selected_date();
-                        let next_available =
-                            y <= YEAR_RANGE_LAST && !(y == YEAR_RANGE_LAST && m == 12);
-                        let prev_available =
-                            y >= YEAR_RANGE_FIRST && !(y == YEAR_RANGE_FIRST && m == 1);
-                        let advance_next = next_available
-                            && (delta_dp <= -threshold
-                                || (vel_dp <= -vel_threshold && delta_dp < 0.0));
-                        let advance_prev = prev_available
-                            && (delta_dp >= threshold
-                                || (vel_dp >= vel_threshold && delta_dp > 0.0));
-                        if advance_next || advance_prev {
-                            release_x.set(*drag_x.get());
-                            drag_x.set(0.0);
-                            let (next_y, next_m) = if advance_next {
-                                if m == 12 { (y + 1, 1) } else { (y, m + 1) }
-                            } else if m == 1 {
-                                (y - 1, 12)
-                            } else {
-                                (y, m - 1)
-                            };
-                            st.set_date(next_y, next_m, d.min(days_in_month(next_y, next_m)));
-                        } else {
-                            snap_from.set(*drag_x.get());
-                            let next_snap = *snap_counter.get() + 1;
-                            snap_counter.set(next_snap);
-                            drag_x.set(0.0);
-                        }
+                        drag_last.set((e.position.x, web_time::Instant::now()));
+                        finish_drag(true);
                     }
                 })
                 .on_pointer_cancel({
-                    let drag_x = drag_x.clone();
-                    let snap_from = snap_from.clone();
-                    let snap_counter = snap_counter.clone();
+                    let finish_drag = finish_drag.clone();
                     move |_e: PointerEvent| {
-                        snap_from.set(*drag_x.get());
-                        let next_snap = *snap_counter.get() + 1;
-                        snap_counter.set(next_snap);
-                        drag_x.set(0.0);
+                        finish_drag(false);
                     }
                 }),
         )
