@@ -3292,6 +3292,10 @@ fn wrap_one_hard_line_ranges(
             if token_end <= line_start {
                 continue;
             }
+            if visual_width(measurement, line_start, content_end) <= max_width + 0.5 {
+                last_fit = Some(token_end);
+                continue;
+            }
         }
 
         let mut remaining_start = line_start.max(token_start);
@@ -4007,5 +4011,36 @@ mod tests {
             saw_two_line_wrap,
             "expected a width wrapping before the model token"
         );
+    }
+
+    #[test]
+    fn wrap_lines_are_greedy_maximal() {
+        let text = "Storing your keys securely on the server. You can turn this off, \
+                    but you won't be able to recover them.";
+        let px = 28.0;
+        let mut eng = engine().lock().unwrap();
+        let measurement = measure_line_with_engine(&mut eng, text, px, None, 400, 0, 0.0, None);
+        drop(eng);
+        for width in (160..=560).step_by(20).map(|w| w as f32) {
+            let (ranges, _) =
+                wrap_line_ranges_with_family(text, px, width, None, true, None, 400, 0, 0.0, None);
+            assert!(ranges.len() >= 3, "width {width}: expected several lines");
+            for pair in ranges.windows(2) {
+                let (line_start, _) = pair[0];
+                let next_start = pair[1].0;
+                let next_word_len = text[next_start..]
+                    .split_whitespace()
+                    .next()
+                    .expect("next line has a word")
+                    .len();
+                let candidate_end = next_start + next_word_len;
+                assert!(
+                    visual_width(&measurement, line_start, candidate_end) > width + 0.5,
+                    "width {width}: line {:?} could still fit the next word {:?}",
+                    &text[pair[0].0..pair[0].1],
+                    &text[next_start..candidate_end]
+                );
+            }
+        }
     }
 }

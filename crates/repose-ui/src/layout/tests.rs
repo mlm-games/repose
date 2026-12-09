@@ -1698,11 +1698,13 @@ fn weighted_text_stays_within_lazy_row_bounds() {
         .expect("package version text");
     let description_lines = &texts[name_index + 1..version_index];
     assert_eq!(description_lines.len(), 2, "texts: {texts:?}");
+    let joined: String = description_lines.iter().copied().collect();
+    let ellipsized = description_lines
+        .last()
+        .is_some_and(|line| line.ends_with('…'));
     assert!(
-        description_lines
-            .last()
-            .is_some_and(|line| line.ends_with('…')),
-        "bounded description should be ellipsized: {texts:?}"
+        ellipsized || joined == description,
+        "bounded description should be ellipsized or complete: {texts:?}"
     );
 
     let action = scene

@@ -162,6 +162,10 @@ pub struct ListItemConfig {
     pub shape_radii: Option<[Dp; 4]>,
     pub horizontal_padding: Dp,
     pub trailing_padding: Dp,
+    pub supporting_font_size: Option<Sp>,
+    pub supporting_line_height: Option<Sp>,
+    pub supporting_max_lines: Option<usize>,
+    pub supporting_ellipsis: bool,
     pub one_line_height: Dp,
     pub two_line_height: Dp,
     pub three_line_height: Dp,
@@ -184,6 +188,10 @@ impl Default for ListItemConfig {
             shape_radii: None,
             horizontal_padding: ListItemDefaults::HORIZONTAL_PADDING,
             trailing_padding: ListItemDefaults::TRAILING_PADDING,
+            supporting_font_size: None,
+            supporting_line_height: None,
+            supporting_max_lines: None,
+            supporting_ellipsis: false,
             one_line_height: ListItemDefaults::ONE_LINE_HEIGHT,
             two_line_height: ListItemDefaults::TWO_LINE_HEIGHT,
             three_line_height: ListItemDefaults::THREE_LINE_HEIGHT,
@@ -349,6 +357,13 @@ pub fn ListItem(
         Dp(16.0)
     };
 
+    let supporting_size = config
+        .supporting_font_size
+        .unwrap_or(th.typography.body_medium);
+    let supporting_line_height = config.supporting_line_height;
+    let supporting_max_lines = config.supporting_max_lines;
+    let supporting_ellipsis = config.supporting_ellipsis;
+
     Row(modifier).child((
         leading
             .map(|v| {
@@ -380,7 +395,19 @@ pub fn ListItem(
                 .size(th.typography.body_large)
                 .single_line(),
             supporting_text
-                .map(|st| Text(st).color(sp_col).size(th.typography.body_medium))
+                .map(|st| {
+                    let mut text = Text(st).color(sp_col).size(supporting_size);
+                    if let Some(line_height) = supporting_line_height {
+                        text = text.line_height(line_height);
+                    }
+                    if let Some(max_lines) = supporting_max_lines {
+                        text = text.max_lines(max_lines);
+                    }
+                    if supporting_ellipsis {
+                        text = text.overflow_ellipsize();
+                    }
+                    text
+                })
                 .unwrap_or(Box(Modifier::new())),
         )),
         trailing
