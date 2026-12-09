@@ -46,6 +46,22 @@ fn snap_target_index(
     target.clamp(lo, hi)
 }
 
+fn average_velocity(first: &Rc<Cell<Option<(f32, Instant)>>>, fallback: f32, position: f32) -> f32 {
+    match first.get() {
+        Some((first_position, first_time)) => {
+            let dt = Instant::now()
+                .saturating_duration_since(first_time)
+                .as_secs_f32();
+            if dt > 0.001 {
+                (position - first_position) / dt
+            } else {
+                fallback
+            }
+        }
+        None => fallback,
+    }
+}
+
 fn track_velocity(
     last: &Rc<Cell<Option<(f32, Instant)>>>,
     velocity: &Rc<Cell<f32>>,
@@ -144,11 +160,16 @@ where
     let drag_vel = remember_with_key(format!("carousel_drag_vel_{}", *instance_id), || {
         Cell::new(0.0f32)
     });
+    let drag_first = remember_with_key(format!("carousel_drag_first_{}", *instance_id), || {
+        Cell::new(None::<(f32, Instant)>)
+    });
     let on_down = {
         let last = drag_last.clone();
         let vel = drag_vel.clone();
+        let first = drag_first.clone();
         move |e: PointerEvent| {
             last.set(Some((e.position.x, Instant::now())));
+            first.set(Some((e.position.x, Instant::now())));
             vel.set(0.0);
         }
     };
@@ -164,7 +185,7 @@ where
         }
         let current = snap_state.offset();
         let boundaries: Vec<f32> = (0..count).map(|i| i as f32 * item_w_px).collect();
-        let offset_velocity = -drag_vel.get();
+        let offset_velocity = -average_velocity(&drag_first, drag_vel.get(), e.position.x);
         let target = snap_target_index(current, &boundaries, offset_velocity, Dp(125.0).to_px().0);
         snap_state.animate_scroll_to_item(target, 0.0);
     };
@@ -232,11 +253,16 @@ where
     let drag_vel = remember_with_key(format!("vcarousel_drag_vel_{}", *instance_id), || {
         Cell::new(0.0f32)
     });
+    let drag_first = remember_with_key(format!("vcarousel_drag_first_{}", *instance_id), || {
+        Cell::new(None::<(f32, Instant)>)
+    });
     let on_down = {
         let last = drag_last.clone();
         let vel = drag_vel.clone();
+        let first = drag_first.clone();
         move |e: PointerEvent| {
             last.set(Some((e.position.y, Instant::now())));
+            first.set(Some((e.position.y, Instant::now())));
             vel.set(0.0);
         }
     };
@@ -261,7 +287,7 @@ where
         if boundaries.is_empty() {
             return;
         }
-        let offset_velocity = -drag_vel.get();
+        let offset_velocity = -average_velocity(&drag_first, drag_vel.get(), e.position.y);
         let target = snap_target_index(current, &boundaries, offset_velocity, Dp(125.0).to_px().0);
         snap_state.animate_scroll_to_item(target, 0.0);
     };
@@ -328,13 +354,18 @@ where
         Cell::new(None::<(f32, Instant)>)
     });
     let drag_vel = remember_with_key(format!("mcarousel_vel_{}", *snap_id), || Cell::new(0.0f32));
+    let drag_first = remember_with_key(format!("mcarousel_first_{}", *snap_id), || {
+        Cell::new(None::<(f32, Instant)>)
+    });
     let on_down = {
         let last = drag_last.clone();
         let vel = drag_vel.clone();
+        let first = drag_first.clone();
         let anim = snap_anim.clone();
         move |e: PointerEvent| {
             *anim.borrow_mut() = None;
             last.set(Some((e.position.x, Instant::now())));
+            first.set(Some((e.position.x, Instant::now())));
             vel.set(0.0);
         }
     };
@@ -354,7 +385,7 @@ where
                 return;
             }
             let current = state.get();
-            let offset_velocity = -drag_vel.get();
+            let offset_velocity = -average_velocity(&drag_first, drag_vel.get(), e.position.x);
             let target =
                 snap_target_index(current, &boundaries, offset_velocity, Dp(125.0).to_px().0);
             start_horizontal_snap(state.clone(), snap_anim.clone(), id, boundaries[target]);
