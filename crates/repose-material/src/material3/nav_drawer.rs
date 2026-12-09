@@ -9,6 +9,7 @@ use repose_ui::{
     anim::{animate_color, animate_f32},
 };
 
+use super::l10n::{self, MaterialString};
 use super::util::FILTERCHIP_COUNTER;
 use super::*;
 
@@ -124,6 +125,9 @@ pub fn ModalNavigationDrawer(
             .fill_max_size()
             .alpha((1.0 + drawer_offset / config.width.0.max(1.0)).clamp(0.0, 1.0))
             .background(config.scrim_color)
+            .semantics(
+                Semantics::new(Role::Button).with_label(l10n::get(MaterialString::CloseDrawer)),
+            )
             .then({
                 let ds = drawer_state.clone();
                 let open = drawer_state.is_open();
@@ -349,7 +353,9 @@ pub fn ModalDrawerSheet(modifier: Modifier, content: View) -> View {
             Dp::ZERO,
         ])
         .then(modifier)
-        .semantics(Semantics::new(Role::Dialog)))
+        .semantics(
+            Semantics::new(Role::Dialog).with_pane_title(l10n::get(MaterialString::NavigationMenu)),
+        ))
     .child(with_content_color(th.on_surface_variant, move || content))
 }
 
@@ -362,7 +368,9 @@ pub fn DismissibleDrawerSheet(modifier: Modifier, content: View) -> View {
         .max_width(NavigationDrawerDefaults::MAX_WIDTH)
         .background(th.surface)
         .then(modifier)
-        .semantics(Semantics::new(Role::Dialog)))
+        .semantics(
+            Semantics::new(Role::Dialog).with_pane_title(l10n::get(MaterialString::NavigationMenu)),
+        ))
     .child(with_content_color(th.on_surface_variant, move || content))
 }
 

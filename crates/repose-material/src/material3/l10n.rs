@@ -30,6 +30,24 @@ pub(crate) enum MaterialString {
     TimePickerToggleTouch,
     TimePickerHourSelection,
     TimePickerMinuteSelection,
+    NavigationMenu,
+    CloseDrawer,
+    WideNavigationRailPaneTitle,
+    CloseSheet,
+    BottomSheetPaneTitle,
+    BottomSheetDragHandleDescription,
+    Dialog,
+    DefaultErrorMessage,
+    MenuCollapsed,
+    MenuExpanded,
+    ToggleDropdownMenu,
+    SnackbarDismiss,
+    SnackbarPaneTitle,
+    SearchBarSearch,
+    SuggestionsAvailable,
+    TimePickerToggleScroll,
+    DatePickerTodayDescription,
+    DatePickerYearPickerPaneTitle,
 }
 
 fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
@@ -66,6 +84,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("التبديل إلى وضع \"الساعة\""),
             MaterialString::TimePickerHourSelection => Some("اختيار الساعة"),
             MaterialString::TimePickerMinuteSelection => Some("اختيار الدقائق"),
+            MaterialString::NavigationMenu => Some("قائمة تنقل"),
+            MaterialString::CloseDrawer => Some("إغلاق قائمة التنقل"),
+            MaterialString::WideNavigationRailPaneTitle => Some("شريط التنقّل"),
+            MaterialString::CloseSheet => Some("إغلاق الورقة"),
+            MaterialString::BottomSheetPaneTitle => Some("بطاقة سفلية"),
+            MaterialString::BottomSheetDragHandleDescription => Some("مقبض السحب"),
+            MaterialString::Dialog => Some("مربّع حوار"),
+            MaterialString::DefaultErrorMessage => Some("إدخال غير صالح"),
+            MaterialString::MenuCollapsed => Some("مصغَّرة"),
+            MaterialString::MenuExpanded => Some("موسَّعة"),
+            MaterialString::ToggleDropdownMenu => Some("توسيع القائمة المنسدلة أو تصغيرها"),
+            MaterialString::SnackbarDismiss => Some("إغلاق"),
+            MaterialString::SnackbarPaneTitle => Some("تنبيه"),
+            MaterialString::SearchBarSearch => Some("شريط بحث"),
+            MaterialString::SuggestionsAvailable => Some("إليك الاقتراحات"),
+            MaterialString::TimePickerToggleScroll => Some("التبديل إلى وضع الانتقال"),
+            MaterialString::DatePickerTodayDescription => Some("اليوم"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("أداة اختيار السنوات مرئية"),
             _ => None,
         },
         "cs" => match id {
@@ -98,6 +134,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Přepnout na režim hodin"),
             MaterialString::TimePickerHourSelection => Some("Vybrat hodinu"),
             MaterialString::TimePickerMinuteSelection => Some("Vyberte minuty"),
+            MaterialString::NavigationMenu => Some("Navigační nabídka"),
+            MaterialString::CloseDrawer => Some("Zavřít navigační panel"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Navigační sloupec"),
+            MaterialString::CloseSheet => Some("Zavřít sešit"),
+            MaterialString::BottomSheetPaneTitle => Some("Spodní panel"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Úchyt pro přetažení"),
+            MaterialString::Dialog => Some("Dialogové okno"),
+            MaterialString::DefaultErrorMessage => Some("Neplatný údaj"),
+            MaterialString::MenuCollapsed => Some("Sbaleno"),
+            MaterialString::MenuExpanded => Some("Rozbaleno"),
+            MaterialString::ToggleDropdownMenu => Some("Přepnout rozbalovací nabídku"),
+            MaterialString::SnackbarDismiss => Some("Zavřít"),
+            MaterialString::SnackbarPaneTitle => Some("Upozornění"),
+            MaterialString::SearchBarSearch => Some("Vyhledávání"),
+            MaterialString::SuggestionsAvailable => Some("Níže jsou k dispozici návrhy"),
+            MaterialString::TimePickerToggleScroll => Some("Přepnout na režim posouvání"),
+            MaterialString::DatePickerTodayDescription => Some("Dnes"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Je zobrazen výběr roku"),
             _ => None,
         },
         "de" => match id {
@@ -134,6 +188,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("In den Uhrmodus wechseln"),
             MaterialString::TimePickerHourSelection => Some("Stunde auswählen"),
             MaterialString::TimePickerMinuteSelection => Some("Minuten auswählen"),
+            MaterialString::NavigationMenu => Some("Navigationsmenü"),
+            MaterialString::CloseDrawer => Some("Navigationsmenü schließen"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Navigationsstreifen"),
+            MaterialString::CloseSheet => Some("Tabelle schließen"),
+            MaterialString::BottomSheetPaneTitle => Some("Ansicht am unteren Rand"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Ziehpunkt"),
+            MaterialString::Dialog => Some("Dialogfeld"),
+            MaterialString::DefaultErrorMessage => Some("Ungültige Eingabe"),
+            MaterialString::MenuCollapsed => Some("Minimiert"),
+            MaterialString::MenuExpanded => Some("Maximiert"),
+            MaterialString::ToggleDropdownMenu => Some("Drop-down-Menü maximieren/minimieren"),
+            MaterialString::SnackbarDismiss => Some("Schließen"),
+            MaterialString::SnackbarPaneTitle => Some("Warnmeldung"),
+            MaterialString::SearchBarSearch => Some("Suche"),
+            MaterialString::SuggestionsAvailable => Some("Vorschläge unten"),
+            MaterialString::TimePickerToggleScroll => Some("In den Scrollmodus wechseln"),
+            MaterialString::DatePickerTodayDescription => Some("Heute"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Jahresauswahl sichtbar"),
             _ => None,
         },
         "el" => match id {
@@ -172,6 +244,26 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Εναλλαγή στη λειτουργία ρολογιού"),
             MaterialString::TimePickerHourSelection => Some("Επιλογή ώρας"),
             MaterialString::TimePickerMinuteSelection => Some("Επιλογή λεπτών"),
+            MaterialString::NavigationMenu => Some("Μενού πλοήγησης"),
+            MaterialString::CloseDrawer => Some("Κλείσιμο του μενού πλοήγησης"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Στήλη πλοήγησης"),
+            MaterialString::CloseSheet => Some("Κλείσιμο φύλλου"),
+            MaterialString::BottomSheetPaneTitle => Some("Φύλλο κάτω μέρους"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Λαβή μεταφοράς"),
+            MaterialString::Dialog => Some("Παράθυρο διαλόγου"),
+            MaterialString::DefaultErrorMessage => Some("Μη έγκυρη καταχώριση"),
+            MaterialString::MenuCollapsed => Some("Συμπτυγμένο"),
+            MaterialString::MenuExpanded => Some("Αναπτυγμένο"),
+            MaterialString::ToggleDropdownMenu => Some("Εναλλαγή αναπτυσσόμενου μενού"),
+            MaterialString::SnackbarDismiss => Some("Παράβλεψη"),
+            MaterialString::SnackbarPaneTitle => Some("Ειδοποίηση"),
+            MaterialString::SearchBarSearch => Some("Αναζήτηση"),
+            MaterialString::SuggestionsAvailable => Some("Προτάσεις παρακάτω"),
+            MaterialString::TimePickerToggleScroll => Some("Εναλλαγή σε λειτουργία κύλισης"),
+            MaterialString::DatePickerTodayDescription => Some("Σήμερα"),
+            MaterialString::DatePickerYearPickerPaneTitle => {
+                Some("Το εργαλείο επιλογής έτους είναι ορατό")
+            }
             _ => None,
         },
         "en" => match id {
@@ -202,6 +294,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Switch to clock mode"),
             MaterialString::TimePickerHourSelection => Some("Select hour"),
             MaterialString::TimePickerMinuteSelection => Some("Select minutes"),
+            MaterialString::NavigationMenu => Some("Navigation menu"),
+            MaterialString::CloseDrawer => Some("Close navigation menu"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Navigation rail"),
+            MaterialString::CloseSheet => Some("Close sheet"),
+            MaterialString::BottomSheetPaneTitle => Some("Bottom Sheet"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Drag handle"),
+            MaterialString::Dialog => Some("Dialog"),
+            MaterialString::DefaultErrorMessage => Some("Invalid input"),
+            MaterialString::MenuCollapsed => Some("Collapsed"),
+            MaterialString::MenuExpanded => Some("Expanded"),
+            MaterialString::ToggleDropdownMenu => Some("Toggle dropdown menu"),
+            MaterialString::SnackbarDismiss => Some("Dismiss"),
+            MaterialString::SnackbarPaneTitle => Some("Alert"),
+            MaterialString::SearchBarSearch => Some("Search"),
+            MaterialString::SuggestionsAvailable => Some("Suggestions below"),
+            MaterialString::TimePickerToggleScroll => Some("Switch to scroll mode"),
+            MaterialString::DatePickerTodayDescription => Some("Today"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Year picker visible"),
             _ => None,
         },
         "es" => match id {
@@ -238,6 +348,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Cambiar al modo de reloj"),
             MaterialString::TimePickerHourSelection => Some("Seleccionar hora"),
             MaterialString::TimePickerMinuteSelection => Some("Seleccionar minutos"),
+            MaterialString::NavigationMenu => Some("Menú de navegación"),
+            MaterialString::CloseDrawer => Some("Cerrar menú de navegación"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Barra de navegación"),
+            MaterialString::CloseSheet => Some("Cerrar hoja"),
+            MaterialString::BottomSheetPaneTitle => Some("Hoja inferior"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Controlador de arrastre"),
+            MaterialString::Dialog => Some("Cuadro de diálogo"),
+            MaterialString::DefaultErrorMessage => Some("Entrada no válida"),
+            MaterialString::MenuCollapsed => Some("Contraído"),
+            MaterialString::MenuExpanded => Some("Desplegado"),
+            MaterialString::ToggleDropdownMenu => Some("Mostrar/ocultar menú desplegable"),
+            MaterialString::SnackbarDismiss => Some("Cerrar"),
+            MaterialString::SnackbarPaneTitle => Some("Alerta"),
+            MaterialString::SearchBarSearch => Some("Buscar"),
+            MaterialString::SuggestionsAvailable => Some("Sugerencias a continuación"),
+            MaterialString::TimePickerToggleScroll => Some("Cambiar al modo de desplazamiento"),
+            MaterialString::DatePickerTodayDescription => Some("Hoy"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Selector de año visible"),
             _ => None,
         },
         "fa" => match id {
@@ -268,6 +396,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("رفتن به حالت ساعت"),
             MaterialString::TimePickerHourSelection => Some("انتخاب ساعت"),
             MaterialString::TimePickerMinuteSelection => Some("انتخاب دقیقه"),
+            MaterialString::NavigationMenu => Some("منوی پیمایش"),
+            MaterialString::CloseDrawer => Some("بستن منوی پیمایش"),
+            MaterialString::WideNavigationRailPaneTitle => Some("ریل پیمایش"),
+            MaterialString::CloseSheet => Some("بستن برگ"),
+            MaterialString::BottomSheetPaneTitle => Some("برگ زیرین"),
+            MaterialString::BottomSheetDragHandleDescription => Some("دستگیره کشاندن"),
+            MaterialString::Dialog => Some("کادر گفتگو"),
+            MaterialString::DefaultErrorMessage => Some("ورودی نامعتبر"),
+            MaterialString::MenuCollapsed => Some("جمع شد"),
+            MaterialString::MenuExpanded => Some("ازهم باز شد"),
+            MaterialString::ToggleDropdownMenu => Some("جمع کردن/ ازهم باز کردن منوِ کرکره‌ای"),
+            MaterialString::SnackbarDismiss => Some("بستن"),
+            MaterialString::SnackbarPaneTitle => Some("هشدار"),
+            MaterialString::SearchBarSearch => Some("جستجو"),
+            MaterialString::SuggestionsAvailable => Some("پیشنهادهای زیر"),
+            MaterialString::TimePickerToggleScroll => Some("رفتن به حالت پیمایش"),
+            MaterialString::DatePickerTodayDescription => Some("امروز"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("انتخاب‌گر سال نمایان است"),
             _ => None,
         },
         "fi" => match id {
@@ -302,6 +448,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Vaihda kellotilaan"),
             MaterialString::TimePickerHourSelection => Some("Valitse tunti"),
             MaterialString::TimePickerMinuteSelection => Some("Valitse minuutit"),
+            MaterialString::NavigationMenu => Some("Navigointivalikko"),
+            MaterialString::CloseDrawer => Some("Sulje navigointivalikko"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Siirtymispalkki"),
+            MaterialString::CloseSheet => Some("Sulje taulukko"),
+            MaterialString::BottomSheetPaneTitle => Some("Alapaneeli"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Vetokahva"),
+            MaterialString::Dialog => Some("Valintaikkuna"),
+            MaterialString::DefaultErrorMessage => Some("Virheellinen syöte"),
+            MaterialString::MenuCollapsed => Some("Tiivistetty"),
+            MaterialString::MenuExpanded => Some("Laajennettu"),
+            MaterialString::ToggleDropdownMenu => Some("Laita avattava valikko päälle"),
+            MaterialString::SnackbarDismiss => Some("Ohita"),
+            MaterialString::SnackbarPaneTitle => Some("Ilmoitus"),
+            MaterialString::SearchBarSearch => Some("Hae"),
+            MaterialString::SuggestionsAvailable => Some("Ehdotuksia alla"),
+            MaterialString::TimePickerToggleScroll => Some("Vaihda vieritystilaan"),
+            MaterialString::DatePickerTodayDescription => Some("Tänään"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Vuosivalitsin näkyvillä"),
             _ => None,
         },
         "fr" => match id {
@@ -336,6 +500,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Passer en mode horloge"),
             MaterialString::TimePickerHourSelection => Some("Sélectionner une heure"),
             MaterialString::TimePickerMinuteSelection => Some("Sélectionner des minutes"),
+            MaterialString::NavigationMenu => Some("Menu de navigation"),
+            MaterialString::CloseDrawer => Some("Fermer le menu de navigation"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Rail de navigation"),
+            MaterialString::CloseSheet => Some("Fermer la feuille"),
+            MaterialString::BottomSheetPaneTitle => Some("Bottom sheet"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Poignée de déplacement"),
+            MaterialString::Dialog => Some("Boîte de dialogue"),
+            MaterialString::DefaultErrorMessage => Some("Données incorrectes"),
+            MaterialString::MenuCollapsed => Some("Réduit"),
+            MaterialString::MenuExpanded => Some("Développé"),
+            MaterialString::ToggleDropdownMenu => Some("Activer/désactiver le menu déroulant"),
+            MaterialString::SnackbarDismiss => Some("Fermer"),
+            MaterialString::SnackbarPaneTitle => Some("Alerte"),
+            MaterialString::SearchBarSearch => Some("Rechercher"),
+            MaterialString::SuggestionsAvailable => Some("Suggestions ci-dessous"),
+            MaterialString::TimePickerToggleScroll => Some("Passer en mode défilement"),
+            MaterialString::DatePickerTodayDescription => Some("Aujourd'hui"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Sélecteur d'année visible"),
             _ => None,
         },
         "he" => match id {
@@ -368,6 +550,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("לעבור למצב שעון?"),
             MaterialString::TimePickerHourSelection => Some("בחירת שעה"),
             MaterialString::TimePickerMinuteSelection => Some("בחירת דקות"),
+            MaterialString::NavigationMenu => Some("תפריט הניווט"),
+            MaterialString::CloseDrawer => Some("סגירת תפריט הניווט"),
+            MaterialString::WideNavigationRailPaneTitle => Some("פס ניווט"),
+            MaterialString::CloseSheet => Some("סגירת הגיליון"),
+            MaterialString::BottomSheetPaneTitle => Some("גיליון תחתון"),
+            MaterialString::BottomSheetDragHandleDescription => Some("נקודת אחיזה לגרירה"),
+            MaterialString::Dialog => Some("תיבת דו-שיח"),
+            MaterialString::DefaultErrorMessage => Some("הקלט לא תקין"),
+            MaterialString::MenuCollapsed => Some("התפריט הנפתח מכווץ"),
+            MaterialString::MenuExpanded => Some("התפריט הנפתח מורחב"),
+            MaterialString::ToggleDropdownMenu => Some("החלפת המצב של התפריט הנפתח"),
+            MaterialString::SnackbarDismiss => Some("סגירה"),
+            MaterialString::SnackbarPaneTitle => Some("התראה"),
+            MaterialString::SearchBarSearch => Some("חיפוש"),
+            MaterialString::SuggestionsAvailable => Some("הצעות מופיעות למטה"),
+            MaterialString::TimePickerToggleScroll => Some("החלפה למצב גלילה"),
+            MaterialString::DatePickerTodayDescription => Some("היום"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("בורר השנה גלוי"),
             _ => None,
         },
         "hr" => match id {
@@ -404,6 +604,26 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Prijeđite na način rada sata"),
             MaterialString::TimePickerHourSelection => Some("Odabir sata"),
             MaterialString::TimePickerMinuteSelection => Some("Odaberite minute"),
+            MaterialString::NavigationMenu => Some("Navigacijski izbornik"),
+            MaterialString::CloseDrawer => Some("Zatvaranje izbornika za navigaciju"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Pruga za navigaciju"),
+            MaterialString::CloseSheet => Some("Zatvaranje lista"),
+            MaterialString::BottomSheetPaneTitle => Some("Donja tablica"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Marker za povlačenje"),
+            MaterialString::Dialog => Some("Dijaloški okvir"),
+            MaterialString::DefaultErrorMessage => Some("Nevažeći unos"),
+            MaterialString::MenuCollapsed => Some("Sažeto"),
+            MaterialString::MenuExpanded => Some("Prošireno"),
+            MaterialString::ToggleDropdownMenu => Some("Prekidač za padajući izbornik"),
+            MaterialString::SnackbarDismiss => Some("Odbaci"),
+            MaterialString::SnackbarPaneTitle => Some("Upozorenje"),
+            MaterialString::SearchBarSearch => Some("Pretraživanje"),
+            MaterialString::SuggestionsAvailable => Some("Prijedlozi su u nastavku"),
+            MaterialString::TimePickerToggleScroll => Some("Prebacite se na način pomicanja"),
+            MaterialString::DatePickerTodayDescription => Some("Danas"),
+            MaterialString::DatePickerYearPickerPaneTitle => {
+                Some("Vidljiv je alat za odabir godine")
+            }
             _ => None,
         },
         "hu" => match id {
@@ -438,6 +658,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Váltás óra módra"),
             MaterialString::TimePickerHourSelection => Some("Óra kiválasztása"),
             MaterialString::TimePickerMinuteSelection => Some("Perc kiválasztása"),
+            MaterialString::NavigationMenu => Some("Navigációs menü"),
+            MaterialString::CloseDrawer => Some("Navigációs menü bezárása"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Navigációs sáv"),
+            MaterialString::CloseSheet => Some("Munkalap bezárása"),
+            MaterialString::BottomSheetPaneTitle => Some("Alsó lap"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Fogópont"),
+            MaterialString::Dialog => Some("Párbeszédpanel"),
+            MaterialString::DefaultErrorMessage => Some("Érvénytelen adat"),
+            MaterialString::MenuCollapsed => Some("Összecsukva"),
+            MaterialString::MenuExpanded => Some("Kibontva"),
+            MaterialString::ToggleDropdownMenu => Some("Legördülő menü átváltása"),
+            MaterialString::SnackbarDismiss => Some("Elvetés"),
+            MaterialString::SnackbarPaneTitle => Some("Figyelmeztetés"),
+            MaterialString::SearchBarSearch => Some("Keresés"),
+            MaterialString::SuggestionsAvailable => Some("Javaslatok alább"),
+            MaterialString::TimePickerToggleScroll => Some("Váltás görgetési módra"),
+            MaterialString::DatePickerTodayDescription => Some("Ma"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Látható az évválasztó"),
             _ => None,
         },
         "id" => match id {
@@ -472,6 +710,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Beralih ke mode jam"),
             MaterialString::TimePickerHourSelection => Some("Pilih jam"),
             MaterialString::TimePickerMinuteSelection => Some("Pilih menit"),
+            MaterialString::NavigationMenu => Some("Menu navigasi"),
+            MaterialString::CloseDrawer => Some("Tutup menu navigasi"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Kolom samping navigasi"),
+            MaterialString::CloseSheet => Some("Tutup sheet"),
+            MaterialString::BottomSheetPaneTitle => Some("Sheet Bawah"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Handel geser"),
+            MaterialString::Dialog => Some("Dialog"),
+            MaterialString::DefaultErrorMessage => Some("Input tidak valid"),
+            MaterialString::MenuCollapsed => Some("Diciutkan"),
+            MaterialString::MenuExpanded => Some("Diperluas"),
+            MaterialString::ToggleDropdownMenu => Some("Aktifkan/nonaktifkan menu dropdown"),
+            MaterialString::SnackbarDismiss => Some("Tutup"),
+            MaterialString::SnackbarPaneTitle => Some("Pemberitahuan"),
+            MaterialString::SearchBarSearch => Some("Telusuri"),
+            MaterialString::SuggestionsAvailable => Some("Saran di bawah"),
+            MaterialString::TimePickerToggleScroll => Some("Beralih ke mode scroll"),
+            MaterialString::DatePickerTodayDescription => Some("Hari ini"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Pemilih tahun terlihat"),
             _ => None,
         },
         "it" => match id {
@@ -508,6 +764,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Passa alla modalità orologio"),
             MaterialString::TimePickerHourSelection => Some("Seleziona l'ora"),
             MaterialString::TimePickerMinuteSelection => Some("Seleziona i minuti"),
+            MaterialString::NavigationMenu => Some("Menu di navigazione"),
+            MaterialString::CloseDrawer => Some("Chiudi il menu di navigazione"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Modalità di navigazione laterale"),
+            MaterialString::CloseSheet => Some("Chiudi il foglio"),
+            MaterialString::BottomSheetPaneTitle => Some("Riquadro inferiore"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Punto di trascinamento"),
+            MaterialString::Dialog => Some("Finestra di dialogo"),
+            MaterialString::DefaultErrorMessage => Some("Valore non valido"),
+            MaterialString::MenuCollapsed => Some("Compresso"),
+            MaterialString::MenuExpanded => Some("Espanso"),
+            MaterialString::ToggleDropdownMenu => Some("Attiva/disattiva menu a discesa"),
+            MaterialString::SnackbarDismiss => Some("Chiudi"),
+            MaterialString::SnackbarPaneTitle => Some("Avviso"),
+            MaterialString::SearchBarSearch => Some("Cerca"),
+            MaterialString::SuggestionsAvailable => Some("Suggerimenti sotto"),
+            MaterialString::TimePickerToggleScroll => Some("Passa alla modalità di scorrimento"),
+            MaterialString::DatePickerTodayDescription => Some("Oggi"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Selettore dell'anno visibile"),
             _ => None,
         },
         "iw" => match id {
@@ -540,6 +814,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("לעבור למצב שעון?"),
             MaterialString::TimePickerHourSelection => Some("בחירת שעה"),
             MaterialString::TimePickerMinuteSelection => Some("בחירת דקות"),
+            MaterialString::NavigationMenu => Some("תפריט הניווט"),
+            MaterialString::CloseDrawer => Some("סגירת תפריט הניווט"),
+            MaterialString::WideNavigationRailPaneTitle => Some("פס ניווט"),
+            MaterialString::CloseSheet => Some("סגירת הגיליון"),
+            MaterialString::BottomSheetPaneTitle => Some("גיליון תחתון"),
+            MaterialString::BottomSheetDragHandleDescription => Some("נקודת אחיזה לגרירה"),
+            MaterialString::Dialog => Some("תיבת דו-שיח"),
+            MaterialString::DefaultErrorMessage => Some("הקלט לא תקין"),
+            MaterialString::MenuCollapsed => Some("התפריט הנפתח מכווץ"),
+            MaterialString::MenuExpanded => Some("התפריט הנפתח מורחב"),
+            MaterialString::ToggleDropdownMenu => Some("החלפת המצב של התפריט הנפתח"),
+            MaterialString::SnackbarDismiss => Some("סגירה"),
+            MaterialString::SnackbarPaneTitle => Some("התראה"),
+            MaterialString::SearchBarSearch => Some("חיפוש"),
+            MaterialString::SuggestionsAvailable => Some("הצעות מופיעות למטה"),
+            MaterialString::TimePickerToggleScroll => Some("החלפה למצב גלילה"),
+            MaterialString::DatePickerTodayDescription => Some("היום"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("בורר השנה גלוי"),
             _ => None,
         },
         "ja" => match id {
@@ -572,6 +864,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("時計モードに切り替える"),
             MaterialString::TimePickerHourSelection => Some("時刻を選択"),
             MaterialString::TimePickerMinuteSelection => Some("分を選択"),
+            MaterialString::NavigationMenu => Some("ナビゲーションメニュー"),
+            MaterialString::CloseDrawer => Some("ナビゲーションメニューを閉じる"),
+            MaterialString::WideNavigationRailPaneTitle => Some("ナビゲーション レール"),
+            MaterialString::CloseSheet => Some("シートを閉じる"),
+            MaterialString::BottomSheetPaneTitle => Some("ボトムシート"),
+            MaterialString::BottomSheetDragHandleDescription => Some("ドラッグ ハンドル"),
+            MaterialString::Dialog => Some("ダイアログ"),
+            MaterialString::DefaultErrorMessage => Some("入力値が無効です"),
+            MaterialString::MenuCollapsed => Some("閉じています"),
+            MaterialString::MenuExpanded => Some("開いています"),
+            MaterialString::ToggleDropdownMenu => Some("プルダウン メニューを切り替えます"),
+            MaterialString::SnackbarDismiss => Some("閉じる"),
+            MaterialString::SnackbarPaneTitle => Some("アラート"),
+            MaterialString::SearchBarSearch => Some("検索"),
+            MaterialString::SuggestionsAvailable => Some("検索候補は次のとおりです"),
+            MaterialString::TimePickerToggleScroll => Some("スクロール モードに切り替え"),
+            MaterialString::DatePickerTodayDescription => Some("今日"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("年の選択ツールの表示"),
             _ => None,
         },
         "ko" => match id {
@@ -600,6 +910,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("시계 모드로 전환"),
             MaterialString::TimePickerHourSelection => Some("시간 선택"),
             MaterialString::TimePickerMinuteSelection => Some("분 선택"),
+            MaterialString::NavigationMenu => Some("탐색 메뉴"),
+            MaterialString::CloseDrawer => Some("탐색 메뉴 닫기"),
+            MaterialString::WideNavigationRailPaneTitle => Some("탐색 레일"),
+            MaterialString::CloseSheet => Some("시트 닫기"),
+            MaterialString::BottomSheetPaneTitle => Some("하단 시트"),
+            MaterialString::BottomSheetDragHandleDescription => Some("드래그 핸들"),
+            MaterialString::Dialog => Some("대화상자"),
+            MaterialString::DefaultErrorMessage => Some("입력이 잘못됨"),
+            MaterialString::MenuCollapsed => Some("접힘"),
+            MaterialString::MenuExpanded => Some("펼침"),
+            MaterialString::ToggleDropdownMenu => Some("전환 드롭다운 메뉴"),
+            MaterialString::SnackbarDismiss => Some("닫기"),
+            MaterialString::SnackbarPaneTitle => Some("주의"),
+            MaterialString::SearchBarSearch => Some("검색"),
+            MaterialString::SuggestionsAvailable => Some("아래의 추천 검색어"),
+            MaterialString::TimePickerToggleScroll => Some("스크롤 모드로 전환"),
+            MaterialString::DatePickerTodayDescription => Some("오늘"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("연도 선택 도구 표시"),
             _ => None,
         },
         "nl" => match id {
@@ -636,6 +964,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Overschakelen naar klokmodus"),
             MaterialString::TimePickerHourSelection => Some("Uur selecteren"),
             MaterialString::TimePickerMinuteSelection => Some("Minuten selecteren"),
+            MaterialString::NavigationMenu => Some("Navigatiemenu"),
+            MaterialString::CloseDrawer => Some("Navigatiemenu sluiten"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Navigatierail"),
+            MaterialString::CloseSheet => Some("Blad sluiten"),
+            MaterialString::BottomSheetPaneTitle => Some("Blad onderaan"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Handgreep voor slepen"),
+            MaterialString::Dialog => Some("Dialoogvenster"),
+            MaterialString::DefaultErrorMessage => Some("Ongeldige invoer"),
+            MaterialString::MenuCollapsed => Some("Samengevouwen"),
+            MaterialString::MenuExpanded => Some("Uitgevouwen"),
+            MaterialString::ToggleDropdownMenu => Some("Dropdownmenu aan-/uitzetten"),
+            MaterialString::SnackbarDismiss => Some("Sluiten"),
+            MaterialString::SnackbarPaneTitle => Some("Melding"),
+            MaterialString::SearchBarSearch => Some("Zoeken"),
+            MaterialString::SuggestionsAvailable => Some("Suggesties hieronder"),
+            MaterialString::TimePickerToggleScroll => Some("Wisselen naar scrollmodus"),
+            MaterialString::DatePickerTodayDescription => Some("Vandaag"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Jaarselectie zichtbaar"),
             _ => None,
         },
         "pl" => match id {
@@ -672,6 +1018,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Przełącz się na tryb zegara"),
             MaterialString::TimePickerHourSelection => Some("Wybierz godzinę"),
             MaterialString::TimePickerMinuteSelection => Some("Wybierz minuty"),
+            MaterialString::NavigationMenu => Some("Menu nawigacyjne"),
+            MaterialString::CloseDrawer => Some("Zamknij menu nawigacyjne"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Kolumna nawigacji"),
+            MaterialString::CloseSheet => Some("Zamknij arkusz"),
+            MaterialString::BottomSheetPaneTitle => Some("Plansza dolna"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Uchwyt do przeciągania"),
+            MaterialString::Dialog => Some("Okno"),
+            MaterialString::DefaultErrorMessage => Some("Nieprawidłowe dane wejściowe"),
+            MaterialString::MenuCollapsed => Some("Zwinięte"),
+            MaterialString::MenuExpanded => Some("Rozwinięte"),
+            MaterialString::ToggleDropdownMenu => Some("Pokaż lub ukryj menu"),
+            MaterialString::SnackbarDismiss => Some("Zamknij"),
+            MaterialString::SnackbarPaneTitle => Some("Alert"),
+            MaterialString::SearchBarSearch => Some("Szukaj"),
+            MaterialString::SuggestionsAvailable => Some("Sugestie znajdziesz poniżej"),
+            MaterialString::TimePickerToggleScroll => Some("Przełącz na tryb przewijania"),
+            MaterialString::DatePickerTodayDescription => Some("Dzisiaj"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Widoczny selektor roku"),
             _ => None,
         },
         "pt" => match id {
@@ -706,6 +1070,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Mudar para o modo de relógio"),
             MaterialString::TimePickerHourSelection => Some("Selecione a hora"),
             MaterialString::TimePickerMinuteSelection => Some("Selecione os minutos"),
+            MaterialString::NavigationMenu => Some("Menu de navegação"),
+            MaterialString::CloseDrawer => Some("Fechar menu de navegação"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Coluna de navegação"),
+            MaterialString::CloseSheet => Some("Fechar planilha"),
+            MaterialString::BottomSheetPaneTitle => Some("Página inferior"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Alça de arrastar"),
+            MaterialString::Dialog => Some("Caixa de diálogo"),
+            MaterialString::DefaultErrorMessage => Some("Entrada inválida"),
+            MaterialString::MenuCollapsed => Some("Fechado"),
+            MaterialString::MenuExpanded => Some("Aberto"),
+            MaterialString::ToggleDropdownMenu => Some("Ativar/desativar o menu suspenso"),
+            MaterialString::SnackbarDismiss => Some("Dispensar"),
+            MaterialString::SnackbarPaneTitle => Some("Alerta"),
+            MaterialString::SearchBarSearch => Some("Pesquisar"),
+            MaterialString::SuggestionsAvailable => Some("Sugestões abaixo"),
+            MaterialString::TimePickerToggleScroll => Some("Mudar para o modo de rolagem"),
+            MaterialString::DatePickerTodayDescription => Some("Hoje"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Seletor de ano visível"),
             _ => None,
         },
         "ru" => match id {
@@ -736,6 +1118,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Перейти в режим часов"),
             MaterialString::TimePickerHourSelection => Some("Выбрать час"),
             MaterialString::TimePickerMinuteSelection => Some("Выберите минуты"),
+            MaterialString::NavigationMenu => Some("Меню навигации"),
+            MaterialString::CloseDrawer => Some("Закрыть меню навигации"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Боковая панель навигации"),
+            MaterialString::CloseSheet => Some("Закрыть лист"),
+            MaterialString::BottomSheetPaneTitle => Some("Нижний экран"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Маркер перемещения"),
+            MaterialString::Dialog => Some("Диалоговое окно"),
+            MaterialString::DefaultErrorMessage => Some("Неправильный ввод"),
+            MaterialString::MenuCollapsed => Some("Свернуто"),
+            MaterialString::MenuExpanded => Some("Развернуто"),
+            MaterialString::ToggleDropdownMenu => Some("Показать или скрыть раскрывающееся меню"),
+            MaterialString::SnackbarDismiss => Some("Закрыть"),
+            MaterialString::SnackbarPaneTitle => Some("Оповещение"),
+            MaterialString::SearchBarSearch => Some("Строка поиска"),
+            MaterialString::SuggestionsAvailable => Some("Подсказки показаны ниже"),
+            MaterialString::TimePickerToggleScroll => Some("Переключиться в режим прокрутки"),
+            MaterialString::DatePickerTodayDescription => Some("Сегодня"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Отображаемый выбор года"),
             _ => None,
         },
         "sv" => match id {
@@ -768,6 +1168,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Byt till klockläge"),
             MaterialString::TimePickerHourSelection => Some("Ange timme"),
             MaterialString::TimePickerMinuteSelection => Some("Välj minuter"),
+            MaterialString::NavigationMenu => Some("Navigeringsmeny"),
+            MaterialString::CloseDrawer => Some("Stäng navigeringsmenyn"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Navigeringsspår"),
+            MaterialString::CloseSheet => Some("Stäng kalkylarket"),
+            MaterialString::BottomSheetPaneTitle => Some("Ark på nedre delen av skärmen"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Handtag"),
+            MaterialString::Dialog => Some("Dialogruta"),
+            MaterialString::DefaultErrorMessage => Some("Ogiltiga indata"),
+            MaterialString::MenuCollapsed => Some("Komprimerad"),
+            MaterialString::MenuExpanded => Some("Utökad"),
+            MaterialString::ToggleDropdownMenu => Some("Utöka/komprimera rullgardinsmeny"),
+            MaterialString::SnackbarDismiss => Some("Stäng"),
+            MaterialString::SnackbarPaneTitle => Some("Varning"),
+            MaterialString::SearchBarSearch => Some("Sök"),
+            MaterialString::SuggestionsAvailable => Some("Se förslag nedan"),
+            MaterialString::TimePickerToggleScroll => Some("Byt till scrollningsläget"),
+            MaterialString::DatePickerTodayDescription => Some("I dag"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Årväljaren är synlig"),
             _ => None,
         },
         "tr" => match id {
@@ -800,6 +1218,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Saat moduna geç"),
             MaterialString::TimePickerHourSelection => Some("Saat seçin"),
             MaterialString::TimePickerMinuteSelection => Some("Dakikayı seçin"),
+            MaterialString::NavigationMenu => Some("Gezinme menüsü"),
+            MaterialString::CloseDrawer => Some("Gezinme menüsünü kapat"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Gezinme sütunu"),
+            MaterialString::CloseSheet => Some("Sayfayı kapat"),
+            MaterialString::BottomSheetPaneTitle => Some("Alt Sayfa"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Sürükleme tutamacı"),
+            MaterialString::Dialog => Some("Dialog"),
+            MaterialString::DefaultErrorMessage => Some("Geçersiz giriş"),
+            MaterialString::MenuCollapsed => Some("Daraltıldı"),
+            MaterialString::MenuExpanded => Some("Genişletildi"),
+            MaterialString::ToggleDropdownMenu => Some("Açılır menüyü açın/kapatın"),
+            MaterialString::SnackbarDismiss => Some("Kapat"),
+            MaterialString::SnackbarPaneTitle => Some("Uyarı"),
+            MaterialString::SearchBarSearch => Some("Arama"),
+            MaterialString::SuggestionsAvailable => Some("Önerileri aşağıda bulabilirsiniz"),
+            MaterialString::TimePickerToggleScroll => Some("Kaydırma moduna geç"),
+            MaterialString::DatePickerTodayDescription => Some("Bugün"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Yıl seçici görünür durumda"),
             _ => None,
         },
         "uk" => match id {
@@ -834,6 +1270,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Перейти в режим годинника"),
             MaterialString::TimePickerHourSelection => Some("Вибрати годину"),
             MaterialString::TimePickerMinuteSelection => Some("Вибрати хвилини"),
+            MaterialString::NavigationMenu => Some("Меню навігації"),
+            MaterialString::CloseDrawer => Some("Закрити меню навігації"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Панель навігації"),
+            MaterialString::CloseSheet => Some("Закрити аркуш"),
+            MaterialString::BottomSheetPaneTitle => Some("Нижній екран"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Маркер переміщення"),
+            MaterialString::Dialog => Some("Вікно"),
+            MaterialString::DefaultErrorMessage => Some("Введено недійсні дані"),
+            MaterialString::MenuCollapsed => Some("Згорнуто"),
+            MaterialString::MenuExpanded => Some("Розгорнуто"),
+            MaterialString::ToggleDropdownMenu => Some("Згорнути або розгорнути спадне меню"),
+            MaterialString::SnackbarDismiss => Some("Закрити"),
+            MaterialString::SnackbarPaneTitle => Some("Сповіщення"),
+            MaterialString::SearchBarSearch => Some("Пошук"),
+            MaterialString::SuggestionsAvailable => Some("Підказки внизу"),
+            MaterialString::TimePickerToggleScroll => Some("Перейти в режим прокручування"),
+            MaterialString::DatePickerTodayDescription => Some("Сьогодні"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Показувати засіб вибору року"),
             _ => None,
         },
         "vi" => match id {
@@ -864,6 +1318,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("Chuyển sang chế độ đồng hồ"),
             MaterialString::TimePickerHourSelection => Some("Chọn giờ"),
             MaterialString::TimePickerMinuteSelection => Some("Chọn phút"),
+            MaterialString::NavigationMenu => Some("Trình đơn điều hướng"),
+            MaterialString::CloseDrawer => Some("Đóng trình đơn điều hướng"),
+            MaterialString::WideNavigationRailPaneTitle => Some("Dải điều hướng"),
+            MaterialString::CloseSheet => Some("Đóng trang tính"),
+            MaterialString::BottomSheetPaneTitle => Some("Bảng dưới cùng"),
+            MaterialString::BottomSheetDragHandleDescription => Some("Nút kéo"),
+            MaterialString::Dialog => Some("Hộp thoại"),
+            MaterialString::DefaultErrorMessage => Some("Giá trị nhập không hợp lệ"),
+            MaterialString::MenuCollapsed => Some("Đã thu gọn"),
+            MaterialString::MenuExpanded => Some("Đã mở rộng"),
+            MaterialString::ToggleDropdownMenu => Some("Bật/tắt trình đơn thả xuống"),
+            MaterialString::SnackbarDismiss => Some("Đóng"),
+            MaterialString::SnackbarPaneTitle => Some("Cảnh báo"),
+            MaterialString::SearchBarSearch => Some("Tìm kiếm"),
+            MaterialString::SuggestionsAvailable => Some("Các đề xuất ở bên dưới"),
+            MaterialString::TimePickerToggleScroll => Some("Chuyển sang chế độ cuộn"),
+            MaterialString::DatePickerTodayDescription => Some("Hôm nay"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("Bộ chọn năm hiển thị"),
             _ => None,
         },
         "zh" => match id {
@@ -892,6 +1364,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("切换到时钟模式"),
             MaterialString::TimePickerHourSelection => Some("选择小时"),
             MaterialString::TimePickerMinuteSelection => Some("选择分钟"),
+            MaterialString::NavigationMenu => Some("导航菜单"),
+            MaterialString::CloseDrawer => Some("关闭导航菜单"),
+            MaterialString::WideNavigationRailPaneTitle => Some("侧边导航栏"),
+            MaterialString::CloseSheet => Some("关闭工作表"),
+            MaterialString::BottomSheetPaneTitle => Some("底部动作条"),
+            MaterialString::BottomSheetDragHandleDescription => Some("拖动手柄"),
+            MaterialString::Dialog => Some("对话框"),
+            MaterialString::DefaultErrorMessage => Some("输入无效"),
+            MaterialString::MenuCollapsed => Some("已收起"),
+            MaterialString::MenuExpanded => Some("已展开"),
+            MaterialString::ToggleDropdownMenu => Some("展开/收起下拉菜单"),
+            MaterialString::SnackbarDismiss => Some("关闭"),
+            MaterialString::SnackbarPaneTitle => Some("提醒"),
+            MaterialString::SearchBarSearch => Some("搜索"),
+            MaterialString::SuggestionsAvailable => Some("以下是搜索建议"),
+            MaterialString::TimePickerToggleScroll => Some("切换到滚动模式"),
+            MaterialString::DatePickerTodayDescription => Some("今天"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("年份选择器可见"),
             _ => None,
         },
         "zh-TW" => match id {
@@ -920,6 +1410,24 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerToggleTouch => Some("切換到時鐘模式"),
             MaterialString::TimePickerHourSelection => Some("選取小時"),
             MaterialString::TimePickerMinuteSelection => Some("選取分鐘數"),
+            MaterialString::NavigationMenu => Some("導覽選單"),
+            MaterialString::CloseDrawer => Some("關閉導覽選單"),
+            MaterialString::WideNavigationRailPaneTitle => Some("導覽邊欄"),
+            MaterialString::CloseSheet => Some("關閉功能表"),
+            MaterialString::BottomSheetPaneTitle => Some("底部功能表"),
+            MaterialString::BottomSheetDragHandleDescription => Some("拖曳控點"),
+            MaterialString::Dialog => Some("對話方塊"),
+            MaterialString::DefaultErrorMessage => Some("輸入內容無效"),
+            MaterialString::MenuCollapsed => Some("已收合"),
+            MaterialString::MenuExpanded => Some("已展開"),
+            MaterialString::ToggleDropdownMenu => Some("切換鈕下拉式選單"),
+            MaterialString::SnackbarDismiss => Some("關閉"),
+            MaterialString::SnackbarPaneTitle => Some("快訊"),
+            MaterialString::SearchBarSearch => Some("搜尋"),
+            MaterialString::SuggestionsAvailable => Some("建議如下"),
+            MaterialString::TimePickerToggleScroll => Some("切換到捲動模式"),
+            MaterialString::DatePickerTodayDescription => Some("今天"),
+            MaterialString::DatePickerYearPickerPaneTitle => Some("顯示年份挑選器"),
             _ => None,
         },
         _ => None,
@@ -953,6 +1461,7 @@ pub(crate) struct LocaleDateData {
     pub am: &'static str,
     pub pm: &'static str,
     pub headline_template: &'static str,
+    pub digits: &'static str,
 }
 
 static DATA_AR: LocaleDateData = LocaleDateData {
@@ -997,7 +1506,8 @@ static DATA_AR: LocaleDateData = LocaleDateData {
     first_day_of_week: 5,
     am: "فجرًا",
     pm: "بعد الظهر",
-    headline_template: "{W}، {D} {M} {Y}",
+    headline_template: "{D} {M} {Y}",
+    digits: "0123456789",
 };
 
 static DATA_CS: LocaleDateData = LocaleDateData {
@@ -1023,7 +1533,8 @@ static DATA_CS: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "AM",
     pm: "PM",
-    headline_template: "{W} {D}. {M}. {Y}",
+    headline_template: "{D}. {M}. {Y}",
+    digits: "0123456789",
 };
 
 static DATA_DE: LocaleDateData = LocaleDateData {
@@ -1049,7 +1560,8 @@ static DATA_DE: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "AM",
     pm: "Nachmittags",
-    headline_template: "{W}, {D}. {M} {Y}",
+    headline_template: "{D}. {M} {Y}",
+    digits: "0123456789",
 };
 
 static DATA_EL: LocaleDateData = LocaleDateData {
@@ -1075,7 +1587,8 @@ static DATA_EL: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "βράδυ",
     pm: "μεσημ.",
-    headline_template: "{W} {D} {M} {Y}",
+    headline_template: "{D} {M} {Y}",
+    digits: "0123456789",
 };
 
 static DATA_EN: LocaleDateData = LocaleDateData {
@@ -1101,7 +1614,8 @@ static DATA_EN: LocaleDateData = LocaleDateData {
     first_day_of_week: 6,
     am: "in the morning",
     pm: "in the afternoon",
-    headline_template: "{W}, {M} {D}, {Y}",
+    headline_template: "{M} {D}, {Y}",
+    digits: "0123456789",
 };
 
 static DATA_ES: LocaleDateData = LocaleDateData {
@@ -1127,7 +1641,8 @@ static DATA_ES: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "a. m.",
     pm: "p. m.",
-    headline_template: "{W}, {D} {M} {Y}",
+    headline_template: "{D} {M} {Y}",
+    digits: "0123456789",
 };
 
 static DATA_FA: LocaleDateData = LocaleDateData {
@@ -1172,7 +1687,8 @@ static DATA_FA: LocaleDateData = LocaleDateData {
     first_day_of_week: 5,
     am: "ق.ظ.",
     pm: "ب.ظ.",
-    headline_template: "{Y} {M} {D}, {W}",
+    headline_template: "{D} {M} {Y}",
+    digits: "۰۱۲۳۴۵۶۷۸۹",
 };
 
 static DATA_FI: LocaleDateData = LocaleDateData {
@@ -1199,7 +1715,8 @@ static DATA_FI: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "AP",
     pm: "IP",
-    headline_template: "{W} {D}.{M}.{Y}",
+    headline_template: "{D}.{M}.{Y}",
+    digits: "0123456789",
 };
 
 static DATA_FR: LocaleDateData = LocaleDateData {
@@ -1226,7 +1743,8 @@ static DATA_FR: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "AM",
     pm: "PM",
-    headline_template: "{W} {D} {M} {Y}",
+    headline_template: "{D} {M} {Y}",
+    digits: "0123456789",
 };
 
 static DATA_HE: LocaleDateData = LocaleDateData {
@@ -1261,7 +1779,8 @@ static DATA_HE: LocaleDateData = LocaleDateData {
     first_day_of_week: 6,
     am: "AM",
     pm: "PM",
-    headline_template: "{W}, {D} ב{M} {Y}",
+    headline_template: "{D} ב{M} {Y}",
+    digits: "0123456789",
 };
 
 static DATA_HR: LocaleDateData = LocaleDateData {
@@ -1287,7 +1806,8 @@ static DATA_HR: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "Prijepodne",
     pm: "Poslijepodne",
-    headline_template: "{W}, {D}. {M} {Y}.",
+    headline_template: "{D}. {M} {Y}.",
+    digits: "0123456789",
 };
 
 static DATA_HU: LocaleDateData = LocaleDateData {
@@ -1314,7 +1834,8 @@ static DATA_HU: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "de.",
     pm: "du.",
-    headline_template: "{Y}. {M} {D}., {W}",
+    headline_template: "{Y}. {M} {D}.",
+    digits: "0123456789",
 };
 
 static DATA_ID: LocaleDateData = LocaleDateData {
@@ -1340,7 +1861,8 @@ static DATA_ID: LocaleDateData = LocaleDateData {
     first_day_of_week: 6,
     am: "AM",
     pm: "PM",
-    headline_template: "{W}, {D} {M} {Y}",
+    headline_template: "{D} {M} {Y}",
+    digits: "0123456789",
 };
 
 static DATA_IT: LocaleDateData = LocaleDateData {
@@ -1366,7 +1888,8 @@ static DATA_IT: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "AM",
     pm: "PM",
-    headline_template: "{W} {D} {M} {Y}",
+    headline_template: "{D} {M} {Y}",
+    digits: "0123456789",
 };
 
 static DATA_IW: LocaleDateData = LocaleDateData {
@@ -1401,7 +1924,8 @@ static DATA_IW: LocaleDateData = LocaleDateData {
     first_day_of_week: 6,
     am: "AM",
     pm: "PM",
-    headline_template: "{W}, {D} ב{M} {Y}",
+    headline_template: "{D} ב{M} {Y}",
+    digits: "0123456789",
 };
 
 static DATA_JA: LocaleDateData = LocaleDateData {
@@ -1416,7 +1940,8 @@ static DATA_JA: LocaleDateData = LocaleDateData {
     first_day_of_week: 6,
     am: "AM",
     pm: "PM",
-    headline_template: "{Y}年{M}月{D}日({W})",
+    headline_template: "{Y}年{M}月{D}日",
+    digits: "0123456789",
 };
 
 static DATA_KO: LocaleDateData = LocaleDateData {
@@ -1431,7 +1956,8 @@ static DATA_KO: LocaleDateData = LocaleDateData {
     first_day_of_week: 6,
     am: "아침",
     pm: "오후",
-    headline_template: "{Y}년 {M} {D}일 ({W})",
+    headline_template: "{Y}년 {M} {D}일",
+    digits: "0123456789",
 };
 
 static DATA_NL: LocaleDateData = LocaleDateData {
@@ -1457,7 +1983,8 @@ static DATA_NL: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "AM",
     pm: "PM",
-    headline_template: "{W} {D} {M} {Y}",
+    headline_template: "{D} {M} {Y}",
+    digits: "0123456789",
 };
 
 static DATA_PL: LocaleDateData = LocaleDateData {
@@ -1483,7 +2010,8 @@ static DATA_PL: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "AM",
     pm: "PM",
-    headline_template: "{W}, {D} {M} {Y}",
+    headline_template: "{D} {M} {Y}",
+    digits: "0123456789",
 };
 
 static DATA_PT: LocaleDateData = LocaleDateData {
@@ -1512,7 +2040,8 @@ static DATA_PT: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "AM",
     pm: "PM",
-    headline_template: "{W}, {D}/{M}/{Y}",
+    headline_template: "{D} de {M} de {Y}",
+    digits: "0123456789",
 };
 
 static DATA_RU: LocaleDateData = LocaleDateData {
@@ -1549,7 +2078,8 @@ static DATA_RU: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "AM",
     pm: "PM",
-    headline_template: "{W}, {D} {M} {Y} г.",
+    headline_template: "{D} {M} {Y} г.",
+    digits: "0123456789",
 };
 
 static DATA_SV: LocaleDateData = LocaleDateData {
@@ -1576,7 +2106,8 @@ static DATA_SV: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "FM",
     pm: "EM",
-    headline_template: "{W} {D} {M} {Y}",
+    headline_template: "{D} {M} {Y}",
+    digits: "0123456789",
 };
 
 static DATA_TR: LocaleDateData = LocaleDateData {
@@ -1592,7 +2123,8 @@ static DATA_TR: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "ÖÖ",
     pm: "ÖS",
-    headline_template: "{D} {M} {Y} {W}",
+    headline_template: "{D} {M} {Y}",
+    digits: "0123456789",
 };
 
 static DATA_UK: LocaleDateData = LocaleDateData {
@@ -1629,7 +2161,8 @@ static DATA_UK: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "ДП",
     pm: "ПП",
-    headline_template: "{W}, {D} {M} {Y} р.",
+    headline_template: "{D} {M} {Y} р.",
+    digits: "0123456789",
 };
 
 static DATA_VI: LocaleDateData = LocaleDateData {
@@ -1666,7 +2199,8 @@ static DATA_VI: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "SA",
     pm: "CH",
-    headline_template: "{W}, {D} {M}, {Y}",
+    headline_template: "{D} {M}, {Y}",
+    digits: "0123456789",
 };
 
 static DATA_ZH: LocaleDateData = LocaleDateData {
@@ -1692,7 +2226,8 @@ static DATA_ZH: LocaleDateData = LocaleDateData {
     first_day_of_week: 0,
     am: "上午",
     pm: "下午",
-    headline_template: "{Y}年{M}月{D}日{W}",
+    headline_template: "{Y}年{M}月{D}日",
+    digits: "0123456789",
 };
 
 static DATA_ZH_TW: LocaleDateData = LocaleDateData {
@@ -1707,7 +2242,8 @@ static DATA_ZH_TW: LocaleDateData = LocaleDateData {
     first_day_of_week: 6,
     am: "凌晨",
     pm: "下午",
-    headline_template: "{Y}年{M}月{D}日{W}",
+    headline_template: "{Y}年{M}月{D}日",
+    digits: "0123456789",
 };
 
 fn date_data_for(lang: &str) -> Option<&'static LocaleDateData> {
@@ -1766,15 +2302,28 @@ pub(crate) fn weekday_mon0(year: i32, month: u32, day: u32) -> usize {
     ((days_from_civil(year, month, day) + 3) % 7 + 7) as usize % 7
 }
 
+fn localized_digits(digits: &str, value: i32) -> String {
+    let chars: Vec<char> = digits.chars().collect();
+    if chars.len() != 10 {
+        return value.to_string();
+    }
+    value
+        .to_string()
+        .chars()
+        .map(|c| match c.to_digit(10) {
+            Some(d) => chars[d as usize],
+            None => c,
+        })
+        .collect()
+}
+
 pub(crate) fn format_headline(year: i32, month: u32, day: u32) -> String {
     let data = date_data();
-    let weekday = data.weekdays_short[weekday_mon0(year, month, day)];
     let month_name = data.months_short[(month.max(1).min(12) - 1) as usize];
     data.headline_template
-        .replace("{W}", weekday)
         .replace("{M}", month_name)
-        .replace("{D}", &day.to_string())
-        .replace("{Y}", &year.to_string())
+        .replace("{D}", &localized_digits(data.digits, day as i32))
+        .replace("{Y}", &localized_digits(data.digits, year))
 }
 
 pub(crate) fn weekday_headers(narrow: bool) -> Vec<&'static str> {

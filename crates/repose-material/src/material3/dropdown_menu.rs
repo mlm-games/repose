@@ -12,6 +12,7 @@ use repose_ui::{
 };
 use web_time::Duration;
 
+use super::l10n::{self, MaterialString};
 use super::util::apply_tonal_elevation;
 use super::*;
 use crate::{Icon, Symbol};
@@ -1346,13 +1347,31 @@ pub fn ExposedDropdownMenuBox(
         let on_expanded_change = on_expanded_change.clone();
         move || on_expanded_change(!expanded)
     };
-    Box(modifier.semantics(Semantics::new(Role::DropdownList).with_expanded(expanded)))
-        .child(Box(Modifier::new().fill_max_width().on_click(toggle)).child(text_field))
-        .child(DropdownMenu(
-            menu_state,
-            menu_modifier,
-            Box(Modifier::new()),
-            items,
-            config,
-        ))
+    Box(modifier.semantics(
+        Semantics::new(Role::DropdownList)
+            .with_expanded(expanded)
+            .with_state_description(l10n::get(if expanded {
+                MaterialString::MenuExpanded
+            } else {
+                MaterialString::MenuCollapsed
+            })),
+    ))
+    .child(
+        Box(Modifier::new()
+            .fill_max_width()
+            .semantics(
+                Semantics::new(Role::Button)
+                    .with_label(l10n::get(MaterialString::ToggleDropdownMenu))
+                    .with_expanded(expanded),
+            )
+            .on_click(toggle))
+        .child(text_field),
+    )
+    .child(DropdownMenu(
+        menu_state,
+        menu_modifier,
+        Box(Modifier::new()),
+        items,
+        config,
+    ))
 }

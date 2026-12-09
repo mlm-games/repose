@@ -717,7 +717,6 @@ pub fn TimePicker(
             .align_items(AlignItems::CENTER)
             .semantics(Semantics {
                 role: Role::Container,
-                label: Some("Time picker".into()),
                 value: Some(format!(
                     "{hour_str}:{min_str} {}",
                     if is_am {

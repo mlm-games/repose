@@ -10,6 +10,7 @@ use repose_ui::{
     overlay::{SnackbarAction, SnackbarController, SnackbarRequest},
 };
 
+use super::l10n::{self, MaterialString};
 use super::*;
 
 /// Configuration for [`Snackbar`].
@@ -115,26 +116,31 @@ pub fn Snackbar(
 
     let dismiss_btn = if config.show_dismiss_action {
         let d = config.on_dismiss.clone();
-        Some(IconButton(
-            Icon(Symbol::new("close", '\u{E5CD}')).size(Sp(24.0)),
-            move || {
-                if let Some(cb) = &d {
-                    cb();
-                }
-            },
-            IconButtonConfig {
-                colors: IconButtonColors {
-                    container_color: Color::TRANSPARENT,
-                    content_color: config.dismiss_action_content_color,
-                    disabled_container_color: Color::TRANSPARENT,
-                    disabled_content_color: config
-                        .dismiss_action_content_color
-                        .with_alpha_f32(0.38),
+        Some(
+            IconButton(
+                Icon(Symbol::new("close", '\u{E5CD}')).size(Sp(24.0)),
+                move || {
+                    if let Some(cb) = &d {
+                        cb();
+                    }
                 },
-                container_size: Some(Dp(48.0)),
-                ..Default::default()
-            },
-        ))
+                IconButtonConfig {
+                    colors: IconButtonColors {
+                        container_color: Color::TRANSPARENT,
+                        content_color: config.dismiss_action_content_color,
+                        disabled_container_color: Color::TRANSPARENT,
+                        disabled_content_color: config
+                            .dismiss_action_content_color
+                            .with_alpha_f32(0.38),
+                    },
+                    container_size: Some(Dp(48.0)),
+                    ..Default::default()
+                },
+            )
+            .semantics(
+                Semantics::new(Role::Button).with_label(l10n::get(MaterialString::SnackbarDismiss)),
+            ),
+        )
     } else {
         None
     };
@@ -390,7 +396,11 @@ impl SnackbarHostState {
 
 pub fn SnackbarHost(host_state: &SnackbarHostState, modifier: Modifier) -> View {
     let _ = host_state;
-    Box(modifier.semantics(Semantics::new(Role::Container).with_live_region(LiveRegion::Polite)))
+    Box(modifier.semantics(
+        Semantics::new(Role::Container)
+            .with_live_region(LiveRegion::Polite)
+            .with_pane_title(l10n::get(MaterialString::SnackbarPaneTitle)),
+    ))
 }
 
 #[cfg(test)]

@@ -331,23 +331,786 @@ where
     .child(list)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Keyline {
+    size: f32,
+    offset: f32,
+    unadjusted_offset: f32,
+    is_focal: bool,
+    is_anchor: bool,
+    is_pivot: bool,
+    cutoff: f32,
+}
+
+fn keyline_is_cutoff_left(size: f32, offset: f32) -> bool {
+    offset - size / 2.0 < 0.0 && offset + size / 2.0 > 0.0
+}
+
+fn keyline_is_cutoff_right(size: f32, offset: f32, available: f32) -> bool {
+    offset - size / 2.0 < available && offset + size / 2.0 > available
+}
+
+fn keyline_focal_range(sizes: &[(f32, bool)]) -> (usize, usize, f32) {
+    let mut first: Option<usize> = None;
+    let mut focal = 0.0f32;
+    for (i, (size, is_anchor)) in sizes.iter().enumerate() {
+        if !is_anchor && *size > focal {
+            first = Some(i);
+            focal = *size;
+        }
+    }
+    let Some(first) = first else {
+        return (0, 0, 0.0);
+    };
+    let mut last = first;
+    while last + 1 < sizes.len() && sizes[last + 1].0 == focal {
+        last += 1;
+    }
+    (first, last, focal)
+}
+
+fn create_keylines_with_pivot(
+    sizes: &[(f32, bool)],
+    pivot_index: usize,
+    pivot_offset: f32,
+    available: f32,
+    spacing: f32,
+) -> Vec<Keyline> {
+    if sizes.is_empty() || pivot_index >= sizes.len() {
+        return Vec::new();
+    }
+    let (first_focal, last_focal, focal_size) = keyline_focal_range(sizes);
+    let pivot = sizes[pivot_index];
+    let pivot_cutoff = if keyline_is_cutoff_left(pivot.0, pivot_offset) {
+        pivot_offset - pivot.0 / 2.0
+    } else if keyline_is_cutoff_right(pivot.0, pivot_offset, available) {
+        pivot_offset + pivot.0 / 2.0 - available
+    } else {
+        0.0
+    };
+    let mut keylines = vec![Keyline {
+        size: pivot.0,
+        offset: pivot_offset,
+        unadjusted_offset: pivot_offset,
+        is_focal: (first_focal..=last_focal).contains(&pivot_index),
+        is_anchor: pivot.1,
+        is_pivot: true,
+        cutoff: pivot_cutoff,
+    }];
+
+    let mut offset = pivot_offset - focal_size / 2.0 - spacing;
+    let mut unadjusted = pivot_offset - focal_size / 2.0 - spacing;
+    for original in (0..pivot_index).rev() {
+        let tmp = sizes[original];
+        let tmp_offset = offset - tmp.0 / 2.0;
+        let tmp_unadjusted = unadjusted - focal_size / 2.0;
+        let cutoff = if keyline_is_cutoff_left(tmp.0, tmp_offset) {
+            (tmp_offset - tmp.0 / 2.0).abs()
+        } else {
+            0.0
+        };
+        keylines.insert(
+            0,
+            Keyline {
+                size: tmp.0,
+                offset: tmp_offset,
+                unadjusted_offset: tmp_unadjusted,
+                is_focal: (first_focal..=last_focal).contains(&original),
+                is_anchor: tmp.1,
+                is_pivot: false,
+                cutoff,
+            },
+        );
+        offset -= tmp.0 + spacing;
+        unadjusted -= focal_size + spacing;
+    }
+
+    offset = pivot_offset + focal_size / 2.0 + spacing;
+    unadjusted = pivot_offset + focal_size / 2.0 + spacing;
+    for original in pivot_index + 1..sizes.len() {
+        let tmp = sizes[original];
+        let tmp_offset = offset + tmp.0 / 2.0;
+        let tmp_unadjusted = unadjusted + focal_size / 2.0;
+        let cutoff = if keyline_is_cutoff_right(tmp.0, tmp_offset, available) {
+            tmp_offset + tmp.0 / 2.0 - available
+        } else {
+            0.0
+        };
+        keylines.push(Keyline {
+            size: tmp.0,
+            offset: tmp_offset,
+            unadjusted_offset: tmp_unadjusted,
+            is_focal: (first_focal..=last_focal).contains(&original),
+            is_anchor: tmp.1,
+            is_pivot: false,
+            cutoff,
+        });
+        offset += tmp.0 + spacing;
+        unadjusted += focal_size + spacing;
+    }
+    keylines
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CarouselArrangement {
+    priority: i32,
+    small_size: f32,
+    small_count: usize,
+    medium_size: f32,
+    medium_count: usize,
+    large_size: f32,
+    large_count: usize,
+}
+
+impl CarouselArrangement {
+    fn is_valid(&self) -> bool {
+        if self.large_count > 0 && self.small_count > 0 && self.medium_count > 0 {
+            self.large_size > self.medium_size && self.medium_size > self.small_size
+        } else if self.large_count > 0 && self.small_count > 0 {
+            self.large_size > self.small_size
+        } else {
+            true
+        }
+    }
+
+    fn cost(&self, target_large_size: f32) -> f32 {
+        if !self.is_valid() {
+            return f32::MAX;
+        }
+        (target_large_size - self.large_size).abs() * self.priority as f32
+    }
+
+    fn item_count(&self) -> usize {
+        self.large_count + self.medium_count + self.small_count
+    }
+}
+
+fn arrangement_calculate_large_size(
+    available_without_spacing: f32,
+    small_count: usize,
+    small_size: f32,
+    medium_count: usize,
+    large_count: usize,
+) -> f32 {
+    (available_without_spacing - (small_count as f32 + medium_count as f32 / 2.0) * small_size)
+        / (large_count as f32 + medium_count as f32 / 2.0)
+}
+
+fn arrangement_fit(
+    priority: i32,
+    available_space: f32,
+    item_spacing: f32,
+    small_count: usize,
+    small_size: f32,
+    min_small_size: f32,
+    max_small_size: f32,
+    medium_count: usize,
+    target_medium_size: f32,
+    target_large_size: f32,
+    large_count: usize,
+) -> CarouselArrangement {
+    let total_item_count = large_count + medium_count + small_count;
+    let available_without_spacing =
+        available_space - ((total_item_count.max(1) - 1) as f32 * item_spacing);
+    let mut arranged_small_size = small_size.clamp(min_small_size, max_small_size);
+    let mut arranged_large_size = target_large_size;
+
+    let total_taken = arranged_large_size * large_count as f32
+        + target_medium_size * medium_count as f32
+        + arranged_small_size * small_count as f32;
+    let delta = available_without_spacing - total_taken;
+    if small_count > 0 && delta > 0.0 {
+        arranged_small_size +=
+            (delta / small_count as f32).min(max_small_size - arranged_small_size);
+    } else if small_count > 0 && delta < 0.0 {
+        arranged_small_size +=
+            (delta / small_count as f32).max(min_small_size - arranged_small_size);
+    }
+
+    if small_count == 0 {
+        arranged_small_size = 0.0;
+    }
+    arranged_large_size = arrangement_calculate_large_size(
+        available_without_spacing,
+        small_count,
+        arranged_small_size,
+        medium_count,
+        large_count,
+    );
+    let mut arranged_medium_size = (arranged_large_size + arranged_small_size) / 2.0;
+
+    if medium_count > 0 && arranged_large_size != target_large_size {
+        let target_adjustment = (target_large_size - arranged_large_size) * large_count as f32;
+        let available_medium_flex = arranged_medium_size * 0.1 * medium_count as f32;
+        let distribute = target_adjustment.abs().min(available_medium_flex);
+        if target_adjustment > 0.0 {
+            arranged_medium_size -= distribute / medium_count as f32;
+            arranged_large_size += distribute / large_count as f32;
+        } else {
+            arranged_medium_size += distribute / medium_count as f32;
+            arranged_large_size -= distribute / large_count as f32;
+        }
+    }
+
+    CarouselArrangement {
+        priority,
+        small_size: arranged_small_size,
+        small_count,
+        medium_size: arranged_medium_size,
+        medium_count,
+        large_size: arranged_large_size,
+        large_count,
+    }
+}
+
+fn find_lowest_cost_arrangement(
+    available_space: f32,
+    item_spacing: f32,
+    target_small_size: f32,
+    min_small_size: f32,
+    max_small_size: f32,
+    small_counts: &[usize],
+    target_medium_size: f32,
+    medium_counts: &[usize],
+    target_large_size: f32,
+    large_counts: &[usize],
+) -> Option<CarouselArrangement> {
+    let mut lowest: Option<CarouselArrangement> = None;
+    let mut priority = 1i32;
+    for &large_count in large_counts {
+        for &medium_count in medium_counts {
+            for &small_count in small_counts {
+                let arrangement = arrangement_fit(
+                    priority,
+                    available_space,
+                    item_spacing,
+                    small_count,
+                    target_small_size,
+                    min_small_size,
+                    max_small_size,
+                    medium_count,
+                    target_medium_size,
+                    target_large_size,
+                    large_count,
+                );
+                let better = match &lowest {
+                    None => true,
+                    Some(current) => {
+                        arrangement.cost(target_large_size) < current.cost(target_large_size)
+                    }
+                };
+                if better {
+                    lowest = Some(arrangement);
+                    if arrangement.cost(target_large_size) == 0.0 {
+                        return lowest;
+                    }
+                }
+                priority += 1;
+            }
+        }
+    }
+    lowest
+}
+
+fn create_left_aligned_keyline_list(
+    available: f32,
+    spacing: f32,
+    left_anchor_size: f32,
+    right_anchor_size: f32,
+    arrangement: &CarouselArrangement,
+) -> Vec<Keyline> {
+    let mut sizes: Vec<(f32, bool)> = vec![(left_anchor_size, true)];
+    for _ in 0..arrangement.large_count {
+        sizes.push((arrangement.large_size, false));
+    }
+    for _ in 0..arrangement.medium_count {
+        sizes.push((arrangement.medium_size, false));
+    }
+    for _ in 0..arrangement.small_count {
+        sizes.push((arrangement.small_size, false));
+    }
+    sizes.push((right_anchor_size, true));
+    let (first_focal, _, focal_size) = keyline_focal_range(&sizes);
+    create_keylines_with_pivot(&sizes, first_focal, focal_size / 2.0, available, spacing)
+}
+
+fn multi_browse_keyline_list(
+    available: f32,
+    preferred_item_size: f32,
+    item_spacing: f32,
+    item_count: usize,
+    min_small_item_size: f32,
+    max_small_item_size: f32,
+    anchor_size: f32,
+) -> Vec<Keyline> {
+    if available == 0.0 || preferred_item_size == 0.0 {
+        return Vec::new();
+    }
+    let mut small_counts: Vec<usize> = vec![1];
+    let medium_counts: Vec<usize> = vec![1, 0];
+
+    let target_large_size = preferred_item_size.min(available);
+    let target_small_size =
+        (target_large_size / 3.0).clamp(min_small_item_size, max_small_item_size);
+    let target_medium_size = (target_large_size + target_small_size) / 2.0;
+
+    if available < min_small_item_size * 2.0 {
+        small_counts = vec![0];
+    }
+
+    let medium_max = *medium_counts.iter().max().unwrap_or(&0) as f32;
+    let small_max = *small_counts.iter().max().unwrap_or(&0) as f32;
+    let min_available_large_space =
+        available - target_medium_size * medium_max - max_small_item_size * small_max;
+    let min_large_count = 1.max((min_available_large_space / target_large_size).floor() as i32);
+    let max_large_count = (available / target_large_size).ceil() as i32;
+    let large_counts: Vec<usize> = (min_large_count..=max_large_count)
+        .rev()
+        .map(|v| v.max(0) as usize)
+        .collect();
+
+    let mut arrangement = find_lowest_cost_arrangement(
+        available,
+        item_spacing,
+        target_small_size,
+        min_small_item_size,
+        max_small_item_size,
+        &small_counts,
+        target_medium_size,
+        &medium_counts,
+        target_large_size,
+        &large_counts,
+    );
+
+    if let Some(current) = arrangement {
+        if current.item_count() > item_count {
+            let mut surplus = current.item_count() - item_count;
+            let mut small_count = current.small_count;
+            let mut medium_count = current.medium_count;
+            while surplus > 0 {
+                if small_count > 0 {
+                    small_count -= 1;
+                } else if medium_count > 1 {
+                    medium_count -= 1;
+                }
+                surplus -= 1;
+            }
+            arrangement = find_lowest_cost_arrangement(
+                available,
+                item_spacing,
+                target_small_size,
+                min_small_item_size,
+                max_small_item_size,
+                &[small_count],
+                target_medium_size,
+                &[medium_count],
+                target_large_size,
+                &large_counts,
+            );
+        }
+    }
+
+    let Some(arrangement) = arrangement else {
+        return Vec::new();
+    };
+    create_left_aligned_keyline_list(
+        available,
+        item_spacing,
+        anchor_size,
+        anchor_size,
+        &arrangement,
+    )
+}
+
+fn kl_first_index(list: &[Keyline], pred: impl Fn(&Keyline) -> bool) -> i32 {
+    list.iter().position(pred).map(|i| i as i32).unwrap_or(-1)
+}
+
+fn kl_last_index(list: &[Keyline], pred: impl Fn(&Keyline) -> bool) -> i32 {
+    list.iter().rposition(pred).map(|i| i as i32).unwrap_or(-1)
+}
+
+fn kl_pivot_index(list: &[Keyline]) -> i32 {
+    kl_first_index(list, |k| k.is_pivot)
+}
+
+fn kl_first_non_anchor_index(list: &[Keyline]) -> i32 {
+    kl_first_index(list, |k| !k.is_anchor)
+}
+
+fn kl_last_non_anchor_index(list: &[Keyline]) -> i32 {
+    kl_last_index(list, |k| !k.is_anchor)
+}
+
+fn kl_first_focal_index(list: &[Keyline]) -> i32 {
+    kl_first_index(list, |k| k.is_focal)
+}
+
+fn kl_last_focal_index(list: &[Keyline]) -> i32 {
+    kl_last_index(list, |k| k.is_focal)
+}
+
+fn kl_is_first_focal_at_start(list: &[Keyline]) -> bool {
+    let first_focal = kl_first_focal_index(list);
+    first_focal >= 0 && first_focal == kl_first_non_anchor_index(list) && {
+        let k = &list[first_focal as usize];
+        k.offset - k.size / 2.0 >= 0.0
+    }
+}
+
+fn kl_is_last_focal_at_end(list: &[Keyline], available: f32) -> bool {
+    let last_focal = kl_last_focal_index(list);
+    last_focal >= 0 && last_focal == kl_last_non_anchor_index(list) && {
+        let k = &list[last_focal as usize];
+        k.offset + k.size / 2.0 <= available
+    }
+}
+
+fn kl_first_index_after_focal_with_size(list: &[Keyline], size: f32) -> i32 {
+    let from = kl_last_focal_index(list).max(0) as usize;
+    let to = list.len().saturating_sub(1);
+    for i in from..=to {
+        if list[i].size == size {
+            return i as i32;
+        }
+    }
+    to as i32
+}
+
+fn kl_last_index_before_focal_with_size(list: &[Keyline], size: f32) -> i32 {
+    let first_focal = kl_first_focal_index(list);
+    if first_focal <= 0 {
+        return 0;
+    }
+    for i in (0..first_focal as usize).rev() {
+        if list[i].size == size {
+            return i as i32;
+        }
+    }
+    0
+}
+
+fn move_keyline_and_create_shifted(
+    from: &[Keyline],
+    src_index: usize,
+    dst_index: usize,
+    available: f32,
+    spacing: f32,
+) -> Vec<Keyline> {
+    let pivot_dir: i32 = if src_index > dst_index { 1 } else { -1 };
+    let pivot_delta = (from[src_index].size - from[src_index].cutoff + spacing) * pivot_dir as f32;
+    let new_pivot_index = kl_pivot_index(from) + pivot_dir;
+    let pivot = kl_pivot_index(from).max(0) as usize;
+    let new_pivot_offset = from[pivot].offset + pivot_delta;
+    let mut sizes: Vec<(f32, bool)> = from.iter().map(|k| (k.size, k.is_anchor)).collect();
+    let item = sizes.remove(src_index);
+    let dst = dst_index.min(sizes.len());
+    sizes.insert(dst, item);
+    if new_pivot_index < 0 {
+        return Vec::new();
+    }
+    create_keylines_with_pivot(
+        &sizes,
+        new_pivot_index as usize,
+        new_pivot_offset,
+        available,
+        spacing,
+    )
+}
+
+fn get_start_keyline_steps(
+    default_keylines: &[Keyline],
+    available: f32,
+    spacing: f32,
+) -> Vec<Vec<Keyline>> {
+    if default_keylines.is_empty() {
+        return Vec::new();
+    }
+    let mut steps: Vec<Vec<Keyline>> = vec![default_keylines.to_vec()];
+    if kl_is_first_focal_at_start(default_keylines) {
+        return steps;
+    }
+    let start_index = kl_first_non_anchor_index(default_keylines);
+    let end_index = kl_first_focal_index(default_keylines);
+    let number_of_steps = end_index - start_index;
+    let first_focal = end_index.max(0) as usize;
+    if number_of_steps <= 0 && default_keylines[first_focal].cutoff > 0.0 {
+        steps.push(move_keyline_and_create_shifted(
+            default_keylines,
+            0,
+            0,
+            available,
+            spacing,
+        ));
+        return steps;
+    }
+    let mut i = 0;
+    while i < number_of_steps {
+        let prev_step = steps.last().unwrap().clone();
+        let original_item_index = start_index + i;
+        let mut dst_index = (default_keylines.len() - 1) as i32;
+        if original_item_index > 0 {
+            let neighbor_size = default_keylines[(original_item_index - 1) as usize].size;
+            dst_index = kl_first_index_after_focal_with_size(&prev_step, neighbor_size) - 1;
+        }
+        let src = kl_first_non_anchor_index(default_keylines).max(0) as usize;
+        steps.push(move_keyline_and_create_shifted(
+            &prev_step,
+            src,
+            dst_index.max(0) as usize,
+            available,
+            spacing,
+        ));
+        i += 1;
+    }
+    steps
+}
+
+fn get_end_keyline_steps(
+    default_keylines: &[Keyline],
+    available: f32,
+    spacing: f32,
+) -> Vec<Vec<Keyline>> {
+    if default_keylines.is_empty() {
+        return Vec::new();
+    }
+    let mut steps: Vec<Vec<Keyline>> = vec![default_keylines.to_vec()];
+    if kl_is_last_focal_at_end(default_keylines, available) {
+        return steps;
+    }
+    let start_index = kl_last_focal_index(default_keylines);
+    let end_index = kl_last_non_anchor_index(default_keylines);
+    let number_of_steps = end_index - start_index;
+    let last_focal = start_index.max(0) as usize;
+    if number_of_steps <= 0 && default_keylines[last_focal].cutoff > 0.0 {
+        steps.push(move_keyline_and_create_shifted(
+            default_keylines,
+            0,
+            0,
+            available,
+            spacing,
+        ));
+        return steps;
+    }
+    let mut i = 0;
+    while i < number_of_steps {
+        let prev_step = steps.last().unwrap().clone();
+        let original_item_index = end_index - i;
+        let mut dst_index = 0i32;
+        if (original_item_index as usize) < default_keylines.len().saturating_sub(1) {
+            let neighbor_size = default_keylines[(original_item_index + 1) as usize].size;
+            dst_index = kl_last_index_before_focal_with_size(&prev_step, neighbor_size) + 1;
+        }
+        let src = kl_last_non_anchor_index(default_keylines).max(0) as usize;
+        steps.push(move_keyline_and_create_shifted(
+            &prev_step,
+            src,
+            dst_index.max(0) as usize,
+            available,
+            spacing,
+        ));
+        i += 1;
+    }
+    steps
+}
+
+fn get_step_interpolation_points(
+    total_shift_distance: f32,
+    steps: &[Vec<Keyline>],
+    is_shifting_left: bool,
+) -> Vec<f32> {
+    let mut points = vec![0.0f32];
+    if total_shift_distance == 0.0 || steps.is_empty() {
+        return points;
+    }
+    for i in 1..steps.len() {
+        let distance_shifted = if is_shifting_left {
+            steps[i].first().unwrap().unadjusted_offset
+                - steps[i - 1].first().unwrap().unadjusted_offset
+        } else {
+            steps[i - 1].last().unwrap().unadjusted_offset
+                - steps[i].last().unwrap().unadjusted_offset
+        };
+        let step_percentage = distance_shifted / total_shift_distance;
+        let point = if i == steps.len() - 1 {
+            1.0
+        } else {
+            points[i - 1] + step_percentage
+        };
+        points.push(point);
+    }
+    points
+}
+
+fn lerp_clamp(output_min: f32, output_max: f32, input_min: f32, input_max: f32, value: f32) -> f32 {
+    if value <= input_min {
+        return output_min;
+    }
+    if value >= input_max {
+        return output_max;
+    }
+    let fraction = (value - input_min) / (input_max - input_min);
+    output_min + (output_max - output_min) * fraction
+}
+
+fn lerp_keyline(start: &Keyline, end: &Keyline, fraction: f32) -> Keyline {
+    let pick = |a: bool, b: bool| if fraction < 0.5 { a } else { b };
+    Keyline {
+        size: start.size + (end.size - start.size) * fraction,
+        offset: start.offset + (end.offset - start.offset) * fraction,
+        unadjusted_offset: start.unadjusted_offset
+            + (end.unadjusted_offset - start.unadjusted_offset) * fraction,
+        is_focal: pick(start.is_focal, end.is_focal),
+        is_anchor: pick(start.is_anchor, end.is_anchor),
+        is_pivot: pick(start.is_pivot, end.is_pivot),
+        cutoff: start.cutoff + (end.cutoff - start.cutoff) * fraction,
+    }
+}
+
+fn lerp_keyline_list(from: &[Keyline], to: &[Keyline], fraction: f32) -> Vec<Keyline> {
+    if from.len() != to.len() {
+        return from.to_vec();
+    }
+    from.iter()
+        .zip(to.iter())
+        .map(|(a, b)| lerp_keyline(a, b, fraction))
+        .collect()
+}
+
+fn keyline_before(list: &[Keyline], unadjusted: f32) -> Keyline {
+    for k in list.iter().rev() {
+        if k.unadjusted_offset < unadjusted {
+            return *k;
+        }
+    }
+    list[0]
+}
+
+fn keyline_after(list: &[Keyline], unadjusted: f32) -> Keyline {
+    list.iter()
+        .find(|k| k.unadjusted_offset >= unadjusted)
+        .copied()
+        .unwrap_or_else(|| list[list.len() - 1])
+}
+
+struct CarouselStrategy {
+    default_keylines: Vec<Keyline>,
+    start_steps: Vec<Vec<Keyline>>,
+    end_steps: Vec<Vec<Keyline>>,
+    start_shift_distance: f32,
+    end_shift_distance: f32,
+    start_shift_points: Vec<f32>,
+    end_shift_points: Vec<f32>,
+}
+
+impl CarouselStrategy {
+    fn new(default_keylines: Vec<Keyline>, available: f32, spacing: f32) -> Self {
+        let start_steps = get_start_keyline_steps(&default_keylines, available, spacing);
+        let end_steps = get_end_keyline_steps(&default_keylines, available, spacing);
+        let start_shift_distance = if start_steps.is_empty() {
+            0.0
+        } else {
+            (start_steps.last().unwrap()[0].unadjusted_offset - start_steps[0][0].unadjusted_offset)
+                .max(0.0)
+        };
+        let end_shift_distance = if end_steps.is_empty() {
+            0.0
+        } else {
+            (end_steps[0].last().unwrap().unadjusted_offset
+                - end_steps.last().unwrap().last().unwrap().unadjusted_offset)
+                .max(0.0)
+        };
+        let start_shift_points =
+            get_step_interpolation_points(start_shift_distance, &start_steps, true);
+        let end_shift_points = get_step_interpolation_points(end_shift_distance, &end_steps, false);
+        Self {
+            default_keylines,
+            start_steps,
+            end_steps,
+            start_shift_distance,
+            end_shift_distance,
+            start_shift_points,
+            end_shift_points,
+        }
+    }
+
+    fn keyline_list_for_scroll_offset(
+        &self,
+        scroll_offset: f32,
+        max_scroll_offset: f32,
+    ) -> Vec<Keyline> {
+        if self.default_keylines.is_empty() {
+            return Vec::new();
+        }
+        let positive = scroll_offset.max(0.0);
+        let start_shift_offset = self.start_shift_distance;
+        let end_shift_offset = (max_scroll_offset - self.end_shift_distance).max(0.0);
+        if positive >= start_shift_offset && positive <= end_shift_offset {
+            return self.default_keylines.clone();
+        }
+
+        let mut interpolation = lerp_clamp(1.0, 0.0, 0.0, start_shift_offset, positive);
+        let mut shift_points: &[f32] = &self.start_shift_points;
+        let mut steps: &[Vec<Keyline>] = &self.start_steps;
+        let special_steps: Vec<Vec<Keyline>> = vec![
+            self.start_steps.last().cloned().unwrap_or_default(),
+            self.end_steps.last().cloned().unwrap_or_default(),
+        ];
+
+        if positive > end_shift_offset {
+            interpolation = lerp_clamp(0.0, 1.0, end_shift_offset, max_scroll_offset, positive);
+            shift_points = &self.end_shift_points;
+            steps = &self.end_steps;
+            if end_shift_offset < 0.01 && self.start_steps.len() == 2 && self.end_steps.len() == 2 {
+                steps = &special_steps;
+            }
+        }
+
+        if steps.is_empty() || shift_points.len() < steps.len() || steps.len() < 2 {
+            return self.default_keylines.clone();
+        }
+
+        let mut from_index = 0usize;
+        let mut to_index = 0usize;
+        let mut stepped = 0.0f32;
+        let mut lower = shift_points[0];
+        for i in 1..steps.len() {
+            let upper = shift_points[i];
+            if interpolation <= upper {
+                from_index = i - 1;
+                to_index = i;
+                stepped = lerp_clamp(0.0, 1.0, lower, upper, interpolation);
+                break;
+            }
+            lower = upper;
+        }
+        lerp_keyline_list(&steps[from_index], &steps[to_index], stepped)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MultiBrowseCarouselConfig {
     pub modifier: Modifier,
-    pub peek_amount: Dp,
+    pub preferred_item_width: Dp,
+    pub item_spacing: Dp,
+    pub min_small_item_width: Dp,
+    pub max_small_item_width: Dp,
 }
 
 impl Default for MultiBrowseCarouselConfig {
     fn default() -> Self {
         Self {
             modifier: Modifier::new(),
-            peek_amount: Dp(16.0),
+            preferred_item_width: Dp(174.0),
+            item_spacing: Dp::ZERO,
+            min_small_item_width: Dp(40.0),
+            max_small_item_width: Dp(56.0),
         }
     }
 }
 
 pub fn HorizontalMultiBrowseCarousel<T, F>(
-    items: Vec<(T, f32)>,
+    items: Vec<T>,
     state: Rc<HorizontalScrollState>,
     item_builder: F,
     config: MultiBrowseCarouselConfig,
@@ -357,26 +1120,72 @@ where
     F: Fn(T, usize) -> View + 'static,
 {
     let count = items.len();
-    let peek = config.peek_amount;
-    let boundaries_px: Vec<f32> = {
-        let mut acc = 0.0f32;
-        let mut boundaries = Vec::with_capacity(items.len());
-        for (_, width) in &items {
-            boundaries.push(acc);
-            acc += Dp(*width).to_px().0;
-        }
-        boundaries
+    let instance_id = remember(unique_component_id);
+    let viewport_w = remember_mutable_with_key(format!("mcarousel_vw_{}", *instance_id), || 0.0f32);
+    let spacing_px = config.item_spacing.to_px().0;
+    let preferred_px = config.preferred_item_width.to_px().0;
+    let available_px = *viewport_w.get();
+    let scroll_offset = state.get();
+
+    let default_keylines = if available_px > 0.0 {
+        multi_browse_keyline_list(
+            available_px,
+            preferred_px,
+            spacing_px,
+            count,
+            config.min_small_item_width.to_px().0,
+            config.max_small_item_width.to_px().0,
+            Dp(10.0).to_px().0,
+        )
+    } else {
+        Vec::new()
     };
-    let snap_id = remember(unique_component_id);
+    let strategy = if default_keylines.is_empty() {
+        None
+    } else {
+        Some(CarouselStrategy::new(
+            default_keylines.clone(),
+            available_px,
+            spacing_px,
+        ))
+    };
+    let large_px = match &strategy {
+        Some(s) => {
+            let focal = kl_first_focal_index(&s.default_keylines).max(0) as usize;
+            if s.default_keylines.is_empty() {
+                preferred_px.max(1.0)
+            } else {
+                s.default_keylines[focal].size.max(1.0)
+            }
+        }
+        None => preferred_px.max(1.0),
+    };
+    let unit_px = large_px + spacing_px;
+    let max_scroll_px = if count == 0 {
+        0.0
+    } else {
+        (count as f32 * large_px + (count - 1) as f32 * spacing_px - available_px).max(0.0)
+    };
+    let keylines: Option<Vec<Keyline>> = strategy
+        .as_ref()
+        .map(|s| s.keyline_list_for_scroll_offset(scroll_offset, max_scroll_px));
+    let current_page = if unit_px > 0.0 && count > 0 {
+        ((scroll_offset / unit_px).round() as i32).clamp(0, count as i32 - 1) as usize
+    } else {
+        0
+    };
+
     let snap_anim: Rc<RefCell<Option<AnimatedValue<f32>>>> =
-        remember_with_key(format!("carousel_snap_anim_{}", *snap_id), || {
+        remember_with_key(format!("carousel_snap_anim_{}", *instance_id), || {
             RefCell::new(None)
         });
-    let drag_last = remember_with_key(format!("mcarousel_last_{}", *snap_id), || {
+    let drag_last = remember_with_key(format!("mcarousel_last_{}", *instance_id), || {
         Cell::new(None::<(f32, Instant)>)
     });
-    let drag_vel = remember_with_key(format!("mcarousel_vel_{}", *snap_id), || Cell::new(0.0f32));
-    let drag_first = remember_with_key(format!("mcarousel_first_{}", *snap_id), || {
+    let drag_vel = remember_with_key(format!("mcarousel_vel_{}", *instance_id), || {
+        Cell::new(0.0f32)
+    });
+    let drag_first = remember_with_key(format!("mcarousel_first_{}", *instance_id), || {
         Cell::new(None::<(f32, Instant)>)
     });
     let on_down = {
@@ -399,11 +1208,11 @@ where
     let on_up = {
         let state = state.clone();
         let snap_anim = snap_anim.clone();
-        let id = *snap_id;
-        let boundaries = boundaries_px.clone();
+        let id = *instance_id;
+        let boundaries: Vec<f32> = (0..count).map(|i| i as f32 * unit_px).collect();
         move |e: PointerEvent| {
             track_velocity(&drag_last, &drag_vel, e.position.x);
-            if boundaries.is_empty() {
+            if boundaries.is_empty() || unit_px <= 0.0 {
                 return;
             }
             let current = state.get();
@@ -419,27 +1228,79 @@ where
             *anim.borrow_mut() = None;
         }
     };
-    let row = repose_ui::Row(
+
+    let large_dp = Px(large_px).to_dp();
+    let total_px = if count == 0 {
+        0.0
+    } else {
+        count as f32 * large_px + (count - 1) as f32 * spacing_px
+    };
+    let children: Vec<View> = items
+        .into_iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let unadjusted_left = i as f32 * unit_px;
+            let unadjusted_center = unadjusted_left + large_px / 2.0 - scroll_offset;
+            let mut translation = 0.0f32;
+            let mut mask_size = large_px;
+            if let Some(klist) = &keylines {
+                if !klist.is_empty() {
+                    let before = keyline_before(klist, unadjusted_center);
+                    let after = keyline_after(klist, unadjusted_center);
+                    let progress = if before == after {
+                        1.0
+                    } else {
+                        let total = after.unadjusted_offset - before.unadjusted_offset;
+                        if total == 0.0 {
+                            1.0
+                        } else {
+                            (unadjusted_center - before.unadjusted_offset) / total
+                        }
+                    };
+                    let interp = lerp_keyline(&before, &after, progress);
+                    translation = interp.offset - unadjusted_center;
+                    if before == after && interp.size > 0.0 {
+                        translation += (unadjusted_center - interp.unadjusted_offset) / interp.size;
+                    }
+                    mask_size = interp.size;
+                }
+            }
+            let mask_left = large_px / 2.0 - mask_size / 2.0;
+            let mask_right = large_px / 2.0 + mask_size / 2.0;
+            let distance = (i as i32 - current_page as i32).abs() as f32;
+            let mut item_modifier = Modifier::new()
+                .width(large_dp)
+                .fill_max_height()
+                .offset(Px(unadjusted_left + translation).to_dp(), Dp::ZERO)
+                .z_index(1.0 / (1.0 + distance));
+            if keylines.is_some() {
+                item_modifier = item_modifier.clip_rect(
+                    Px(mask_left).to_dp(),
+                    Dp::ZERO,
+                    Px(mask_right).to_dp(),
+                    Dp(100000.0),
+                    ClipOp::Intersect,
+                );
+            }
+            repose_ui::Box(item_modifier).child(item_builder(item, i))
+        })
+        .collect();
+    let content = repose_ui::Box(
         Modifier::new()
-            .fill_max_height()
-            .padding_values(PaddingValues {
-                left: peek,
-                right: peek,
-                top: Dp::ZERO,
-                bottom: Dp::ZERO,
-            }),
+            .width(Px(total_px).to_dp())
+            .fill_max_height(),
     )
-    .with_children(
-        items
-            .into_iter()
-            .enumerate()
-            .map(|(i, (item, width))| {
-                repose_ui::Box(Modifier::new().fill_max_height().width(Dp(width)))
-                    .child(item_builder(item, i))
-            })
-            .collect::<Vec<_>>(),
-    );
-    let scroller = repose_ui::scroll::HorizontalScrollArea(config.modifier, state.clone(), row);
+    .with_children(children);
+    let viewport_modifier = config.modifier.on_size_changed({
+        let viewport_w = viewport_w.clone();
+        move |size| {
+            if size.x.is_finite() {
+                viewport_w.set_neq(size.x);
+            }
+        }
+    });
+    let scroller =
+        repose_ui::scroll::HorizontalScrollArea(viewport_modifier, state.clone(), content);
     Box(Modifier::new()
         .on_pointer_down(on_down)
         .on_pointer_move(on_move)
@@ -447,4 +1308,22 @@ where
         .on_pointer_cancel(on_cancel))
     .child(scroller)
     .semantics(Semantics::new(Role::Carousel).with_collection(1, count))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_browse_keylines_match_compose_arrangement() {
+        let keylines = multi_browse_keyline_list(360.0, 174.0, 0.0, 20, 40.0, 56.0, 10.0);
+        let sizes: Vec<f32> = keylines.iter().map(|k| k.size).collect();
+        assert_eq!(sizes, vec![10.0, 174.0, 130.0, 56.0, 10.0]);
+        assert!(keylines[1].is_pivot);
+        assert!(keylines[1].is_focal);
+        assert_eq!(keylines[1].offset, 87.0);
+        assert_eq!(keylines[2].offset, 239.0);
+        assert_eq!(keylines[2].unadjusted_offset, 261.0);
+        assert_eq!(keylines[3].offset, 332.0);
+    }
 }

@@ -68,6 +68,8 @@ pub struct Semantics {
     pub progress: Option<ProgressRangeInfo>,
     pub error: Option<String>,
     pub expanded: Option<bool>,
+    /// Pane title for multi-pane navigation, mirroring Compose's `paneTitle`.
+    pub pane_title: Option<String>,
     /// Test-only identifier, mirroring Compose's `Modifier.testTag`.
     pub test_tag: Option<String>,
 }
@@ -96,11 +98,16 @@ impl Semantics {
             progress: None,
             error: None,
             expanded: None,
+            pane_title: None,
             test_tag: None,
         }
     }
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+    pub fn with_pane_title(mut self, title: impl Into<String>) -> Self {
+        self.pane_title = Some(title.into());
         self
     }
     pub fn with_selectable_group(mut self) -> Self {

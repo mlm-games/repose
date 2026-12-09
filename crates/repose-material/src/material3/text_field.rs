@@ -13,6 +13,7 @@ use repose_ui::{
     textfield::{TextMeasureConfig, measure_text},
 };
 
+use super::l10n::{self, MaterialString};
 use super::*;
 
 static OTF_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -513,6 +514,9 @@ pub fn OutlinedTextField(
                 .or_else(|| config.supporting_text.clone()),
             enabled: config.enabled,
             value: accessible_value(&value, config.visual_transformation.as_ref()),
+            error: config
+                .is_error
+                .then(|| l10n::get(MaterialString::DefaultErrorMessage)),
             ..Default::default()
         });
 
@@ -616,6 +620,9 @@ pub fn OutlinedTextFieldState(
             .or_else(|| config.supporting_text.clone()),
         enabled: config.enabled,
         value: semantic_value,
+        error: config
+            .is_error
+            .then(|| l10n::get(MaterialString::DefaultErrorMessage)),
         ..Default::default()
     });
 
@@ -1239,6 +1246,9 @@ pub fn TextField(
                 .or_else(|| config.supporting_text.clone()),
             enabled: config.enabled,
             value: accessible_value(&value, config.visual_transformation.as_ref()),
+            error: config
+                .is_error
+                .then(|| l10n::get(MaterialString::DefaultErrorMessage)),
             ..Default::default()
         });
 

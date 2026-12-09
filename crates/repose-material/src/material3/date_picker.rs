@@ -787,6 +787,11 @@ pub fn DatePicker(
             Column(
                 Modifier::new()
                     .fill_max_width()
+                    .semantics(
+                        Semantics::new(Role::Container).with_pane_title(l10n::get(
+                            MaterialString::DatePickerYearPickerPaneTitle,
+                        )),
+                    )
                     .gap(Dp(16.0))
                     .padding_values(PaddingValues {
                         top: Dp(4.0),
@@ -900,7 +905,14 @@ pub fn DatePicker(
                                 today.0 == year && today.1 == month && today.2 == day_num as u32;
                             let s = state.clone();
                             let day_value = format!("{year:04}-{month:02}-{day_num:02}");
-                            let day_label = format!("{day_num}");
+                            let day_label = if is_today {
+                                format!(
+                                    "{day_num}, {}",
+                                    l10n::get(MaterialString::DatePickerTodayDescription)
+                                )
+                            } else {
+                                format!("{day_num}")
+                            };
                             let day_color = if is_selected {
                                 config.colors.selected_day_color
                             } else if is_today {
@@ -1023,7 +1035,6 @@ pub fn DatePicker(
             })
             .semantics(Semantics {
                 role: Role::Container,
-                label: Some("Date picker".into()),
                 value: Some(selected_value),
                 ..Default::default()
             }),
@@ -1273,7 +1284,6 @@ pub fn DateRangePicker(
             })
             .semantics(Semantics {
                 role: Role::Container,
-                label: Some("Date range picker".into()),
                 value: Some(value),
                 ..Default::default()
             }),

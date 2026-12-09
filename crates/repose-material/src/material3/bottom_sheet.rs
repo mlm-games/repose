@@ -13,6 +13,7 @@ use repose_ui::{
     overlay::ambient_overlay,
 };
 
+use super::l10n::{self, MaterialString};
 use super::*;
 
 /// Configuration for [`BottomSheet`] / `ModalBottomSheet`.
@@ -673,7 +674,8 @@ pub fn ModalBottomSheet(
                         .focus_group()
                         .semantics(Semantics {
                             role: Role::Dialog,
-                            label: Some("Bottom sheet".into()),
+                            pane_title: Some(l10n::get(MaterialString::BottomSheetPaneTitle)),
+                            traversal_index: Some(0.0),
                             ..Default::default()
                         });
 
@@ -1057,6 +1059,10 @@ pub fn ModalBottomSheet(
                     let dismiss_on_click_outside = config.should_dismiss_on_click_outside;
                     let scrim = Box(Modifier::new()
                         .fill_max_size()
+                        .semantics(
+                            Semantics::new(Role::Button)
+                                .with_label(l10n::get(MaterialString::CloseSheet)),
+                        )
                         .background(config.scrim_color.with_alpha(scrim_alpha))
                         .input_blocker()
                         .focusable(false)
@@ -1234,7 +1240,9 @@ pub fn DragHandle(modifier: Modifier, color: Option<Color>) -> View {
         .height(Dp(4.0))
         .background(color.unwrap_or(th.on_surface_variant))
         .clip_rounded(Dp(2.0))
-        .hidden_from_accessibility()))
+        .semantics(Semantics::new(Role::Image).with_label(l10n::get(
+            MaterialString::BottomSheetDragHandleDescription,
+        )))))
 }
 
 pub fn Scrim(on_click: impl Fn() + 'static, color: Color, modifier: Modifier) -> View {

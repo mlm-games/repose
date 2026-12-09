@@ -451,7 +451,7 @@ fn build_dialog(
         .focusable(true)
         .semantics(Semantics {
             role: Role::Dialog,
-            label: Some("Dialog".into()),
+            pane_title: Some(l10n::get(MaterialString::Dialog)),
             ..Default::default()
         })
         .on_preview_key_event({

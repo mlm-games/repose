@@ -12,6 +12,7 @@ use repose_ui::{
 
 use crate::ripple::{RippleConfig, ripple};
 
+use super::l10n::{self, MaterialString};
 use super::util::apply_m3_clickable_without_indication;
 use super::*;
 
@@ -423,7 +424,11 @@ fn wide_expanded_rail(
             .fill_max_height()
             .background(config.container_color)
             .align_items(AlignItems::START)
-            .semantics(Semantics::new(Role::Container).with_selectable_group())
+            .semantics(
+                Semantics::new(Role::Container)
+                    .with_selectable_group()
+                    .with_pane_title(l10n::get(MaterialString::WideNavigationRailPaneTitle)),
+            )
             .then(config.modifier),
     )
     .child((

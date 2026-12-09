@@ -14,6 +14,7 @@ use repose_ui::{
 };
 
 use super::app_bar::WindowInsets;
+use super::l10n::{self, MaterialString};
 use super::util::apply_m3_clickable;
 use super::util::apply_tonal_elevation;
 use super::*;
@@ -930,7 +931,7 @@ pub fn SearchBarInputField(
     .size(repose_core::locals::theme().typography.body_large)
     .semantics(Semantics {
         role: Role::TextField,
-        label: Some("Search".into()),
+        label: Some(l10n::get(MaterialString::SearchBarSearch)),
         focused,
         enabled,
         value: Some(query),
