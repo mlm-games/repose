@@ -15,7 +15,7 @@ crate-type = ["cdylib"]
 android_libs = [
     "org.jetbrains.kotlin:kotlin-bom:2.2.10!platform",
     "org.jetbrains.kotlin:kotlin-stdlib:2.2.10",
-    "androidx.core:core-splashscreen:1.0.1",
+    "androidx.core:core-splashscreen:1.2.0",
 ]
 resources = "android/res"
 package = "com.example.android_counter"
