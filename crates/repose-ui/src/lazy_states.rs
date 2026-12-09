@@ -1025,6 +1025,10 @@ impl LazyColumnState {
         self.first_visible_item.get()
     }
 
+    pub fn offset(&self) -> f32 {
+        self.core.axis.offset.get()
+    }
+
     pub(crate) fn set_first_visible_item(&self, item: Option<(usize, f32)>) {
         self.first_visible_item.set_neq(item);
     }
@@ -1296,6 +1300,10 @@ impl LazyRowState {
 
     pub fn visible_range_signal(&self) -> Signal<(usize, usize)> {
         self.core.visible_range_signal()
+    }
+
+    pub fn offset(&self) -> f32 {
+        self.core.axis.offset.get()
     }
 
     pub fn offset_for_index(&self, index: usize) -> Option<f32> {

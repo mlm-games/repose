@@ -1000,6 +1000,11 @@ impl ScrollState {
         self.scroll_offset.get()
     }
 
+    /// Stop any in-flight fling immediately (used by snap-to-item behaviors).
+    pub fn cancel_fling(&self) {
+        self.physics.borrow_mut().clear_velocity();
+    }
+
     /// Apply a scroll delta from real user input. Pre-empts any in-flight
     /// fling, matching Compose where a new `scroll(UserInput)` cancels the
     /// fling coroutine holding the `MutatorMutex`.
@@ -1336,6 +1341,11 @@ impl HorizontalScrollState {
 
     pub fn get(&self) -> f32 {
         self.scroll_offset.get()
+    }
+
+    /// Stop any in-flight fling immediately (used by snap-to-item behaviors).
+    pub fn cancel_fling(&self) {
+        self.physics.borrow_mut().clear_velocity();
     }
 
     /// Apply a scroll delta from real user input; pre-empts any in-flight

@@ -390,12 +390,37 @@ pub fn DatePicker(
         let next_slide = *slide_counter.get() + 1;
         slide_counter.set(next_slide);
     }
+    let drag_x = remember_mutable_with_key(state.key("drag-x"), || 0.0f32);
+    let drag_start = remember_mutable_with_key(state.key("drag-start"), || 0.0f32);
+    let drag_last = remember_mutable_with_key(state.key("drag-last"), || {
+        (0.0f32, web_time::Instant::now())
+    });
+    let drag_velocity = remember_mutable_with_key(state.key("drag-vel"), || 0.0f32);
+    let snap_from = remember_mutable_with_key(state.key("snap-from"), || 0.0f32);
+    let snap_counter = remember_mutable_with_key(state.key("snap-count"), || 0i32);
+    let release_x = remember_mutable_with_key(state.key("release-x"), || 0.0f32);
+    let release_start = *release_x.get();
+    let slide_initial = if slide_direction != 0.0 && release_start != 0.0 {
+        release_start
+    } else {
+        slide_direction * 40.0
+    };
+    if slide_direction != 0.0 && release_start != 0.0 {
+        release_x.set(0.0);
+    }
     let month_slide = animate_f32_from(
         state.key(&format!("slide-{}", *slide_counter.get())),
-        slide_direction * 40.0,
+        slide_initial,
         0.0,
         th.motion.default_spatial,
     );
+    let snap_offset = animate_f32_from(
+        state.key(&format!("snapback-{}", *snap_counter.get())),
+        *snap_from.get(),
+        0.0,
+        th.motion.default_spatial,
+    );
+    let total_offset = month_slide + *drag_x.get() + snap_offset;
 
     let prev_month = {
         let s = state.clone();
@@ -700,7 +725,88 @@ pub fn DatePicker(
         Column(
             Modifier::new()
                 .fill_max_width()
-                .offset(Dp(month_slide), Dp(0.0)),
+                .offset(Dp(total_offset), Dp(0.0))
+                .on_pointer_down({
+                    let drag_start = drag_start.clone();
+                    let drag_last = drag_last.clone();
+                    let drag_velocity = drag_velocity.clone();
+                    move |e: PointerEvent| {
+                        drag_start.set(e.position.x);
+                        drag_last.set((e.position.x, web_time::Instant::now()));
+                        drag_velocity.set(0.0);
+                    }
+                })
+                .on_pointer_move({
+                    let drag_start = drag_start.clone();
+                    let drag_last = drag_last.clone();
+                    let drag_velocity = drag_velocity.clone();
+                    let drag_x = drag_x.clone();
+                    move |e: PointerEvent| {
+                        let start = *drag_start.get();
+                        let page_w_px = Dp(336.0).to_px().0;
+                        drag_x.set((e.position.x - start).clamp(-page_w_px, page_w_px));
+                        let (last_x, last_t) = drag_last.get().clone();
+                        let now = web_time::Instant::now();
+                        let dt = now.saturating_duration_since(last_t).as_secs_f32();
+                        if dt > 0.001 {
+                            drag_velocity.set((e.position.x - last_x) / dt);
+                        }
+                        drag_last.set((e.position.x, now));
+                    }
+                })
+                .on_pointer_up({
+                    let drag_x = drag_x.clone();
+                    let drag_velocity = drag_velocity.clone();
+                    let snap_from = snap_from.clone();
+                    let snap_counter = snap_counter.clone();
+                    let release_x = release_x.clone();
+                    let st = state.clone();
+                    move |_e: PointerEvent| {
+                        let delta_dp = Px(*drag_x.get()).to_dp().0;
+                        let vel_dp = Px(drag_velocity.get()).to_dp().0;
+                        let threshold = 336.0f32 * 0.5;
+                        let vel_threshold = 125.0f32;
+                        let (y, m, d) = st.selected_date();
+                        let next_available =
+                            y <= YEAR_RANGE_LAST && !(y == YEAR_RANGE_LAST && m == 12);
+                        let prev_available =
+                            y >= YEAR_RANGE_FIRST && !(y == YEAR_RANGE_FIRST && m == 1);
+                        let advance_next = next_available
+                            && (delta_dp <= -threshold
+                                || (vel_dp <= -vel_threshold && delta_dp < 0.0));
+                        let advance_prev = prev_available
+                            && (delta_dp >= threshold
+                                || (vel_dp >= vel_threshold && delta_dp > 0.0));
+                        if advance_next || advance_prev {
+                            release_x.set(*drag_x.get());
+                            drag_x.set(0.0);
+                            let (next_y, next_m) = if advance_next {
+                                if m == 12 { (y + 1, 1) } else { (y, m + 1) }
+                            } else if m == 1 {
+                                (y - 1, 12)
+                            } else {
+                                (y, m - 1)
+                            };
+                            st.set_date(next_y, next_m, d.min(days_in_month(next_y, next_m)));
+                        } else {
+                            snap_from.set(*drag_x.get());
+                            let next_snap = *snap_counter.get() + 1;
+                            snap_counter.set(next_snap);
+                            drag_x.set(0.0);
+                        }
+                    }
+                })
+                .on_pointer_cancel({
+                    let drag_x = drag_x.clone();
+                    let snap_from = snap_from.clone();
+                    let snap_counter = snap_counter.clone();
+                    move |_e: PointerEvent| {
+                        snap_from.set(*drag_x.get());
+                        let next_snap = *snap_counter.get() + 1;
+                        snap_counter.set(next_snap);
+                        drag_x.set(0.0);
+                    }
+                }),
         )
         .child({
             let slot = Dp(48.0);
