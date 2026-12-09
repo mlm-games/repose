@@ -311,6 +311,19 @@ fn get_local<T: 'static + Copy>() -> Option<T> {
     })
 }
 
+fn get_local_cloned<T: 'static + Clone>() -> Option<T> {
+    LOCALS_STACK.with(|stack| {
+        for frame in stack.borrow().iter().rev() {
+            if let Some(value) = frame.get(&TypeId::of::<T>())
+                && let Some(value) = value.downcast_ref::<T>()
+            {
+                return Some(value.clone());
+            }
+        }
+        None
+    })
+}
+
 fn record_local<T: 'static>(id: LocalId, value: &T, fingerprint: impl FnOnce(&T) -> u64) {
     crate::scope_cache::record_scope_local_read(id.index(), fingerprint(value));
 }
@@ -1380,7 +1393,7 @@ pub fn text_direction() -> TextDirection {
 }
 
 pub fn locale() -> LocaleTag {
-    let value = get_local::<LocaleTag>().unwrap_or_else(|| LocaleTag(locale_default()));
+    let value = get_local_cloned::<LocaleTag>().unwrap_or_else(|| LocaleTag(locale_default()));
     record_local(LocalId::Locale, &value, fingerprint_locale);
     value
 }
@@ -1438,7 +1451,7 @@ pub(crate) fn local_fingerprint(id: usize) -> u64 {
         }
         id if id == LocalId::TextStyle.index() => fingerprint_text_style(&raw_text_style()),
         id if id == LocalId::Locale.index() => fingerprint_locale(
-            &get_local::<LocaleTag>().unwrap_or_else(|| LocaleTag(locale_default())),
+            &get_local_cloned::<LocaleTag>().unwrap_or_else(|| LocaleTag(locale_default())),
         ),
         _ => 0,
     }
