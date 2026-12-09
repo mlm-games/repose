@@ -58,8 +58,8 @@ static ABOUT_TO_WAIT_CALLBACK: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(
 
 pub use repose_app::lifecycle::{
     AppLifecycle, add_deeplink_listener, add_lifecycle_listener, current_lifecycle,
-    process_deeplinks, process_lifecycle, remove_deeplink_listener, remove_lifecycle_listener,
-    run_pre_redraw, set_on_deeplink, set_on_lifecycle, set_pre_redraw,
+    lifecycle_transition, process_deeplinks, process_lifecycle, remove_deeplink_listener,
+    remove_lifecycle_listener, run_pre_redraw, set_on_deeplink, set_on_lifecycle, set_pre_redraw,
 };
 
 /// Queue a lifecycle transition and wake the UI loop. Thin wrapper over `repose_app`.

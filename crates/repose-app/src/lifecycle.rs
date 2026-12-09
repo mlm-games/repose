@@ -37,7 +37,8 @@ struct DeeplinkEntry {
 pub struct LifecycleDispatcher {
     current: AtomicU8,
     primary: Mutex<Option<Arc<LifecycleSlot>>>,
-    pending: Mutex<Vec<AppLifecycle>>,
+    pending: Mutex<Vec<(AppLifecycle, std::time::Instant)>>,
+    delivering: Mutex<Option<(AppLifecycle, std::time::Instant)>>,
     listeners: Mutex<Vec<LifecycleEntry>>,
     next_id: AtomicU64,
     processing: Mutex<()>,
@@ -49,6 +50,7 @@ impl LifecycleDispatcher {
             current: AtomicU8::new(0),
             primary: Mutex::new(None),
             pending: Mutex::new(Vec::new()),
+            delivering: Mutex::new(None),
             listeners: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
             processing: Mutex::new(()),
@@ -85,7 +87,11 @@ impl LifecycleDispatcher {
 
     pub fn push(&self, state: AppLifecycle) {
         self.current.store(lifecycle_code(state), Ordering::Relaxed);
-        lock(&self.pending).push(state);
+        lock(&self.pending).push((state, std::time::Instant::now()));
+    }
+
+    pub fn delivering(&self) -> Option<(AppLifecycle, std::time::Instant)> {
+        *lock(&self.delivering)
     }
 
     pub fn process(&self) {
@@ -99,7 +105,8 @@ impl LifecycleDispatcher {
             return;
         }
         let mut retained = Vec::new();
-        for state in batch {
+        for (state, at) in batch {
+            *lock(&self.delivering) = Some((state, at));
             let primary = lock(&self.primary).clone();
             let mut handled = primary.as_ref().is_some_and(|slot| {
                 invoke_lifecycle(slot, state, || {
@@ -119,7 +126,7 @@ impl LifecycleDispatcher {
                 }
             }
             if !handled {
-                retained.push(state);
+                retained.push((state, at));
             }
         }
         if !retained.is_empty() {
@@ -331,6 +338,12 @@ pub fn current_lifecycle() -> Option<AppLifecycle> {
         .unwrap_or_else(|| LIFECYCLE_DISPATCHER.current())
 }
 
+pub fn lifecycle_transition() -> Option<(AppLifecycle, std::time::Instant)> {
+    active_dispatchers()
+        .map(|dispatchers| dispatchers.lifecycle.delivering())
+        .unwrap_or_else(|| LIFECYCLE_DISPATCHER.delivering())
+}
+
 pub fn push_lifecycle(state: AppLifecycle) {
     if let Some(dispatchers) = active_dispatchers() {
         dispatchers.lifecycle.push(state);
@@ -513,5 +526,33 @@ mod tests {
             process_lifecycle();
         }
         assert_eq!(seen.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn delivering_transition_carries_push_time() {
+        let lifecycle = Arc::new(LifecycleDispatcher::default());
+        let deeplink = Arc::new(DeeplinkDispatcher::default());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let recorded = seen.clone();
+        {
+            let _scope = enter_dispatchers(RuntimeDispatchers {
+                lifecycle: lifecycle.clone(),
+                deeplink: deeplink.clone(),
+            });
+            add_lifecycle_listener(Box::new(move |_state| {
+                if let Some(transition) = lifecycle_transition() {
+                    recorded.lock().unwrap().push(transition);
+                }
+            }));
+            push_lifecycle(AppLifecycle::Background);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            push_lifecycle(AppLifecycle::Foreground);
+            process_lifecycle();
+        }
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].0, AppLifecycle::Background);
+        assert_eq!(seen[1].0, AppLifecycle::Foreground);
+        assert!(seen[1].1 >= seen[0].1);
     }
 }
