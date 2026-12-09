@@ -350,7 +350,7 @@ fn keyline_is_cutoff_right(size: f32, offset: f32, available: f32) -> bool {
     offset - size / 2.0 < available && offset + size / 2.0 > available
 }
 
-fn keyline_focal_range(sizes: &[(f32, bool)]) -> (usize, usize, f32) {
+fn keyline_focal_range(sizes: &[(f32, bool)]) -> Option<(usize, usize, f32)> {
     let mut first: Option<usize> = None;
     let mut focal = 0.0f32;
     for (i, (size, is_anchor)) in sizes.iter().enumerate() {
@@ -359,14 +359,12 @@ fn keyline_focal_range(sizes: &[(f32, bool)]) -> (usize, usize, f32) {
             focal = *size;
         }
     }
-    let Some(first) = first else {
-        return (0, 0, 0.0);
-    };
+    let first = first?;
     let mut last = first;
     while last + 1 < sizes.len() && sizes[last + 1].0 == focal {
         last += 1;
     }
-    (first, last, focal)
+    Some((first, last, focal))
 }
 
 fn create_keylines_with_pivot(
@@ -379,7 +377,9 @@ fn create_keylines_with_pivot(
     if sizes.is_empty() || pivot_index >= sizes.len() {
         return Vec::new();
     }
-    let (first_focal, last_focal, focal_size) = keyline_focal_range(sizes);
+    let Some((first_focal, last_focal, focal_size)) = keyline_focal_range(sizes) else {
+        return Vec::new();
+    };
     let pivot = sizes[pivot_index];
     let pivot_cutoff = if keyline_is_cutoff_left(pivot.0, pivot_offset) {
         pivot_offset - pivot.0 / 2.0
@@ -578,6 +578,9 @@ fn find_lowest_cost_arrangement(
     let mut lowest: Option<CarouselArrangement> = None;
     let mut priority = 1i32;
     for &large_count in large_counts {
+        if large_count == 0 {
+            continue;
+        }
         for &medium_count in medium_counts {
             for &small_count in small_counts {
                 let arrangement = arrangement_fit(
@@ -630,7 +633,9 @@ fn create_left_aligned_keyline_list(
         sizes.push((arrangement.small_size, false));
     }
     sizes.push((right_anchor_size, true));
-    let (first_focal, _, focal_size) = keyline_focal_range(&sizes);
+    let Some((first_focal, _, focal_size)) = keyline_focal_range(&sizes) else {
+        return Vec::new();
+    };
     create_keylines_with_pivot(&sizes, first_focal, focal_size / 2.0, available, spacing)
 }
 
@@ -643,9 +648,14 @@ fn multi_browse_keyline_list(
     max_small_item_size: f32,
     anchor_size: f32,
 ) -> Vec<Keyline> {
-    if available == 0.0 || preferred_item_size == 0.0 {
+    if available <= 0.0 || preferred_item_size <= 0.0 {
         return Vec::new();
     }
+    let (min_small_item_size, max_small_item_size) = if min_small_item_size > max_small_item_size {
+        (max_small_item_size, min_small_item_size)
+    } else {
+        (min_small_item_size, max_small_item_size)
+    };
     let mut small_counts: Vec<usize> = vec![1];
     let medium_counts: Vec<usize> = vec![1, 0];
 
@@ -767,6 +777,9 @@ fn kl_is_last_focal_at_end(list: &[Keyline], available: f32) -> bool {
 }
 
 fn kl_first_index_after_focal_with_size(list: &[Keyline], size: f32) -> i32 {
+    if list.is_empty() {
+        return 0;
+    }
     let from = kl_last_focal_index(list).max(0) as usize;
     let to = list.len().saturating_sub(1);
     for i in from..=to {
@@ -797,6 +810,9 @@ fn move_keyline_and_create_shifted(
     available: f32,
     spacing: f32,
 ) -> Vec<Keyline> {
+    if from.is_empty() || src_index >= from.len() {
+        return from.to_vec();
+    }
     let pivot_dir: i32 = if src_index > dst_index { 1 } else { -1 };
     let pivot_delta = (from[src_index].size - from[src_index].cutoff + spacing) * pivot_dir as f32;
     let new_pivot_index = kl_pivot_index(from) + pivot_dir;
@@ -807,15 +823,20 @@ fn move_keyline_and_create_shifted(
     let dst = dst_index.min(sizes.len());
     sizes.insert(dst, item);
     if new_pivot_index < 0 {
-        return Vec::new();
+        return from.to_vec();
     }
-    create_keylines_with_pivot(
+    let shifted = create_keylines_with_pivot(
         &sizes,
         new_pivot_index as usize,
         new_pivot_offset,
         available,
         spacing,
-    )
+    );
+    if shifted.is_empty() {
+        from.to_vec()
+    } else {
+        shifted
+    }
 }
 
 fn get_start_keyline_steps(
@@ -1005,8 +1026,16 @@ struct CarouselStrategy {
 
 impl CarouselStrategy {
     fn new(default_keylines: Vec<Keyline>, available: f32, spacing: f32) -> Self {
-        let start_steps = get_start_keyline_steps(&default_keylines, available, spacing);
-        let end_steps = get_end_keyline_steps(&default_keylines, available, spacing);
+        let start_steps: Vec<Vec<Keyline>> =
+            get_start_keyline_steps(&default_keylines, available, spacing)
+                .into_iter()
+                .filter(|step| !step.is_empty())
+                .collect();
+        let end_steps: Vec<Vec<Keyline>> =
+            get_end_keyline_steps(&default_keylines, available, spacing)
+                .into_iter()
+                .filter(|step| !step.is_empty())
+                .collect();
         let start_shift_distance = if start_steps.is_empty() {
             0.0
         } else {
