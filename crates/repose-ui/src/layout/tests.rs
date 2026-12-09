@@ -116,6 +116,72 @@ fn fractional_fill_width_sizes_box_in_zstack_row() {
 }
 
 #[test]
+fn weighted_text_ellipsizes_inside_weighted_column_row() {
+    // Mirrors a chat room row: outer Row > avatar + Column(weight) > Row >
+    // Text(weight, ellipsize). The weighted text must resolve against the
+    // definite width from the outer Row, not collapse to its zero basis
+    // inside the shrink-wrapped inner Row, nor overflow at intrinsic width.
+    let long = "server: Hello and welcome! Your account has been created successfully";
+    let short = "hi";
+    let root = Row(Modifier::new().fill_max_width().width(Dp(300.0))).child((
+        RBox(Modifier::new().size(Dp(52.0), Dp(52.0))),
+        Column(Modifier::new().weight(1.0).min_width(Dp(0.0))).child((
+            Row(Modifier::new()).child(
+                Text(long)
+                    .size(Sp(14.0))
+                    .max_lines(1)
+                    .overflow_ellipsize()
+                    .modifier(Modifier::new().weight_with_fill(1.0, false)),
+            ),
+            Row(Modifier::new()).child(
+                Text(long)
+                    .size(Sp(14.0))
+                    .max_lines(1)
+                    .overflow_ellipsize()
+                    .modifier(Modifier::new().weight(1.0)),
+            ),
+            Row(Modifier::new()).child(
+                Text(short)
+                    .size(Sp(14.0))
+                    .max_lines(1)
+                    .overflow_ellipsize()
+                    .modifier(Modifier::new().weight(1.0)),
+            ),
+        )),
+    ));
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (300, 200),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let widths: Vec<f32> = scene
+        .nodes
+        .iter()
+        .filter_map(|node| match node {
+            SceneNode::Text { rect, text, .. } if text.as_ref() == long => Some(rect.w),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(widths.len(), 2, "both long texts laid out: {widths:?}");
+    for w in &widths {
+        assert!(
+            *w > 0.0 && *w <= 248.0,
+            "ellipsized text width {w} must fit the 300dp row minus avatar"
+        );
+    }
+    let short_w = scene.nodes.iter().find_map(|node| match node {
+        SceneNode::Text { rect, text, .. } if text.as_ref() == short => Some(rect.w),
+        _ => None,
+    });
+    assert!(
+        short_w.is_some_and(|w| w > 0.0),
+        "short weighted text keeps its width: {short_w:?}"
+    );
+}
+
+#[test]
 fn test_render_z_index_paints_last() {
     // 1. A red box (painted first, no render_z_index)
     // 2. A blue box with render_z_index(100.0) (should be painted last)

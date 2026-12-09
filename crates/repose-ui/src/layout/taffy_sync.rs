@@ -538,7 +538,32 @@ impl LayoutEngine {
         font_px: &dyn Fn(Sp) -> f32,
     ) -> taffy::Style {
         let overlay_box = overlay_box(&node.kind, &node.modifier, node.children.len());
-        self.style_from_kind(&node.kind, &node.modifier, overlay_box, font_px)
+        let mut s = self.style_from_kind(&node.kind, &node.modifier, overlay_box, font_px);
+        // Compose resolves weights against the incoming max constraint: a flex
+        // container with weighted children takes the definite main size its
+        // parent offers. A shrink-wrapped container instead sizes to the
+        // children's flex bases (zero for weighted children), collapsing them.
+        if node.modifier.scroll.is_none()
+            && node
+                .children
+                .iter()
+                .any(|child| child.modifier.flex_grow.is_some_and(|g| g > 0.0))
+        {
+            match s.flex_direction {
+                FlexDirection::Row | FlexDirection::RowReverse => {
+                    if s.size.width.is_auto() {
+                        s.size.width = percent(1.0);
+                    }
+                }
+                FlexDirection::Column | FlexDirection::ColumnReverse => {
+                    if s.size.height.is_auto() {
+                        s.size.height = percent(1.0);
+                    }
+                }
+                _ => {}
+            }
+        }
+        s
     }
 
     pub(crate) fn style_from_kind(
