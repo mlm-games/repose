@@ -37,8 +37,8 @@ struct DeeplinkEntry {
 pub struct LifecycleDispatcher {
     current: AtomicU8,
     primary: Mutex<Option<Arc<LifecycleSlot>>>,
-    pending: Mutex<Vec<(AppLifecycle, std::time::Instant)>>,
-    delivering: Mutex<Option<(AppLifecycle, std::time::Instant)>>,
+    pending: Mutex<Vec<(AppLifecycle, web_time::Instant)>>,
+    delivering: Mutex<Option<(AppLifecycle, web_time::Instant)>>,
     listeners: Mutex<Vec<LifecycleEntry>>,
     next_id: AtomicU64,
     processing: Mutex<()>,
@@ -87,10 +87,10 @@ impl LifecycleDispatcher {
 
     pub fn push(&self, state: AppLifecycle) {
         self.current.store(lifecycle_code(state), Ordering::Relaxed);
-        lock(&self.pending).push((state, std::time::Instant::now()));
+        lock(&self.pending).push((state, web_time::Instant::now()));
     }
 
-    pub fn delivering(&self) -> Option<(AppLifecycle, std::time::Instant)> {
+    pub fn delivering(&self) -> Option<(AppLifecycle, web_time::Instant)> {
         *lock(&self.delivering)
     }
 
@@ -338,7 +338,7 @@ pub fn current_lifecycle() -> Option<AppLifecycle> {
         .unwrap_or_else(|| LIFECYCLE_DISPATCHER.current())
 }
 
-pub fn lifecycle_transition() -> Option<(AppLifecycle, std::time::Instant)> {
+pub fn lifecycle_transition() -> Option<(AppLifecycle, web_time::Instant)> {
     active_dispatchers()
         .map(|dispatchers| dispatchers.lifecycle.delivering())
         .unwrap_or_else(|| LIFECYCLE_DISPATCHER.delivering())
