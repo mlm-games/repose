@@ -274,14 +274,17 @@ fn period_toggle(
     height: f32,
 ) -> View {
     let is_am = state.is_am.get();
-    let date_data = l10n::date_data();
     let outline = colors.period_selector_border_color;
     let radius = theme().shapes.small;
     let mut halves: Vec<View> = Vec::new();
     for seg_am in [true, false] {
         let selected = seg_am == is_am;
         let st = state.clone();
-        let label = if seg_am { date_data.am } else { date_data.pm };
+        let label = l10n::get(if seg_am {
+            MaterialString::TimePickerAM
+        } else {
+            MaterialString::TimePickerPM
+        });
         halves.push(
             Box(Modifier::new()
                 .flex_grow(1.0)
@@ -721,9 +724,9 @@ pub fn TimePicker(
                 value: Some(format!(
                     "{hour_str}:{min_str} {}",
                     if is_am {
-                        l10n::date_data().am
+                        l10n::get(MaterialString::TimePickerAM)
                     } else {
-                        l10n::date_data().pm
+                        l10n::get(MaterialString::TimePickerPM)
                     }
                 )),
                 ..Default::default()
