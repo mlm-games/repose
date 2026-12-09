@@ -547,8 +547,7 @@ impl LayoutEngine {
             && node.children.iter().any(|child_id| {
                 self.tree
                     .get(*child_id)
-                    .and_then(|child| child.modifier.flex_grow)
-                    .is_some_and(|g| g > 0.0)
+                    .is_some_and(|child| child.modifier.flex_grow.is_some())
             })
         {
             match s.flex_direction {
