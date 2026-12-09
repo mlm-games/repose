@@ -533,6 +533,7 @@ pub fn ModalWideNavigationRail(
         .fill_max_size()
         .background(theme().scrim.with_alpha(82))
         .semantics(Semantics::new(Role::Button).with_label(l10n::get(MaterialString::CloseRail)))
-        .clickable(move || collapse_state.collapse()));
+        .clickable()
+        .on_click(move || collapse_state.collapse()));
     repose_ui::ZStack(Modifier::new().fill_max_size().then(config.modifier)).child((scrim, panel))
 }
