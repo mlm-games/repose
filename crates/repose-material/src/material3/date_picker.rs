@@ -763,7 +763,7 @@ pub fn DatePicker(
                     let st = state.clone();
                     move |_e: PointerEvent| {
                         let delta_dp = Px(*drag_x.get()).to_dp().0;
-                        let vel_dp = Px(drag_velocity.get()).to_dp().0;
+                        let vel_dp = Px(*drag_velocity.get()).to_dp().0;
                         let threshold = 336.0f32 * 0.5;
                         let vel_threshold = 125.0f32;
                         let (y, m, d) = st.selected_date();

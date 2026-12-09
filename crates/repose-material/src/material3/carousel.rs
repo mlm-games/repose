@@ -5,10 +5,10 @@ use std::rc::Rc;
 
 use repose_core::animation::{AnimatedValue, AnimationSpec, SpringSpec};
 use repose_core::*;
-use repose_ui::LazyRowState;
 use repose_ui::ViewExt;
 use repose_ui::lazy::{LazyColumn, LazyRow};
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState, LazyRowConfig};
+use repose_ui::{Box, LazyRowState, ViewExt};
 use web_time::Instant;
 
 fn carousel_snap_spec() -> AnimationSpec {

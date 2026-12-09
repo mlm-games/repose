@@ -967,7 +967,7 @@ fn time_input_field(
     state: &Rc<TimePickerState>,
     field: TimePickerField,
     text: String,
-    raw: Rc<Mutable<String>>,
+    raw: Mutable<String>,
     supporting_label: &str,
     error_label: &str,
     valid: bool,
