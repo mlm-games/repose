@@ -5,76 +5,93 @@ use std::rc::Rc;
 
 use repose_core::animation::{AnimatedValue, AnimationSpec, SpringSpec};
 use repose_core::*;
+use repose_ui::LazyRowState;
+use repose_ui::ViewExt;
 use repose_ui::lazy::{LazyColumn, LazyRow};
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState, LazyRowConfig};
-use repose_ui::{Box, LazyRowState, ViewExt};
 use web_time::Instant;
 
 fn carousel_snap_spec() -> AnimationSpec {
     AnimationSpec::spring(SpringSpec::new(1.0, 400.0))
 }
 
-fn snap_target_index(
-    current_offset: f32,
-    boundaries: &[f32],
-    offset_velocity: f32,
-    velocity_threshold: f32,
-) -> usize {
-    if boundaries.is_empty() {
-        return 0;
-    }
-    let current_index = boundaries
-        .iter()
-        .rposition(|b| *b <= current_offset + 0.5)
-        .unwrap_or(0);
-    let mut target = 0usize;
-    let mut best = f32::INFINITY;
+fn nearest_boundary_index(offset: f32, boundaries: &[f32]) -> usize {
+    let mut best_index = 0usize;
+    let mut best_distance = f32::INFINITY;
     for (i, boundary) in boundaries.iter().enumerate() {
-        let distance = (boundary - current_offset).abs();
-        if distance < best {
-            best = distance;
-            target = i;
+        let distance = (boundary - offset).abs();
+        if distance < best_distance {
+            best_distance = distance;
+            best_index = i;
         }
     }
-    if offset_velocity > velocity_threshold {
-        target = target.max((current_index + 1).min(boundaries.len() - 1));
-    } else if offset_velocity < -velocity_threshold {
-        target = target.min(current_index);
-    }
-    let lo = current_index.saturating_sub(1);
-    let hi = (current_index + 1).min(boundaries.len() - 1);
-    target.clamp(lo, hi)
+    best_index
 }
 
-fn average_velocity(first: &Rc<Cell<Option<(f32, Instant)>>>, fallback: f32, position: f32) -> f32 {
-    match first.get() {
-        Some((first_position, first_time)) => {
-            let dt = Instant::now()
-                .saturating_duration_since(first_time)
-                .as_secs_f32();
-            if dt > 0.001 {
-                (position - first_position) / dt
-            } else {
-                fallback
-            }
-        }
-        None => fallback,
-    }
-}
-
-fn track_velocity(
-    last: &Rc<Cell<Option<(f32, Instant)>>>,
-    velocity: &Rc<Cell<f32>>,
-    position: f32,
+fn register_offset_snap_watcher(
+    key: String,
+    registered: Rc<Cell<bool>>,
+    initial_offset: f32,
+    get_offset: Rc<dyn Fn() -> f32>,
+    boundaries: Rc<dyn Fn() -> Vec<f32>>,
+    snap_to: Rc<dyn Fn(usize)>,
 ) {
-    let now = Instant::now();
-    if let Some((last_position, last_time)) = last.get() {
-        let dt = now.saturating_duration_since(last_time).as_secs_f32();
-        if dt > 0.001 {
-            velocity.set((position - last_position) / dt);
-        }
+    if registered.get() {
+        return;
     }
-    last.set(Some((position, now)));
+    registered.set(true);
+    let last_offset = Rc::new(RefCell::new(initial_offset));
+    let last_change: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+    let episode_start = Rc::new(RefCell::new(initial_offset));
+    let active = Rc::new(Cell::new(false));
+    repose_core::animation_driver::register_tracked(
+        key,
+        Rc::new(RefCell::new(move || {
+            let now = Instant::now();
+            let offset = get_offset();
+            {
+                let mut last = last_offset.borrow_mut();
+                if (*last - offset).abs() > 0.5 {
+                    if !active.get() {
+                        active.set(true);
+                        *episode_start.borrow_mut() = *last;
+                    }
+                    *last = offset;
+                    last_change.set(Some(now));
+                    return true;
+                }
+            }
+            if !active.get() {
+                return true;
+            }
+            if repose_core::scroll::touch_gesture_active() {
+                return true;
+            }
+            let silent_ms = match last_change.get() {
+                Some(t) => now.saturating_duration_since(t).as_millis(),
+                None => u128::MAX,
+            };
+            if silent_ms < 150 {
+                return true;
+            }
+            active.set(false);
+            let boundaries = boundaries();
+            if boundaries.is_empty() {
+                return true;
+            }
+            let start_offset = *episode_start.borrow();
+            let start_index = nearest_boundary_index(start_offset, &boundaries);
+            let nearest = nearest_boundary_index(offset, &boundaries);
+            let lo = start_index.saturating_sub(1);
+            let hi = (start_index + 1).min(boundaries.len() - 1);
+            let target = nearest.clamp(lo, hi);
+            if (boundaries[target] - offset).abs() < 1.0 {
+                return true;
+            }
+            snap_to(target);
+            true
+        })),
+    );
 }
 
 fn start_horizontal_snap(
@@ -128,9 +145,9 @@ impl Default for CarouselConfig {
 /// M3 Carousel - a horizontally scrolling container with peek edges.
 ///
 /// Uses a `LazyRow` internally. The first and last items are partially visible
-/// (peek) to indicate there is more scrollable content. Releasing a drag snaps
-/// to the nearest item boundary, advancing at most one item (Compose
-/// `singleAdvanceFlingBehavior`).
+/// (peek) to indicate there is more scrollable content. When scrolling settles
+/// mid-item it snaps to the nearest item boundary, advancing at most one item
+/// (Compose `singleAdvanceFlingBehavior`).
 pub fn Carousel<T, F>(
     items: Vec<T>,
     item_width: f32,
@@ -152,60 +169,43 @@ where
 
     let count = items.len();
     let item_w_px = Dp(item_width).to_px().0;
-    let snap_state = state.clone();
     let instance_id = remember(unique_component_id);
-    let drag_last = remember_with_key(format!("carousel_drag_last_{}", *instance_id), || {
-        Cell::new(None::<(f32, Instant)>)
-    });
-    let drag_vel = remember_with_key(format!("carousel_drag_vel_{}", *instance_id), || {
-        Cell::new(0.0f32)
-    });
-    let drag_first = remember_with_key(format!("carousel_drag_first_{}", *instance_id), || {
-        Cell::new(None::<(f32, Instant)>)
-    });
-    let on_down = {
-        let last = drag_last.clone();
-        let vel = drag_vel.clone();
-        let first = drag_first.clone();
-        move |e: PointerEvent| {
-            last.set(Some((e.position.x, Instant::now())));
-            first.set(Some((e.position.x, Instant::now())));
-            vel.set(0.0);
-        }
+    let registered = remember_with_key(
+        format!("carousel_watch_registered_{}", *instance_id),
+        || Cell::new(false),
+    );
+    let boundaries_fn: Rc<dyn Fn() -> Vec<f32>> =
+        Rc::new(move || (0..count).map(|i| i as f32 * item_w_px).collect());
+    let snap_to: Rc<dyn Fn(usize)> = {
+        let st = state.clone();
+        Rc::new(move |index| {
+            st.cancel_fling();
+            st.animate_scroll_to_item(index, 0.0);
+        })
     };
-    let on_move = {
-        let last = drag_last.clone();
-        let vel = drag_vel.clone();
-        move |e: PointerEvent| track_velocity(&last, &vel, e.position.x)
+    let get_offset: Rc<dyn Fn() -> f32> = {
+        let st = state.clone();
+        Rc::new(move || st.offset())
     };
-    let on_up = move |e: PointerEvent| {
-        track_velocity(&drag_last, &drag_vel, e.position.x);
-        if count == 0 || item_w_px <= 0.0 {
-            return;
-        }
-        let current = snap_state.offset();
-        let boundaries: Vec<f32> = (0..count).map(|i| i as f32 * item_w_px).collect();
-        let offset_velocity = -average_velocity(&drag_first, drag_vel.get(), e.position.x);
-        let target = snap_target_index(current, &boundaries, offset_velocity, Dp(125.0).to_px().0);
-        snap_state.cancel_fling();
-        snap_state.animate_scroll_to_item(target, 0.0);
-    };
-    let list = LazyRow(
+    register_offset_snap_watcher(
+        format!("carousel_watch_{}", *instance_id),
+        registered,
+        state.offset(),
+        get_offset,
+        boundaries_fn,
+        snap_to,
+    );
+    LazyRow(
         items,
         item_width,
         item_builder,
         LazyRowConfig {
-            state: state.clone(),
+            state,
             modifier: padded_modifier,
             ..Default::default()
         },
     )
-    .semantics(Semantics::new(Role::Carousel).with_collection(1, count));
-    Box(Modifier::new()
-        .on_pointer_down(on_down)
-        .on_pointer_move(on_move)
-        .on_pointer_up(on_up))
-    .child(list)
+    .semantics(Semantics::new(Role::Carousel).with_collection(1, count))
 }
 
 pub fn HorizontalUncontainedCarousel<T, F>(
@@ -246,69 +246,55 @@ where
     K: Fn(&T) -> u64 + 'static,
 {
     let count = items.len();
-    let snap_state = state.clone();
     let instance_id = remember(unique_component_id);
-    let drag_last = remember_with_key(format!("vcarousel_drag_last_{}", *instance_id), || {
-        Cell::new(None::<(f32, Instant)>)
-    });
-    let drag_vel = remember_with_key(format!("vcarousel_drag_vel_{}", *instance_id), || {
-        Cell::new(0.0f32)
-    });
-    let drag_first = remember_with_key(format!("vcarousel_drag_first_{}", *instance_id), || {
-        Cell::new(None::<(f32, Instant)>)
-    });
-    let on_down = {
-        let last = drag_last.clone();
-        let vel = drag_vel.clone();
-        let first = drag_first.clone();
-        move |e: PointerEvent| {
-            last.set(Some((e.position.y, Instant::now())));
-            first.set(Some((e.position.y, Instant::now())));
-            vel.set(0.0);
-        }
-    };
-    let on_move = {
-        let last = drag_last.clone();
-        let vel = drag_vel.clone();
-        move |e: PointerEvent| track_velocity(&last, &vel, e.position.y)
-    };
-    let on_up = move |e: PointerEvent| {
-        track_velocity(&drag_last, &drag_vel, e.position.y);
-        if count == 0 {
-            return;
-        }
-        let current = snap_state.offset();
-        let mut boundaries: Vec<f32> = Vec::new();
-        for i in 0..count {
-            match snap_state.offset_for_index(i) {
-                Some(offset) => boundaries.push(offset),
-                None => break,
+    let registered = remember_with_key(
+        format!("vcarousel_watch_registered_{}", *instance_id),
+        || Cell::new(false),
+    );
+    let boundaries_fn: Rc<dyn Fn() -> Vec<f32>> = {
+        let st = state.clone();
+        Rc::new(move || {
+            let mut boundaries = Vec::new();
+            for i in 0..count {
+                match st.offset_for_index(i) {
+                    Some(offset) => boundaries.push(offset),
+                    None => break,
+                }
             }
-        }
-        if boundaries.is_empty() {
-            return;
-        }
-        let offset_velocity = -average_velocity(&drag_first, drag_vel.get(), e.position.y);
-        let target = snap_target_index(current, &boundaries, offset_velocity, Dp(125.0).to_px().0);
-        snap_state.cancel_fling();
-        snap_state.animate_scroll_to_item(target, 0.0);
+            boundaries
+        })
     };
-    let list = LazyColumn(
+    let snap_to: Rc<dyn Fn(usize)> = {
+        let st = state.clone();
+        Rc::new(move |index| {
+            st.cancel_fling();
+            st.animate_scroll_to_item(index, 0.0);
+        })
+    };
+    let get_offset: Rc<dyn Fn() -> f32> = {
+        let st = state.clone();
+        Rc::new(move || st.offset())
+    };
+    register_offset_snap_watcher(
+        format!("vcarousel_watch_{}", *instance_id),
+        registered,
+        state.offset(),
+        get_offset,
+        boundaries_fn,
+        snap_to,
+    );
+
+    LazyColumn(
         items,
         get_key,
         item_builder,
         LazyColumnConfig {
-            state: state.clone(),
+            state,
             modifier: config.modifier,
             ..Default::default()
         },
     )
-    .semantics(Semantics::new(Role::Carousel).with_collection(count, 1));
-    Box(Modifier::new()
-        .on_pointer_down(on_down)
-        .on_pointer_move(on_move)
-        .on_pointer_up(on_up))
-    .child(list)
+    .semantics(Semantics::new(Role::Carousel).with_collection(count, 1))
 }
 
 #[derive(Clone, Debug)]
@@ -352,53 +338,35 @@ where
         remember_with_key(format!("carousel_snap_anim_{}", *snap_id), || {
             RefCell::new(None)
         });
-    let drag_last = remember_with_key(format!("mcarousel_last_{}", *snap_id), || {
-        Cell::new(None::<(f32, Instant)>)
+    let registered = remember_with_key(format!("mcarousel_watch_registered_{}", *snap_id), || {
+        Cell::new(false)
     });
-    let drag_vel = remember_with_key(format!("mcarousel_vel_{}", *snap_id), || Cell::new(0.0f32));
-    let drag_first = remember_with_key(format!("mcarousel_first_{}", *snap_id), || {
-        Cell::new(None::<(f32, Instant)>)
-    });
-    let on_down = {
-        let last = drag_last.clone();
-        let vel = drag_vel.clone();
-        let first = drag_first.clone();
-        let anim = snap_anim.clone();
-        move |e: PointerEvent| {
-            *anim.borrow_mut() = None;
-            last.set(Some((e.position.x, Instant::now())));
-            first.set(Some((e.position.x, Instant::now())));
-            vel.set(0.0);
-        }
-    };
-    let on_move = {
-        let last = drag_last.clone();
-        let vel = drag_vel.clone();
-        move |e: PointerEvent| track_velocity(&last, &vel, e.position.x)
-    };
-    let on_up = {
-        let state = state.clone();
-        let snap_anim = snap_anim.clone();
-        let id = *snap_id;
+    let boundaries_fn: Rc<dyn Fn() -> Vec<f32>> = {
         let boundaries = boundaries_px.clone();
-        move |e: PointerEvent| {
-            track_velocity(&drag_last, &drag_vel, e.position.x);
-            if boundaries.is_empty() {
-                return;
-            }
-            let current = state.get();
-            let offset_velocity = -average_velocity(&drag_first, drag_vel.get(), e.position.x);
-            let target =
-                snap_target_index(current, &boundaries, offset_velocity, Dp(125.0).to_px().0);
-            start_horizontal_snap(state.clone(), snap_anim.clone(), id, boundaries[target]);
-        }
+        Rc::new(move || boundaries.clone())
     };
-    let on_cancel = {
+    let snap_to: Rc<dyn Fn(usize)> = {
+        let st = state.clone();
         let anim = snap_anim.clone();
-        move |_e: PointerEvent| {
-            *anim.borrow_mut() = None;
-        }
+        let boundaries = boundaries_px.clone();
+        let id = *snap_id;
+        Rc::new(move |index| {
+            start_horizontal_snap(st.clone(), anim.clone(), id, boundaries[index]);
+        })
     };
+    let get_offset: Rc<dyn Fn() -> f32> = {
+        let st = state.clone();
+        Rc::new(move || st.get())
+    };
+    register_offset_snap_watcher(
+        format!("mcarousel_watch_{}", *snap_id),
+        registered,
+        state.get(),
+        get_offset,
+        boundaries_fn,
+        snap_to,
+    );
+
     let row = repose_ui::Row(
         Modifier::new()
             .fill_max_height()
@@ -419,12 +387,6 @@ where
             })
             .collect::<Vec<_>>(),
     );
-    let scroller = repose_ui::scroll::HorizontalScrollArea(config.modifier, state.clone(), row);
-    Box(Modifier::new()
-        .on_pointer_down(on_down)
-        .on_pointer_move(on_move)
-        .on_pointer_up(on_up)
-        .on_pointer_cancel(on_cancel))
-    .child(scroller)
-    .semantics(Semantics::new(Role::Carousel).with_collection(1, count))
+    repose_ui::scroll::HorizontalScrollArea(config.modifier, state, row)
+        .semantics(Semantics::new(Role::Carousel).with_collection(1, count))
 }
