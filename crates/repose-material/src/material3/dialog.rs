@@ -918,6 +918,8 @@ pub fn DatePickerDialog(
         confirm_state.dismiss();
         confirm_callback(year, month, day);
     }) as Rc<dyn Fn(i32, u32, u32)>;
+    let mut picker_colors = config.colors.clone();
+    picker_colors.container_color = Color::TRANSPARENT;
     let content = Box(Modifier::new()
         .background(config.colors.container_color)
         .clip_rounded(
@@ -930,7 +932,7 @@ pub fn DatePickerDialog(
         confirm,
         dismiss.clone(),
         DatePickerConfig {
-            colors: config.colors,
+            colors: picker_colors,
             confirm_label: config.confirm_label,
             dismiss_label: config.dismiss_label,
             ..DatePickerConfig::default()

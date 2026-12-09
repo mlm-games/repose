@@ -27,7 +27,7 @@ impl Default for SwipeToDismissConfig {
     fn default() -> Self {
         Self {
             modifier: Modifier::new(),
-            dismiss_threshold: SwipeToDismissDefaults::DISMISS_THRESHOLD.0,
+            dismiss_threshold: SwipeToDismissDefaults::POSITIONAL_THRESHOLD.0,
             dismissed_offset: SwipeToDismissDefaults::DISMISSED_OFFSET.0,
             animation_spec: AnimationSpec::tween(Duration::from_millis(300), Easing::FastOutSlowIn),
             gestures_enabled: true,
@@ -98,7 +98,7 @@ impl SwipeToDismissState {
 
     fn build_swipeable(config: &SwipeToDismissConfig) -> repose_core::SwipeableState<DismissValue> {
         let positional_threshold =
-            SwipeToDismissDefaults::POSITIONAL_THRESHOLD.0 / config.dismissed_offset.max(1.0);
+            Dp(config.dismiss_threshold).to_px().0 / Dp(config.dismissed_offset.max(1.0)).to_px().0;
         let swipeable = repose_core::SwipeableState::new(
             Self::anchors_for(config.dismissed_offset, config),
             repose_core::SwipeableConfig {
@@ -140,8 +140,7 @@ impl SwipeToDismissState {
             Self::anchors_for(offset, &self.config),
             repose_core::SwipeableConfig {
                 animation_spec: self.config.animation_spec,
-                positional_threshold: SwipeToDismissDefaults::POSITIONAL_THRESHOLD.0
-                    / offset.max(1.0),
+                positional_threshold: Dp(self.config.dismiss_threshold).to_px().0 / offset.max(1.0),
                 velocity_threshold: Dp(125.0).to_px().0,
                 ..Default::default()
             },
