@@ -128,6 +128,8 @@ impl ProgressIndicatorDefaults {
         Color::TRANSPARENT
     }
     pub const CIRCULAR_INDICATOR_SIZE: Dp = Dp(40.0);
+    pub const CIRCULAR_WAVE_SIZE: Dp = Dp(48.0);
+    pub const CIRCULAR_WAVE_WAVELENGTH: Dp = Dp(15.0);
     pub const CIRCULAR_STROKE_WIDTH: Dp = Dp(4.0);
     pub const CIRCULAR_TRACK_ACTIVE_SPACE: Dp = Dp(4.0);
 

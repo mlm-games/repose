@@ -390,6 +390,328 @@ pub fn CircularProgressIndicator(
     })
 }
 
+/// Configuration for [`CircularWavyProgressIndicator`].
+#[derive(Clone, Debug)]
+pub struct CircularWavyProgressIndicatorConfig {
+    pub size: Dp,
+    pub spring_value: bool,
+    pub modifier: Modifier,
+    pub color: Color,
+    pub track_color: Color,
+    pub indeterminate_track_color: Color,
+    pub stroke_width: Dp,
+    pub stroke_cap: StrokeCap,
+    pub gap_size: Dp,
+    /// Wave amplitude factor from `0.0` (plain circle) to `1.0` (full wave). Default: `1.0`
+    pub amplitude: f32,
+    /// Preferred wavelength of one wave along the circumference. Default: `15.0` dp
+    pub wavelength: Dp,
+    /// Wave travel speed in dp per second. Default matches [`Self::wavelength`].
+    pub wave_speed: Dp,
+}
+
+impl Default for CircularWavyProgressIndicatorConfig {
+    fn default() -> Self {
+        Self {
+            modifier: Modifier::new(),
+            color: ProgressIndicatorDefaults::circular_color(),
+            track_color: ProgressIndicatorDefaults::circular_track_color(),
+            indeterminate_track_color:
+                ProgressIndicatorDefaults::circular_indeterminate_track_color(),
+            stroke_width: ProgressIndicatorDefaults::CIRCULAR_STROKE_WIDTH,
+            stroke_cap: StrokeCap::Round,
+            gap_size: ProgressIndicatorDefaults::CIRCULAR_TRACK_ACTIVE_SPACE,
+            size: ProgressIndicatorDefaults::CIRCULAR_WAVE_SIZE,
+            spring_value: false,
+            amplitude: 1.0,
+            wavelength: ProgressIndicatorDefaults::CIRCULAR_WAVE_WAVELENGTH,
+            wave_speed: ProgressIndicatorDefaults::CIRCULAR_WAVE_WAVELENGTH,
+        }
+    }
+}
+
+/// Draws the active arc of the wavy circular indicator as overlapping arc
+/// segments whose radius oscillates between the outer radius and 75% of it,
+/// matching the Compose star-polygon morph extremes.
+#[allow(clippy::too_many_arguments)]
+fn draw_wavy_arc(
+    scene: &mut Scene,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    start_angle: f32,
+    sweep_rad: f32,
+    stroke_px: f32,
+    brush: Brush,
+    cap: StrokeCap,
+    amp_factor: f32,
+    wavelength_px: f32,
+    phase_rad: f32,
+) {
+    if sweep_rad.abs() <= f32::EPSILON {
+        return;
+    }
+    let depth = r * 0.25 * amp_factor;
+    let waves = if wavelength_px > 0.0 {
+        ((std::f32::consts::TAU * r) / wavelength_px)
+            .round()
+            .max(5.0)
+    } else {
+        5.0
+    };
+    let wave_len_rad = std::f32::consts::TAU / waves;
+    let step = wave_len_rad / 8.0;
+    let count = (sweep_rad.abs() / step).ceil().max(1.0) as usize;
+    for i in 0..count {
+        let rel = i as f32 * step;
+        let seg_sweep = step.min(sweep_rad.abs() - rel);
+        if seg_sweep <= 0.0 {
+            break;
+        }
+        let mid = rel + seg_sweep * 0.5;
+        let rad = r - depth
+            * (0.5 - 0.5 * (std::f32::consts::TAU * mid / wave_len_rad - phase_rad).cos());
+        let seg_rect = Rect {
+            x: cx - rad,
+            y: cy - rad,
+            w: rad * 2.0,
+            h: rad * 2.0,
+        };
+        scene.nodes.push(SceneNode::Arc {
+            rect: seg_rect,
+            start_angle: start_angle + rel - step * 0.5,
+            sweep_angle: seg_sweep + step,
+            stroke_width: Px(stroke_px),
+            brush: brush.clone(),
+            cap,
+        });
+    }
+}
+
+/// M3 expressive circular wavy progress indicator — a circular indicator whose
+/// active arc undulates like Compose's `CircularWavyProgressIndicator`.
+pub fn CircularWavyProgressIndicator(
+    value: Option<f32>,
+    config: CircularWavyProgressIndicatorConfig,
+) -> View {
+    let instance_id = remember(unique_component_id);
+    let identity = progress_identity(&config.modifier, "circular-wavy", *instance_id);
+    let sz = config.size;
+    let val = value.map(|v| {
+        let target = if v.is_nan() {
+            f32::NAN
+        } else {
+            v.clamp(0.0, 1.0)
+        };
+        if config.spring_value {
+            determinate_value(format!("{identity}:circular-value"), target)
+        } else {
+            target
+        }
+    });
+    let wavelength_px = config.wavelength.to_px().0;
+    let wave_speed_px = config.wave_speed.to_px().0;
+    let wave_driver = if wavelength_px > 0.0 && wave_speed_px > 0.0 && config.amplitude > 0.0 {
+        let duration_ms = ((wavelength_px / wave_speed_px) * 1000.0).round().max(50.0) as u64;
+        Some(indeterminate_value(
+            &format!("{identity}:wavy-phase"),
+            0.0,
+            indeterminate_spec(Duration::from_millis(duration_ms)),
+            Some(1.0),
+            None,
+        ))
+    } else {
+        None
+    };
+    let (global_animation, add_animation, sweep_animation) = if value.is_none() {
+        let spec = indeterminate_spec(Duration::from_millis(6000));
+        let add_kf = remember_state_with_key(
+            format!("{identity}:circular-add"),
+            circular_additional_rotation_keyframes,
+        );
+        let sweep_kf = remember_state_with_key(
+            format!("{identity}:circular-sweep"),
+            circular_sweep_keyframes,
+        );
+        (
+            Some(indeterminate_value(
+                &format!("{identity}:circular-global"),
+                0.0,
+                spec,
+                Some(1080.0),
+                None,
+            )),
+            Some(indeterminate_value(
+                &format!("{identity}:circular-add"),
+                0.0,
+                spec,
+                None,
+                Some(add_kf.borrow().clone()),
+            )),
+            Some(indeterminate_value(
+                &format!("{identity}:circular-sweep"),
+                0.1,
+                spec,
+                None,
+                Some(sweep_kf.borrow().clone()),
+            )),
+        )
+    } else {
+        (None, None, None)
+    };
+
+    Box(Modifier::new().size(sz, sz).then(config.modifier).painter(
+        move |scene: &mut Scene, rect: Rect, alpha: f32| {
+            let stroke_px = config.stroke_width.to_px().0;
+            let gap_px = config.gap_size.to_px().0;
+            let outer_diameter_px = rect.w.max(1.0);
+            let adjusted_gap_px = (if config.stroke_cap == StrokeCap::Butt || rect.h > rect.w {
+                gap_px
+            } else {
+                gap_px + stroke_px
+            })
+            .max(0.0);
+            let gap_sweep_rad = adjusted_gap_px / outer_diameter_px * 2.0;
+            let (global_rotation, additional_rotation, sweep_val) =
+                if let (Some(global), Some(additional), Some(sweep)) =
+                    (&global_animation, &add_animation, &sweep_animation)
+                {
+                    (global.get(), additional.get(), sweep.get())
+                } else {
+                    (0.0, 0.0, 0.0)
+                };
+            let phase_rad = wave_driver
+                .as_ref()
+                .map(|driver| driver.get() * std::f32::consts::TAU)
+                .unwrap_or(0.0);
+            let mul_c = |c: Color| {
+                Color(
+                    c.0,
+                    c.1,
+                    c.2,
+                    ((c.3 as f32) * alpha).clamp(0.0, 255.0) as u8,
+                )
+            };
+            let cx = rect.x + rect.w * 0.5;
+            let cy = rect.y + rect.h * 0.5;
+            let r = (rect.w.min(rect.h)) * 0.5 - stroke_px * 0.5;
+            let circle = Rect {
+                x: cx - r,
+                y: cy - r,
+                w: r * 2.0,
+                h: r * 2.0,
+            };
+            let base_amp = config.amplitude.clamp(0.0, 1.0);
+
+            match val {
+                Some(p) => {
+                    let sweep_rad = p * std::f32::consts::TAU;
+                    let start_angle = -std::f32::consts::FRAC_PI_2;
+                    let effective_gap = gap_sweep_rad.min(sweep_rad);
+
+                    let track_start = start_angle + sweep_rad + effective_gap;
+                    let track_sweep = std::f32::consts::TAU - sweep_rad - 2.0 * effective_gap;
+                    if config.track_color.3 > 0 && track_sweep.abs() > f32::EPSILON {
+                        scene.nodes.push(SceneNode::Arc {
+                            rect: circle,
+                            start_angle: track_start,
+                            sweep_angle: track_sweep,
+                            stroke_width: Px(stroke_px),
+                            brush: Brush::Solid(mul_c(config.track_color)),
+                            cap: config.stroke_cap,
+                        });
+                    }
+
+                    if p > 0.0 {
+                        let amp_factor = if p <= 0.1 || p >= 0.95 { 0.0 } else { base_amp };
+                        let brush = Brush::Solid(mul_c(config.color));
+                        if amp_factor <= f32::EPSILON {
+                            scene.nodes.push(SceneNode::Arc {
+                                rect: circle,
+                                start_angle,
+                                sweep_angle: sweep_rad,
+                                stroke_width: Px(stroke_px),
+                                brush,
+                                cap: config.stroke_cap,
+                            });
+                        } else {
+                            draw_wavy_arc(
+                                scene,
+                                cx,
+                                cy,
+                                r,
+                                start_angle,
+                                sweep_rad,
+                                stroke_px,
+                                brush,
+                                config.stroke_cap,
+                                amp_factor,
+                                wavelength_px,
+                                phase_rad,
+                            );
+                        }
+                    }
+                }
+                None => {
+                    let radians =
+                        (global_rotation + additional_rotation) * std::f32::consts::PI / 180.0;
+                    let start_angle = radians;
+                    let sweep_rad = sweep_val * std::f32::consts::TAU;
+                    let effective_gap = gap_sweep_rad.min(sweep_rad);
+
+                    let track_start = start_angle + sweep_rad + effective_gap;
+                    let track_sweep = std::f32::consts::TAU - sweep_rad - 2.0 * effective_gap;
+                    if config.indeterminate_track_color.3 > 0 && track_sweep.abs() > f32::EPSILON {
+                        scene.nodes.push(SceneNode::Arc {
+                            rect: circle,
+                            start_angle: track_start,
+                            sweep_angle: track_sweep,
+                            stroke_width: Px(stroke_px),
+                            brush: Brush::Solid(mul_c(config.indeterminate_track_color)),
+                            cap: config.stroke_cap,
+                        });
+                    }
+
+                    let brush = Brush::Solid(mul_c(config.color));
+                    if base_amp <= f32::EPSILON {
+                        scene.nodes.push(SceneNode::Arc {
+                            rect: circle,
+                            start_angle,
+                            sweep_angle: sweep_rad,
+                            stroke_width: Px(stroke_px),
+                            brush,
+                            cap: config.stroke_cap,
+                        });
+                    } else {
+                        draw_wavy_arc(
+                            scene,
+                            cx,
+                            cy,
+                            r,
+                            start_angle,
+                            sweep_rad,
+                            stroke_px,
+                            brush,
+                            config.stroke_cap,
+                            base_amp,
+                            wavelength_px,
+                            phase_rad,
+                        );
+                    }
+                }
+            }
+        },
+    ))
+    .semantics(Semantics {
+        role: Role::ProgressBar,
+        value: val.map(|v| {
+            let semantic = if v.is_finite() { v } else { 0.0 };
+            format!("{}%", (semantic * 100.0).round() as i32)
+        }),
+        ..Default::default()
+    })
+}
+
 /// Configuration for [`LinearProgressIndicator`].
 #[derive(Clone, Debug)]
 pub struct LinearProgressIndicatorConfig {
