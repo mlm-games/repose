@@ -4,7 +4,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use repose_core::*;
-use repose_ui::textfield::{TextMeasureConfig, measure_text};
 use repose_ui::{Box, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack, anim::animate_f32};
 
 use super::*;
@@ -994,21 +993,10 @@ fn time_input_field(
         TimePickerField::Hour => "Hour",
         TimePickerField::Minute => "Minute",
     };
-    let text_w_px = measure_text(
-        &text,
-        th.typography.display_medium.to_px().0,
-        TextMeasureConfig::default(),
-    )
-    .content_width();
-    let center_pad_left = Px(((Dp(96.0).to_px().0 - text_w_px) * 0.5).max(0.0)).to_dp();
     let input_view = View::new(0, ViewKind::Box)
         .modifier(
             Modifier::new()
                 .size(Dp(96.0), Dp(72.0))
-                .padding_values(PaddingValues {
-                    left: center_pad_left,
-                    ..PaddingValues::default()
-                })
                 .text_input(TextInputConfig {
                     hint: String::new(),
                     multiline: false,

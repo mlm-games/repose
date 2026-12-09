@@ -2779,18 +2779,35 @@ pub(crate) fn paint_text_field(
         }
     }
     let text_off_y = (rect.h - line_h.max(font_val)) / 2.0;
-    let center_hint =
-        text_input.center_hint_when_empty && text_input.value.is_empty() && !is_focused;
-    let hint_x_offset = if center_hint {
+    let hint_align_factor = if text_input.value.is_empty() && !is_focused {
+        match ts.text_align {
+            repose_core::TextAlign::Center => 0.5,
+            repose_core::TextAlign::End | repose_core::TextAlign::Right => 1.0,
+            _ if text_input.center_hint_when_empty => 0.5,
+            _ => 0.0,
+        }
+    } else {
+        0.0
+    };
+    let hint_x_offset = if hint_align_factor > 0.0 {
         let hint = hint_line(text_input, &metrics, font_val, rect.w);
         let width = measure_text(&hint, font_val, metrics.measure_config())
             .positions
             .last()
             .copied()
             .unwrap_or(0.0);
-        ((rect.w - width) * 0.5).max(0.0)
+        ((rect.w - width) * hint_align_factor).max(0.0)
     } else {
         0.0
+    };
+    let align_offset_for = |text_w: f32, avail_w: f32| -> f32 {
+        match ts.text_align {
+            repose_core::TextAlign::Center => ((avail_w - text_w) * 0.5).max(0.0),
+            repose_core::TextAlign::End | repose_core::TextAlign::Right => {
+                (avail_w - text_w).max(0.0)
+            }
+            _ => 0.0,
+        }
     };
 
     // Square: the box's own clip_rounded clip already rounds the border box, and
@@ -2827,6 +2844,7 @@ pub(crate) fn paint_text_field(
             };
             let has_vt = text_input.visual_transformation.is_some();
             let m = measure_text(&measure_for, font_val, metrics.measure_config());
+            let align_x = align_offset_for(m.content_width(), rect.w);
 
             // Selection highlight
             if show_selection && st.selection.start != st.selection.end {
@@ -2863,8 +2881,8 @@ pub(crate) fn paint_text_field(
                     .unwrap_or(sx)
                     - st.scroll_offset;
                 let selection = th.primary.with_alpha(SELECTION_BACKGROUND_ALPHA);
-                let vis_x = sx.max(0.0);
-                let vis_ex = ex.max(0.0);
+                let vis_x = (sx + align_x).max(0.0);
+                let vis_ex = (ex + align_x).max(0.0);
                 scene.nodes.push(SceneNode::Rect {
                     rect: repose_core::Rect {
                         x: rect.x + vis_x,
@@ -2914,7 +2932,7 @@ pub(crate) fn paint_text_field(
                 let y = rect.y + text_off_y + line_h.max(font_val) - Dp(2.0).to_px().0;
                 scene.nodes.push(SceneNode::Rect {
                     rect: repose_core::Rect {
-                        x: rect.x + sx.max(0.0),
+                        x: rect.x + (sx + align_x).max(0.0),
                         y,
                         w: (ex - sx).max(Dp(2.0).to_px().0),
                         h: Dp(2.0).to_px().0,
@@ -2946,7 +2964,7 @@ pub(crate) fn paint_text_field(
                         + if display_src.is_empty() {
                             hint_x_offset
                         } else {
-                            0.0
+                            align_x
                         },
                     y: rect.y + text_off_y,
                     w: rect.w,
@@ -3004,7 +3022,7 @@ pub(crate) fn paint_text_field(
                 let cursor_y = rect.y + text_off_y + (line_h.max(font_val) - font_val) / 2.0;
                 scene.nodes.push(SceneNode::Rect {
                     rect: repose_core::Rect {
-                        x: rect.x + cx.max(0.0),
+                        x: rect.x + (cx + align_x).max(0.0),
                         y: cursor_y,
                         w: Dp(1.0).to_px().0,
                         h: font_val,
@@ -3320,9 +3338,10 @@ pub(crate) fn paint_text_field(
                 if draw_y + lh < rect.y - 1.0 || draw_y > rect.y + rect.h + 1.0 {
                     continue;
                 }
+                let line_w = measure_text(&ln, font_val, metrics.measure_config()).content_width();
                 scene.nodes.push(SceneNode::Text {
                     rect: repose_core::Rect {
-                        x: rect.x,
+                        x: rect.x + align_offset_for(line_w, rect.w),
                         y: draw_y,
                         w: rect.w,
                         h: lh,
@@ -3350,14 +3369,17 @@ pub(crate) fn paint_text_field(
                 });
             }
         } else {
+            let rendered_value = rendered_by_vt(&text_input.value);
+            let value_w =
+                measure_text(&rendered_value, font_val, metrics.measure_config()).content_width();
             scene.nodes.push(SceneNode::Text {
                 rect: repose_core::Rect {
-                    x: rect.x,
+                    x: rect.x + align_offset_for(value_w, rect.w),
                     y: rect.y + text_off_y,
                     w: rect.w,
                     h: line_h,
                 },
-                text: Arc::from(rendered_by_vt(&text_input.value)),
+                text: Arc::from(rendered_value),
                 color: mul_alpha_color(th.on_surface, alpha_accum),
                 size: Px(font_val),
                 style: TextPaintStyle {
