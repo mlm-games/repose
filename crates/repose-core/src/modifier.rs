@@ -2629,19 +2629,20 @@ impl Modifier {
     }
     /// Compose `RowScope.weight(weight, fill)`: with `fill`, the child is
     /// forced into exactly its weighted share (zero basis); without, it keeps
-    /// its intrinsic size and grows into the share.
+    /// its intrinsic size capped at its share and does not grow into it, so
+    /// following siblings stay adjacent to the content.
     pub fn weight_with_fill(mut self, w: f32, fill: bool) -> Self {
         let w = w.max(0.0);
-        self.flex_grow = Some(w);
+        self.flex_grow = Some(if fill { w } else { 0.0 });
         self.flex_shrink = Some(1.0);
+        // Zero the automatic min size so the item may shrink below its content
+        // width (the flexbox `min-width: auto` trap). Callers that need a floor
+        // must set it *after* `weight`.
+        self.min_width = Some(Dp::ZERO);
+        self.min_height = Some(Dp::ZERO);
         if fill {
             self.flex_basis = Some(Dp::ZERO);
             self.flex_basis_content = false;
-            // Zero the automatic min size so the item may shrink below its content
-            // width (the flexbox `min-width: auto` trap). Callers that need a floor
-            // must set it *after* `weight`.
-            self.min_width = Some(Dp::ZERO);
-            self.min_height = Some(Dp::ZERO);
         } else {
             self.flex_basis = None;
             self.flex_basis_content = false;

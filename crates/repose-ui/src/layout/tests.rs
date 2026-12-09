@@ -2745,8 +2745,8 @@ fn weight_without_fill_keeps_the_intrinsic_basis() {
         .collect();
     assert_eq!(
         widths,
-        vec![125.0, 75.0],
-        "unfilled keeps basis, filled starts at zero"
+        vec![50.0, 150.0],
+        "unfilled keeps its intrinsic size, filled takes the remaining share"
     );
 }
 
