@@ -1174,8 +1174,8 @@ where
     } else {
         Some(CarouselStrategy::new(
             default_keylines.clone(),
-            available_px,
-            spacing_px,
+            available_dp,
+            spacing_dp,
         ))
     };
     let large_dp = match &strategy {
@@ -1239,7 +1239,7 @@ where
         let snap_anim = snap_anim.clone();
         let id = *instance_id;
         let boundaries: Vec<f32> = (0..count)
-            .map(|i| i as f32 * Px(unit_dp).to_px().0)
+            .map(|i| i as f32 * Dp(unit_dp).to_px().0)
             .collect();
         move |e: PointerEvent| {
             track_velocity(&drag_last, &drag_vel, e.position.x);
