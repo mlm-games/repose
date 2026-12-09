@@ -5,7 +5,6 @@ use std::rc::Rc;
 
 use repose_core::animation::{AnimatedValue, AnimationSpec, SpringSpec};
 use repose_core::*;
-use repose_ui::ViewExt;
 use repose_ui::lazy::{LazyColumn, LazyRow};
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState, LazyRowConfig};
 use repose_ui::{Box, LazyRowState, ViewExt};
@@ -85,6 +84,7 @@ fn start_horizontal_snap(
             let still = anim.update();
             let value = *anim.get();
             drop(guard);
+            tick_state.cancel_fling();
             tick_state.set_offset(value);
             if still {
                 *tick_snap.borrow_mut() = Some(anim);
