@@ -526,6 +526,14 @@ pub fn DatePicker(
     let confirm_semantics_label = confirm_label.clone();
 
     let headline_text = l10n::format_headline(year, month, day);
+    let headline_description = l10n::get_with_arg(
+        if is_input_mode {
+            MaterialString::DateInputHeadlineDescription
+        } else {
+            MaterialString::DatePickerHeadlineDescription
+        },
+        &l10n::format_headline_verbose(year, month, day),
+    );
     let title_text = if is_input_mode {
         l10n::get(MaterialString::DateInputTitle)
     } else {
@@ -606,7 +614,12 @@ pub fn DatePicker(
                 Text(headline_text)
                     .size(th.typography.headline_large)
                     .color(config.colors.header_color)
-                    .single_line(),
+                    .single_line()
+                    .semantics(
+                        Semantics::new(Role::Text)
+                            .with_label(headline_description)
+                            .with_live_region(LiveRegion::Polite),
+                    ),
             ),
             Spacer(),
             Box(Modifier::new().padding_values(PaddingValues {

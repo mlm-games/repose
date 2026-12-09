@@ -5,10 +5,11 @@ use repose_material::material3::dialog::{DatePickerDialog, DialogState, TimePick
 use repose_material::material3::{
     BottomSheet, BottomSheetConfig, Button, ButtonConfig, ButtonGroup, ButtonGroupScope,
     DatePickerDialogConfig, DatePickerState, DropdownMenu, DropdownMenuConfig, DropdownMenuEntry,
-    DropdownMenuItem, DropdownMenuSubmenu, MenuState, ModalBottomSheet, NavRailItem,
-    NavigationRail, NavigationRailConfig, SegmentConfig, SegmentedButton, SegmentedButtonConfig,
-    SheetState, SplitButtonConfig, SplitButtonLayout, SplitButtonLeadingButton,
-    SplitButtonTonalLeadingButton, SplitButtonTonalTrailingToggleButton, SplitButtonTrailingButton,
+    DropdownMenuItem, DropdownMenuSubmenu, HorizontalMultiBrowseCarousel, MenuState,
+    ModalBottomSheet, MultiBrowseCarouselConfig, NavRailItem, NavigationRail, NavigationRailConfig,
+    SegmentConfig, SegmentedButton, SegmentedButtonConfig, SheetState, SplitButtonConfig,
+    SplitButtonLayout, SplitButtonLeadingButton, SplitButtonTonalLeadingButton,
+    SplitButtonTonalTrailingToggleButton, SplitButtonTrailingButton,
     SplitButtonTrailingToggleButton, TextButton, TimePickerDialogConfig, TimePickerState,
 };
 use repose_material::{Icon, material_symbols};
@@ -20,6 +21,7 @@ material_symbols! {
     star           : '\u{F09A}',
     expand_more    : '\u{E5CF}',
 }
+use repose_ui::scroll::remember_horizontal_scroll_state;
 use repose_ui::{
     anim::{animate_f32, animate_keyframes},
     *,
@@ -52,6 +54,8 @@ pub fn screen() -> View {
     // BottomSheet state
     let sheet_state = remember(|| SheetState::new(Dp(200.0)));
     let old_sheet_state = remember(|| signal(false));
+
+    let browse_state = remember_horizontal_scroll_state("m3_multibrowse");
 
     // Date / time picker state
     let date_state = remember(|| DatePickerState::new(2026, 5, 29));
@@ -170,6 +174,36 @@ pub fn screen() -> View {
                         ),
                     )),
                     BottomSheetConfig::default(),
+                ),
+            )),
+        ),
+        Section(
+            "Multi-Browse Carousel",
+            Column(Modifier::new().padding(sp::MD).gap(sp::SM)).child((
+                HorizontalMultiBrowseCarousel(
+                    (1..=10).map(|i| format!("Item {i}")).collect::<Vec<_>>(),
+                    browse_state.clone(),
+                    |label, i| {
+                        let th = theme();
+                        let (bg, fg) = match i % 4 {
+                            0 => (th.primary_container, th.on_primary_container),
+                            1 => (th.secondary_container, th.on_secondary_container),
+                            2 => (th.tertiary_container, th.on_tertiary_container),
+                            _ => (th.error_container, th.on_error_container),
+                        };
+                        Box(Modifier::new()
+                            .fill_max_size()
+                            .background(bg)
+                            .clip_rounded(Dp(16.0))
+                            .align_items(AlignItems::CENTER)
+                            .justify_content(JustifyContent::CENTER))
+                        .child(Text(label).color(fg).size(th.typography.title_medium))
+                    },
+                    MultiBrowseCarouselConfig {
+                        modifier: Modifier::new().fill_max_width().height(Dp(160.0)),
+                        preferred_item_width: Dp(174.0),
+                        ..Default::default()
+                    },
                 ),
             )),
         ),

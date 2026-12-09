@@ -9,6 +9,7 @@ use web_time::Duration;
 use repose_core::*;
 use repose_ui::Box;
 
+use super::l10n::{self, MaterialString};
 use super::*;
 
 const WHEEL_SETTLE_MS: u64 = 150;
@@ -709,6 +710,49 @@ pub fn RangeSlider(
         host = host.enabled(false);
     }
     host = host.focusable(true);
+    let thumb_semantics = repose_ui::Row(Modifier::new().fill_max_width().fill_max_height())
+        .with_children(vec![
+            Box(Modifier::new().flex_grow(t0.max(0.0)).fill_max_height()),
+            Box(Modifier::new()
+                .width(config.thumb_width)
+                .fill_max_height()
+                .semantics(Semantics {
+                    role: Role::Slider,
+                    label: Some(l10n::get(MaterialString::SliderRangeStart)),
+                    enabled: is_enabled,
+                    value: Some(format!("{start}")),
+                    progress: Some(ProgressRangeInfo {
+                        current: start,
+                        min,
+                        max,
+                        step,
+                    }),
+                    ..Default::default()
+                })),
+            Box(Modifier::new()
+                .flex_grow((t1 - t0).max(0.0))
+                .fill_max_height()),
+            Box(Modifier::new()
+                .width(config.thumb_width)
+                .fill_max_height()
+                .semantics(Semantics {
+                    role: Role::Slider,
+                    label: Some(l10n::get(MaterialString::SliderRangeEnd)),
+                    enabled: is_enabled,
+                    value: Some(format!("{end}")),
+                    progress: Some(ProgressRangeInfo {
+                        current: end,
+                        min,
+                        max,
+                        step,
+                    }),
+                    ..Default::default()
+                })),
+            Box(Modifier::new()
+                .flex_grow((1.0 - t1).max(0.0))
+                .fill_max_height()),
+        ]);
+
     Box(host
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
             let mul_c = |c: Color| {
@@ -1117,6 +1161,7 @@ pub fn RangeSlider(
             }
         })
         .then(config.modifier))
+    .child(thumb_semantics)
     .semantics(Semantics {
         role: Role::Slider,
         enabled: is_enabled,

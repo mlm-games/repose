@@ -465,3 +465,74 @@ pub fn WideNavigationRail(
     }
     NavigationRail(selected_index, items, header, fab, config)
 }
+
+/// State for [`ModalWideNavigationRail`]: collapsed, or expanded over a scrim.
+pub struct WideNavigationRailState {
+    expanded: Signal<bool>,
+}
+
+impl Default for WideNavigationRailState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WideNavigationRailState {
+    pub fn new() -> Self {
+        Self {
+            expanded: signal(false),
+        }
+    }
+
+    pub fn is_expanded(&self) -> bool {
+        self.expanded.get()
+    }
+
+    pub fn expand(&self) {
+        self.expanded.set(true);
+    }
+
+    pub fn collapse(&self) {
+        self.expanded.set(false);
+    }
+
+    pub fn toggle(&self) {
+        self.expanded.set(!self.expanded.get());
+    }
+}
+
+/// M3 modal wide navigation rail.
+///
+/// Collapsed it renders the compact [`NavigationRail`] (or nothing when
+/// `hide_on_collapse`); expanded it covers the screen with a scrim and the
+/// expanded wide rail above it. Tapping the scrim collapses it.
+pub fn ModalWideNavigationRail(
+    state: Rc<WideNavigationRailState>,
+    selected_index: usize,
+    items: Vec<NavRailItem>,
+    header: Option<View>,
+    fab: Option<View>,
+    config: NavigationRailConfig,
+    hide_on_collapse: bool,
+) -> View {
+    if !state.is_expanded() {
+        if hide_on_collapse {
+            return Box(Modifier::new());
+        }
+        let mut collapsed = config.clone();
+        collapsed.width = NavigationRailDefaults::COLLAPSED_WIDTH;
+        return NavigationRail(selected_index, items, header, fab, collapsed);
+    }
+    let mut expanded_config = config.clone();
+    if expanded_config.width < NavigationRailDefaults::EXPANDED_MIN_WIDTH {
+        expanded_config.width = NavigationRailDefaults::EXPANDED_MIN_WIDTH;
+    }
+    let panel = wide_expanded_rail(selected_index, items, header, fab, expanded_config);
+    let collapse_state = state.clone();
+    let scrim = Box(Modifier::new()
+        .fill_max_size()
+        .background(theme().scrim.with_alpha(82))
+        .semantics(Semantics::new(Role::Button).with_label(l10n::get(MaterialString::CloseRail)))
+        .clickable(move || collapse_state.collapse()));
+    repose_ui::ZStack(Modifier::new().fill_max_size().then(config.modifier)).child((scrim, panel))
+}
