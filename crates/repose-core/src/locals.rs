@@ -7,6 +7,7 @@
 //! - `UiScale` - app-controlled UI scale multiplier (defaults to 1.0).
 //! - `TextScale` - user text scaling (defaults to 1.0).
 //! - `TextDirection` - LTR or RTL (defaults to LTR).
+//! - `Locale` - BCP-47-ish language tag for component strings (defaults to "en").
 //!
 //! Locals can be overridden for a subtree with `with_*`. If no local is set,
 //! getters fall back to global defaults (which an app can set each frame).
@@ -35,6 +36,54 @@ pub enum TextDirection {
     Rtl,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct LocaleTag(pub String);
+
+impl LocaleTag {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn language(&self) -> &str {
+        self.0
+            .split(['-', '_'])
+            .next()
+            .filter(|part| !part.is_empty())
+            .unwrap_or("en")
+    }
+}
+
+fn fingerprint_locale(value: &LocaleTag) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.0.hash(&mut hasher);
+    hasher.finish()
+}
+
+static LOCALE_DEFAULT: OnceLock<RwLock<String>> = OnceLock::new();
+
+fn locale_default() -> String {
+    LOCALE_DEFAULT
+        .get_or_init(|| RwLock::new("en".to_string()))
+        .read()
+        .clone()
+}
+
+/// Set the global default locale tag used when no local `LocaleTag` is active.
+pub fn set_locale_default(tag: impl AsRef<str>) {
+    let tag = tag.as_ref();
+    let changed = {
+        let mut guard = LOCALE_DEFAULT
+            .get_or_init(|| RwLock::new("en".to_string()))
+            .write();
+        let changed = guard.as_str() != tag;
+        *guard = tag.to_string();
+        changed
+    };
+    if changed {
+        crate::request_frame();
+    }
+}
+
 thread_local! {
     static LOCALS_STACK: RefCell<Vec<HashMap<TypeId, Rc<dyn Any>>>> = RefCell::new(Vec::new());
     static THEME_FINGERPRINT: Cell<Option<(Theme, u64)>> = const { Cell::new(None) };
@@ -56,9 +105,10 @@ pub(crate) enum LocalId {
     Indication,
     InputMode,
     TextStyle,
+    Locale,
 }
 
-const LOCAL_COUNT: usize = LocalId::TextStyle as usize + 1;
+const LOCAL_COUNT: usize = LocalId::Locale as usize + 1;
 
 impl LocalId {
     fn index(self) -> usize {
@@ -869,6 +919,16 @@ pub fn with_text_direction<R>(dir: TextDirection, f: impl FnOnce() -> R) -> R {
     })
 }
 
+pub fn with_locale<R>(tag: impl AsRef<str>, f: impl FnOnce() -> R) -> R {
+    with_locals_frame(|| {
+        set_local_boxed(
+            TypeId::of::<LocaleTag>(),
+            Box::new(LocaleTag(tag.as_ref().to_string())),
+        );
+        f()
+    })
+}
+
 pub fn with_window_insets<R>(insets: WindowInsets, f: impl FnOnce() -> R) -> R {
     with_locals_frame(|| {
         set_local_boxed(TypeId::of::<WindowInsets>(), Box::new(insets));
@@ -1319,6 +1379,12 @@ pub fn text_direction() -> TextDirection {
     value
 }
 
+pub fn locale() -> LocaleTag {
+    let value = get_local::<LocaleTag>().unwrap_or_else(|| LocaleTag(locale_default()));
+    record_local(LocalId::Locale, &value, fingerprint_locale);
+    value
+}
+
 pub(crate) fn local_fingerprint(id: usize) -> u64 {
     match id {
         id if id == LocalId::Theme.index() => {
@@ -1371,6 +1437,9 @@ pub(crate) fn local_fingerprint(id: usize) -> u64 {
             fingerprint_input_mode(crate::input::input_mode())
         }
         id if id == LocalId::TextStyle.index() => fingerprint_text_style(&raw_text_style()),
+        id if id == LocalId::Locale.index() => fingerprint_locale(
+            &get_local::<LocaleTag>().unwrap_or_else(|| LocaleTag(locale_default())),
+        ),
         _ => 0,
     }
 }

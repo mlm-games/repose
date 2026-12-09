@@ -6,6 +6,7 @@ use std::rc::Rc;
 use repose_core::*;
 use repose_ui::{Box, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack, anim::animate_f32};
 
+use super::l10n::{self, MaterialString};
 use super::*;
 
 struct TimeParts {
@@ -207,8 +208,8 @@ fn time_selector_box(
     colors: &TimePickerColors,
 ) -> View {
     let label = match field {
-        TimePickerField::Hour => "Hour",
-        TimePickerField::Minute => "Minute",
+        TimePickerField::Hour => l10n::get(MaterialString::TimePickerHourSelection),
+        TimePickerField::Minute => l10n::get(MaterialString::TimePickerMinuteSelection),
     };
     let (bg, fg) = if active {
         (
@@ -272,13 +273,14 @@ fn period_toggle(
     height: f32,
 ) -> View {
     let is_am = state.is_am.get();
+    let date_data = l10n::date_data();
     let outline = colors.period_selector_border_color;
     let radius = theme().shapes.small;
     let mut halves: Vec<View> = Vec::new();
     for seg_am in [true, false] {
         let selected = seg_am == is_am;
         let st = state.clone();
-        let label = if seg_am { "AM" } else { "PM" };
+        let label = if seg_am { date_data.am } else { date_data.pm };
         halves.push(
             Box(Modifier::new()
                 .flex_grow(1.0)
@@ -718,7 +720,11 @@ pub fn TimePicker(
                 label: Some("Time picker".into()),
                 value: Some(format!(
                     "{hour_str}:{min_str} {}",
-                    if is_am { "AM" } else { "PM" }
+                    if is_am {
+                        l10n::date_data().am
+                    } else {
+                        l10n::date_data().pm
+                    }
                 )),
                 ..Default::default()
             }),
@@ -733,8 +739,13 @@ pub fn TimePicker(
             if config.show_mode_toggle {
                 let mode = state.display_mode.get();
                 let (glyph, label) = match mode {
-                    TimePickerDisplayMode::Dial => ("\u{2328}", "Switch to input"),
-                    TimePickerDisplayMode::Input => ("\u{25f7}", "Switch to picker"),
+                    TimePickerDisplayMode::Dial => (
+                        "\u{2328}",
+                        l10n::get(MaterialString::TimePickerToggleKeyboard),
+                    ),
+                    TimePickerDisplayMode::Input => {
+                        ("\u{25f7}", l10n::get(MaterialString::TimePickerToggleTouch))
+                    }
                 };
                 Box(Modifier::new()
                     .padding(Dp(8.0))
@@ -947,8 +958,8 @@ impl Default for TimeInputConfig {
     fn default() -> Self {
         Self {
             modifier: Modifier::new(),
-            hour_label: "Hour".into(),
-            minute_label: "Minute".into(),
+            hour_label: l10n::get(MaterialString::TimePickerHour),
+            minute_label: l10n::get(MaterialString::TimePickerMinute),
         }
     }
 }
@@ -1019,8 +1030,8 @@ fn time_input_field(
         })
     };
     let label = match field {
-        TimePickerField::Hour => "Hour",
-        TimePickerField::Minute => "Minute",
+        TimePickerField::Hour => l10n::get(MaterialString::TimePickerHourSelection),
+        TimePickerField::Minute => l10n::get(MaterialString::TimePickerMinuteSelection),
     };
     let input_view = View::new(0, ViewKind::Box)
         .modifier(
@@ -1146,7 +1157,7 @@ pub fn TimeInput(state: Rc<TimePickerState>, config: TimeInputConfig) -> View {
             hour_raw_text,
             raw_hour.clone(),
             &config.hour_label,
-            "Hour must be 1\u{2013}12",
+            &l10n::get(MaterialString::TimePickerHourError),
             hour_valid,
             hour_focus.clone(),
             hour_selected,
@@ -1168,7 +1179,7 @@ pub fn TimeInput(state: Rc<TimePickerState>, config: TimeInputConfig) -> View {
             minute_raw_text,
             raw_minute.clone(),
             &config.minute_label,
-            "Minute must be 0\u{2013}59",
+            &l10n::get(MaterialString::TimePickerMinuteError),
             minute_valid,
             minute_focus.clone(),
             minute_selected,

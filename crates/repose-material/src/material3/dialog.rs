@@ -11,6 +11,7 @@ use web_time::Duration;
 
 use super::AlertDialogDefaults;
 use super::DatePickerDefaults;
+use super::l10n::{self, MaterialString};
 use super::{DatePicker, DatePickerConfig, DatePickerState};
 use super::{TimePicker, TimePickerConfig, TimePickerDisplayMode, TimePickerState};
 
@@ -1022,8 +1023,8 @@ pub fn TimePickerDialog(
     };
     let title_view = config.title.clone().unwrap_or_else(|| {
         let title_text = match picker_state.display_mode.get() {
-            TimePickerDisplayMode::Dial => "Select time",
-            TimePickerDisplayMode::Input => "Enter time",
+            TimePickerDisplayMode::Dial => l10n::get(MaterialString::TimePickerDialogTitle),
+            TimePickerDisplayMode::Input => l10n::get(MaterialString::TimeInputDialogTitle),
         };
         Text(title_text)
             .size(theme().typography.label_medium)

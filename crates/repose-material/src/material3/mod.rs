@@ -17,6 +17,7 @@ mod divider;
 mod dropdown_menu;
 mod fab;
 mod icon_button;
+mod l10n;
 mod list_item;
 mod nav_bar;
 mod nav_drawer;

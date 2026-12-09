@@ -9,6 +9,7 @@ use repose_ui::{
     anim::{animate_color, animate_f32_from},
 };
 
+use super::l10n::{self, MaterialString};
 use super::*;
 
 struct DateParts {
@@ -233,29 +234,6 @@ pub fn today_date() -> (i32, u32, u32) {
     (today.year, today.month, today.day)
 }
 
-const MONTH_NAMES: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
-const DOW_HEADERS: [&str; 7] = ["S", "M", "T", "W", "T", "F", "S"];
-
-const MONTH_ABBR: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-
-const DOW_ABBR: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
 const YEAR_RANGE_FIRST: i32 = 1900;
 const YEAR_RANGE_LAST: i32 = 2100;
 
@@ -319,7 +297,7 @@ impl Default for DatePickerConfig {
 
 fn navigation_button(
     instance_key: &str,
-    label: &'static str,
+    label: String,
     glyph: &str,
     color: Color,
     enabled: bool,
@@ -547,24 +525,23 @@ pub fn DatePicker(
     let dismiss_semantics_label = dismiss_label.clone();
     let confirm_semantics_label = confirm_label.clone();
 
-    let dow_index = ((start_dow + day - 1) % 7) as usize;
-    let headline_text = format!(
-        "{}, {} {}, {}",
-        DOW_ABBR[dow_index],
-        MONTH_ABBR[(month - 1) as usize],
-        day,
-        year
-    );
+    let headline_text = l10n::format_headline(year, month, day);
     let title_text = if is_input_mode {
-        "Enter date"
+        l10n::get(MaterialString::DateInputTitle)
     } else {
-        "Select date"
+        l10n::get(MaterialString::DatePickerTitle)
     };
     let mode_toggle: View = if config.show_mode_toggle {
         let (glyph, label) = if is_input_mode {
-            ("\u{229e}", "Switch to date picker")
+            (
+                "\u{229e}",
+                l10n::get(MaterialString::DatePickerSwitchToCalendarMode),
+            )
         } else {
-            ("\u{270e}", "Switch to input")
+            (
+                "\u{270e}",
+                l10n::get(MaterialString::DatePickerSwitchToInputMode),
+            )
         };
         let toggle = input_mode.clone();
         Box(Modifier::new()
@@ -647,7 +624,11 @@ pub fn DatePicker(
         .height(Dp(1.0))
         .background(theme().outline_variant));
 
-    let month_year_label = format!("{} {}", MONTH_NAMES[(month - 1) as usize], year);
+    let month_year_label = format!(
+        "{} {}",
+        l10n::date_data().months_long[(month - 1) as usize],
+        year
+    );
     let menu_label = month_year_label.clone();
     let month_button = Box(Modifier::new()
         .padding_values(PaddingValues {
@@ -694,7 +675,7 @@ pub fn DatePicker(
             Row(Modifier::new().align_items(AlignItems::CENTER)).child((
                 navigation_button(
                     &instance_key,
-                    "Previous month",
+                    l10n::get(MaterialString::DatePickerSwitchToPreviousMonth),
                     "\u{2039}",
                     config.colors.navigation_color,
                     prev_enabled,
@@ -702,7 +683,7 @@ pub fn DatePicker(
                 ),
                 navigation_button(
                     &instance_key,
-                    "Next month",
+                    l10n::get(MaterialString::DatePickerSwitchToNextMonth),
                     "\u{203a}",
                     config.colors.navigation_color,
                     next_enabled,
@@ -718,7 +699,7 @@ pub fn DatePicker(
         .child((month_button, arrows))
     };
 
-    let start_dow = (start_dow + 1) % 7;
+    let start_dow = (start_dow + 7 - l10n::date_data().first_day_of_week as u32) % 7;
 
     let content: View = if is_input_mode {
         Box(Modifier::new()
@@ -772,7 +753,10 @@ pub fn DatePicker(
                             })
                             .semantics(Semantics {
                                 role: Role::Button,
-                                label: Some(y.to_string()),
+                                label: Some(l10n::get_with_arg(
+                                    MaterialString::DatePickerNavigateToYearDescription,
+                                    &y.to_string(),
+                                )),
                                 enabled: true,
                                 selected: Some(selected),
                                 ..Default::default()
@@ -880,8 +864,8 @@ pub fn DatePicker(
         .child({
             let slot = Dp(48.0);
             let mut rows: Vec<View> = Vec::new();
-            let dow_headers: Vec<View> = DOW_HEADERS
-                .iter()
+            let dow_headers: Vec<View> = l10n::weekday_headers(true)
+                .into_iter()
                 .map(|d| {
                     Box(Modifier::new()
                         .size(slot, slot)
@@ -1226,7 +1210,8 @@ pub fn DateRangePicker(
     let year = state.year.get();
     let month = state.month.get().clamp(1, 12);
     let dim = days_in_month(year, month);
-    let start_dow = (first_day_of_month(year, month) + 1) % 7;
+    let start_dow =
+        (first_day_of_month(year, month) + 7 - l10n::date_data().first_day_of_week as u32) % 7;
     let today = today_date();
     let (start, end) = (state.start.get(), state.end.get());
     let (lo, hi) = match (start, end) {
@@ -1301,18 +1286,22 @@ pub fn DateRangePicker(
         .child((
             navigation_button(
                 &instance_key,
-                "Previous month",
+                l10n::get(MaterialString::DatePickerSwitchToPreviousMonth),
                 "\u{2039}",
                 config.colors.navigation_color,
                 prev_enabled,
                 prev_month,
             ),
-            Text(format!("{} {}", MONTH_NAMES[(month - 1) as usize], year))
-                .size(th.typography.title_small)
-                .color(config.colors.header_color),
+            Text(format!(
+                "{} {}",
+                l10n::date_data().months_long[(month - 1) as usize],
+                year
+            ))
+            .size(th.typography.title_small)
+            .color(config.colors.header_color),
             navigation_button(
                 &instance_key,
-                "Next month",
+                l10n::get(MaterialString::DatePickerSwitchToNextMonth),
                 "\u{203a}",
                 config.colors.navigation_color,
                 next_enabled,
@@ -1328,8 +1317,8 @@ pub fn DateRangePicker(
                     .height(slot)
                     .justify_content(JustifyContent::SPACE_EVENLY))
                 .with_children(
-                    DOW_HEADERS
-                        .iter()
+                    l10n::weekday_headers(true)
+                        .into_iter()
                         .map(|d| {
                             Box(Modifier::new()
                                 .size(slot, slot)
