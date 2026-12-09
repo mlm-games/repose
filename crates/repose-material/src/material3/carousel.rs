@@ -1151,29 +1151,20 @@ where
     let count = items.len();
     let instance_id = remember(unique_component_id);
     let viewport_w = remember_mutable_with_key(format!("mcarousel_vw_{}", *instance_id), || 0.0f32);
-    let spacing_px = config.item_spacing.to_px().0;
-    let preferred_px = config.preferred_item_width.to_px().0;
-    let measured_px = *viewport_w.get();
-    let available_px = if measured_px > 0.0 {
-        measured_px
-    } else {
-        state.viewport_width()
-    };
-    log::info!(
-        "mcarousel compose available={available_px} state_vp={}",
-        state.viewport_width()
-    );
-    let scroll_offset = state.get();
+    let spacing_dp = config.item_spacing.0;
+    let preferred_dp = config.preferred_item_width.0;
+    let available_dp = *viewport_w.get();
+    let scroll_offset = Px(state.get()).to_dp().0;
 
-    let default_keylines = if available_px > 0.0 {
+    let default_keylines = if available_dp > 0.0 {
         multi_browse_keyline_list(
-            available_px,
-            preferred_px,
-            spacing_px,
+            available_dp,
+            preferred_dp,
+            spacing_dp,
             count,
-            config.min_small_item_width.to_px().0,
-            config.max_small_item_width.to_px().0,
-            Dp(10.0).to_px().0,
+            config.min_small_item_width.0,
+            config.max_small_item_width.0,
+            10.0,
         )
     } else {
         Vec::new()
@@ -1187,28 +1178,28 @@ where
             spacing_px,
         ))
     };
-    let large_px = match &strategy {
+    let large_dp = match &strategy {
         Some(s) => {
             let focal = kl_first_focal_index(&s.default_keylines).max(0) as usize;
             if s.default_keylines.is_empty() {
-                preferred_px.max(1.0)
+                preferred_dp.max(1.0)
             } else {
                 s.default_keylines[focal].size.max(1.0)
             }
         }
-        None => preferred_px.max(1.0),
+        None => preferred_dp.max(1.0),
     };
-    let unit_px = large_px + spacing_px;
-    let max_scroll_px = if count == 0 {
+    let unit_dp = large_dp + spacing_dp;
+    let max_scroll_dp = if count == 0 {
         0.0
     } else {
-        (count as f32 * large_px + (count - 1) as f32 * spacing_px - available_px).max(0.0)
+        (count as f32 * large_dp + (count - 1) as f32 * spacing_dp - available_dp).max(0.0)
     };
     let keylines: Option<Vec<Keyline>> = strategy
         .as_ref()
-        .map(|s| s.keyline_list_for_scroll_offset(scroll_offset, max_scroll_px));
-    let current_page = if unit_px > 0.0 && count > 0 {
-        ((scroll_offset / unit_px).round() as i32).clamp(0, count as i32 - 1) as usize
+        .map(|s| s.keyline_list_for_scroll_offset(scroll_offset, max_scroll_dp));
+    let current_page = if unit_dp > 0.0 && count > 0 {
+        ((scroll_offset / unit_dp).round() as i32).clamp(0, count as i32 - 1) as usize
     } else {
         0
     };
@@ -1247,10 +1238,12 @@ where
         let state = state.clone();
         let snap_anim = snap_anim.clone();
         let id = *instance_id;
-        let boundaries: Vec<f32> = (0..count).map(|i| i as f32 * unit_px).collect();
+        let boundaries: Vec<f32> = (0..count)
+            .map(|i| i as f32 * Px(unit_dp).to_px().0)
+            .collect();
         move |e: PointerEvent| {
             track_velocity(&drag_last, &drag_vel, e.position.x);
-            if boundaries.is_empty() || unit_px <= 0.0 {
+            if boundaries.is_empty() || unit_dp <= 0.0 {
                 return;
             }
             let current = state.get();
@@ -1267,20 +1260,19 @@ where
         }
     };
 
-    let large_dp = Px(large_px).to_dp();
-    let total_px = if count == 0 {
+    let total_dp = if count == 0 {
         0.0
     } else {
-        count as f32 * large_px + (count - 1) as f32 * spacing_px
+        count as f32 * large_dp + (count - 1) as f32 * spacing_dp
     };
     let children: Vec<View> = items
         .into_iter()
         .enumerate()
         .map(|(i, item)| {
-            let unadjusted_left = i as f32 * unit_px;
-            let unadjusted_center = unadjusted_left + large_px / 2.0 - scroll_offset;
+            let unadjusted_left = i as f32 * unit_dp;
+            let unadjusted_center = unadjusted_left + large_dp / 2.0 - scroll_offset;
             let mut translation = 0.0f32;
-            let mut mask_size = large_px;
+            let mut mask_size = large_dp;
             if let Some(klist) = &keylines {
                 if !klist.is_empty() {
                     let before = keyline_before(klist, unadjusted_center);
@@ -1303,19 +1295,19 @@ where
                     mask_size = interp.size;
                 }
             }
-            let mask_left = large_px / 2.0 - mask_size / 2.0;
-            let mask_right = large_px / 2.0 + mask_size / 2.0;
+            let mask_left = large_dp / 2.0 - mask_size / 2.0;
+            let mask_right = large_dp / 2.0 + mask_size / 2.0;
             let distance = (i as i32 - current_page as i32).abs() as f32;
             let mut item_modifier = Modifier::new()
-                .width(large_dp)
+                .width(Dp(large_dp))
                 .fill_max_height()
-                .offset(Px(unadjusted_left + translation).to_dp(), Dp::ZERO)
+                .offset(Dp(unadjusted_left + translation), Dp::ZERO)
                 .z_index(1.0 / (1.0 + distance));
             if keylines.is_some() {
                 item_modifier = item_modifier.clip_rect(
-                    Px(mask_left).to_dp(),
+                    Dp(mask_left),
                     Dp::ZERO,
-                    Px(mask_right).to_dp(),
+                    Dp(mask_right),
                     Dp(100000.0),
                     ClipOp::Intersect,
                 );
@@ -1323,20 +1315,16 @@ where
             repose_ui::Box(item_modifier).child(item_builder(item, i))
         })
         .collect();
-    let content = repose_ui::Box(
-        Modifier::new()
-            .width(Px(total_px).to_dp())
-            .fill_max_height(),
-    )
-    .with_children(children);
+    let content = repose_ui::Box(Modifier::new().width(Dp(total_dp)).fill_max_height())
+        .with_children(children);
     let viewport_modifier = config.modifier;
     let scroller =
         repose_ui::scroll::HorizontalScrollArea(viewport_modifier, state.clone(), content);
     Box(Modifier::new()
+        .fill_max_width()
         .on_size_changed({
             let viewport_w = viewport_w.clone();
             move |size| {
-                log::info!("mcarousel wrapper size {}x{}", size.x, size.y);
                 if size.x.is_finite() {
                     viewport_w.set_neq(size.x);
                 }
