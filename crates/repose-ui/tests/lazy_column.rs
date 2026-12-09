@@ -219,3 +219,76 @@ fn distant_scroll_target_uses_measured_geometry_in_both_directions() {
         assert_eq!((rect.x, rect.w), (17.0, 224.0));
     }
 }
+
+#[test]
+fn scroll_to_item_after_replacement_in_reverse_list() {
+    let state = Rc::new(LazyColumnState::new());
+    let mut engine = LayoutEngine::new();
+    let build = |items: Vec<u8>| {
+        LazyColumn(
+            items,
+            |i| u64::from(*i),
+            |i, _| {
+                RBox(
+                    Modifier::new()
+                        .fill_max_width()
+                        .height(Dp(30.0 + f32::from(i % 3) * 85.0))
+                        .background(Color(i, 47, 83, 255)),
+                )
+            },
+            LazyColumnConfig {
+                state: state.clone(),
+                modifier: Modifier::new().fill_max_size(),
+                content_padding: PaddingValues {
+                    top: Dp(8.0),
+                    bottom: Dp(8.0),
+                    ..Default::default()
+                },
+                reverse_layout: true,
+                ..Default::default()
+            },
+        )
+    };
+    let initial: Vec<u8> = (100..200u8).rev().collect();
+    let view = build(initial.clone());
+    let (scene, hits) = frame(&mut engine, &view, 250);
+    let rects = message_rects(&scene);
+    assert!(!rects.is_empty(), "initial list painted nothing: {rects:?}");
+    for _ in 0..3 {
+        let scroll = hits.iter().find_map(|hit| hit.on_scroll.as_ref()).unwrap();
+        scroll(Vec2 { x: 0.0, y: -85.0 });
+        let (next_scene, next_hits) = frame(&mut engine, &view, 250);
+        let _ = next_scene;
+        let _ = &next_hits;
+    }
+
+    let window: Vec<u8> = (135..165u8).rev().collect();
+    let target_value = 150u8;
+    let target_index = window.iter().position(|v| *v == target_value).unwrap();
+    let view = build(window);
+    state.scroll_to_item(target_index, 0.0);
+    for _ in 0..3 {
+        let _ = frame(&mut engine, &view, 250);
+    }
+    let (scene, _) = frame(&mut engine, &view, 250);
+    let rects = message_rects(&scene);
+    let (_, rect) = rects
+        .iter()
+        .find(|(i, _)| *i == target_value)
+        .expect("target item painted after replacement scroll");
+    assert!(
+        rect.y >= -1.0 && rect.y + rect.h <= 281.0,
+        "target outside viewport: {rect:?} in {rects:?}"
+    );
+    assert!(
+        rects.len() >= 3,
+        "only {} items painted after replacement scroll: {rects:?}",
+        rects.len()
+    );
+    for pair in rects.windows(2) {
+        assert!(
+            (pair[1].1.y - (pair[0].1.y + pair[0].1.h)).abs() <= 1.0,
+            "gap between painted items: {pair:?}"
+        );
+    }
+}

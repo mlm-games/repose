@@ -1082,8 +1082,10 @@ impl LazyColumnState {
     }
 
     pub fn scroll_to_item(&self, index: usize, scroll_offset_px: f32) {
+        self.core.anim.borrow_mut().take();
+        self.core.cancel_fling();
+        self.core.pending_fling.set(0.0);
         if self.measured_layout.get() {
-            self.core.anim.borrow_mut().take();
             self.pending_item_scroll
                 .set(Some((index, scroll_offset_px, false)));
             request_frame();
@@ -1109,6 +1111,8 @@ impl LazyColumnState {
     }
 
     pub fn animate_scroll_to_item(&self, index: usize, scroll_offset_px: f32) {
+        self.core.cancel_fling();
+        self.core.pending_fling.set(0.0);
         if let Some(target) = self.scroll_target(index, scroll_offset_px) {
             self.core
                 .animate_offset_to(target, self.core.axis.content.get());
@@ -1322,6 +1326,9 @@ impl LazyRowState {
     }
 
     pub fn scroll_to_item(&self, index: usize, extra_offset_px: f32) {
+        self.core.anim.borrow_mut().take();
+        self.core.cancel_fling();
+        self.core.pending_fling.set(0.0);
         if let Some(left) = self.offset_for_index(index) {
             self.core.clear_anchor();
             self.core
@@ -1334,6 +1341,8 @@ impl LazyRowState {
     }
 
     pub fn animate_scroll_to_item(&self, index: usize, extra_offset_px: f32) {
+        self.core.cancel_fling();
+        self.core.pending_fling.set(0.0);
         if let Some(left) = self.offset_for_index(index) {
             self.core
                 .animate_offset_to(left + extra_offset_px, self.core.axis.content.get());
