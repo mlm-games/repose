@@ -1150,9 +1150,19 @@ where
 {
     let count = items.len();
     let instance_id = remember(unique_component_id);
+    let viewport_w = remember_mutable_with_key(format!("mcarousel_vw_{}", *instance_id), || 0.0f32);
     let spacing_px = config.item_spacing.to_px().0;
     let preferred_px = config.preferred_item_width.to_px().0;
-    let available_px = state.viewport_width();
+    let measured_px = *viewport_w.get();
+    let available_px = if measured_px > 0.0 {
+        measured_px
+    } else {
+        state.viewport_width()
+    };
+    log::info!(
+        "mcarousel compose available={available_px} state_vp={}",
+        state.viewport_width()
+    );
     let scroll_offset = state.get();
 
     let default_keylines = if available_px > 0.0 {
@@ -1323,6 +1333,15 @@ where
     let scroller =
         repose_ui::scroll::HorizontalScrollArea(viewport_modifier, state.clone(), content);
     Box(Modifier::new()
+        .on_size_changed({
+            let viewport_w = viewport_w.clone();
+            move |size| {
+                log::info!("mcarousel wrapper size {}x{}", size.x, size.y);
+                if size.x.is_finite() {
+                    viewport_w.set_neq(size.x);
+                }
+            }
+        })
         .on_pointer_down(on_down)
         .on_pointer_move(on_move)
         .on_pointer_up(on_up)
