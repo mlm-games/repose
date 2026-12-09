@@ -1307,6 +1307,10 @@ impl HorizontalScrollState {
         self.reversed.set(reversed);
     }
 
+    pub fn viewport_width(&self) -> f32 {
+        self.viewport_width.get()
+    }
+
     pub fn set_viewport_width(&self, w: f32) {
         let w = w.max(0.0);
         if (self.viewport_width.get() - w).abs() > 0.5 {
