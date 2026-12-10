@@ -769,9 +769,12 @@ fn init_provider_sync() -> font_awl::Provider {
     provider.load_bundled_fonts();
     static MATERIAL_SYMBOLS_TTF: &[u8] = include_bytes!("assets/MaterialSymbolsOutlined.ttf");
     register_asset_if_missing(&mut provider, MATERIAL_SYMBOLS_TTF);
-    static MATERIAL_SYMBOLS_FILLED_TTF: &[u8] =
-        include_bytes!("assets/MaterialSymbolsFilled.ttf");
-    register_asset_if_missing(&mut provider, MATERIAL_SYMBOLS_FILLED_TTF);
+    #[cfg(feature = "symbols-filled")]
+    {
+        static MATERIAL_SYMBOLS_FILLED_TTF: &[u8] =
+            include_bytes!("assets/MaterialSymbolsFilled.ttf");
+        register_asset_if_missing(&mut provider, MATERIAL_SYMBOLS_FILLED_TTF);
+    }
     // The emoji font comes from `font-awl`'s bundled set via the `emoji`
     // feature.
     // Also excluded from wasm, where the on-demand downloader fetches a
