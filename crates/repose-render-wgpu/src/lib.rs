@@ -7398,7 +7398,7 @@ impl WgpuSceneRenderer {
             self.mark_atlas_mask_failure(keyp);
             return None;
         }
-        let Some(expected) = checked_image_bytes_usize(w, h, if keyp.lcd { 4 } else { 1 }) else {
+        let Ok(expected) = checked_image_bytes_usize(w, h, if keyp.lcd { 4 } else { 1 }) else {
             self.mark_atlas_mask_failure(keyp);
             return None;
         };
