@@ -9876,6 +9876,9 @@ impl WgpuSceneRenderer {
             .as_ref()
             .filter(|(key, _)| *key == retained_key)
             .map(|(_, passes)| passes.clone());
+        let fb_w = self.output_width as f32;
+        let fb_h = self.output_height as f32;
+        let mut flatten_ids_used: Vec<u32> = Vec::new();
         let mut passes: Vec<Pass>;
         let retained_hit = if let Some(cached) = retained_clone {
             passes = cached;
@@ -9944,9 +9947,6 @@ impl WgpuSceneRenderer {
                 }
                 (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32)
             }
-
-            let fb_w = self.output_width as f32;
-            let fb_h = self.output_height as f32;
 
             passes = Vec::with_capacity(1);
             let clear_color = clear_color_override
@@ -10112,7 +10112,6 @@ impl WgpuSceneRenderer {
             let mut transform_stack: Vec<Transform> = vec![Transform::identity()];
             let mut flatten_stack: Vec<FlattenRecord> = Vec::new();
             let mut flatten_id_head: u32 = FLATTEN_ID_BASE;
-            let mut flatten_ids_used: Vec<u32> = Vec::new();
             let mut scissor_stack: Vec<repose_core::Rect> = Vec::with_capacity(8);
             let mut active_clips: Vec<ActiveClip> = Vec::with_capacity(8);
             let mut root_clip_rect = repose_core::Rect {
