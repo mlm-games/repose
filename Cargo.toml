@@ -86,7 +86,7 @@ swash = "0.2"
 
 rlobkit-app-events = { version = "0.8", default-features = false }
 web-time = "1"
-web-workers = "0.3"
+web-workers = "0.3.7"
 rustc-hash = "2.1"
 rapidhash = "4.5"
 webbrowser = "1.2"
