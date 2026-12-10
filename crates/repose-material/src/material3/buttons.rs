@@ -268,7 +268,9 @@ pub fn Button(
     } else {
         ButtonDefaults::CONTENT_PADDING
     });
-    button_impl(
+    let long_click = config.on_long_click.clone();
+    let enabled = config.enabled;
+    let view = button_impl(
         modifier.then(config.modifier),
         on_click,
         content,
@@ -282,7 +284,14 @@ pub fn Button(
         config.shape_radius,
         config.enabled,
         config.interaction_source.clone(),
-    )
+    );
+    match long_click {
+        Some(callback) if enabled => View {
+            modifier: view.modifier.on_long_click(move || callback()),
+            ..view
+        },
+        _ => view,
+    }
 }
 
 /// M3 Filled Tonal Button - uses secondary container colors.
