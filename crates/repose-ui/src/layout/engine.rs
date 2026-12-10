@@ -60,6 +60,23 @@ impl LayoutEngine {
         repose_text::begin_frame();
         self.stats = LayoutStats::default();
         self.graphics_scope_epoch = self.graphics_scope_epoch.wrapping_add(1);
+        let mut interactions_hash = interactions
+            .hover
+            .unwrap_or(0)
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        for id in interactions
+            .hover_ancestors
+            .iter()
+            .chain(interactions.pressed.iter())
+        {
+            interactions_hash ^= id.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            interactions_hash = interactions_hash.rotate_left(7);
+        }
+        interactions_hash ^= focused.unwrap_or(0).wrapping_mul(0x94d0_49bb_1331_11eb);
+        if interactions_hash != self.last_interactions_hash {
+            self.last_interactions_hash = interactions_hash;
+            self.scene_generation = self.scene_generation.wrapping_add(1);
+        }
 
         // 0a. Reset per-frame state
         self.focus_group_stack.clear();
@@ -96,6 +113,7 @@ impl LayoutEngine {
         let size_changed = self.last_size_px != Some(size_px);
         if has_paint_mutation || size_changed {
             self.paint_generation = self.paint_generation.wrapping_add(1);
+            self.scene_generation = self.scene_generation.wrapping_add(1);
         }
         let has_tree_mutation =
             !self.tree.dirty_nodes().is_empty() || !self.tree.removed_ids.is_empty();
@@ -273,6 +291,7 @@ impl LayoutEngine {
                 self.layout_valid = true;
                 self.last_size_px = Some(size_px);
                 self.stats.layout_misses += 1;
+                self.scene_generation = self.scene_generation.wrapping_add(1);
             } else {
                 self.stats.layout_hits += 1;
             }
@@ -288,9 +307,26 @@ impl LayoutEngine {
             }
         }
         self.stats.layout_time_ms = (web_time::Instant::now() - start).as_secs_f32() * 1000.0;
+        self.stats.scene_generation = self.scene_generation;
 
         // 4.5. Advance scroll physics (pre-paint, so paint only reads offset)
         self.walk_tick(root_node_id);
+        let has_scroll_tick = self.scroll_node_ids.iter().any(|id| {
+            self.tree.get(*id).is_some_and(|n| {
+                n.modifier
+                    .scroll
+                    .as_ref()
+                    .is_some_and(|scroll| match scroll {
+                        ScrollBinding::Vertical(binding)
+                        | ScrollBinding::Horizontal(binding)
+                        | ScrollBinding::Both(binding) => binding.tick.is_some(),
+                    })
+            })
+        });
+        if has_scroll_tick {
+            self.scene_generation = self.scene_generation.wrapping_add(1);
+            self.stats.scene_generation = self.scene_generation;
+        }
 
         // 5. Paint
         let t_paint = web_time::Instant::now();
@@ -501,6 +537,8 @@ impl LayoutEngine {
             next_view_id: 1,
             layer_id_counter: 0,
             paint_generation: 0,
+            scene_generation: 0,
+            last_interactions_hash: 0,
             graphics_scope_epoch: 0,
             prev_focused: None,
             focus_callbacks: FxHashMap::default(),

@@ -1809,6 +1809,7 @@ impl ApplicationHandler<()> for App {
                 self.apply_frame_cursor_grab(&window, output.platform.cursor_grab);
                 self.sync_text_agent(&window, &output.platform);
 
+                let ime_allowed = output.platform.ime_allowed;
                 let frame = output.into_shared_frame();
                 self.rt.after_compose_shared(frame.clone(), scale);
                 let inspector_active = self
@@ -1825,6 +1826,15 @@ impl ApplicationHandler<()> for App {
                     repose_core::dnd::overlay_drag_indicator(scene, self.rt.mouse_pos_px, false);
                 }
                 let _ = take_present_request();
+                if let Some(backend) = self.backend.borrow_mut().as_mut() {
+                    let generation = repose_ui::last_layout_stats().scene_generation;
+                    let generation = if overlay.is_some() || ime_allowed {
+                        generation.wrapping_add(backend.frame_index())
+                    } else {
+                        generation
+                    };
+                    backend.set_scene_generation(generation);
+                }
                 let presented = if let Some(backend) = self.backend.borrow_mut().as_mut() {
                     backend.frame(
                         overlay.as_ref().unwrap_or(&frame.scene),

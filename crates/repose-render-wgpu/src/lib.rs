@@ -272,6 +272,19 @@ pub struct RenderStats {
     pub uploaded_bytes: u64,
     pub build_ms: f32,
     pub present_ms: f32,
+    pub retained: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RetainedKey {
+    generation: u64,
+    width: u32,
+    height: u32,
+    output_format: wgpu::TextureFormat,
+    surface_format: wgpu::TextureFormat,
+    msaa_samples: u32,
+    working_space_msaa_samples: u32,
+    working_space: bool,
 }
 
 pub struct WgpuSceneRenderer {
@@ -464,6 +477,8 @@ pub struct WgpuSceneRenderer {
     frame_active: bool,
     last_render_error: Option<String>,
     last_render_stats: RenderStats,
+    scene_generation: u64,
+    retained_passes: Option<(RetainedKey, Vec<Pass>)>,
 }
 
 pub struct WgpuSurfaceBackend {
@@ -2177,6 +2192,7 @@ fn forward_rs_mat(transform: &Transform) -> [f32; 4] {
 }
 
 /// A segment of the frame that draws into a single render target.
+#[derive(Clone)]
 struct Pass {
     id: u64,
     target: PassTarget,
@@ -2244,6 +2260,7 @@ const STENCIL_BASE: u32 = 128;
 const STENCIL_MAX_DEPTH: u32 = 127;
 
 #[allow(non_snake_case)]
+#[derive(Clone)]
 enum Cmd {
     ClipPush {
         off: u64,
@@ -4221,6 +4238,8 @@ impl WgpuSceneRenderer {
             frame_active: false,
             last_render_error: None,
             last_render_stats: RenderStats::default(),
+            scene_generation: 0,
+            retained_passes: None,
         };
 
         renderer.recreate_msaa_and_depth_stencil();
@@ -9773,6 +9792,34 @@ impl WgpuSceneRenderer {
         &self.last_render_stats
     }
 
+    pub fn set_scene_generation(&mut self, generation: u64) {
+        self.scene_generation = generation;
+        if self
+            .retained_passes
+            .as_ref()
+            .is_some_and(|(key, _)| key.generation != generation)
+        {
+            self.retained_passes = None;
+        }
+    }
+
+    pub fn frame_index(&self) -> u64 {
+        self.frame_index
+    }
+
+    fn retained_key_now(&self) -> RetainedKey {
+        RetainedKey {
+            generation: self.scene_generation,
+            width: self.output_width,
+            height: self.output_height,
+            output_format: self.output_format,
+            surface_format: self.surface_format,
+            msaa_samples: self.msaa_samples,
+            working_space_msaa_samples: self.working_space_msaa_samples,
+            working_space: self.working_space,
+        }
+    }
+
     fn uploaded_bytes_now(&self) -> u64 {
         self.rects.ring.head
             + self.borders.ring.head
@@ -9823,167 +9870,178 @@ impl WgpuSceneRenderer {
             return;
         }
         let stats_start = web_time::Instant::now();
-        self.sync_text_caches();
-        fn visible(aabb: repose_core::Rect, clip: repose_core::Rect) -> bool {
-            if !aabb.x.is_finite()
-                || !aabb.y.is_finite()
-                || !aabb.w.is_finite()
-                || !aabb.h.is_finite()
-                || aabb.w <= 0.0
-                || aabb.h <= 0.0
-            {
-                return false;
-            }
-            let aabb = repose_core::Rect {
-                x: aabb.x - 1.0,
-                y: aabb.y - 1.0,
-                w: aabb.w + 2.0,
-                h: aabb.h + 2.0,
-            };
-            let clipped = intersect(aabb, clip);
-            clipped.x.is_finite()
-                && clipped.y.is_finite()
-                && clipped.w.is_finite()
-                && clipped.h.is_finite()
-                && clipped.w > 0.0
-                && clipped.h > 0.0
-        }
-
-        fn to_ndc(x: f32, y: f32, w: f32, h: f32, fb_w: f32, fb_h: f32) -> [f32; 4] {
-            let x0 = (x / fb_w) * 2.0 - 1.0;
-            let y0 = 1.0 - (y / fb_h) * 2.0;
-            let x1 = ((x + w) / fb_w) * 2.0 - 1.0;
-            let y1 = 1.0 - ((y + h) / fb_h) * 2.0;
-            let min_x = x0.min(x1);
-            let min_y = y0.min(y1);
-            let w_ndc = (x1 - x0).abs();
-            let h_ndc = (y1 - y0).abs();
-            [min_x, min_y, w_ndc, h_ndc]
-        }
-
-        fn to_scissor(r: &repose_core::Rect, fb_w: u32, fb_h: u32) -> (u32, u32, u32, u32) {
-            if fb_w == 0
-                || fb_h == 0
-                || !r.x.is_finite()
-                || !r.y.is_finite()
-                || !r.w.is_finite()
-                || !r.h.is_finite()
-                || r.w <= 0.0
-                || r.h <= 0.0
-            {
-                return (0, 0, 0, 0);
-            }
-            // Inward: a clip must not admit any pixel outside the rect it
-            // came from. Rounding out let clipped content bleed a pixel past
-            // every clip edge, which shows up as a 1px line hugging the edge
-            // of a letterboxed or clipped view.
-            let x0 = r.x.ceil().max(0.0).min(fb_w as f32);
-            let y0 = r.y.ceil().max(0.0).min(fb_h as f32);
-            let x1 = (r.x + r.w).floor().max(x0).min(fb_w as f32);
-            let y1 = (r.y + r.h).floor().max(y0).min(fb_h as f32);
-            if x1 <= x0 || y1 <= y0 {
-                return (0, 0, 0, 0);
-            }
-            (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32)
-        }
-
-        let fb_w = self.output_width as f32;
-        let fb_h = self.output_height as f32;
-
-        let mut passes: Vec<Pass> = Vec::with_capacity(1);
-        let clear_color = clear_color_override
-            .map(|color| {
-                let alpha = color[3];
-                [color[0] * alpha, color[1] * alpha, color[2] * alpha, alpha]
-            })
-            .unwrap_or_else(|| {
-                let color = scene.clear_color.to_linear();
-                let alpha = color[3] as f64;
-                [
-                    color[0] as f64 * alpha,
-                    color[1] as f64 * alpha,
-                    color[2] as f64 * alpha,
-                    alpha,
-                ]
-            });
-        let mut next_pass_id = 0u64;
-        let mut current_pass: Pass = Pass {
-            id: next_pass_id,
-            target: PassTarget::Surface,
-            initial_scissor: (0, 0, self.output_width, self.output_height),
-            active_scissor: Some((0, 0, self.output_width, self.output_height)),
-            clear_color: Some([
-                clear_color[0] as f32,
-                clear_color[1] as f32,
-                clear_color[2] as f32,
-                clear_color[3] as f32,
-            ]),
-            cmds: Vec::with_capacity(scene.nodes.len()),
-        };
-        next_pass_id += 1;
-        let mut target_stack: Vec<PassTarget> = Vec::new();
-        let mut layer_stack: Vec<LayerState> = Vec::new();
-        let mut current_target_size: (f32, f32) = (fb_w, fb_h);
-
-        struct Batch {
-            rects: Vec<RectInstance>,
-            borders: Vec<BorderInstance>,
-            ellipses: Vec<EllipseInstance>,
-            e_borders: Vec<EllipseBorderInstance>,
-            arcs: Vec<ArcInstance>,
-            masks: Vec<GlyphInstance>,
-            colors: Vec<GlyphInstance>,
-            linear_text: bool,
-            lcd_text: bool,
-        }
-
-        impl Batch {
-            fn new() -> Self {
-                Self {
-                    rects: vec![],
-                    borders: vec![],
-                    ellipses: vec![],
-                    e_borders: vec![],
-                    arcs: vec![],
-                    masks: vec![],
-                    colors: vec![],
-                    linear_text: false,
-                    lcd_text: false,
+        let retained_key = self.retained_key_now();
+        let retained_clone = self
+            .retained_passes
+            .as_ref()
+            .filter(|(key, _)| *key == retained_key)
+            .map(|(_, passes)| passes.clone());
+        let mut passes: Vec<Pass>;
+        let retained_hit = if let Some(cached) = retained_clone {
+            passes = cached;
+            true
+        } else {
+            self.sync_text_caches();
+            fn visible(aabb: repose_core::Rect, clip: repose_core::Rect) -> bool {
+                if !aabb.x.is_finite()
+                    || !aabb.y.is_finite()
+                    || !aabb.w.is_finite()
+                    || !aabb.h.is_finite()
+                    || aabb.w <= 0.0
+                    || aabb.h <= 0.0
+                {
+                    return false;
                 }
+                let aabb = repose_core::Rect {
+                    x: aabb.x - 1.0,
+                    y: aabb.y - 1.0,
+                    w: aabb.w + 2.0,
+                    h: aabb.h + 2.0,
+                };
+                let clipped = intersect(aabb, clip);
+                clipped.x.is_finite()
+                    && clipped.y.is_finite()
+                    && clipped.w.is_finite()
+                    && clipped.h.is_finite()
+                    && clipped.w > 0.0
+                    && clipped.h > 0.0
             }
 
-            fn is_empty(&self) -> bool {
-                self.rects.is_empty()
-                    && self.borders.is_empty()
-                    && self.ellipses.is_empty()
-                    && self.e_borders.is_empty()
-                    && self.arcs.is_empty()
-                    && self.masks.is_empty()
-                    && self.colors.is_empty()
+            fn to_ndc(x: f32, y: f32, w: f32, h: f32, fb_w: f32, fb_h: f32) -> [f32; 4] {
+                let x0 = (x / fb_w) * 2.0 - 1.0;
+                let y0 = 1.0 - (y / fb_h) * 2.0;
+                let x1 = ((x + w) / fb_w) * 2.0 - 1.0;
+                let y1 = 1.0 - ((y + h) / fb_h) * 2.0;
+                let min_x = x0.min(x1);
+                let min_y = y0.min(y1);
+                let w_ndc = (x1 - x0).abs();
+                let h_ndc = (y1 - y0).abs();
+                [min_x, min_y, w_ndc, h_ndc]
             }
 
-            fn flush(
-                &mut self,
-                pipes: (
-                    &mut InstancedPipe<RectInstance>,
-                    &mut InstancedPipe<BorderInstance>,
-                    &mut InstancedPipe<EllipseInstance>,
-                    &mut InstancedPipe<EllipseBorderInstance>,
-                    &mut InstancedPipe<ArcInstance>,
-                ),
-                glyph_pipes: (
-                    &mut InstancedPipe<GlyphInstance>,
-                    &mut InstancedPipe<GlyphInstance>,
-                ),
-                device: &wgpu::Device,
-                queue: &wgpu::Queue,
-                encoder: &mut wgpu::CommandEncoder,
-                cmds: &mut Vec<Cmd>,
-            ) {
-                let (rects, borders, ellipses, e_borders, arcs) = pipes;
-                let (masks, colors) = glyph_pipes;
+            fn to_scissor(r: &repose_core::Rect, fb_w: u32, fb_h: u32) -> (u32, u32, u32, u32) {
+                if fb_w == 0
+                    || fb_h == 0
+                    || !r.x.is_finite()
+                    || !r.y.is_finite()
+                    || !r.w.is_finite()
+                    || !r.h.is_finite()
+                    || r.w <= 0.0
+                    || r.h <= 0.0
+                {
+                    return (0, 0, 0, 0);
+                }
+                // Inward: a clip must not admit any pixel outside the rect it
+                // came from. Rounding out let clipped content bleed a pixel past
+                // every clip edge, which shows up as a 1px line hugging the edge
+                // of a letterboxed or clipped view.
+                let x0 = r.x.ceil().max(0.0).min(fb_w as f32);
+                let y0 = r.y.ceil().max(0.0).min(fb_h as f32);
+                let x1 = (r.x + r.w).floor().max(x0).min(fb_w as f32);
+                let y1 = (r.y + r.h).floor().max(y0).min(fb_h as f32);
+                if x1 <= x0 || y1 <= y0 {
+                    return (0, 0, 0, 0);
+                }
+                (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32)
+            }
 
-                macro_rules! flush_one {
+            let fb_w = self.output_width as f32;
+            let fb_h = self.output_height as f32;
+
+            passes = Vec::with_capacity(1);
+            let clear_color = clear_color_override
+                .map(|color| {
+                    let alpha = color[3];
+                    [color[0] * alpha, color[1] * alpha, color[2] * alpha, alpha]
+                })
+                .unwrap_or_else(|| {
+                    let color = scene.clear_color.to_linear();
+                    let alpha = color[3] as f64;
+                    [
+                        color[0] as f64 * alpha,
+                        color[1] as f64 * alpha,
+                        color[2] as f64 * alpha,
+                        alpha,
+                    ]
+                });
+            let mut next_pass_id = 0u64;
+            let mut current_pass: Pass = Pass {
+                id: next_pass_id,
+                target: PassTarget::Surface,
+                initial_scissor: (0, 0, self.output_width, self.output_height),
+                active_scissor: Some((0, 0, self.output_width, self.output_height)),
+                clear_color: Some([
+                    clear_color[0] as f32,
+                    clear_color[1] as f32,
+                    clear_color[2] as f32,
+                    clear_color[3] as f32,
+                ]),
+                cmds: Vec::with_capacity(scene.nodes.len()),
+            };
+            next_pass_id += 1;
+            let mut target_stack: Vec<PassTarget> = Vec::new();
+            let mut layer_stack: Vec<LayerState> = Vec::new();
+            let mut current_target_size: (f32, f32) = (fb_w, fb_h);
+
+            struct Batch {
+                rects: Vec<RectInstance>,
+                borders: Vec<BorderInstance>,
+                ellipses: Vec<EllipseInstance>,
+                e_borders: Vec<EllipseBorderInstance>,
+                arcs: Vec<ArcInstance>,
+                masks: Vec<GlyphInstance>,
+                colors: Vec<GlyphInstance>,
+                linear_text: bool,
+                lcd_text: bool,
+            }
+
+            impl Batch {
+                fn new() -> Self {
+                    Self {
+                        rects: vec![],
+                        borders: vec![],
+                        ellipses: vec![],
+                        e_borders: vec![],
+                        arcs: vec![],
+                        masks: vec![],
+                        colors: vec![],
+                        linear_text: false,
+                        lcd_text: false,
+                    }
+                }
+
+                fn is_empty(&self) -> bool {
+                    self.rects.is_empty()
+                        && self.borders.is_empty()
+                        && self.ellipses.is_empty()
+                        && self.e_borders.is_empty()
+                        && self.arcs.is_empty()
+                        && self.masks.is_empty()
+                        && self.colors.is_empty()
+                }
+
+                fn flush(
+                    &mut self,
+                    pipes: (
+                        &mut InstancedPipe<RectInstance>,
+                        &mut InstancedPipe<BorderInstance>,
+                        &mut InstancedPipe<EllipseInstance>,
+                        &mut InstancedPipe<EllipseBorderInstance>,
+                        &mut InstancedPipe<ArcInstance>,
+                    ),
+                    glyph_pipes: (
+                        &mut InstancedPipe<GlyphInstance>,
+                        &mut InstancedPipe<GlyphInstance>,
+                    ),
+                    device: &wgpu::Device,
+                    queue: &wgpu::Queue,
+                    encoder: &mut wgpu::CommandEncoder,
+                    cmds: &mut Vec<Cmd>,
+                ) {
+                    let (rects, borders, ellipses, e_borders, arcs) = pipes;
+                    let (masks, colors) = glyph_pipes;
+
+                    macro_rules! flush_one {
                     ($buf:ident, $pipe:expr, $variant:ident $(, $field:ident : $value:expr)*) => {
                         if !self.$buf.is_empty() {
                             if let Some((off, cnt)) =
@@ -9996,432 +10054,357 @@ impl WgpuSceneRenderer {
                     };
                 }
 
-                flush_one!(rects, rects, Rect);
-                flush_one!(borders, borders, Border);
-                flush_one!(ellipses, ellipses, Ellipse);
-                flush_one!(e_borders, e_borders, EllipseBorder);
-                flush_one!(arcs, arcs, Arc);
-                flush_one!(masks, masks, GlyphsMask, linear: self.linear_text, lcd: self.lcd_text);
-                flush_one!(colors, colors, GlyphsColor, linear: self.linear_text);
-            }
-        }
-
-        self.rects.reset();
-        self.borders.reset();
-        self.ellipses.reset();
-        self.ellipse_borders.reset();
-        self.arcs.reset();
-        self.glyph_mask.reset();
-        self.glyph_color.reset();
-        self.clip_ring.reset();
-        self.blur_ring.reset();
-        self.nv12.reset();
-
-        self.slug_ring.reset();
-        self.mesh_uniform_head = 0;
-        self.mesh_instance_head = 0;
-        self.projective_ring.reset();
-        self.blend_ring.reset();
-        for id in self.flatten_layer_ids.drain(..) {
-            if let Some(layer) = self.layer_pool.remove(&id) {
-                self.layer_bytes_total = self.layer_bytes_total.saturating_sub(layer.bytes);
-                if layer.transient {
-                    self.transient_layer_bytes_total =
-                        self.transient_layer_bytes_total.saturating_sub(layer.bytes);
+                    flush_one!(rects, rects, Rect);
+                    flush_one!(borders, borders, Border);
+                    flush_one!(ellipses, ellipses, Ellipse);
+                    flush_one!(e_borders, e_borders, EllipseBorder);
+                    flush_one!(arcs, arcs, Arc);
+                    flush_one!(masks, masks, GlyphsMask, linear: self.linear_text, lcd: self.lcd_text);
+                    flush_one!(colors, colors, GlyphsColor, linear: self.linear_text);
                 }
             }
-        }
-        self.producer_layer_ids.clear();
-        self.recycle_blend_snapshots();
-        self.blend_copies.clear();
-        let mut batch = Batch::new();
-        // The blend mode is part of the run key: instances only batch together when
-        // they resolve to the same pipeline.
-        let mut image_run: Option<(
-            u64,
-            ImageFilter,
-            bool,
-            repose_core::BlendMode,
-            Vec<GlyphInstance>,
-        )> = None;
-        let mut nv12_run: Option<(u64, ImageFilter, repose_core::BlendMode, Vec<Nv12Instance>)> =
-            None;
-        let mut slug_verts_local: Vec<slug::TessVertex> = Vec::new();
-        let mut transform_stack: Vec<Transform> = vec![Transform::identity()];
-        let mut flatten_stack: Vec<FlattenRecord> = Vec::new();
-        let mut flatten_id_head: u32 = FLATTEN_ID_BASE;
-        let mut flatten_ids_used: Vec<u32> = Vec::new();
-        let mut scissor_stack: Vec<repose_core::Rect> = Vec::with_capacity(8);
-        let mut active_clips: Vec<ActiveClip> = Vec::with_capacity(8);
-        let mut root_clip_rect = repose_core::Rect {
-            x: 0.0,
-            y: 0.0,
-            w: fb_w,
-            h: fb_h,
-        };
 
-        let mut current_prim: Option<&'static str> = None;
-        let mut shape_stops: Vec<ShapeGradientStopsGpu> = Vec::new();
+            self.rects.reset();
+            self.borders.reset();
+            self.ellipses.reset();
+            self.ellipse_borders.reset();
+            self.arcs.reset();
+            self.glyph_mask.reset();
+            self.glyph_color.reset();
+            self.clip_ring.reset();
+            self.blur_ring.reset();
+            self.nv12.reset();
 
-        macro_rules! flush_if_prim_changed {
-            ($prim:literal, $pipe:expr) => {
-                if current_prim != Some($prim) {
-                    flush_batch!();
-                    current_prim = Some($prim);
+            self.slug_ring.reset();
+            self.mesh_uniform_head = 0;
+            self.mesh_instance_head = 0;
+            self.projective_ring.reset();
+            self.blend_ring.reset();
+            for id in self.flatten_layer_ids.drain(..) {
+                if let Some(layer) = self.layer_pool.remove(&id) {
+                    self.layer_bytes_total = self.layer_bytes_total.saturating_sub(layer.bytes);
+                    if layer.transient {
+                        self.transient_layer_bytes_total =
+                            self.transient_layer_bytes_total.saturating_sub(layer.bytes);
+                    }
                 }
+            }
+            self.producer_layer_ids.clear();
+            self.recycle_blend_snapshots();
+            self.blend_copies.clear();
+            let mut batch = Batch::new();
+            // The blend mode is part of the run key: instances only batch together when
+            // they resolve to the same pipeline.
+            let mut image_run: Option<(
+                u64,
+                ImageFilter,
+                bool,
+                repose_core::BlendMode,
+                Vec<GlyphInstance>,
+            )> = None;
+            let mut nv12_run: Option<(
+                u64,
+                ImageFilter,
+                repose_core::BlendMode,
+                Vec<Nv12Instance>,
+            )> = None;
+            let mut slug_verts_local: Vec<slug::TessVertex> = Vec::new();
+            let mut transform_stack: Vec<Transform> = vec![Transform::identity()];
+            let mut flatten_stack: Vec<FlattenRecord> = Vec::new();
+            let mut flatten_id_head: u32 = FLATTEN_ID_BASE;
+            let mut flatten_ids_used: Vec<u32> = Vec::new();
+            let mut scissor_stack: Vec<repose_core::Rect> = Vec::with_capacity(8);
+            let mut active_clips: Vec<ActiveClip> = Vec::with_capacity(8);
+            let mut root_clip_rect = repose_core::Rect {
+                x: 0.0,
+                y: 0.0,
+                w: fb_w,
+                h: fb_h,
             };
-        }
 
-        macro_rules! flush_image_runs {
-            () => {{
-                if let Some((handle, filter, tile, blend, instances)) = image_run.take()
-                    && let Some((off, cnt)) =
-                        self.glyph_color
-                            .upload(&self.device, &self.queue, encoder, &instances)
-                {
-                    current_pass.cmds.push(Cmd::ImageRgba {
-                        off,
-                        cnt,
-                        handle,
-                        filter,
-                        tile,
-                        blend,
-                    });
-                }
-                if let Some((handle, filter, blend, instances)) = nv12_run.take()
-                    && let Some((off, cnt)) =
-                        self.nv12
-                            .upload(&self.device, &self.queue, encoder, &instances)
-                {
-                    current_pass.cmds.push(Cmd::ImageNv12 {
-                        off,
-                        cnt,
-                        handle,
-                        filter,
-                        blend,
-                    });
-                }
-            }};
-        }
+            let mut current_prim: Option<&'static str> = None;
+            let mut shape_stops: Vec<ShapeGradientStopsGpu> = Vec::new();
 
-        macro_rules! flush_primitives {
-            () => {{
-                if !batch.is_empty() {
-                    batch.flush(
-                        (
-                            &mut self.rects,
-                            &mut self.borders,
-                            &mut self.ellipses,
-                            &mut self.ellipse_borders,
-                            &mut self.arcs,
-                        ),
-                        (&mut self.glyph_mask, &mut self.glyph_color),
-                        &self.device,
-                        &self.queue,
-                        encoder,
-                        &mut current_pass.cmds,
-                    )
-                }
-            }};
-        }
-
-        macro_rules! flush_batch {
-            () => {{
-                flush_image_runs!();
-                flush_primitives!();
-            }};
-        }
-        let mut pending_layer_composite: Option<Cmd> = None;
-        let shadow_layer_ids: Vec<u32> = scene
-            .nodes
-            .iter()
-            .filter_map(|node| match node {
-                SceneNode::CompositeShadow { layer_id, .. } => Some(*layer_id),
-                _ => None,
-            })
-            .collect();
-        macro_rules! flush_pending_layer {
-            () => {
-                if let Some(command) = pending_layer_composite.take() {
-                    current_pass.cmds.push(command);
-                }
-            };
-        }
-        for node in &scene.nodes {
-            let t_identity = Transform::identity();
-            let current_transform = transform_stack.last().unwrap_or(&t_identity);
-
-            // `Image` and `ImageBlended` differ only in the blend mode, and
-            // or-patterns cannot bind a field one variant lacks, so lift both
-            // out of the match and share the whole image path below.
-            let image_spec = match node {
-                SceneNode::Image {
-                    rect,
-                    handle,
-                    tint,
-                    style,
-                } => Some((*rect, *handle, *tint, *style, repose_core::BlendMode::Alpha)),
-                SceneNode::ImageBlended {
-                    rect,
-                    handle,
-                    tint,
-                    style,
-                    blend,
-                } => Some((*rect, *handle, *tint, *style, *blend)),
-                _ => None,
-            };
-            if let Some((rect, handle, tint, style, blend)) = image_spec {
-                let ImagePaintStyle {
-                    fit,
-                    filter,
-                    source_rect,
-                    alignment,
-                } = style;
-                let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                if !visible(affine_aabb(current_transform, &rect), clip) {
-                    continue;
-                }
-                flush_batch!();
-                let (img_w, img_h, is_nv12) = match self.resolve_image_for_draw(handle) {
-                    Some(wh) => wh,
-                    None => {
-                        log::warn!("Image handle {} not found", handle);
-                        continue;
+            macro_rules! flush_if_prim_changed {
+                ($prim:literal, $pipe:expr) => {
+                    if current_prim != Some($prim) {
+                        flush_batch!();
+                        current_prim = Some($prim);
                     }
                 };
-                let Some(source) = resolve_image_source(source_rect, img_w, img_h) else {
-                    log::warn!(
-                        "Image handle {} has invalid source rect {:?}",
-                        handle,
-                        source_rect
-                    );
-                    continue;
-                };
-                let Some((draw_rect, uv_rect)) = image_fit_geometry(rect, fit, alignment, &source)
-                else {
-                    continue;
-                };
-                let tile = matches!(fit, ImageFit::Tile);
-                // Mirror the mesh path: backdrop-dependent modes isolate,
-                // and so do the fixed-function ones when the source is
-                // translucent (their blend states assume opaque source).
-                let translucent_fixed_blend = matches!(
-                    blend,
-                    repose_core::BlendMode::Add
-                        | repose_core::BlendMode::Multiply
-                        | repose_core::BlendMode::Screen
-                        | repose_core::BlendMode::Darken
-                        | repose_core::BlendMode::Lighten
-                ) && tint.3 < 255;
-                if blend.needs_isolation() || translucent_fixed_blend {
-                    if is_nv12 {
-                        // NV12 sampling is only wired into the image
-                        // pipeline; isolating would need an RGBA layer.
-                        log::warn!("blend on an NV12 image is not supported");
-                    } else {
-                        let blend_scissor = to_scissor(
-                            &scissor_stack.last().copied().unwrap_or(root_clip_rect),
-                            current_target_size.0 as u32,
-                            current_target_size.1 as u32,
-                        );
-                        self.emit_isolated_image(
-                            draw_rect,
+            }
+
+            macro_rules! flush_image_runs {
+                () => {{
+                    if let Some((handle, filter, tile, blend, instances)) = image_run.take()
+                        && let Some((off, cnt)) =
+                            self.glyph_color
+                                .upload(&self.device, &self.queue, encoder, &instances)
+                    {
+                        current_pass.cmds.push(Cmd::ImageRgba {
+                            off,
+                            cnt,
                             handle,
-                            uv_rect,
-                            tint,
+                            filter,
                             tile,
+                            blend,
+                        });
+                    }
+                    if let Some((handle, filter, blend, instances)) = nv12_run.take()
+                        && let Some((off, cnt)) =
+                            self.nv12
+                                .upload(&self.device, &self.queue, encoder, &instances)
+                    {
+                        current_pass.cmds.push(Cmd::ImageNv12 {
+                            off,
+                            cnt,
+                            handle,
                             filter,
                             blend,
-                            [1.0, 1.0, 1.0, 1.0],
-                            ColorFilter::None,
-                            current_transform,
-                            &mut current_pass,
-                            &active_clips,
-                            &mut passes,
-                            &mut flatten_id_head,
-                            &mut next_pass_id,
-                            &mut flatten_ids_used,
-                            blend_scissor,
+                        });
+                    }
+                }};
+            }
+
+            macro_rules! flush_primitives {
+                () => {{
+                    if !batch.is_empty() {
+                        batch.flush(
+                            (
+                                &mut self.rects,
+                                &mut self.borders,
+                                &mut self.ellipses,
+                                &mut self.ellipse_borders,
+                                &mut self.arcs,
+                            ),
+                            (&mut self.glyph_mask, &mut self.glyph_color),
+                            &self.device,
+                            &self.queue,
                             encoder,
-                            fb_w,
-                            fb_h,
+                            &mut current_pass.cmds,
+                        )
+                    }
+                }};
+            }
+
+            macro_rules! flush_batch {
+                () => {{
+                    flush_image_runs!();
+                    flush_primitives!();
+                }};
+            }
+            let mut pending_layer_composite: Option<Cmd> = None;
+            let shadow_layer_ids: Vec<u32> = scene
+                .nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::CompositeShadow { layer_id, .. } => Some(*layer_id),
+                    _ => None,
+                })
+                .collect();
+            macro_rules! flush_pending_layer {
+                () => {
+                    if let Some(command) = pending_layer_composite.take() {
+                        current_pass.cmds.push(command);
+                    }
+                };
+            }
+            for node in &scene.nodes {
+                let t_identity = Transform::identity();
+                let current_transform = transform_stack.last().unwrap_or(&t_identity);
+
+                // `Image` and `ImageBlended` differ only in the blend mode, and
+                // or-patterns cannot bind a field one variant lacks, so lift both
+                // out of the match and share the whole image path below.
+                let image_spec = match node {
+                    SceneNode::Image {
+                        rect,
+                        handle,
+                        tint,
+                        style,
+                    } => Some((*rect, *handle, *tint, *style, repose_core::BlendMode::Alpha)),
+                    SceneNode::ImageBlended {
+                        rect,
+                        handle,
+                        tint,
+                        style,
+                        blend,
+                    } => Some((*rect, *handle, *tint, *style, *blend)),
+                    _ => None,
+                };
+                if let Some((rect, handle, tint, style, blend)) = image_spec {
+                    let ImagePaintStyle {
+                        fit,
+                        filter,
+                        source_rect,
+                        alignment,
+                    } = style;
+                    let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                    if !visible(affine_aabb(current_transform, &rect), clip) {
+                        continue;
+                    }
+                    flush_batch!();
+                    let (img_w, img_h, is_nv12) = match self.resolve_image_for_draw(handle) {
+                        Some(wh) => wh,
+                        None => {
+                            log::warn!("Image handle {} not found", handle);
+                            continue;
+                        }
+                    };
+                    let Some(source) = resolve_image_source(source_rect, img_w, img_h) else {
+                        log::warn!(
+                            "Image handle {} has invalid source rect {:?}",
+                            handle,
+                            source_rect
                         );
+                        continue;
+                    };
+                    let Some((draw_rect, uv_rect)) =
+                        image_fit_geometry(rect, fit, alignment, &source)
+                    else {
+                        continue;
+                    };
+                    let tile = matches!(fit, ImageFit::Tile);
+                    // Mirror the mesh path: backdrop-dependent modes isolate,
+                    // and so do the fixed-function ones when the source is
+                    // translucent (their blend states assume opaque source).
+                    let translucent_fixed_blend = matches!(
+                        blend,
+                        repose_core::BlendMode::Add
+                            | repose_core::BlendMode::Multiply
+                            | repose_core::BlendMode::Screen
+                            | repose_core::BlendMode::Darken
+                            | repose_core::BlendMode::Lighten
+                    ) && tint.3 < 255;
+                    if blend.needs_isolation() || translucent_fixed_blend {
+                        if is_nv12 {
+                            // NV12 sampling is only wired into the image
+                            // pipeline; isolating would need an RGBA layer.
+                            log::warn!("blend on an NV12 image is not supported");
+                        } else {
+                            let blend_scissor = to_scissor(
+                                &scissor_stack.last().copied().unwrap_or(root_clip_rect),
+                                current_target_size.0 as u32,
+                                current_target_size.1 as u32,
+                            );
+                            self.emit_isolated_image(
+                                draw_rect,
+                                handle,
+                                uv_rect,
+                                tint,
+                                tile,
+                                filter,
+                                blend,
+                                [1.0, 1.0, 1.0, 1.0],
+                                ColorFilter::None,
+                                current_transform,
+                                &mut current_pass,
+                                &active_clips,
+                                &mut passes,
+                                &mut flatten_id_head,
+                                &mut next_pass_id,
+                                &mut flatten_ids_used,
+                                blend_scissor,
+                                encoder,
+                                fb_w,
+                                fb_h,
+                            );
+                        }
+                        continue;
+                    }
+                    let (ndc_center, fwd_mat) = rect_to_instance_ndc(
+                        draw_rect,
+                        current_transform,
+                        current_target_size.0,
+                        current_target_size.1,
+                    );
+                    if is_nv12 {
+                        if image_run.is_some() {
+                            flush_image_runs!();
+                        }
+                        let (uv_x_offset, uv_y_offset) =
+                            if let Some(ImageTex::Nv12 {
+                                w, h, color_info, ..
+                            }) = self.images.get(&handle)
+                            {
+                                let chroma_w = w.div_ceil(2).max(1) as f32;
+                                let chroma_h = h.div_ceil(2).max(1) as f32;
+                                match color_info.chroma_siting {
+                                    ChromaSiting::Center => (0.0, 0.0),
+                                    ChromaSiting::Left => (-0.5 / chroma_w, 0.0),
+                                    ChromaSiting::TopLeft => (-0.5 / chroma_w, -0.5 / chroma_h),
+                                }
+                            } else {
+                                (0.0, 0.0)
+                            };
+                        let inst = Nv12Instance {
+                            xywh: ndc_center,
+                            uv: uv_rect,
+                            color: tint.to_linear(),
+                            uv_x_offset,
+                            uv_y_offset,
+                            fwd_mat,
+                        };
+                        if nv12_run.as_ref().is_some_and(
+                            |(run_handle, run_filter, run_blend, _)| {
+                                *run_handle != handle
+                                    || *run_filter != filter
+                                    || *run_blend != blend
+                            },
+                        ) {
+                            flush_image_runs!();
+                        }
+                        match &mut nv12_run {
+                            Some((run_handle, run_filter, run_blend, instances))
+                                if *run_handle == handle
+                                    && *run_filter == filter
+                                    && *run_blend == blend =>
+                            {
+                                instances.push(inst)
+                            }
+                            _ => nv12_run = Some((handle, filter, blend, vec![inst])),
+                        }
+                    } else {
+                        if nv12_run.is_some() {
+                            flush_image_runs!();
+                        }
+                        let inst = GlyphInstance {
+                            xywh: ndc_center,
+                            uv: uv_rect,
+                            color: tint.to_linear(),
+                            fwd_mat,
+                        };
+                        if image_run.as_ref().is_some_and(
+                            |(run_handle, run_filter, run_tile, run_blend, _)| {
+                                *run_handle != handle
+                                    || *run_filter != filter
+                                    || *run_tile != tile
+                                    || *run_blend != blend
+                            },
+                        ) {
+                            flush_image_runs!();
+                        }
+                        match &mut image_run {
+                            Some((run_handle, run_filter, run_tile, run_blend, instances))
+                                if *run_handle == handle
+                                    && *run_filter == filter
+                                    && *run_tile == tile
+                                    && *run_blend == blend =>
+                            {
+                                instances.push(inst)
+                            }
+                            _ => image_run = Some((handle, filter, tile, blend, vec![inst])),
+                        }
                     }
                     continue;
                 }
-                let (ndc_center, fwd_mat) = rect_to_instance_ndc(
-                    draw_rect,
-                    current_transform,
-                    current_target_size.0,
-                    current_target_size.1,
-                );
-                if is_nv12 {
-                    if image_run.is_some() {
-                        flush_image_runs!();
-                    }
-                    let (uv_x_offset, uv_y_offset) =
-                        if let Some(ImageTex::Nv12 {
-                            w, h, color_info, ..
-                        }) = self.images.get(&handle)
-                        {
-                            let chroma_w = w.div_ceil(2).max(1) as f32;
-                            let chroma_h = h.div_ceil(2).max(1) as f32;
-                            match color_info.chroma_siting {
-                                ChromaSiting::Center => (0.0, 0.0),
-                                ChromaSiting::Left => (-0.5 / chroma_w, 0.0),
-                                ChromaSiting::TopLeft => (-0.5 / chroma_w, -0.5 / chroma_h),
-                            }
-                        } else {
-                            (0.0, 0.0)
-                        };
-                    let inst = Nv12Instance {
-                        xywh: ndc_center,
-                        uv: uv_rect,
-                        color: tint.to_linear(),
-                        uv_x_offset,
-                        uv_y_offset,
-                        fwd_mat,
-                    };
-                    if nv12_run
-                        .as_ref()
-                        .is_some_and(|(run_handle, run_filter, run_blend, _)| {
-                            *run_handle != handle || *run_filter != filter || *run_blend != blend
-                        })
-                    {
-                        flush_image_runs!();
-                    }
-                    match &mut nv12_run {
-                        Some((run_handle, run_filter, run_blend, instances))
-                            if *run_handle == handle
-                                && *run_filter == filter
-                                && *run_blend == blend =>
-                        {
-                            instances.push(inst)
-                        }
-                        _ => nv12_run = Some((handle, filter, blend, vec![inst])),
-                    }
-                } else {
-                    if nv12_run.is_some() {
-                        flush_image_runs!();
-                    }
-                    let inst = GlyphInstance {
-                        xywh: ndc_center,
-                        uv: uv_rect,
-                        color: tint.to_linear(),
-                        fwd_mat,
-                    };
-                    if image_run.as_ref().is_some_and(
-                        |(run_handle, run_filter, run_tile, run_blend, _)| {
-                            *run_handle != handle
-                                || *run_filter != filter
-                                || *run_tile != tile
-                                || *run_blend != blend
-                        },
-                    ) {
-                        flush_image_runs!();
-                    }
-                    match &mut image_run {
-                        Some((run_handle, run_filter, run_tile, run_blend, instances))
-                            if *run_handle == handle
-                                && *run_filter == filter
-                                && *run_tile == tile
-                                && *run_blend == blend =>
-                        {
-                            instances.push(inst)
-                        }
-                        _ => image_run = Some((handle, filter, tile, blend, vec![inst])),
-                    }
-                }
-                continue;
-            }
 
-            match node {
-                SceneNode::Rect {
-                    rect,
-                    brush,
-                    radius,
-                } => {
-                    let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    if !visible(affine_aabb(current_transform, rect), clip) {
-                        continue;
-                    }
-                    flush_if_prim_changed!("rect", &self.rects);
-                    let (ndc, fwd_mat) = rect_to_instance_ndc(
-                        *rect,
-                        current_transform,
-                        current_target_size.0,
-                        current_target_size.1,
-                    );
-                    let (
-                        brush_type,
-                        grad_kind,
-                        color0,
-                        color1,
-                        grad_p0,
-                        grad_p1,
-                        tile_mode,
-                        stop_table,
-                    ) = brush_to_shape_fields(brush, rect, current_transform, &mut shape_stops);
-                    batch.rects.push(RectInstance {
-                        xywh: ndc,
-                        radii: radius.map(|r| r.0),
-                        color0,
-                        color1,
-                        fwd_mat,
-                        grad: [grad_p0[0], grad_p0[1], grad_p1[0], grad_p1[1]],
-                        bits: pack_shape_bits_with_stops(
-                            brush_type, grad_kind, tile_mode, 0, stop_table,
-                        ),
-                        _pad: [0.0; 3],
-                    });
-                }
-                SceneNode::Border {
-                    rect,
-                    brush,
-                    width,
-                    radius,
-                } => {
-                    let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    if !visible(affine_aabb(current_transform, rect), clip) {
-                        continue;
-                    }
-                    flush_if_prim_changed!("border", &self.borders);
-                    let (ndc, fwd_mat) = rect_to_instance_ndc(
-                        *rect,
-                        current_transform,
-                        current_target_size.0,
-                        current_target_size.1,
-                    );
-                    let (
-                        brush_type,
-                        grad_kind,
-                        color0,
-                        color1,
-                        grad_p0,
-                        grad_p1,
-                        tile_mode,
-                        stop_table,
-                    ) = brush_to_shape_fields(brush, rect, current_transform, &mut shape_stops);
-                    batch.borders.push(BorderInstance {
-                        xywh: ndc,
-                        radii: radius.map(|r| r.0),
-                        color0,
-                        color1,
-                        fwd_mat,
-                        grad: [grad_p0[0], grad_p0[1], grad_p1[0], grad_p1[1]],
-                        bits: pack_shape_bits_with_stops(
-                            brush_type, grad_kind, tile_mode, 0, stop_table,
-                        ),
-                        stroke: width.0,
-                        _pad: [0.0; 2],
-                    });
-                }
-                SceneNode::ShapeRect {
-                    rect,
-                    resolved,
-                    brush,
-                } => match resolved {
-                    ResolvedShape::Rect(radii) => {
+                match node {
+                    SceneNode::Rect {
+                        rect,
+                        brush,
+                        radius,
+                    } => {
                         let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
                         if !visible(affine_aabb(current_transform, rect), clip) {
                             continue;
@@ -10445,7 +10428,7 @@ impl WgpuSceneRenderer {
                         ) = brush_to_shape_fields(brush, rect, current_transform, &mut shape_stops);
                         batch.rects.push(RectInstance {
                             xywh: ndc,
-                            radii: radii.map(|r| r.0),
+                            radii: radius.map(|r| r.0),
                             color0,
                             color1,
                             fwd_mat,
@@ -10456,7 +10439,281 @@ impl WgpuSceneRenderer {
                             _pad: [0.0; 3],
                         });
                     }
-                    ResolvedShape::Ellipse => {
+                    SceneNode::Border {
+                        rect,
+                        brush,
+                        width,
+                        radius,
+                    } => {
+                        let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                        if !visible(affine_aabb(current_transform, rect), clip) {
+                            continue;
+                        }
+                        flush_if_prim_changed!("border", &self.borders);
+                        let (ndc, fwd_mat) = rect_to_instance_ndc(
+                            *rect,
+                            current_transform,
+                            current_target_size.0,
+                            current_target_size.1,
+                        );
+                        let (
+                            brush_type,
+                            grad_kind,
+                            color0,
+                            color1,
+                            grad_p0,
+                            grad_p1,
+                            tile_mode,
+                            stop_table,
+                        ) = brush_to_shape_fields(brush, rect, current_transform, &mut shape_stops);
+                        batch.borders.push(BorderInstance {
+                            xywh: ndc,
+                            radii: radius.map(|r| r.0),
+                            color0,
+                            color1,
+                            fwd_mat,
+                            grad: [grad_p0[0], grad_p0[1], grad_p1[0], grad_p1[1]],
+                            bits: pack_shape_bits_with_stops(
+                                brush_type, grad_kind, tile_mode, 0, stop_table,
+                            ),
+                            stroke: width.0,
+                            _pad: [0.0; 2],
+                        });
+                    }
+                    SceneNode::ShapeRect {
+                        rect,
+                        resolved,
+                        brush,
+                    } => match resolved {
+                        ResolvedShape::Rect(radii) => {
+                            let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                            if !visible(affine_aabb(current_transform, rect), clip) {
+                                continue;
+                            }
+                            flush_if_prim_changed!("rect", &self.rects);
+                            let (ndc, fwd_mat) = rect_to_instance_ndc(
+                                *rect,
+                                current_transform,
+                                current_target_size.0,
+                                current_target_size.1,
+                            );
+                            let (
+                                brush_type,
+                                grad_kind,
+                                color0,
+                                color1,
+                                grad_p0,
+                                grad_p1,
+                                tile_mode,
+                                stop_table,
+                            ) = brush_to_shape_fields(
+                                brush,
+                                rect,
+                                current_transform,
+                                &mut shape_stops,
+                            );
+                            batch.rects.push(RectInstance {
+                                xywh: ndc,
+                                radii: radii.map(|r| r.0),
+                                color0,
+                                color1,
+                                fwd_mat,
+                                grad: [grad_p0[0], grad_p0[1], grad_p1[0], grad_p1[1]],
+                                bits: pack_shape_bits_with_stops(
+                                    brush_type, grad_kind, tile_mode, 0, stop_table,
+                                ),
+                                _pad: [0.0; 3],
+                            });
+                        }
+                        ResolvedShape::Ellipse => {
+                            let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                            if !visible(affine_aabb(current_transform, rect), clip) {
+                                continue;
+                            }
+                            flush_if_prim_changed!("ellipse", &self.ellipses);
+                            let (ndc, fwd_mat) = rect_to_instance_ndc(
+                                *rect,
+                                current_transform,
+                                current_target_size.0,
+                                current_target_size.1,
+                            );
+                            let (
+                                brush_type,
+                                grad_kind,
+                                color0,
+                                color1,
+                                grad_p0,
+                                grad_p1,
+                                tile_mode,
+                                stop_table,
+                            ) = brush_to_shape_fields(
+                                brush,
+                                rect,
+                                current_transform,
+                                &mut shape_stops,
+                            );
+                            batch.ellipses.push(EllipseInstance {
+                                xywh: ndc,
+                                color0,
+                                color1,
+                                fwd_mat,
+                                grad: [grad_p0[0], grad_p0[1], grad_p1[0], grad_p1[1]],
+                                bits: pack_shape_bits_with_stops(
+                                    brush_type, grad_kind, tile_mode, 0, stop_table,
+                                ),
+                                _pad: [0.0; 1],
+                            });
+                        }
+                        ResolvedShape::Path { path, offset } => {
+                            let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                            let offset_px = (offset.0.0, offset.1.0);
+                            let aabb =
+                                shape_path_aabb(path, self.pixels_per_point, offset_px, None);
+                            if !visible(affine_aabb(current_transform, &aabb), clip) {
+                                continue;
+                            }
+                            let Some(mesh) =
+                                self.upload_shape_mesh(path, self.pixels_per_point, None)
+                            else {
+                                continue;
+                            };
+                            flush_batch!();
+                            let paint = brush_to_paint_desc(brush, *rect);
+                            self.emit_shape_mesh(
+                                mesh,
+                                current_transform,
+                                offset_px,
+                                &paint,
+                                &mut current_pass.cmds,
+                            );
+                        }
+                    },
+                    SceneNode::ShapeBorder {
+                        rect,
+                        resolved,
+                        brush,
+                        width,
+                    } => match resolved {
+                        ResolvedShape::Rect(radii) => {
+                            let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                            if !visible(affine_aabb(current_transform, rect), clip) {
+                                continue;
+                            }
+                            flush_if_prim_changed!("border", &self.borders);
+                            let (ndc, fwd_mat) = rect_to_instance_ndc(
+                                *rect,
+                                current_transform,
+                                current_target_size.0,
+                                current_target_size.1,
+                            );
+                            let (
+                                brush_type,
+                                grad_kind,
+                                color0,
+                                color1,
+                                grad_p0,
+                                grad_p1,
+                                tile_mode,
+                                stop_table,
+                            ) = brush_to_shape_fields(
+                                brush,
+                                rect,
+                                current_transform,
+                                &mut shape_stops,
+                            );
+                            batch.borders.push(BorderInstance {
+                                xywh: ndc,
+                                radii: radii.map(|r| r.0),
+                                color0,
+                                color1,
+                                fwd_mat,
+                                grad: [grad_p0[0], grad_p0[1], grad_p1[0], grad_p1[1]],
+                                bits: pack_shape_bits_with_stops(
+                                    brush_type, grad_kind, tile_mode, 0, stop_table,
+                                ),
+                                stroke: width.0,
+                                _pad: [0.0; 2],
+                            });
+                        }
+                        ResolvedShape::Ellipse => {
+                            let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                            let cull_pad = width.0.abs() * 0.5 + 2.0;
+                            let cull_rect = repose_core::Rect {
+                                x: rect.x - cull_pad,
+                                y: rect.y - cull_pad,
+                                w: rect.w + cull_pad * 2.0,
+                                h: rect.h + cull_pad * 2.0,
+                            };
+                            if !visible(affine_aabb(current_transform, &cull_rect), clip) {
+                                continue;
+                            }
+                            flush_if_prim_changed!("ellipse_border", &self.ellipse_borders);
+                            let (ndc, fwd_mat) = rect_to_instance_ndc(
+                                *rect,
+                                current_transform,
+                                current_target_size.0,
+                                current_target_size.1,
+                            );
+                            let pad_px = width.0 * 0.5 + 2.0;
+                            let pad = (pad_px / current_target_size.0.max(1.0)) * 2.0;
+                            let (
+                                brush_type,
+                                grad_kind,
+                                color0,
+                                color1,
+                                grad_p0,
+                                grad_p1,
+                                tile_mode,
+                                stop_table,
+                            ) = brush_to_shape_fields(
+                                brush,
+                                rect,
+                                current_transform,
+                                &mut shape_stops,
+                            );
+                            batch.e_borders.push(EllipseBorderInstance {
+                                xywh: ndc,
+                                color0,
+                                color1,
+                                fwd_mat,
+                                grad: [grad_p0[0], grad_p0[1], grad_p1[0], grad_p1[1]],
+                                bits: pack_shape_bits_with_stops(
+                                    brush_type, grad_kind, tile_mode, 0, stop_table,
+                                ),
+                                stroke: width.0,
+                                pad,
+                                _pad: 0.0,
+                            });
+                        }
+                        ResolvedShape::Path { path, offset } => {
+                            let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                            let offset_px = (offset.0.0, offset.1.0);
+                            let aabb = shape_path_aabb(
+                                path,
+                                self.pixels_per_point,
+                                offset_px,
+                                Some(*width),
+                            );
+                            if !visible(affine_aabb(current_transform, &aabb), clip) {
+                                continue;
+                            }
+                            let Some(mesh) =
+                                self.upload_shape_mesh(path, self.pixels_per_point, Some(*width))
+                            else {
+                                continue;
+                            };
+                            flush_batch!();
+                            let paint = brush_to_paint_desc(brush, *rect);
+                            self.emit_shape_mesh(
+                                mesh,
+                                current_transform,
+                                offset_px,
+                                &paint,
+                                &mut current_pass.cmds,
+                            );
+                        }
+                    },
+                    SceneNode::Ellipse { rect, brush } => {
                         let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
                         if !visible(affine_aabb(current_transform, rect), clip) {
                             continue;
@@ -10490,71 +10747,7 @@ impl WgpuSceneRenderer {
                             _pad: [0.0; 1],
                         });
                     }
-                    ResolvedShape::Path { path, offset } => {
-                        let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                        let offset_px = (offset.0.0, offset.1.0);
-                        let aabb = shape_path_aabb(path, self.pixels_per_point, offset_px, None);
-                        if !visible(affine_aabb(current_transform, &aabb), clip) {
-                            continue;
-                        }
-                        let Some(mesh) = self.upload_shape_mesh(path, self.pixels_per_point, None)
-                        else {
-                            continue;
-                        };
-                        flush_batch!();
-                        let paint = brush_to_paint_desc(brush, *rect);
-                        self.emit_shape_mesh(
-                            mesh,
-                            current_transform,
-                            offset_px,
-                            &paint,
-                            &mut current_pass.cmds,
-                        );
-                    }
-                },
-                SceneNode::ShapeBorder {
-                    rect,
-                    resolved,
-                    brush,
-                    width,
-                } => match resolved {
-                    ResolvedShape::Rect(radii) => {
-                        let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                        if !visible(affine_aabb(current_transform, rect), clip) {
-                            continue;
-                        }
-                        flush_if_prim_changed!("border", &self.borders);
-                        let (ndc, fwd_mat) = rect_to_instance_ndc(
-                            *rect,
-                            current_transform,
-                            current_target_size.0,
-                            current_target_size.1,
-                        );
-                        let (
-                            brush_type,
-                            grad_kind,
-                            color0,
-                            color1,
-                            grad_p0,
-                            grad_p1,
-                            tile_mode,
-                            stop_table,
-                        ) = brush_to_shape_fields(brush, rect, current_transform, &mut shape_stops);
-                        batch.borders.push(BorderInstance {
-                            xywh: ndc,
-                            radii: radii.map(|r| r.0),
-                            color0,
-                            color1,
-                            fwd_mat,
-                            grad: [grad_p0[0], grad_p0[1], grad_p1[0], grad_p1[1]],
-                            bits: pack_shape_bits_with_stops(
-                                brush_type, grad_kind, tile_mode, 0, stop_table,
-                            ),
-                            stroke: width.0,
-                            _pad: [0.0; 2],
-                        });
-                    }
-                    ResolvedShape::Ellipse => {
+                    SceneNode::EllipseBorder { rect, brush, width } => {
                         let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
                         let cull_pad = width.0.abs() * 0.5 + 2.0;
                         let cull_rect = repose_core::Rect {
@@ -10599,513 +10792,416 @@ impl WgpuSceneRenderer {
                             _pad: 0.0,
                         });
                     }
-                    ResolvedShape::Path { path, offset } => {
-                        let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                        let offset_px = (offset.0.0, offset.1.0);
-                        let aabb =
-                            shape_path_aabb(path, self.pixels_per_point, offset_px, Some(*width));
-                        if !visible(affine_aabb(current_transform, &aabb), clip) {
+                    SceneNode::Arc {
+                        rect,
+                        start_angle,
+                        sweep_angle,
+                        stroke_width,
+                        brush,
+                        cap,
+                    } => {
+                        if !start_angle.is_finite()
+                            || !sweep_angle.is_finite()
+                            || !stroke_width.0.is_finite()
+                            || !rect.x.is_finite()
+                            || !rect.y.is_finite()
+                            || !rect.w.is_finite()
+                            || !rect.h.is_finite()
+                            || rect.w <= 0.0
+                            || rect.h <= 0.0
+                            || stroke_width.0 <= 0.0
+                            || sweep_angle.abs() <= 1e-6
+                        {
                             continue;
                         }
-                        let Some(mesh) =
-                            self.upload_shape_mesh(path, self.pixels_per_point, Some(*width))
-                        else {
-                            continue;
+                        let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                        let cull_pad = stroke_width.0.abs() * 0.5 + 2.0;
+                        let cull_rect = repose_core::Rect {
+                            x: rect.x - cull_pad,
+                            y: rect.y - cull_pad,
+                            w: rect.w + cull_pad * 2.0,
+                            h: rect.h + cull_pad * 2.0,
                         };
-                        flush_batch!();
-                        let paint = brush_to_paint_desc(brush, *rect);
-                        self.emit_shape_mesh(
-                            mesh,
+                        if !visible(affine_aabb(current_transform, &cull_rect), clip) {
+                            continue;
+                        }
+                        flush_if_prim_changed!("arc", &self.arcs);
+                        let (ndc, fwd_mat) = rect_to_instance_ndc(
+                            *rect,
                             current_transform,
-                            offset_px,
-                            &paint,
-                            &mut current_pass.cmds,
+                            current_target_size.0.max(1.0),
+                            current_target_size.1.max(1.0),
                         );
-                    }
-                },
-                SceneNode::Ellipse { rect, brush } => {
-                    let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    if !visible(affine_aabb(current_transform, rect), clip) {
-                        continue;
-                    }
-                    flush_if_prim_changed!("ellipse", &self.ellipses);
-                    let (ndc, fwd_mat) = rect_to_instance_ndc(
-                        *rect,
-                        current_transform,
-                        current_target_size.0,
-                        current_target_size.1,
-                    );
-                    let (
-                        brush_type,
-                        grad_kind,
-                        color0,
-                        color1,
-                        grad_p0,
-                        grad_p1,
-                        tile_mode,
-                        stop_table,
-                    ) = brush_to_shape_fields(brush, rect, current_transform, &mut shape_stops);
-                    batch.ellipses.push(EllipseInstance {
-                        xywh: ndc,
-                        color0,
-                        color1,
-                        fwd_mat,
-                        grad: [grad_p0[0], grad_p0[1], grad_p1[0], grad_p1[1]],
-                        bits: pack_shape_bits_with_stops(
-                            brush_type, grad_kind, tile_mode, 0, stop_table,
-                        ),
-                        _pad: [0.0; 1],
-                    });
-                }
-                SceneNode::EllipseBorder { rect, brush, width } => {
-                    let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    let cull_pad = width.0.abs() * 0.5 + 2.0;
-                    let cull_rect = repose_core::Rect {
-                        x: rect.x - cull_pad,
-                        y: rect.y - cull_pad,
-                        w: rect.w + cull_pad * 2.0,
-                        h: rect.h + cull_pad * 2.0,
-                    };
-                    if !visible(affine_aabb(current_transform, &cull_rect), clip) {
-                        continue;
-                    }
-                    flush_if_prim_changed!("ellipse_border", &self.ellipse_borders);
-                    let (ndc, fwd_mat) = rect_to_instance_ndc(
-                        *rect,
-                        current_transform,
-                        current_target_size.0,
-                        current_target_size.1,
-                    );
-                    let pad_px = width.0 * 0.5 + 2.0;
-                    let pad = (pad_px / current_target_size.0.max(1.0)) * 2.0;
-                    let (
-                        brush_type,
-                        grad_kind,
-                        color0,
-                        color1,
-                        grad_p0,
-                        grad_p1,
-                        tile_mode,
-                        stop_table,
-                    ) = brush_to_shape_fields(brush, rect, current_transform, &mut shape_stops);
-                    batch.e_borders.push(EllipseBorderInstance {
-                        xywh: ndc,
-                        color0,
-                        color1,
-                        fwd_mat,
-                        grad: [grad_p0[0], grad_p0[1], grad_p1[0], grad_p1[1]],
-                        bits: pack_shape_bits_with_stops(
-                            brush_type, grad_kind, tile_mode, 0, stop_table,
-                        ),
-                        stroke: width.0,
-                        pad,
-                        _pad: 0.0,
-                    });
-                }
-                SceneNode::Arc {
-                    rect,
-                    start_angle,
-                    sweep_angle,
-                    stroke_width,
-                    brush,
-                    cap,
-                } => {
-                    if !start_angle.is_finite()
-                        || !sweep_angle.is_finite()
-                        || !stroke_width.0.is_finite()
-                        || !rect.x.is_finite()
-                        || !rect.y.is_finite()
-                        || !rect.w.is_finite()
-                        || !rect.h.is_finite()
-                        || rect.w <= 0.0
-                        || rect.h <= 0.0
-                        || stroke_width.0 <= 0.0
-                        || sweep_angle.abs() <= 1e-6
-                    {
-                        continue;
-                    }
-                    let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    let cull_pad = stroke_width.0.abs() * 0.5 + 2.0;
-                    let cull_rect = repose_core::Rect {
-                        x: rect.x - cull_pad,
-                        y: rect.y - cull_pad,
-                        w: rect.w + cull_pad * 2.0,
-                        h: rect.h + cull_pad * 2.0,
-                    };
-                    if !visible(affine_aabb(current_transform, &cull_rect), clip) {
-                        continue;
-                    }
-                    flush_if_prim_changed!("arc", &self.arcs);
-                    let (ndc, fwd_mat) = rect_to_instance_ndc(
-                        *rect,
-                        current_transform,
-                        current_target_size.0.max(1.0),
-                        current_target_size.1.max(1.0),
-                    );
-                    let pad_px = stroke_width.0 * 0.5 + 2.0;
-                    let pad = (pad_px / current_target_size.0.max(1.0)) * 2.0;
-                    let cap_val = match cap {
-                        StrokeCap::Butt => 0.0,
-                        StrokeCap::Round => 1.0,
-                        StrokeCap::Square => 2.0,
-                    };
-                    let (
-                        brush_type,
-                        grad_kind,
-                        color0,
-                        color1,
-                        grad_p0,
-                        grad_p1,
-                        tile_mode,
-                        stop_table,
-                    ) = brush_to_shape_fields(brush, rect, current_transform, &mut shape_stops);
-                    let (start, sweep) = if *sweep_angle < 0.0 {
-                        (*start_angle + *sweep_angle, -*sweep_angle)
-                    } else {
-                        (*start_angle, *sweep_angle)
-                    };
-                    batch.arcs.push(ArcInstance {
-                        xywh: ndc,
-                        color0,
-                        color1,
-                        fwd_mat,
-                        grad: [grad_p0[0], grad_p0[1], grad_p1[0], grad_p1[1]],
-                        bits: pack_shape_bits_with_stops(
+                        let pad_px = stroke_width.0 * 0.5 + 2.0;
+                        let pad = (pad_px / current_target_size.0.max(1.0)) * 2.0;
+                        let cap_val = match cap {
+                            StrokeCap::Butt => 0.0,
+                            StrokeCap::Round => 1.0,
+                            StrokeCap::Square => 2.0,
+                        };
+                        let (
                             brush_type,
                             grad_kind,
+                            color0,
+                            color1,
+                            grad_p0,
+                            grad_p1,
                             tile_mode,
-                            cap_val as u32,
                             stop_table,
-                        ),
-                        start_angle: start,
-                        sweep_angle: sweep,
-                        stroke: stroke_width.0,
-                        pad,
-                        _pad: 0.0,
-                    });
-                }
-                SceneNode::Text {
-                    rect,
-                    text,
-                    color,
-                    size,
-                    style,
-                } => {
-                    let TextPaintStyle {
-                        font_family,
-                        font_weight,
-                        font_style,
-                        text_decoration,
-                        letter_spacing,
-                        font_variation_settings,
-                        baseline_shift,
-                        draw_style,
-                        ..
-                    } = style;
-                    let px = size.0;
-                    if !px.is_finite()
-                        || px <= 0.0
-                        || !rect.x.is_finite()
-                        || !rect.y.is_finite()
-                        || !rect.w.is_finite()
-                        || !rect.h.is_finite()
-                    {
-                        continue;
-                    }
-                    let margin = px * 4.0 + letter_spacing.0.abs() * 2.0;
-                    let text_bounds = repose_core::Rect {
-                        x: rect.x - margin,
-                        y: rect.y - margin,
-                        w: rect.w + margin * 2.0,
-                        h: rect.h + margin * 2.0,
-                    };
-                    let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    if !visible(affine_aabb(current_transform, &text_bounds), clip) {
-                        continue;
-                    }
-                    flush_batch!(); // flush any prior primitives
-
-                    let lh_ratio = rect.h / px;
-                    let fw = font_weight.0;
-                    let fs = if *font_style == FontStyle::Italic {
-                        1
-                    } else {
-                        0
-                    };
-                    let shaped = self.shape_text_cached(
-                        text,
-                        px,
-                        lh_ratio,
-                        *font_family,
-                        fw,
-                        fs,
-                        letter_spacing.0,
-                        font_variation_settings.as_ref(),
-                    );
-                    let baseline_y = shaped.glyphs.first().map(|g| rect.y + g.y);
-
-                    let fwd = forward_rs_mat(current_transform);
-                    let has_linear = fwd != [1.0, 0.0, 0.0, 1.0];
-
-                    let lin = current_transform.linear();
-                    let tr_x = current_transform.translate_x;
-                    let tr_y = current_transform.translate_y;
-                    let unit_scale =
-                        current_transform.scale_x == 1.0 && current_transform.scale_y == 1.0;
-                    let pixel_aligned = !has_linear && unit_scale;
-                    let hinted = self.pixels_per_point < 1.75;
-                    let lcd = hinted
-                        && pixel_aligned
-                        && clear_color[3] == 1.0
-                        && current_pass.target == PassTarget::Surface
-                        && !self.working_space
-                        && self.surface_pipes.text_lcd.is_some();
-                    batch.linear_text = has_linear
-                        || current_transform.scale_x.fract() != 0.0
-                        || current_transform.scale_y.fract() != 0.0;
-                    batch.lcd_text = lcd;
-
-                    let make_glyph_instance =
-                        |gx: f32, gy: f32, gw: f32, gh: f32| -> ([f32; 4], [f32; 4]) {
-                            if has_linear {
-                                let gc_x = gx + gw * 0.5;
-                                let gc_y = gy + gh * 0.5;
-                                let wc_x = lin[0] * gc_x + lin[1] * gc_y + tr_x;
-                                let wc_y = lin[2] * gc_x + lin[3] * gc_y + tr_y;
-                                let xx = lin[0] * gw;
-                                let xy = lin[1] * gh;
-                                let yx = lin[2] * gw;
-                                let yy = lin[3] * gh;
-                                let width = xx.abs() + xy.abs();
-                                let height = yx.abs() + yy.abs();
-                                let ndc_tl = to_ndc(
-                                    wc_x - width * 0.5,
-                                    wc_y - height * 0.5,
-                                    width,
-                                    height,
-                                    current_target_size.0,
-                                    current_target_size.1,
-                                );
-                                let ndc = [
-                                    ndc_tl[0] + ndc_tl[2] * 0.5,
-                                    ndc_tl[1] + ndc_tl[3] * 0.5,
-                                    ndc_tl[2],
-                                    ndc_tl[3],
-                                ];
-                                (ndc, [xx / width, -xy / width, -yx / height, yy / height])
-                            } else {
-                                rect_to_instance_ndc(
-                                    repose_core::Rect {
-                                        x: gx,
-                                        y: gy,
-                                        w: gw,
-                                        h: gh,
-                                    },
-                                    current_transform,
-                                    current_target_size.0,
-                                    current_target_size.1,
-                                )
-                            }
+                        ) = brush_to_shape_fields(brush, rect, current_transform, &mut shape_stops);
+                        let (start, sweep) = if *sweep_angle < 0.0 {
+                            (*start_angle + *sweep_angle, -*sweep_angle)
+                        } else {
+                            (*start_angle, *sweep_angle)
                         };
+                        batch.arcs.push(ArcInstance {
+                            xywh: ndc,
+                            color0,
+                            color1,
+                            fwd_mat,
+                            grad: [grad_p0[0], grad_p0[1], grad_p1[0], grad_p1[1]],
+                            bits: pack_shape_bits_with_stops(
+                                brush_type,
+                                grad_kind,
+                                tile_mode,
+                                cap_val as u32,
+                                stop_table,
+                            ),
+                            start_angle: start,
+                            sweep_angle: sweep,
+                            stroke: stroke_width.0,
+                            pad,
+                            _pad: 0.0,
+                        });
+                    }
+                    SceneNode::Text {
+                        rect,
+                        text,
+                        color,
+                        size,
+                        style,
+                    } => {
+                        let TextPaintStyle {
+                            font_family,
+                            font_weight,
+                            font_style,
+                            text_decoration,
+                            letter_spacing,
+                            font_variation_settings,
+                            baseline_shift,
+                            draw_style,
+                            ..
+                        } = style;
+                        let px = size.0;
+                        if !px.is_finite()
+                            || px <= 0.0
+                            || !rect.x.is_finite()
+                            || !rect.y.is_finite()
+                            || !rect.w.is_finite()
+                            || !rect.h.is_finite()
+                        {
+                            continue;
+                        }
+                        let margin = px * 4.0 + letter_spacing.0.abs() * 2.0;
+                        let text_bounds = repose_core::Rect {
+                            x: rect.x - margin,
+                            y: rect.y - margin,
+                            w: rect.w + margin * 2.0,
+                            h: rect.h + margin * 2.0,
+                        };
+                        let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                        if !visible(affine_aabb(current_transform, &text_bounds), clip) {
+                            continue;
+                        }
+                        flush_batch!(); // flush any prior primitives
 
-                    let baseline_shift_y: f32 = px * baseline_shift.0;
+                        let lh_ratio = rect.h / px;
+                        let fw = font_weight.0;
+                        let fs = if *font_style == FontStyle::Italic {
+                            1
+                        } else {
+                            0
+                        };
+                        let shaped = self.shape_text_cached(
+                            text,
+                            px,
+                            lh_ratio,
+                            *font_family,
+                            fw,
+                            fs,
+                            letter_spacing.0,
+                            font_variation_settings.as_ref(),
+                        );
+                        let baseline_y = shaped.glyphs.first().map(|g| rect.y + g.y);
 
-                    let (
-                        draws_fill,
-                        is_stroke,
-                        stroke_width,
-                        stroke_cap,
-                        stroke_join,
-                        stroke_miter,
-                        stroke_path_effect,
-                        stroke_color,
-                    ) = match draw_style {
-                        repose_core::DrawStyle::Stroke {
-                            width,
-                            cap,
-                            join,
-                            miter,
-                            path_effect,
-                        } => (
-                            false,
-                            true,
-                            *width,
-                            *cap,
-                            *join,
-                            *miter,
-                            path_effect.clone(),
-                            None,
-                        ),
-                        repose_core::DrawStyle::FillAndStroke {
-                            width,
-                            cap,
-                            join,
-                            miter,
-                            path_effect,
-                            outline_color,
-                        } => (
-                            true,
-                            true,
-                            *width,
-                            *cap,
-                            *join,
-                            *miter,
-                            path_effect.clone(),
-                            // The outline is part of this text's appearance,
-                            // so it fades with the text alpha like the fill.
-                            // Without this a faded label keeps a solid halo.
-                            outline_color.map(|c| {
-                                c.with_alpha_f32(
-                                    f32::from(c.3) * f32::from(color.3) / (255.0 * 255.0),
-                                )
-                            }),
-                        ),
-                        _ => (
-                            true,
-                            false,
-                            0.0,
-                            repose_core::StrokeCap::Butt,
-                            repose_core::StrokeJoin::Miter,
-                            4.0,
-                            None,
-                            None,
-                        ),
-                    };
-                    // A contrasting outline reads as a halo, so it goes under
-                    // the fill; a same-colour stroke is faux-bold and stays on
-                    // top.
-                    let outline_under = stroke_color.is_some();
-                    let stroke_tess_key = if is_stroke {
-                        Some(slug::StrokeTessKey::new(
+                        let fwd = forward_rs_mat(current_transform);
+                        let has_linear = fwd != [1.0, 0.0, 0.0, 1.0];
+
+                        let lin = current_transform.linear();
+                        let tr_x = current_transform.translate_x;
+                        let tr_y = current_transform.translate_y;
+                        let unit_scale =
+                            current_transform.scale_x == 1.0 && current_transform.scale_y == 1.0;
+                        let pixel_aligned = !has_linear && unit_scale;
+                        let hinted = self.pixels_per_point < 1.75;
+                        let lcd = hinted
+                            && pixel_aligned
+                            && clear_color[3] == 1.0
+                            && current_pass.target == PassTarget::Surface
+                            && !self.working_space
+                            && self.surface_pipes.text_lcd.is_some();
+                        batch.linear_text = has_linear
+                            || current_transform.scale_x.fract() != 0.0
+                            || current_transform.scale_y.fract() != 0.0;
+                        batch.lcd_text = lcd;
+
+                        let make_glyph_instance =
+                            |gx: f32, gy: f32, gw: f32, gh: f32| -> ([f32; 4], [f32; 4]) {
+                                if has_linear {
+                                    let gc_x = gx + gw * 0.5;
+                                    let gc_y = gy + gh * 0.5;
+                                    let wc_x = lin[0] * gc_x + lin[1] * gc_y + tr_x;
+                                    let wc_y = lin[2] * gc_x + lin[3] * gc_y + tr_y;
+                                    let xx = lin[0] * gw;
+                                    let xy = lin[1] * gh;
+                                    let yx = lin[2] * gw;
+                                    let yy = lin[3] * gh;
+                                    let width = xx.abs() + xy.abs();
+                                    let height = yx.abs() + yy.abs();
+                                    let ndc_tl = to_ndc(
+                                        wc_x - width * 0.5,
+                                        wc_y - height * 0.5,
+                                        width,
+                                        height,
+                                        current_target_size.0,
+                                        current_target_size.1,
+                                    );
+                                    let ndc = [
+                                        ndc_tl[0] + ndc_tl[2] * 0.5,
+                                        ndc_tl[1] + ndc_tl[3] * 0.5,
+                                        ndc_tl[2],
+                                        ndc_tl[3],
+                                    ];
+                                    (ndc, [xx / width, -xy / width, -yx / height, yy / height])
+                                } else {
+                                    rect_to_instance_ndc(
+                                        repose_core::Rect {
+                                            x: gx,
+                                            y: gy,
+                                            w: gw,
+                                            h: gh,
+                                        },
+                                        current_transform,
+                                        current_target_size.0,
+                                        current_target_size.1,
+                                    )
+                                }
+                            };
+
+                        let baseline_shift_y: f32 = px * baseline_shift.0;
+
+                        let (
+                            draws_fill,
+                            is_stroke,
                             stroke_width,
                             stroke_cap,
                             stroke_join,
                             stroke_miter,
-                            &stroke_path_effect,
-                        ))
-                    } else {
-                        None
-                    };
+                            stroke_path_effect,
+                            stroke_color,
+                        ) = match draw_style {
+                            repose_core::DrawStyle::Stroke {
+                                width,
+                                cap,
+                                join,
+                                miter,
+                                path_effect,
+                            } => (
+                                false,
+                                true,
+                                *width,
+                                *cap,
+                                *join,
+                                *miter,
+                                path_effect.clone(),
+                                None,
+                            ),
+                            repose_core::DrawStyle::FillAndStroke {
+                                width,
+                                cap,
+                                join,
+                                miter,
+                                path_effect,
+                                outline_color,
+                            } => (
+                                true,
+                                true,
+                                *width,
+                                *cap,
+                                *join,
+                                *miter,
+                                path_effect.clone(),
+                                // The outline is part of this text's appearance,
+                                // so it fades with the text alpha like the fill.
+                                // Without this a faded label keeps a solid halo.
+                                outline_color.map(|c| {
+                                    c.with_alpha_f32(
+                                        f32::from(c.3) * f32::from(color.3) / (255.0 * 255.0),
+                                    )
+                                }),
+                            ),
+                            _ => (
+                                true,
+                                false,
+                                0.0,
+                                repose_core::StrokeCap::Butt,
+                                repose_core::StrokeJoin::Miter,
+                                4.0,
+                                None,
+                                None,
+                            ),
+                        };
+                        // A contrasting outline reads as a halo, so it goes under
+                        // the fill; a same-colour stroke is faux-bold and stays on
+                        // top.
+                        let outline_under = stroke_color.is_some();
+                        let stroke_tess_key = if is_stroke {
+                            Some(slug::StrokeTessKey::new(
+                                stroke_width,
+                                stroke_cap,
+                                stroke_join,
+                                stroke_miter,
+                                &stroke_path_effect,
+                            ))
+                        } else {
+                            None
+                        };
 
-                    for sg in shaped.glyphs.iter() {
-                        if self.slug_enabled && (is_stroke || px >= MAX_GLYPH_ATLAS_SIZE as f32) {
-                            let ck = &sg.cache_key;
-                            let color_linear = color.to_linear();
-                            let stroke_color_linear = stroke_color.unwrap_or(*color).to_linear();
-                            let glyph_pos = (rect.x + sg.x, rect.y + sg.y + baseline_shift_y);
-                            let fill_key = draws_fill.then(|| {
-                                Self::slug_draw_key(
-                                    ck,
-                                    true,
-                                    None,
-                                    current_transform,
-                                    glyph_pos,
-                                    px,
-                                    current_target_size,
-                                    color_linear,
-                                )
-                            });
-                            let stroke_key = is_stroke.then(|| {
-                                Self::slug_draw_key(
-                                    ck,
-                                    false,
-                                    stroke_tess_key.as_ref(),
-                                    current_transform,
-                                    glyph_pos,
-                                    px,
-                                    current_target_size,
-                                    stroke_color_linear,
-                                )
-                            });
-
-                            // The draw cache outlives the frame, so probing both keys up
-                            // front lets a steady-state glyph clone neither buffer.
-                            let fill_cache = fill_key
-                                .as_ref()
-                                .and_then(|k| self.get_cached_slug_vertices(k));
-                            let stroke_cache = stroke_key
-                                .as_ref()
-                                .and_then(|k| self.get_cached_slug_vertices(k));
-                            let fill_miss = fill_key.is_some() && fill_cache.is_none();
-                            let stroke_miss = stroke_key.is_some() && stroke_cache.is_none();
-                            if (fill_key.is_some() || stroke_key.is_some())
-                                && !fill_miss
-                                && !stroke_miss
+                        for sg in shaped.glyphs.iter() {
+                            if self.slug_enabled && (is_stroke || px >= MAX_GLYPH_ATLAS_SIZE as f32)
                             {
-                                let mut push = |cached: &Option<Arc<[slug::TessVertex]>>| {
-                                    if let Some(vertices) = cached {
-                                        slug_verts_local.extend_from_slice(vertices);
-                                    }
-                                };
-                                if outline_under {
-                                    push(&stroke_cache);
-                                    push(&fill_cache);
-                                } else {
-                                    push(&fill_cache);
-                                    push(&stroke_cache);
-                                }
-                                continue;
-                            }
+                                let ck = &sg.cache_key;
+                                let color_linear = color.to_linear();
+                                let stroke_color_linear =
+                                    stroke_color.unwrap_or(*color).to_linear();
+                                let glyph_pos = (rect.x + sg.x, rect.y + sg.y + baseline_shift_y);
+                                let fill_key = draws_fill.then(|| {
+                                    Self::slug_draw_key(
+                                        ck,
+                                        true,
+                                        None,
+                                        current_transform,
+                                        glyph_pos,
+                                        px,
+                                        current_target_size,
+                                        color_linear,
+                                    )
+                                });
+                                let stroke_key = is_stroke.then(|| {
+                                    Self::slug_draw_key(
+                                        ck,
+                                        false,
+                                        stroke_tess_key.as_ref(),
+                                        current_transform,
+                                        glyph_pos,
+                                        px,
+                                        current_target_size,
+                                        stroke_color_linear,
+                                    )
+                                });
 
-                            let outline = self.cached_glyph_outline(ck);
-                            if let Some(commands) = outline.as_ref() {
-                                let font_size_px = f32::from_bits(ck.font_size_bits);
-                                if draws_fill {
-                                    self.slug_cache.get_or_insert(
-                                        ck.clone(),
-                                        font_size_px,
-                                        commands.as_ref(),
-                                    );
-                                }
-                                if is_stroke {
-                                    self.slug_cache.get_or_insert_stroke(
-                                        ck.clone(),
-                                        font_size_px,
-                                        commands.as_ref(),
-                                        stroke_width,
-                                        stroke_cap,
-                                        stroke_join,
-                                        stroke_miter,
-                                        &stroke_path_effect,
-                                    );
-                                }
-                            }
-
-                            if let Some(entry) = self.slug_cache.get(ck) {
-                                let ox = rect.x + sg.x;
-                                let oy = rect.y + sg.y + baseline_shift_y;
-                                let tf = |x: f32, y: f32| -> (f32, f32) {
-                                    if has_linear {
-                                        (
-                                            lin[0] * x + lin[1] * y + current_transform.translate_x,
-                                            lin[2] * x + lin[3] * y + current_transform.translate_y,
-                                        )
+                                // The draw cache outlives the frame, so probing both keys up
+                                // front lets a steady-state glyph clone neither buffer.
+                                let fill_cache = fill_key
+                                    .as_ref()
+                                    .and_then(|k| self.get_cached_slug_vertices(k));
+                                let stroke_cache = stroke_key
+                                    .as_ref()
+                                    .and_then(|k| self.get_cached_slug_vertices(k));
+                                let fill_miss = fill_key.is_some() && fill_cache.is_none();
+                                let stroke_miss = stroke_key.is_some() && stroke_cache.is_none();
+                                if (fill_key.is_some() || stroke_key.is_some())
+                                    && !fill_miss
+                                    && !stroke_miss
+                                {
+                                    let mut push = |cached: &Option<Arc<[slug::TessVertex]>>| {
+                                        if let Some(vertices) = cached {
+                                            slug_verts_local.extend_from_slice(vertices);
+                                        }
+                                    };
+                                    if outline_under {
+                                        push(&stroke_cache);
+                                        push(&fill_cache);
                                     } else {
-                                        (
-                                            x * current_transform.scale_x
-                                                + current_transform.translate_x,
-                                            y * current_transform.scale_y
-                                                + current_transform.translate_y,
-                                        )
+                                        push(&fill_cache);
+                                        push(&stroke_cache);
                                     }
-                                };
-                                let tw = current_target_size.0;
-                                let th = current_target_size.1;
-                                let fill_vertices = if draws_fill && fill_cache.is_none() {
-                                    entry.fill_vertices.clone().unwrap_or_default()
-                                } else {
-                                    Vec::new()
-                                };
-                                let stroke_vertices = if stroke_cache.is_none() {
-                                    stroke_tess_key
-                                        .as_ref()
-                                        .and_then(|key| entry.stroke_variants.get(key))
-                                        .map(|variant| variant.vertices.clone())
-                                        .unwrap_or_default()
-                                } else {
-                                    Vec::new()
-                                };
-                                let mut emit =
+                                    continue;
+                                }
+
+                                let outline = self.cached_glyph_outline(ck);
+                                if let Some(commands) = outline.as_ref() {
+                                    let font_size_px = f32::from_bits(ck.font_size_bits);
+                                    if draws_fill {
+                                        self.slug_cache.get_or_insert(
+                                            ck.clone(),
+                                            font_size_px,
+                                            commands.as_ref(),
+                                        );
+                                    }
+                                    if is_stroke {
+                                        self.slug_cache.get_or_insert_stroke(
+                                            ck.clone(),
+                                            font_size_px,
+                                            commands.as_ref(),
+                                            stroke_width,
+                                            stroke_cap,
+                                            stroke_join,
+                                            stroke_miter,
+                                            &stroke_path_effect,
+                                        );
+                                    }
+                                }
+
+                                if let Some(entry) = self.slug_cache.get(ck) {
+                                    let ox = rect.x + sg.x;
+                                    let oy = rect.y + sg.y + baseline_shift_y;
+                                    let tf = |x: f32, y: f32| -> (f32, f32) {
+                                        if has_linear {
+                                            (
+                                                lin[0] * x
+                                                    + lin[1] * y
+                                                    + current_transform.translate_x,
+                                                lin[2] * x
+                                                    + lin[3] * y
+                                                    + current_transform.translate_y,
+                                            )
+                                        } else {
+                                            (
+                                                x * current_transform.scale_x
+                                                    + current_transform.translate_x,
+                                                y * current_transform.scale_y
+                                                    + current_transform.translate_y,
+                                            )
+                                        }
+                                    };
+                                    let tw = current_target_size.0;
+                                    let th = current_target_size.1;
+                                    let fill_vertices = if draws_fill && fill_cache.is_none() {
+                                        entry.fill_vertices.clone().unwrap_or_default()
+                                    } else {
+                                        Vec::new()
+                                    };
+                                    let stroke_vertices = if stroke_cache.is_none() {
+                                        stroke_tess_key
+                                            .as_ref()
+                                            .and_then(|key| entry.stroke_variants.get(key))
+                                            .map(|variant| variant.vertices.clone())
+                                            .unwrap_or_default()
+                                    } else {
+                                        Vec::new()
+                                    };
+                                    let mut emit =
                                     |verts: &Vec<[f32; 2]>,
                                      key: &Option<SlugDrawKey>,
                                      cached: &Option<Arc<[slug::TessVertex]>>,
@@ -11133,313 +11229,205 @@ impl WgpuSceneRenderer {
                                         let vertices = self.cached_slug_vertices(key, transformed);
                                         slug_verts_local.extend_from_slice(&vertices);
                                     };
-                                // A contrasting outline reads as a halo and
-                                // goes under the fill; a same-colour stroke is
-                                // faux-bold and stays on top.
-                                if outline_under {
-                                    emit(
-                                        &stroke_vertices,
-                                        &stroke_key,
-                                        &stroke_cache,
-                                        stroke_color_linear,
-                                    );
-                                    emit(&fill_vertices, &fill_key, &fill_cache, color_linear);
-                                } else {
-                                    emit(&fill_vertices, &fill_key, &fill_cache, color_linear);
-                                    emit(
-                                        &stroke_vertices,
-                                        &stroke_key,
-                                        &stroke_cache,
-                                        stroke_color_linear,
-                                    );
+                                    // A contrasting outline reads as a halo and
+                                    // goes under the fill; a same-colour stroke is
+                                    // faux-bold and stays on top.
+                                    if outline_under {
+                                        emit(
+                                            &stroke_vertices,
+                                            &stroke_key,
+                                            &stroke_cache,
+                                            stroke_color_linear,
+                                        );
+                                        emit(&fill_vertices, &fill_key, &fill_cache, color_linear);
+                                    } else {
+                                        emit(&fill_vertices, &fill_key, &fill_cache, color_linear);
+                                        emit(
+                                            &stroke_vertices,
+                                            &stroke_key,
+                                            &stroke_cache,
+                                            stroke_color_linear,
+                                        );
+                                    }
+                                    continue;
                                 }
+                            }
+
+                            if !draws_fill {
                                 continue;
                             }
-                        }
-
-                        if !draws_fill {
-                            continue;
-                        }
-                        let x = rect.x + sg.x;
-                        let y = rect.y + sg.y + baseline_shift_y;
-                        let (mask_x, mask_y, bin_x) = if pixel_aligned {
-                            let (anchor, bin) = quantize_subpixel_x(x + tr_x);
-                            (anchor as f32 - tr_x, (y + tr_y).round() - tr_y, bin)
-                        } else {
-                            (x, y, 0)
-                        };
-                        let instance = |x: f32, y: f32, info: GlyphInfo| {
-                            let (ndc, fwd_mat) = make_glyph_instance(
-                                x + info.left as f32,
-                                y - info.top as f32,
-                                info.w,
-                                info.h,
-                            );
-                            GlyphInstance {
-                                xywh: ndc,
-                                uv: [info.u0, info.v1, info.u1, info.v0],
-                                color: color.to_linear(),
-                                fwd_mat,
-                            }
-                        };
-                        if let Some(info) = self.upload_glyph_color(sg.cache_key.clone()) {
-                            let color_x = if pixel_aligned {
-                                (x + tr_x).round() - tr_x
+                            let x = rect.x + sg.x;
+                            let y = rect.y + sg.y + baseline_shift_y;
+                            let (mask_x, mask_y, bin_x) = if pixel_aligned {
+                                let (anchor, bin) = quantize_subpixel_x(x + tr_x);
+                                (anchor as f32 - tr_x, (y + tr_y).round() - tr_y, bin)
                             } else {
-                                x
+                                (x, y, 0)
                             };
-                            batch.colors.push(instance(color_x, mask_y, info));
-                        } else if let Some(info) = self.upload_glyph_mask(MaskKey {
-                            glyph: sg.cache_key.clone(),
-                            bin_x,
-                            hinted,
-                            lcd,
-                        }) {
-                            batch.masks.push(instance(mask_x, mask_y, info));
+                            let instance = |x: f32, y: f32, info: GlyphInfo| {
+                                let (ndc, fwd_mat) = make_glyph_instance(
+                                    x + info.left as f32,
+                                    y - info.top as f32,
+                                    info.w,
+                                    info.h,
+                                );
+                                GlyphInstance {
+                                    xywh: ndc,
+                                    uv: [info.u0, info.v1, info.u1, info.v0],
+                                    color: color.to_linear(),
+                                    fwd_mat,
+                                }
+                            };
+                            if let Some(info) = self.upload_glyph_color(sg.cache_key.clone()) {
+                                let color_x = if pixel_aligned {
+                                    (x + tr_x).round() - tr_x
+                                } else {
+                                    x
+                                };
+                                batch.colors.push(instance(color_x, mask_y, info));
+                            } else if let Some(info) = self.upload_glyph_mask(MaskKey {
+                                glyph: sg.cache_key.clone(),
+                                bin_x,
+                                hinted,
+                                lcd,
+                            }) {
+                                batch.masks.push(instance(mask_x, mask_y, info));
+                            }
+                        }
+
+                        // Upload slug vertices if any
+                        if !slug_verts_local.is_empty() {
+                            let bytes = bytemuck::cast_slice(&slug_verts_local);
+                            let byte_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+                            let Ok(count) = u32::try_from(slug_verts_local.len()) else {
+                                slug_verts_local.clear();
+                                continue;
+                            };
+                            if self
+                                .slug_ring
+                                .grow_to_fit(&self.device, encoder, byte_len)
+                                .is_ok()
+                                && let Ok(off) = self.slug_ring.alloc_write(&self.queue, bytes)
+                            {
+                                current_pass
+                                    .cmds
+                                    .push(Cmd::GlyphsVector { off, cnt: count });
+                            }
+                            slug_verts_local.clear();
+                        }
+
+                        // Text decoration: underline / strikethrough
+                        if (text_decoration.underline || text_decoration.strikethrough)
+                            && let Some(baseline_y) = baseline_y
+                        {
+                            flush_batch!();
+                            current_prim = Some("rect");
+                            let deco_color = text_decoration.color.unwrap_or(*color);
+                            let thickness = (px * 0.07).max(1.0);
+
+                            if text_decoration.underline {
+                                let dy = baseline_y + px * 0.1;
+                                let (ndc, fwd_mat) = rect_to_instance_ndc(
+                                    repose_core::Rect {
+                                        x: rect.x,
+                                        y: dy,
+                                        w: rect.w,
+                                        h: thickness,
+                                    },
+                                    current_transform,
+                                    current_target_size.0,
+                                    current_target_size.1,
+                                );
+                                batch.rects.push(RectInstance {
+                                    xywh: ndc,
+                                    radii: [0.0; 4],
+                                    color0: deco_color.to_linear(),
+                                    color1: [0.0; 4],
+                                    fwd_mat,
+                                    grad: [0.0; 4],
+                                    bits: 0,
+                                    _pad: [0.0; 3],
+                                });
+                            }
+                            if text_decoration.strikethrough {
+                                let sy = baseline_y - px * 0.3;
+                                let (ndc, fwd_mat) = rect_to_instance_ndc(
+                                    repose_core::Rect {
+                                        x: rect.x,
+                                        y: sy,
+                                        w: rect.w,
+                                        h: thickness,
+                                    },
+                                    current_transform,
+                                    current_target_size.0,
+                                    current_target_size.1,
+                                );
+                                batch.rects.push(RectInstance {
+                                    xywh: ndc,
+                                    radii: [0.0; 4],
+                                    color0: deco_color.to_linear(),
+                                    color1: [0.0; 4],
+                                    fwd_mat,
+                                    grad: [0.0; 4],
+                                    bits: 0,
+                                    _pad: [0.0; 3],
+                                });
+                            }
                         }
                     }
-
-                    // Upload slug vertices if any
-                    if !slug_verts_local.is_empty() {
-                        let bytes = bytemuck::cast_slice(&slug_verts_local);
-                        let byte_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-                        let Ok(count) = u32::try_from(slug_verts_local.len()) else {
-                            slug_verts_local.clear();
+                    SceneNode::Coverage {
+                        rect,
+                        handle,
+                        color,
+                    } => {
+                        flush_batch!();
+                        // Unknown handles are skipped (same policy as images);
+                        // the lookup also marks the tile used for eviction.
+                        let Some((tile_w, tile_h)) = self.coverage_dimensions(*handle) else {
+                            log::warn!("Coverage handle {handle} not found");
                             continue;
                         };
-                        if self
-                            .slug_ring
-                            .grow_to_fit(&self.device, encoder, byte_len)
-                            .is_ok()
-                            && let Ok(off) = self.slug_ring.alloc_write(&self.queue, bytes)
-                        {
-                            current_pass
-                                .cmds
-                                .push(Cmd::GlyphsVector { off, cnt: count });
+                        // The tile composites at its registered size; `rect`
+                        // positions its top-left.
+                        let draw_rect = repose_core::Rect {
+                            x: rect.x,
+                            y: rect.y,
+                            w: tile_w as f32,
+                            h: tile_h as f32,
+                        };
+                        let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                        if !visible(affine_aabb(current_transform, &draw_rect), clip) {
+                            continue;
                         }
-                        slug_verts_local.clear();
-                    }
-
-                    // Text decoration: underline / strikethrough
-                    if (text_decoration.underline || text_decoration.strikethrough)
-                        && let Some(baseline_y) = baseline_y
-                    {
-                        flush_batch!();
-                        current_prim = Some("rect");
-                        let deco_color = text_decoration.color.unwrap_or(*color);
-                        let thickness = (px * 0.07).max(1.0);
-
-                        if text_decoration.underline {
-                            let dy = baseline_y + px * 0.1;
-                            let (ndc, fwd_mat) = rect_to_instance_ndc(
-                                repose_core::Rect {
-                                    x: rect.x,
-                                    y: dy,
-                                    w: rect.w,
-                                    h: thickness,
-                                },
-                                current_transform,
-                                current_target_size.0,
-                                current_target_size.1,
-                            );
-                            batch.rects.push(RectInstance {
-                                xywh: ndc,
-                                radii: [0.0; 4],
-                                color0: deco_color.to_linear(),
-                                color1: [0.0; 4],
-                                fwd_mat,
-                                grad: [0.0; 4],
-                                bits: 0,
-                                _pad: [0.0; 3],
-                            });
-                        }
-                        if text_decoration.strikethrough {
-                            let sy = baseline_y - px * 0.3;
-                            let (ndc, fwd_mat) = rect_to_instance_ndc(
-                                repose_core::Rect {
-                                    x: rect.x,
-                                    y: sy,
-                                    w: rect.w,
-                                    h: thickness,
-                                },
-                                current_transform,
-                                current_target_size.0,
-                                current_target_size.1,
-                            );
-                            batch.rects.push(RectInstance {
-                                xywh: ndc,
-                                radii: [0.0; 4],
-                                color0: deco_color.to_linear(),
-                                color1: [0.0; 4],
-                                fwd_mat,
-                                grad: [0.0; 4],
-                                bits: 0,
-                                _pad: [0.0; 3],
-                            });
-                        }
-                    }
-                }
-                SceneNode::Coverage {
-                    rect,
-                    handle,
-                    color,
-                } => {
-                    flush_batch!();
-                    // Unknown handles are skipped (same policy as images);
-                    // the lookup also marks the tile used for eviction.
-                    let Some((tile_w, tile_h)) = self.coverage_dimensions(*handle) else {
-                        log::warn!("Coverage handle {handle} not found");
-                        continue;
-                    };
-                    // The tile composites at its registered size; `rect`
-                    // positions its top-left.
-                    let draw_rect = repose_core::Rect {
-                        x: rect.x,
-                        y: rect.y,
-                        w: tile_w as f32,
-                        h: tile_h as f32,
-                    };
-                    let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    if !visible(affine_aabb(current_transform, &draw_rect), clip) {
-                        continue;
-                    }
-                    let (ndc_center, fwd_mat) = rect_to_instance_ndc(
-                        draw_rect,
-                        current_transform,
-                        current_target_size.0,
-                        current_target_size.1,
-                    );
-                    let inst = GlyphInstance {
-                        xywh: ndc_center,
-                        uv: [0.0, 1.0, 1.0, 0.0],
-                        color: color.to_linear(),
-                        fwd_mat,
-                    };
-                    if let Some((off, _)) =
-                        self.glyph_color
-                            .upload(&self.device, &self.queue, encoder, &[inst])
-                    {
-                        current_pass.cmds.push(Cmd::Coverage {
-                            off,
-                            cnt: 1,
-                            handle: *handle,
-                        });
-                    }
-                }
-                SceneNode::PushClip { rect, radius, op } => {
-                    flush_batch!();
-
-                    let is_diff = matches!(op, repose_core::ClipOp::Difference);
-                    let t_identity = Transform::identity();
-                    let current_transform = transform_stack.last().unwrap_or(&t_identity);
-                    let transformed = affine_aabb(current_transform, rect);
-                    let top = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    let next_scissor = if is_diff {
-                        top
-                    } else {
-                        intersect(top, transformed)
-                    };
-                    scissor_stack.push(next_scissor);
-                    let scissor = to_scissor(
-                        &next_scissor,
-                        current_target_size.0 as u32,
-                        current_target_size.1 as u32,
-                    );
-                    let has_inverse = active_clips.iter().any(ActiveClip::difference);
-                    let mut blocked =
-                        current_pass.active_scissor.is_none() || (has_inverse && !is_diff);
-                    if has_inverse && is_diff {
-                        log::error!(
-                            "unsupported clip nesting: Difference cannot contain a Difference clip"
-                        );
-                        blocked = true;
-                    }
-                    let has_area = transformed.x.is_finite()
-                        && transformed.y.is_finite()
-                        && transformed.w.is_finite()
-                        && transformed.h.is_finite()
-                        && transformed.w > 0.0
-                        && transformed.h > 0.0;
-                    let mut applied = false;
-                    let mut off = 0;
-                    if !blocked && has_area && (is_diff || scissor.2 > 0 && scissor.3 > 0) {
-                        let clip_ndc_tl = to_ndc(
-                            transformed.x,
-                            transformed.y,
-                            transformed.w,
-                            transformed.h,
+                        let (ndc_center, fwd_mat) = rect_to_instance_ndc(
+                            draw_rect,
+                            current_transform,
                             current_target_size.0,
                             current_target_size.1,
                         );
-                        let inst = ClipInstance {
-                            xywh: [
-                                clip_ndc_tl[0] + clip_ndc_tl[2] * 0.5,
-                                clip_ndc_tl[1] + clip_ndc_tl[3] * 0.5,
-                                clip_ndc_tl[2],
-                                clip_ndc_tl[3],
-                            ],
-                            radii: radius.map(|r| r.0),
-                            fwd_mat: [1.0, 0.0, 0.0, 1.0],
+                        let inst = GlyphInstance {
+                            xywh: ndc_center,
+                            uv: [0.0, 1.0, 1.0, 0.0],
+                            color: color.to_linear(),
+                            fwd_mat,
                         };
-                        let bytes = bytemuck::bytes_of(&inst);
-                        if self
-                            .clip_ring
-                            .grow_to_fit(
-                                &self.device,
-                                encoder,
-                                u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-                            )
-                            .is_ok()
-                            && let Ok(new_off) = self.clip_ring.alloc_write(&self.queue, bytes)
+                        if let Some((off, _)) =
+                            self.glyph_color
+                                .upload(&self.device, &self.queue, encoder, &[inst])
                         {
-                            off = new_off;
-                            applied = true;
-                            current_pass.cmds.push(Cmd::ClipPush {
+                            current_pass.cmds.push(Cmd::Coverage {
                                 off,
                                 cnt: 1,
-                                scissor,
-                                difference: is_diff,
-                                applied,
+                                handle: *handle,
                             });
-                        } else {
-                            blocked = !is_diff;
                         }
-                    } else if !is_diff {
-                        blocked = true;
                     }
-                    current_pass.active_scissor = if blocked {
-                        None
-                    } else {
-                        (scissor.2 > 0 && scissor.3 > 0).then_some(scissor)
-                    };
-                    active_clips.push(ActiveClip::Rect {
-                        off,
-                        cnt: u32::from(applied),
-                        rect: transformed,
-                        radii: radius.map(|r| r.0),
-                        scissor,
-                        difference: is_diff,
-                        applied,
-                        blocked,
-                    });
-                }
-                SceneNode::PushShapeClip { rect, resolved, op } => {
-                    flush_batch!();
+                    SceneNode::PushClip { rect, radius, op } => {
+                        flush_batch!();
 
-                    let is_diff = matches!(op, repose_core::ClipOp::Difference);
-                    let t_identity = Transform::identity();
-                    let current_transform = transform_stack.last().unwrap_or(&t_identity);
-                    let has_inverse = active_clips.iter().any(ActiveClip::difference);
-                    let mut blocked =
-                        current_pass.active_scissor.is_none() || (has_inverse && !is_diff);
-                    if has_inverse && is_diff {
-                        log::error!(
-                            "unsupported clip nesting: Difference cannot contain a Difference clip"
-                        );
-                        blocked = true;
-                    }
-
-                    if let ResolvedShape::Rect(radii) = resolved {
+                        let is_diff = matches!(op, repose_core::ClipOp::Difference);
+                        let t_identity = Transform::identity();
+                        let current_transform = transform_stack.last().unwrap_or(&t_identity);
                         let transformed = affine_aabb(current_transform, rect);
                         let top = scissor_stack.last().copied().unwrap_or(root_clip_rect);
                         let next_scissor = if is_diff {
@@ -11453,6 +11441,15 @@ impl WgpuSceneRenderer {
                             current_target_size.0 as u32,
                             current_target_size.1 as u32,
                         );
+                        let has_inverse = active_clips.iter().any(ActiveClip::difference);
+                        let mut blocked =
+                            current_pass.active_scissor.is_none() || (has_inverse && !is_diff);
+                        if has_inverse && is_diff {
+                            log::error!(
+                                "unsupported clip nesting: Difference cannot contain a Difference clip"
+                            );
+                            blocked = true;
+                        }
                         let has_area = transformed.x.is_finite()
                             && transformed.y.is_finite()
                             && transformed.w.is_finite()
@@ -11477,7 +11474,7 @@ impl WgpuSceneRenderer {
                                     clip_ndc_tl[2],
                                     clip_ndc_tl[3],
                                 ],
-                                radii: radii.map(|r| r.0),
+                                radii: radius.map(|r| r.0),
                                 fwd_mat: [1.0, 0.0, 0.0, 1.0],
                             };
                             let bytes = bytemuck::bytes_of(&inst);
@@ -11515,269 +11512,344 @@ impl WgpuSceneRenderer {
                             off,
                             cnt: u32::from(applied),
                             rect: transformed,
-                            radii: radii.map(|r| r.0),
+                            radii: radius.map(|r| r.0),
                             scissor,
                             difference: is_diff,
                             applied,
                             blocked,
                         });
-                    } else {
-                        let (mesh, affine, aabb) = match resolved {
-                            ResolvedShape::Ellipse => {
-                                let mesh = tessellate_shape_ellipse(*rect).map(Arc::new);
-                                let affine = combine_mesh_affine(
-                                    current_transform,
-                                    [1.0, 0.0, 0.0, 1.0, rect.x, rect.y],
+                    }
+                    SceneNode::PushShapeClip { rect, resolved, op } => {
+                        flush_batch!();
+
+                        let is_diff = matches!(op, repose_core::ClipOp::Difference);
+                        let t_identity = Transform::identity();
+                        let current_transform = transform_stack.last().unwrap_or(&t_identity);
+                        let has_inverse = active_clips.iter().any(ActiveClip::difference);
+                        let mut blocked =
+                            current_pass.active_scissor.is_none() || (has_inverse && !is_diff);
+                        if has_inverse && is_diff {
+                            log::error!(
+                                "unsupported clip nesting: Difference cannot contain a Difference clip"
+                            );
+                            blocked = true;
+                        }
+
+                        if let ResolvedShape::Rect(radii) = resolved {
+                            let transformed = affine_aabb(current_transform, rect);
+                            let top = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                            let next_scissor = if is_diff {
+                                top
+                            } else {
+                                intersect(top, transformed)
+                            };
+                            scissor_stack.push(next_scissor);
+                            let scissor = to_scissor(
+                                &next_scissor,
+                                current_target_size.0 as u32,
+                                current_target_size.1 as u32,
+                            );
+                            let has_area = transformed.x.is_finite()
+                                && transformed.y.is_finite()
+                                && transformed.w.is_finite()
+                                && transformed.h.is_finite()
+                                && transformed.w > 0.0
+                                && transformed.h > 0.0;
+                            let mut applied = false;
+                            let mut off = 0;
+                            if !blocked && has_area && (is_diff || scissor.2 > 0 && scissor.3 > 0) {
+                                let clip_ndc_tl = to_ndc(
+                                    transformed.x,
+                                    transformed.y,
+                                    transformed.w,
+                                    transformed.h,
+                                    current_target_size.0,
+                                    current_target_size.1,
                                 );
-                                (mesh, affine, *rect)
+                                let inst = ClipInstance {
+                                    xywh: [
+                                        clip_ndc_tl[0] + clip_ndc_tl[2] * 0.5,
+                                        clip_ndc_tl[1] + clip_ndc_tl[3] * 0.5,
+                                        clip_ndc_tl[2],
+                                        clip_ndc_tl[3],
+                                    ],
+                                    radii: radii.map(|r| r.0),
+                                    fwd_mat: [1.0, 0.0, 0.0, 1.0],
+                                };
+                                let bytes = bytemuck::bytes_of(&inst);
+                                if self
+                                    .clip_ring
+                                    .grow_to_fit(
+                                        &self.device,
+                                        encoder,
+                                        u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                                    )
+                                    .is_ok()
+                                    && let Ok(new_off) =
+                                        self.clip_ring.alloc_write(&self.queue, bytes)
+                                {
+                                    off = new_off;
+                                    applied = true;
+                                    current_pass.cmds.push(Cmd::ClipPush {
+                                        off,
+                                        cnt: 1,
+                                        scissor,
+                                        difference: is_diff,
+                                        applied,
+                                    });
+                                } else {
+                                    blocked = !is_diff;
+                                }
+                            } else if !is_diff {
+                                blocked = true;
                             }
-                            ResolvedShape::Path { path, offset } => {
-                                let mesh = tessellate_shape_path(path, self.pixels_per_point, None)
-                                    .map(Arc::new);
-                                let offset_px = (offset.0.0, offset.1.0);
-                                let affine = combine_mesh_affine(
-                                    current_transform,
-                                    [1.0, 0.0, 0.0, 1.0, offset_px.0, offset_px.1],
-                                );
-                                let aabb =
-                                    shape_path_aabb(path, self.pixels_per_point, offset_px, None);
-                                (mesh, affine, aabb)
+                            current_pass.active_scissor = if blocked {
+                                None
+                            } else {
+                                (scissor.2 > 0 && scissor.3 > 0).then_some(scissor)
+                            };
+                            active_clips.push(ActiveClip::Rect {
+                                off,
+                                cnt: u32::from(applied),
+                                rect: transformed,
+                                radii: radii.map(|r| r.0),
+                                scissor,
+                                difference: is_diff,
+                                applied,
+                                blocked,
+                            });
+                        } else {
+                            let (mesh, affine, aabb) = match resolved {
+                                ResolvedShape::Ellipse => {
+                                    let mesh = tessellate_shape_ellipse(*rect).map(Arc::new);
+                                    let affine = combine_mesh_affine(
+                                        current_transform,
+                                        [1.0, 0.0, 0.0, 1.0, rect.x, rect.y],
+                                    );
+                                    (mesh, affine, *rect)
+                                }
+                                ResolvedShape::Path { path, offset } => {
+                                    let mesh =
+                                        tessellate_shape_path(path, self.pixels_per_point, None)
+                                            .map(Arc::new);
+                                    let offset_px = (offset.0.0, offset.1.0);
+                                    let affine = combine_mesh_affine(
+                                        current_transform,
+                                        [1.0, 0.0, 0.0, 1.0, offset_px.0, offset_px.1],
+                                    );
+                                    let aabb = shape_path_aabb(
+                                        path,
+                                        self.pixels_per_point,
+                                        offset_px,
+                                        None,
+                                    );
+                                    (mesh, affine, aabb)
+                                }
+                                ResolvedShape::Rect(_) => unreachable!(),
+                            };
+                            let top = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                            let next = if is_diff { top } else { intersect(top, aabb) };
+                            scissor_stack.push(next);
+                            let scissor = to_scissor(
+                                &next,
+                                current_target_size.0 as u32,
+                                current_target_size.1 as u32,
+                            );
+                            let has_area = aabb.x.is_finite()
+                                && aabb.y.is_finite()
+                                && aabb.w.is_finite()
+                                && aabb.h.is_finite()
+                                && aabb.w > 0.0
+                                && aabb.h > 0.0
+                                && mesh.as_ref().is_some_and(|mesh| {
+                                    !mesh.vertices.is_empty() && !mesh.indices.is_empty()
+                                });
+                            let mut uoff = 0;
+                            let mut ioff = 0;
+                            let mut icnt = 0;
+                            let mut pushed = false;
+                            if !blocked
+                                && has_area
+                                && (if is_diff {
+                                    visible(aabb, top)
+                                } else {
+                                    scissor.2 > 0 && scissor.3 > 0
+                                })
+                            {
+                                if let Some(mesh_arc) = mesh.as_ref()
+                                    && let Some(mesh_gpu) = self.upload_mesh_geometry(mesh_arc)
+                                    && let Some(slot) = self.alloc_mesh_uniform(
+                                        mesh_uniform_from_paint(&repose_core::PaintDesc::Solid),
+                                    )
+                                    && let Some((run_off, run_cnt)) =
+                                        self.alloc_mesh_instances(&[affine])
+                                {
+                                    uoff = slot;
+                                    ioff = run_off;
+                                    icnt = run_cnt;
+                                    pushed = true;
+                                    current_pass.cmds.push(Cmd::VectorClipPush {
+                                        mesh: mesh_gpu.clone(),
+                                        uoff,
+                                        ioff,
+                                        icnt,
+                                        scissor,
+                                        difference: is_diff,
+                                        applied: true,
+                                    });
+                                    active_clips.push(ActiveClip::Vector {
+                                        mesh: Some(mesh_gpu),
+                                        source: mesh_arc.clone(),
+                                        uoff,
+                                        ioff,
+                                        icnt,
+                                        affine,
+                                        scissor,
+                                        difference: is_diff,
+                                        applied: true,
+                                        blocked,
+                                    });
+                                } else {
+                                    blocked = !is_diff;
+                                }
+                            } else if !is_diff {
+                                blocked = true;
                             }
-                            ResolvedShape::Rect(_) => unreachable!(),
-                        };
+                            if !pushed {
+                                match mesh {
+                                    Some(source) => active_clips.push(ActiveClip::Vector {
+                                        mesh: None,
+                                        source,
+                                        uoff,
+                                        ioff,
+                                        icnt,
+                                        affine,
+                                        scissor,
+                                        difference: is_diff,
+                                        applied: false,
+                                        blocked,
+                                    }),
+                                    None => active_clips.push(ActiveClip::Rect {
+                                        off: 0,
+                                        cnt: 0,
+                                        rect: aabb,
+                                        radii: [0.0; 4],
+                                        scissor,
+                                        difference: is_diff,
+                                        applied: false,
+                                        blocked: true,
+                                    }),
+                                }
+                            }
+                            current_pass.active_scissor = if blocked {
+                                None
+                            } else {
+                                (scissor.2 > 0 && scissor.3 > 0).then_some(scissor)
+                            };
+                        }
+                    }
+                    SceneNode::PopClip => {
+                        flush_batch!();
+
+                        if scissor_stack.is_empty() || active_clips.is_empty() {
+                            log::error!("PopClip does not match an active clip");
+                        } else {
+                            scissor_stack.pop();
+                        }
+                        let clip = active_clips.pop();
                         let top = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                        let next = if is_diff { top } else { intersect(top, aabb) };
-                        scissor_stack.push(next);
                         let scissor = to_scissor(
-                            &next,
+                            &top,
                             current_target_size.0 as u32,
                             current_target_size.1 as u32,
                         );
-                        let has_area = aabb.x.is_finite()
-                            && aabb.y.is_finite()
-                            && aabb.w.is_finite()
-                            && aabb.h.is_finite()
-                            && aabb.w > 0.0
-                            && aabb.h > 0.0
-                            && mesh.as_ref().is_some_and(|mesh| {
-                                !mesh.vertices.is_empty() && !mesh.indices.is_empty()
-                            });
-                        let mut uoff = 0;
-                        let mut ioff = 0;
-                        let mut icnt = 0;
-                        let mut pushed = false;
-                        if !blocked
-                            && has_area
-                            && (if is_diff {
-                                visible(aabb, top)
-                            } else {
-                                scissor.2 > 0 && scissor.3 > 0
-                            })
-                        {
-                            if let Some(mesh_arc) = mesh.as_ref()
-                                && let Some(mesh_gpu) = self.upload_mesh_geometry(mesh_arc)
-                                && let Some(slot) = self.alloc_mesh_uniform(
-                                    mesh_uniform_from_paint(&repose_core::PaintDesc::Solid),
-                                )
-                                && let Some((run_off, run_cnt)) =
-                                    self.alloc_mesh_instances(&[affine])
-                            {
-                                uoff = slot;
-                                ioff = run_off;
-                                icnt = run_cnt;
-                                pushed = true;
-                                current_pass.cmds.push(Cmd::VectorClipPush {
-                                    mesh: mesh_gpu.clone(),
-                                    uoff,
-                                    ioff,
-                                    icnt,
-                                    scissor,
-                                    difference: is_diff,
-                                    applied: true,
-                                });
-                                active_clips.push(ActiveClip::Vector {
-                                    mesh: Some(mesh_gpu),
-                                    source: mesh_arc.clone(),
-                                    uoff,
-                                    ioff,
-                                    icnt,
-                                    affine,
-                                    scissor,
-                                    difference: is_diff,
-                                    applied: true,
-                                    blocked,
-                                });
-                            } else {
-                                blocked = !is_diff;
-                            }
-                        } else if !is_diff {
-                            blocked = true;
-                        }
-                        if !pushed {
-                            match mesh {
-                                Some(source) => active_clips.push(ActiveClip::Vector {
-                                    mesh: None,
-                                    source,
-                                    uoff,
-                                    ioff,
-                                    icnt,
-                                    affine,
-                                    scissor,
-                                    difference: is_diff,
-                                    applied: false,
-                                    blocked,
-                                }),
-                                None => active_clips.push(ActiveClip::Rect {
-                                    off: 0,
-                                    cnt: 0,
-                                    rect: aabb,
-                                    radii: [0.0; 4],
-                                    scissor,
-                                    difference: is_diff,
-                                    applied: false,
-                                    blocked: true,
-                                }),
-                            }
-                        }
-                        current_pass.active_scissor = if blocked {
-                            None
-                        } else {
-                            (scissor.2 > 0 && scissor.3 > 0).then_some(scissor)
-                        };
-                    }
-                }
-                SceneNode::PopClip => {
-                    flush_batch!();
-
-                    if scissor_stack.is_empty() || active_clips.is_empty() {
-                        log::error!("PopClip does not match an active clip");
-                    } else {
-                        scissor_stack.pop();
-                    }
-                    let clip = active_clips.pop();
-                    let top = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    let scissor = to_scissor(
-                        &top,
-                        current_target_size.0 as u32,
-                        current_target_size.1 as u32,
-                    );
-                    current_pass.active_scissor =
-                        (scissor.2 > 0 && scissor.3 > 0).then_some(scissor);
-                    match clip {
-                        Some(ActiveClip::Rect {
-                            off,
-                            cnt,
-                            scissor: stencil_scissor,
-                            difference,
-                            applied,
-                            ..
-                        }) if applied && cnt > 0 => {
-                            current_pass.cmds.push(Cmd::ClipPop {
+                        current_pass.active_scissor =
+                            (scissor.2 > 0 && scissor.3 > 0).then_some(scissor);
+                        match clip {
+                            Some(ActiveClip::Rect {
                                 off,
                                 cnt,
-                                scissor,
-                                stencil_scissor,
+                                scissor: stencil_scissor,
                                 difference,
-                                applied: true,
-                            });
-                        }
-                        Some(ActiveClip::Vector {
-                            mesh: Some(mesh),
-                            uoff,
-                            ioff,
-                            icnt,
-                            scissor: stencil_scissor,
-                            difference,
-                            applied,
-                            ..
-                        }) if applied && mesh.vertex_count > 0 && mesh.index_count > 0 => {
-                            current_pass.cmds.push(Cmd::VectorClipPop {
-                                mesh,
+                                applied,
+                                ..
+                            }) if applied && cnt > 0 => {
+                                current_pass.cmds.push(Cmd::ClipPop {
+                                    off,
+                                    cnt,
+                                    scissor,
+                                    stencil_scissor,
+                                    difference,
+                                    applied: true,
+                                });
+                            }
+                            Some(ActiveClip::Vector {
+                                mesh: Some(mesh),
                                 uoff,
                                 ioff,
                                 icnt,
-                                scissor,
-                                stencil_scissor,
+                                scissor: stencil_scissor,
                                 difference,
-                                applied: true,
-                            });
+                                applied,
+                                ..
+                            }) if applied && mesh.vertex_count > 0 && mesh.index_count > 0 => {
+                                current_pass.cmds.push(Cmd::VectorClipPop {
+                                    mesh,
+                                    uoff,
+                                    ioff,
+                                    icnt,
+                                    scissor,
+                                    stencil_scissor,
+                                    difference,
+                                    applied: true,
+                                });
+                            }
+                            None => {}
+                            _ => {}
                         }
-                        None => {}
-                        _ => {}
                     }
-                }
-                SceneNode::Shadow {
-                    rect,
-                    radius,
-                    elevation: _,
-                    color,
-                } => {
-                    let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    if !visible(affine_aabb(current_transform, rect), clip) {
-                        continue;
-                    }
-                    flush_if_prim_changed!("rect", &self.rects);
-                    let (ndc, fwd_mat) = rect_to_instance_ndc(
-                        *rect,
-                        current_transform,
-                        current_target_size.0,
-                        current_target_size.1,
-                    );
-                    let (_brush_type, color0, _color1, _grad_p0, _grad_p1) =
-                        brush_to_instance_fields(&Brush::Solid(*color));
-                    batch.rects.push(RectInstance {
-                        xywh: ndc,
-                        radii: radius.map(|r| r.0),
-                        color0,
-                        color1: [0.0; 4],
-                        fwd_mat,
-                        grad: [0.0; 4],
-                        bits: 0,
-                        _pad: [0.0; 3],
-                    });
-                }
-                SceneNode::PushTransform { transform } => {
-                    flush_batch!(); // flush before transform change
-                    if transform_is_projective(transform) {
-                        // True perspective cannot ride the affine fast path:
-                        // flatten the subtree into an offscreen layer and
-                        // composite it back projectively (CSS-style). See
-                        // `push_perspective_layer`.
-                        let top = *transform_stack.last().unwrap_or(&t_identity);
-                        self.push_perspective_layer(
-                            *transform,
-                            top,
-                            &mut transform_stack,
-                            &mut scissor_stack,
-                            &mut root_clip_rect,
-                            &mut current_target_size,
-                            &mut current_pass,
-                            &mut active_clips,
-                            &mut passes,
-                            &mut target_stack,
-                            &mut flatten_stack,
-                            &mut flatten_id_head,
-                            &mut next_pass_id,
-                            &mut flatten_ids_used,
-                            encoder,
+                    SceneNode::Shadow {
+                        rect,
+                        radius,
+                        elevation: _,
+                        color,
+                    } => {
+                        let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                        if !visible(affine_aabb(current_transform, rect), clip) {
+                            continue;
+                        }
+                        flush_if_prim_changed!("rect", &self.rects);
+                        let (ndc, fwd_mat) = rect_to_instance_ndc(
+                            *rect,
+                            current_transform,
+                            current_target_size.0,
+                            current_target_size.1,
                         );
-                    } else {
-                        let combined = current_transform.combine(transform);
-                        transform_stack.push(combined);
+                        let (_brush_type, color0, _color1, _grad_p0, _grad_p1) =
+                            brush_to_instance_fields(&Brush::Solid(*color));
+                        batch.rects.push(RectInstance {
+                            xywh: ndc,
+                            radii: radius.map(|r| r.0),
+                            color0,
+                            color1: [0.0; 4],
+                            fwd_mat,
+                            grad: [0.0; 4],
+                            bits: 0,
+                            _pad: [0.0; 3],
+                        });
                     }
-                }
-                SceneNode::PopTransform => {
-                    flush_batch!(); // flush before transform change
-                    if let Some(rec) = flatten_stack.last() {
-                        // A flatten level closes when the stack is back to the
-                        // two entries this flatten pushed (stripped transform +
-                        // layer-local shift); deeper plain pushes close first.
-                        if transform_stack.len() == rec.stack_len + 2 {
-                            let rec = flatten_stack.pop().expect("checked above");
-                            transform_stack.pop();
-                            transform_stack.pop();
-                            self.pop_perspective_layer(
-                                rec,
+                    SceneNode::PushTransform { transform } => {
+                        flush_batch!(); // flush before transform change
+                        if transform_is_projective(transform) {
+                            // True perspective cannot ride the affine fast path:
+                            // flatten the subtree into an offscreen layer and
+                            // composite it back projectively (CSS-style). See
+                            // `push_perspective_layer`.
+                            let top = *transform_stack.last().unwrap_or(&t_identity);
+                            self.push_perspective_layer(
+                                *transform,
+                                top,
+                                &mut transform_stack,
                                 &mut scissor_stack,
                                 &mut root_clip_rect,
                                 &mut current_target_size,
@@ -11785,285 +11857,452 @@ impl WgpuSceneRenderer {
                                 &mut active_clips,
                                 &mut passes,
                                 &mut target_stack,
-                                &mut next_pass_id,
-                                encoder,
-                            );
-                            continue;
-                        }
-                    }
-                    transform_stack.pop();
-                }
-                SceneNode::BeginLayer {
-                    rect,
-                    layer_id,
-                    alpha,
-                    blur_radius_x,
-                    blur_radius_y,
-                    rectangle_edge,
-                    blend_mode,
-                    color_filter,
-                    compositing_strategy,
-                } => {
-                    flush_batch!();
-                    let width_f = rect.w.round();
-                    let height_f = rect.h.round();
-                    let max_dimension = self.device.limits().max_texture_dimension_2d as f32;
-                    if !width_f.is_finite()
-                        || !height_f.is_finite()
-                        || width_f < 1.0
-                        || height_f < 1.0
-                        || width_f > max_dimension
-                        || height_f > max_dimension
-                    {
-                        log::warn!("BeginLayer dimensions are invalid");
-                        continue;
-                    }
-                    let width = width_f as u32;
-                    let height = height_f as u32;
-                    let parent_scissors =
-                        std::mem::replace(&mut scissor_stack, Vec::with_capacity(8));
-                    let parent_root_clip = std::mem::replace(
-                        &mut root_clip_rect,
-                        repose_core::Rect {
-                            x: 0.0,
-                            y: 0.0,
-                            w: width as f32,
-                            h: height as f32,
-                        },
-                    );
-                    scissor_stack.push(root_clip_rect);
-                    let layer_pass_id = next_pass_id;
-                    next_pass_id += 1;
-                    let parent_clips = std::mem::take(&mut active_clips);
-                    let mut layer_pass = Pass {
-                        id: layer_pass_id,
-                        target: PassTarget::Layer(*layer_id),
-                        initial_scissor: (0, 0, width, height),
-                        active_scissor: Some((0, 0, width, height)),
-                        clear_color: Some([0.0, 0.0, 0.0, 0.0]),
-                        cmds: Vec::new(),
-                    };
-                    let parent_transform = *current_transform;
-                    active_clips = self.replay_active_clips(
-                        &parent_clips,
-                        &parent_transform,
-                        (rect.x, rect.y),
-                        (width as f32, height as f32),
-                        &mut layer_pass,
-                        encoder,
-                    );
-                    let saved = std::mem::replace(&mut current_pass, layer_pass);
-                    let layer_projective = transform_is_projective(current_transform);
-                    if let Some(top) = transform_stack.last_mut() {
-                        *top = Transform::identity();
-                    }
-                    layer_stack.push(LayerState {
-                        layer_id: *layer_id,
-                        parent_target: saved.target,
-                        parent_scissors,
-                        parent_root_clip,
-                        parent_size: current_target_size,
-                        parent_transform,
-                        parent_scissor: saved.active_scissor,
-                        parent_clips,
-                        alpha: *alpha,
-                        blur: (blur_radius_x.0, blur_radius_y.0),
-                        rectangle_edge: *rectangle_edge,
-                        blend_mode: *blend_mode,
-                        color_filter: *color_filter,
-                        compositing_strategy: *compositing_strategy,
-                        projective: layer_projective,
-                    });
-                    passes.push(saved);
-                    // BeginLayer always allocates the offscreen target, so
-                    // CompositingStrategy::Offscreen is satisfied here; Auto
-                    // and ModulateAlpha reuse the same allocation. Isolation
-                    // for Offscreen is decided at composite time in EndLayer.
-                    if self.get_or_create_layer(*layer_id, width, height, *rect, false) {
-                        self.producer_layer_ids.insert(*layer_id);
-                    }
-                    current_target_size = (width as f32, height as f32);
-                }
-                SceneNode::EndLayer { layer_id } => {
-                    flush_batch!();
-                    if layer_stack.last().map(|state| state.layer_id) != Some(*layer_id) {
-                        log::warn!("EndLayer {} does not match active layer", layer_id);
-                        continue;
-                    }
-                    let state = layer_stack.pop().expect("checked above");
-                    scissor_stack = state.parent_scissors;
-                    root_clip_rect = state.parent_root_clip;
-                    active_clips = state.parent_clips;
-                    if let Some(top) = transform_stack.last_mut() {
-                        *top = state.parent_transform;
-                    }
-                    current_target_size = state.parent_size;
-                    let resumed_pass_id = next_pass_id;
-                    next_pass_id += 1;
-                    let saved = std::mem::replace(
-                        &mut current_pass,
-                        Pass {
-                            id: resumed_pass_id,
-                            target: state.parent_target,
-                            initial_scissor: state.parent_scissor.unwrap_or((0, 0, 1, 1)),
-                            active_scissor: state.parent_scissor,
-                            clear_color: None,
-                            cmds: Vec::new(),
-                        },
-                    );
-                    passes.push(saved);
-                    let Some(layer) = self.layer_pool.get(layer_id).cloned() else {
-                        continue;
-                    };
-                    let layer_rect = repose_core::Rect {
-                        x: layer.rect_px.0,
-                        y: layer.rect_px.1,
-                        w: layer.rect_px.2,
-                        h: layer.rect_px.3,
-                    };
-                    let local_layer_rect = affine_aabb(&state.parent_transform, &layer_rect);
-                    let (parent_width, parent_height) = state.parent_size;
-                    let parent_clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    let composite_rect = if state.blur.0 > 0.0 || state.blur.1 > 0.0 {
-                        let pad_x = blur_pad(state.blur.0);
-                        let pad_y = blur_pad(state.blur.1);
-                        repose_core::Rect {
-                            x: local_layer_rect.x - pad_x,
-                            y: local_layer_rect.y - pad_y,
-                            w: local_layer_rect.w + pad_x * 2.0,
-                            h: local_layer_rect.h + pad_y * 2.0,
-                        }
-                    } else {
-                        local_layer_rect
-                    };
-                    let shadow_follows = shadow_layer_ids.contains(layer_id);
-                    if !visible(composite_rect, parent_clip) {
-                        continue;
-                    }
-                    let group_color = layer_group_color(state.alpha, state.color_filter);
-                    let needs_isolation = state.blend_mode.needs_isolation()
-                        || color_filter_fields(state.color_filter).1 != 0
-                        || matches!(state.compositing_strategy, CompositingStrategy::Offscreen);
-                    let scissor = to_scissor(
-                        &parent_clip,
-                        parent_width.max(1.0) as u32,
-                        parent_height.max(1.0) as u32,
-                    );
-                    let mut composite = None;
-
-                    if needs_isolation && state.blur.0 <= 0.0 && state.blur.1 <= 0.0 {
-                        if state.projective {
-                            // Flatten the projective quad into the isolation
-                            // layer first; the backdrop shader then samples it
-                            // as an ordinary axis-aligned source.
-                            let map = state.parent_transform.projective_matrix();
-                            let parent_bounds = repose_core::Rect {
-                                x: 0.0,
-                                y: 0.0,
-                                w: parent_width,
-                                h: parent_height,
-                            };
-                            let projected = projected_rect(&map, layer_rect);
-                            let intersected = intersect(projected, parent_bounds);
-                            let ox = intersected.x.floor();
-                            let oy = intersected.y.floor();
-                            let mut shifted = map;
-                            shifted[0] -= ox * map[6];
-                            shifted[1] -= ox * map[7];
-                            shifted[2] -= ox * map[8];
-                            shifted[3] -= oy * map[6];
-                            shifted[4] -= oy * map[7];
-                            shifted[5] -= oy * map[8];
-                            let uv_bounds = uv_for_layer(&layer);
-                            let uv = [0.0, 0.0, uv_bounds.0, uv_bounds.1];
-                            composite = self.emit_isolated_blend_source(
-                                projected,
-                                state.blend_mode,
-                                group_color,
-                                state.color_filter,
-                                &state.parent_transform,
-                                &mut current_pass,
-                                &active_clips,
-                                &mut passes,
+                                &mut flatten_stack,
                                 &mut flatten_id_head,
                                 &mut next_pass_id,
                                 &mut flatten_ids_used,
-                                scissor,
                                 encoder,
-                                parent_width,
-                                parent_height,
-                                |slf, pass, _local, w, h, encoder| {
-                                    let Some(inst) = make_projective_instance(
-                                        &shifted,
-                                        layer_rect,
-                                        w,
-                                        h,
-                                        uv,
-                                        1.0,
-                                        [1.0, 1.0, 1.0],
-                                    ) else {
-                                        return;
+                            );
+                        } else {
+                            let combined = current_transform.combine(transform);
+                            transform_stack.push(combined);
+                        }
+                    }
+                    SceneNode::PopTransform => {
+                        flush_batch!(); // flush before transform change
+                        if let Some(rec) = flatten_stack.last() {
+                            // A flatten level closes when the stack is back to the
+                            // two entries this flatten pushed (stripped transform +
+                            // layer-local shift); deeper plain pushes close first.
+                            if transform_stack.len() == rec.stack_len + 2 {
+                                let rec = flatten_stack.pop().expect("checked above");
+                                transform_stack.pop();
+                                transform_stack.pop();
+                                self.pop_perspective_layer(
+                                    rec,
+                                    &mut scissor_stack,
+                                    &mut root_clip_rect,
+                                    &mut current_target_size,
+                                    &mut current_pass,
+                                    &mut active_clips,
+                                    &mut passes,
+                                    &mut target_stack,
+                                    &mut next_pass_id,
+                                    encoder,
+                                );
+                                continue;
+                            }
+                        }
+                        transform_stack.pop();
+                    }
+                    SceneNode::BeginLayer {
+                        rect,
+                        layer_id,
+                        alpha,
+                        blur_radius_x,
+                        blur_radius_y,
+                        rectangle_edge,
+                        blend_mode,
+                        color_filter,
+                        compositing_strategy,
+                    } => {
+                        flush_batch!();
+                        let width_f = rect.w.round();
+                        let height_f = rect.h.round();
+                        let max_dimension = self.device.limits().max_texture_dimension_2d as f32;
+                        if !width_f.is_finite()
+                            || !height_f.is_finite()
+                            || width_f < 1.0
+                            || height_f < 1.0
+                            || width_f > max_dimension
+                            || height_f > max_dimension
+                        {
+                            log::warn!("BeginLayer dimensions are invalid");
+                            continue;
+                        }
+                        let width = width_f as u32;
+                        let height = height_f as u32;
+                        let parent_scissors =
+                            std::mem::replace(&mut scissor_stack, Vec::with_capacity(8));
+                        let parent_root_clip = std::mem::replace(
+                            &mut root_clip_rect,
+                            repose_core::Rect {
+                                x: 0.0,
+                                y: 0.0,
+                                w: width as f32,
+                                h: height as f32,
+                            },
+                        );
+                        scissor_stack.push(root_clip_rect);
+                        let layer_pass_id = next_pass_id;
+                        next_pass_id += 1;
+                        let parent_clips = std::mem::take(&mut active_clips);
+                        let mut layer_pass = Pass {
+                            id: layer_pass_id,
+                            target: PassTarget::Layer(*layer_id),
+                            initial_scissor: (0, 0, width, height),
+                            active_scissor: Some((0, 0, width, height)),
+                            clear_color: Some([0.0, 0.0, 0.0, 0.0]),
+                            cmds: Vec::new(),
+                        };
+                        let parent_transform = *current_transform;
+                        active_clips = self.replay_active_clips(
+                            &parent_clips,
+                            &parent_transform,
+                            (rect.x, rect.y),
+                            (width as f32, height as f32),
+                            &mut layer_pass,
+                            encoder,
+                        );
+                        let saved = std::mem::replace(&mut current_pass, layer_pass);
+                        let layer_projective = transform_is_projective(current_transform);
+                        if let Some(top) = transform_stack.last_mut() {
+                            *top = Transform::identity();
+                        }
+                        layer_stack.push(LayerState {
+                            layer_id: *layer_id,
+                            parent_target: saved.target,
+                            parent_scissors,
+                            parent_root_clip,
+                            parent_size: current_target_size,
+                            parent_transform,
+                            parent_scissor: saved.active_scissor,
+                            parent_clips,
+                            alpha: *alpha,
+                            blur: (blur_radius_x.0, blur_radius_y.0),
+                            rectangle_edge: *rectangle_edge,
+                            blend_mode: *blend_mode,
+                            color_filter: *color_filter,
+                            compositing_strategy: *compositing_strategy,
+                            projective: layer_projective,
+                        });
+                        passes.push(saved);
+                        // BeginLayer always allocates the offscreen target, so
+                        // CompositingStrategy::Offscreen is satisfied here; Auto
+                        // and ModulateAlpha reuse the same allocation. Isolation
+                        // for Offscreen is decided at composite time in EndLayer.
+                        if self.get_or_create_layer(*layer_id, width, height, *rect, false) {
+                            self.producer_layer_ids.insert(*layer_id);
+                        }
+                        current_target_size = (width as f32, height as f32);
+                    }
+                    SceneNode::EndLayer { layer_id } => {
+                        flush_batch!();
+                        if layer_stack.last().map(|state| state.layer_id) != Some(*layer_id) {
+                            log::warn!("EndLayer {} does not match active layer", layer_id);
+                            continue;
+                        }
+                        let state = layer_stack.pop().expect("checked above");
+                        scissor_stack = state.parent_scissors;
+                        root_clip_rect = state.parent_root_clip;
+                        active_clips = state.parent_clips;
+                        if let Some(top) = transform_stack.last_mut() {
+                            *top = state.parent_transform;
+                        }
+                        current_target_size = state.parent_size;
+                        let resumed_pass_id = next_pass_id;
+                        next_pass_id += 1;
+                        let saved = std::mem::replace(
+                            &mut current_pass,
+                            Pass {
+                                id: resumed_pass_id,
+                                target: state.parent_target,
+                                initial_scissor: state.parent_scissor.unwrap_or((0, 0, 1, 1)),
+                                active_scissor: state.parent_scissor,
+                                clear_color: None,
+                                cmds: Vec::new(),
+                            },
+                        );
+                        passes.push(saved);
+                        let Some(layer) = self.layer_pool.get(layer_id).cloned() else {
+                            continue;
+                        };
+                        let layer_rect = repose_core::Rect {
+                            x: layer.rect_px.0,
+                            y: layer.rect_px.1,
+                            w: layer.rect_px.2,
+                            h: layer.rect_px.3,
+                        };
+                        let local_layer_rect = affine_aabb(&state.parent_transform, &layer_rect);
+                        let (parent_width, parent_height) = state.parent_size;
+                        let parent_clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                        let composite_rect = if state.blur.0 > 0.0 || state.blur.1 > 0.0 {
+                            let pad_x = blur_pad(state.blur.0);
+                            let pad_y = blur_pad(state.blur.1);
+                            repose_core::Rect {
+                                x: local_layer_rect.x - pad_x,
+                                y: local_layer_rect.y - pad_y,
+                                w: local_layer_rect.w + pad_x * 2.0,
+                                h: local_layer_rect.h + pad_y * 2.0,
+                            }
+                        } else {
+                            local_layer_rect
+                        };
+                        let shadow_follows = shadow_layer_ids.contains(layer_id);
+                        if !visible(composite_rect, parent_clip) {
+                            continue;
+                        }
+                        let group_color = layer_group_color(state.alpha, state.color_filter);
+                        let needs_isolation = state.blend_mode.needs_isolation()
+                            || color_filter_fields(state.color_filter).1 != 0
+                            || matches!(state.compositing_strategy, CompositingStrategy::Offscreen);
+                        let scissor = to_scissor(
+                            &parent_clip,
+                            parent_width.max(1.0) as u32,
+                            parent_height.max(1.0) as u32,
+                        );
+                        let mut composite = None;
+
+                        if needs_isolation && state.blur.0 <= 0.0 && state.blur.1 <= 0.0 {
+                            if state.projective {
+                                // Flatten the projective quad into the isolation
+                                // layer first; the backdrop shader then samples it
+                                // as an ordinary axis-aligned source.
+                                let map = state.parent_transform.projective_matrix();
+                                let parent_bounds = repose_core::Rect {
+                                    x: 0.0,
+                                    y: 0.0,
+                                    w: parent_width,
+                                    h: parent_height,
+                                };
+                                let projected = projected_rect(&map, layer_rect);
+                                let intersected = intersect(projected, parent_bounds);
+                                let ox = intersected.x.floor();
+                                let oy = intersected.y.floor();
+                                let mut shifted = map;
+                                shifted[0] -= ox * map[6];
+                                shifted[1] -= ox * map[7];
+                                shifted[2] -= ox * map[8];
+                                shifted[3] -= oy * map[6];
+                                shifted[4] -= oy * map[7];
+                                shifted[5] -= oy * map[8];
+                                let uv_bounds = uv_for_layer(&layer);
+                                let uv = [0.0, 0.0, uv_bounds.0, uv_bounds.1];
+                                composite = self.emit_isolated_blend_source(
+                                    projected,
+                                    state.blend_mode,
+                                    group_color,
+                                    state.color_filter,
+                                    &state.parent_transform,
+                                    &mut current_pass,
+                                    &active_clips,
+                                    &mut passes,
+                                    &mut flatten_id_head,
+                                    &mut next_pass_id,
+                                    &mut flatten_ids_used,
+                                    scissor,
+                                    encoder,
+                                    parent_width,
+                                    parent_height,
+                                    |slf, pass, _local, w, h, encoder| {
+                                        let Some(inst) = make_projective_instance(
+                                            &shifted,
+                                            layer_rect,
+                                            w,
+                                            h,
+                                            uv,
+                                            1.0,
+                                            [1.0, 1.0, 1.0],
+                                        ) else {
+                                            return;
+                                        };
+                                        if slf
+                                            .projective_ring
+                                            .grow_to_fit(
+                                                &slf.device,
+                                                encoder,
+                                                std::mem::size_of::<ProjectiveInstance>() as u64,
+                                            )
+                                            .is_err()
+                                        {
+                                            return;
+                                        }
+                                        let Ok(off) = slf
+                                            .projective_ring
+                                            .alloc_write(&slf.queue, bytemuck::bytes_of(&inst))
+                                        else {
+                                            return;
+                                        };
+                                        pass.cmds.push(Cmd::CompositeProjective {
+                                            off,
+                                            cnt: 1,
+                                            layer_id: *layer_id,
+                                            blend: BlendMode::Alpha,
+                                        });
+                                    },
+                                );
+                            } else {
+                                let parent_bounds = repose_core::Rect {
+                                    x: 0.0,
+                                    y: 0.0,
+                                    w: parent_width,
+                                    h: parent_height,
+                                };
+                                let origin = intersect(local_layer_rect, parent_bounds);
+                                let ox = origin.x.floor();
+                                let oy = origin.y.floor();
+                                composite = self.emit_isolated_blend_source(
+                                    local_layer_rect,
+                                    state.blend_mode,
+                                    group_color,
+                                    state.color_filter,
+                                    &state.parent_transform,
+                                    &mut current_pass,
+                                    &active_clips,
+                                    &mut passes,
+                                    &mut flatten_id_head,
+                                    &mut next_pass_id,
+                                    &mut flatten_ids_used,
+                                    scissor,
+                                    encoder,
+                                    parent_width,
+                                    parent_height,
+                                    |slf, pass, _local, w, h, encoder| {
+                                        let ndc = to_ndc(
+                                            local_layer_rect.x - ox,
+                                            local_layer_rect.y - oy,
+                                            local_layer_rect.w,
+                                            local_layer_rect.h,
+                                            w,
+                                            h,
+                                        );
+                                        let inst = GlyphInstance {
+                                            xywh: [
+                                                ndc[0] + ndc[2] * 0.5,
+                                                ndc[1] + ndc[3] * 0.5,
+                                                ndc[2],
+                                                ndc[3],
+                                            ],
+                                            uv: [0.0, 1.0, 1.0, 0.0],
+                                            color: [1.0, 1.0, 1.0, 1.0],
+                                            fwd_mat: [1.0, 0.0, 0.0, 1.0],
+                                        };
+                                        if let Some((off, cnt)) = slf.glyph_color.upload(
+                                            &slf.device,
+                                            &slf.queue,
+                                            encoder,
+                                            &[inst],
+                                        ) {
+                                            pass.cmds.push(Cmd::CompositeLayer {
+                                                off,
+                                                cnt,
+                                                layer_id: *layer_id,
+                                                blend: BlendMode::Alpha,
+                                                color: [1.0, 1.0, 1.0, 1.0],
+                                            });
+                                        }
+                                    },
+                                );
+                            }
+                        } else {
+                            if needs_isolation {
+                                log::warn!(
+                                    "advanced layer blend/color-filter with content blur is not supported"
+                                );
+                            }
+                            if state.blur.0 > 0.0 || state.blur.1 > 0.0 {
+                                flush_batch!();
+                                let pad_x = blur_pad(state.blur.0);
+                                let pad_y = blur_pad(state.blur.1);
+                                let rect = repose_core::Rect {
+                                    x: local_layer_rect.x - pad_x,
+                                    y: local_layer_rect.y - pad_y,
+                                    w: local_layer_rect.w + pad_x * 2.0,
+                                    h: local_layer_rect.h + pad_y * 2.0,
+                                };
+                                let ndc = to_ndc(
+                                    rect.x,
+                                    rect.y,
+                                    rect.w,
+                                    rect.h,
+                                    parent_width,
+                                    parent_height,
+                                );
+                                let edge_mode = if state.rectangle_edge { 0 } else { 1 };
+                                let sigma = [blur_sigma(state.blur.0), blur_sigma(state.blur.1)];
+                                if let Some(scratch_id) = self.emit_separable_blur(
+                                    *layer_id,
+                                    BLUR_SLOT_CONTENT,
+                                    sigma,
+                                    (pad_x, pad_y),
+                                    (0.0, 0.0),
+                                    edge_mode,
+                                    false,
+                                    [0.0; 4],
+                                    &mut passes,
+                                    &mut current_pass,
+                                    &mut next_pass_id,
+                                    encoder,
+                                ) {
+                                    let inst = BlurInstance {
+                                        xywh: [
+                                            ndc[0] + ndc[2] * 0.5,
+                                            ndc[1] + ndc[3] * 0.5,
+                                            ndc[2],
+                                            ndc[3],
+                                        ],
+                                        uv: [0.0, 0.0, 1.0, 1.0],
+                                        color: group_color,
+                                        sigma_px: sigma,
+                                        fwd_mat: [1.0, 0.0, 0.0, 1.0],
+                                        axis: 1,
+                                        edge_mode,
+                                        shape: [0.0; 4],
                                     };
-                                    if slf
+                                    if let Some(off) = self.upload_blur_instance(&inst, encoder) {
+                                        composite = Some(Cmd::CompositeBlur {
+                                            off,
+                                            cnt: 1,
+                                            layer_id: scratch_id,
+                                            blend: state.blend_mode,
+                                        });
+                                    }
+                                }
+                            }
+                            // No scratch (transient budget exhausted) leaves the layer
+                            // sharp rather than dropped.
+                            if composite.is_none() {
+                                let ndc = to_ndc(
+                                    local_layer_rect.x,
+                                    local_layer_rect.y,
+                                    local_layer_rect.w,
+                                    local_layer_rect.h,
+                                    parent_width,
+                                    parent_height,
+                                );
+                                if state.projective {
+                                    let map = state.parent_transform.projective_matrix();
+                                    let uv = uv_for_layer(&layer);
+                                    if let Some(inst) = make_projective_instance(
+                                        &map,
+                                        layer_rect,
+                                        parent_width,
+                                        parent_height,
+                                        [0.0, 0.0, uv.0, uv.1],
+                                        group_color[3],
+                                        [group_color[0], group_color[1], group_color[2]],
+                                    ) && self
                                         .projective_ring
                                         .grow_to_fit(
-                                            &slf.device,
+                                            &self.device,
                                             encoder,
                                             std::mem::size_of::<ProjectiveInstance>() as u64,
                                         )
-                                        .is_err()
+                                        .is_ok()
                                     {
-                                        return;
+                                        if let Ok(off) = self
+                                            .projective_ring
+                                            .alloc_write(&self.queue, bytemuck::bytes_of(&inst))
+                                        {
+                                            composite = Some(Cmd::CompositeProjective {
+                                                off,
+                                                cnt: 1,
+                                                layer_id: *layer_id,
+                                                blend: state.blend_mode,
+                                            });
+                                        }
                                     }
-                                    let Ok(off) = slf
-                                        .projective_ring
-                                        .alloc_write(&slf.queue, bytemuck::bytes_of(&inst))
-                                    else {
-                                        return;
-                                    };
-                                    pass.cmds.push(Cmd::CompositeProjective {
-                                        off,
-                                        cnt: 1,
-                                        layer_id: *layer_id,
-                                        blend: BlendMode::Alpha,
-                                    });
-                                },
-                            );
-                        } else {
-                            let parent_bounds = repose_core::Rect {
-                                x: 0.0,
-                                y: 0.0,
-                                w: parent_width,
-                                h: parent_height,
-                            };
-                            let origin = intersect(local_layer_rect, parent_bounds);
-                            let ox = origin.x.floor();
-                            let oy = origin.y.floor();
-                            composite = self.emit_isolated_blend_source(
-                                local_layer_rect,
-                                state.blend_mode,
-                                group_color,
-                                state.color_filter,
-                                &state.parent_transform,
-                                &mut current_pass,
-                                &active_clips,
-                                &mut passes,
-                                &mut flatten_id_head,
-                                &mut next_pass_id,
-                                &mut flatten_ids_used,
-                                scissor,
-                                encoder,
-                                parent_width,
-                                parent_height,
-                                |slf, pass, _local, w, h, encoder| {
-                                    let ndc = to_ndc(
-                                        local_layer_rect.x - ox,
-                                        local_layer_rect.y - oy,
-                                        local_layer_rect.w,
-                                        local_layer_rect.h,
-                                        w,
-                                        h,
-                                    );
+                                } else {
                                     let inst = GlyphInstance {
                                         xywh: [
                                             ndc[0] + ndc[2] * 0.5,
@@ -12072,414 +12311,252 @@ impl WgpuSceneRenderer {
                                             ndc[3],
                                         ],
                                         uv: [0.0, 1.0, 1.0, 0.0],
-                                        color: [1.0, 1.0, 1.0, 1.0],
+                                        color: group_color,
                                         fwd_mat: [1.0, 0.0, 0.0, 1.0],
                                     };
-                                    if let Some((off, cnt)) = slf.glyph_color.upload(
-                                        &slf.device,
-                                        &slf.queue,
-                                        encoder,
-                                        &[inst],
-                                    ) {
-                                        pass.cmds.push(Cmd::CompositeLayer {
+                                    composite = self
+                                        .glyph_color
+                                        .upload(&self.device, &self.queue, encoder, &[inst])
+                                        .map(|(off, cnt)| Cmd::CompositeLayer {
                                             off,
                                             cnt,
                                             layer_id: *layer_id,
-                                            blend: BlendMode::Alpha,
-                                            color: [1.0, 1.0, 1.0, 1.0],
+                                            blend: state.blend_mode,
+                                            color: group_color,
                                         });
-                                    }
-                                },
-                            );
+                                }
+                            }
                         }
-                    } else {
-                        if needs_isolation {
-                            log::warn!(
-                                "advanced layer blend/color-filter with content blur is not supported"
-                            );
+                        if let Some(command) = composite {
+                            if shadow_follows {
+                                pending_layer_composite = Some(command);
+                            } else {
+                                current_pass.cmds.push(command);
+                            }
                         }
-                        if state.blur.0 > 0.0 || state.blur.1 > 0.0 {
-                            flush_batch!();
-                            let pad_x = blur_pad(state.blur.0);
-                            let pad_y = blur_pad(state.blur.1);
-                            let rect = repose_core::Rect {
-                                x: local_layer_rect.x - pad_x,
-                                y: local_layer_rect.y - pad_y,
-                                w: local_layer_rect.w + pad_x * 2.0,
-                                h: local_layer_rect.h + pad_y * 2.0,
+                    }
+                    SceneNode::CompositeShadow {
+                        layer_id,
+                        blur_px,
+                        offset_px,
+                        color,
+                        shape_px,
+                        spread_px,
+                        inset,
+                    } => {
+                        let sigma = blur_sigma(blur_px.0);
+                        let pad = blur_pad(blur_px.0);
+                        let spread = spread_px.0;
+                        let layer = self.layer_pool.get(layer_id).cloned();
+                        if let Some(layer) = layer {
+                            let layer_rect = repose_core::Rect {
+                                x: layer.rect_px.0,
+                                y: layer.rect_px.1,
+                                w: layer.rect_px.2,
+                                h: layer.rect_px.3,
                             };
-                            let ndc =
-                                to_ndc(rect.x, rect.y, rect.w, rect.h, parent_width, parent_height);
-                            let edge_mode = if state.rectangle_edge { 0 } else { 1 };
-                            let sigma = [blur_sigma(state.blur.0), blur_sigma(state.blur.1)];
-                            if let Some(scratch_id) = self.emit_separable_blur(
+                            let local_layer_rect = affine_aabb(
+                                transform_stack.last().unwrap_or(&t_identity),
+                                &layer_rect,
+                            );
+                            let spread_x = spread.max(-pad).max((1.0 - local_layer_rect.w) * 0.5);
+                            let spread_y = spread.max(-pad).max((1.0 - local_layer_rect.h) * 0.5);
+                            let sx = local_layer_rect.x + offset_px.0.0 - spread_x - pad;
+                            let sy = local_layer_rect.y + offset_px.1.0 - spread_y - pad;
+                            let sw = local_layer_rect.w + 2.0 * (spread_x + pad);
+                            let sh = local_layer_rect.h + 2.0 * (spread_y + pad);
+                            let top_clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                            if !visible(
+                                repose_core::Rect {
+                                    x: sx,
+                                    y: sy,
+                                    w: sw,
+                                    h: sh,
+                                },
+                                top_clip,
+                            ) || (*inset && !visible(local_layer_rect, top_clip))
+                            {
+                                flush_pending_layer!();
+                                continue;
+                            }
+                            flush_batch!();
+                            let shadow_color = color.to_linear();
+                            let max_r = 0.5 * layer.rect_px.2.min(layer.rect_px.3).max(0.0);
+                            let shape = shape_px.map(|r| r.0.clamp(0.0, max_r));
+                            // Decal edges: a drop shadow's falloff lives outside the
+                            // source's own bounds, so out-of-range taps must
+                            // contribute nothing rather than clamp to the edge texel.
+                            let scratch_id = self.emit_separable_blur(
                                 *layer_id,
-                                BLUR_SLOT_CONTENT,
-                                sigma,
-                                (pad_x, pad_y),
-                                (0.0, 0.0),
-                                edge_mode,
-                                false,
-                                [0.0; 4],
+                                BLUR_SLOT_SHADOW,
+                                [sigma, sigma],
+                                (pad, pad),
+                                (spread_x, spread_y),
+                                1,
+                                true,
+                                shape,
                                 &mut passes,
                                 &mut current_pass,
                                 &mut next_pass_id,
                                 encoder,
-                            ) {
+                            );
+                            if let Some(scratch_id) = scratch_id {
+                                let ndc_tl = to_ndc(
+                                    sx,
+                                    sy,
+                                    sw,
+                                    sh,
+                                    current_target_size.0,
+                                    current_target_size.1,
+                                );
                                 let inst = BlurInstance {
                                     xywh: [
-                                        ndc[0] + ndc[2] * 0.5,
-                                        ndc[1] + ndc[3] * 0.5,
-                                        ndc[2],
-                                        ndc[3],
+                                        ndc_tl[0] + ndc_tl[2] * 0.5,
+                                        ndc_tl[1] + ndc_tl[3] * 0.5,
+                                        ndc_tl[2],
+                                        ndc_tl[3],
                                     ],
                                     uv: [0.0, 0.0, 1.0, 1.0],
-                                    color: group_color,
-                                    sigma_px: sigma,
+                                    color: shadow_color,
+                                    sigma_px: [sigma, sigma],
                                     fwd_mat: [1.0, 0.0, 0.0, 1.0],
                                     axis: 1,
-                                    edge_mode,
+                                    edge_mode: 1,
                                     shape: [0.0; 4],
                                 };
                                 if let Some(off) = self.upload_blur_instance(&inst, encoder) {
-                                    composite = Some(Cmd::CompositeBlur {
-                                        off,
-                                        cnt: 1,
-                                        layer_id: scratch_id,
-                                        blend: state.blend_mode,
-                                    });
-                                }
-                            }
-                        }
-                        // No scratch (transient budget exhausted) leaves the layer
-                        // sharp rather than dropped.
-                        if composite.is_none() {
-                            let ndc = to_ndc(
-                                local_layer_rect.x,
-                                local_layer_rect.y,
-                                local_layer_rect.w,
-                                local_layer_rect.h,
-                                parent_width,
-                                parent_height,
-                            );
-                            if state.projective {
-                                let map = state.parent_transform.projective_matrix();
-                                let uv = uv_for_layer(&layer);
-                                if let Some(inst) = make_projective_instance(
-                                    &map,
-                                    layer_rect,
-                                    parent_width,
-                                    parent_height,
-                                    [0.0, 0.0, uv.0, uv.1],
-                                    group_color[3],
-                                    [group_color[0], group_color[1], group_color[2]],
-                                ) && self
-                                    .projective_ring
-                                    .grow_to_fit(
-                                        &self.device,
-                                        encoder,
-                                        std::mem::size_of::<ProjectiveInstance>() as u64,
-                                    )
-                                    .is_ok()
-                                {
-                                    if let Ok(off) = self
-                                        .projective_ring
-                                        .alloc_write(&self.queue, bytemuck::bytes_of(&inst))
-                                    {
-                                        composite = Some(Cmd::CompositeProjective {
+                                    if *inset {
+                                        // Inverted alpha is only meaningful inside
+                                        // the silhouette, so clip to the unexpanded
+                                        // layer shape for the duration of this draw.
+                                        let inner = intersect(top_clip, local_layer_rect);
+                                        let inner_scissor = to_scissor(
+                                            &inner,
+                                            current_target_size.0 as u32,
+                                            current_target_size.1 as u32,
+                                        );
+                                        let outer_scissor = to_scissor(
+                                            &top_clip,
+                                            current_target_size.0 as u32,
+                                            current_target_size.1 as u32,
+                                        );
+                                        if inner_scissor.2 > 0
+                                            && inner_scissor.3 > 0
+                                            && current_pass.active_scissor.is_some()
+                                        {
+                                            let clip_ndc = to_ndc(
+                                                local_layer_rect.x,
+                                                local_layer_rect.y,
+                                                local_layer_rect.w,
+                                                local_layer_rect.h,
+                                                current_target_size.0,
+                                                current_target_size.1,
+                                            );
+                                            let clip_inst = ClipInstance {
+                                                xywh: [
+                                                    clip_ndc[0] + clip_ndc[2] * 0.5,
+                                                    clip_ndc[1] + clip_ndc[3] * 0.5,
+                                                    clip_ndc[2],
+                                                    clip_ndc[3],
+                                                ],
+                                                radii: shape,
+                                                fwd_mat: [1.0, 0.0, 0.0, 1.0],
+                                            };
+                                            let bytes = bytemuck::bytes_of(&clip_inst);
+                                            if self
+                                                .clip_ring
+                                                .grow_to_fit(
+                                                    &self.device,
+                                                    encoder,
+                                                    bytes.len() as u64,
+                                                )
+                                                .is_ok()
+                                                && let Ok(co) =
+                                                    self.clip_ring.alloc_write(&self.queue, bytes)
+                                            {
+                                                let saved_scissor = current_pass.active_scissor;
+                                                current_pass.cmds.push(Cmd::ClipPush {
+                                                    off: co,
+                                                    cnt: 1,
+                                                    scissor: inner_scissor,
+                                                    difference: false,
+                                                    applied: true,
+                                                });
+                                                current_pass.active_scissor = Some(inner_scissor);
+                                                current_pass.cmds.push(Cmd::CompositeShadow {
+                                                    off,
+                                                    cnt: 1,
+                                                    layer_id: scratch_id,
+                                                    spread_px: spread,
+                                                    inset: true,
+                                                });
+                                                current_pass.cmds.push(Cmd::ClipPop {
+                                                    off: co,
+                                                    cnt: 1,
+                                                    scissor: outer_scissor,
+                                                    stencil_scissor: inner_scissor,
+                                                    difference: false,
+                                                    applied: true,
+                                                });
+                                                current_pass.active_scissor = saved_scissor;
+                                            }
+                                        }
+                                    } else {
+                                        current_pass.cmds.push(Cmd::CompositeShadow {
                                             off,
                                             cnt: 1,
-                                            layer_id: *layer_id,
-                                            blend: state.blend_mode,
+                                            layer_id: scratch_id,
+                                            spread_px: spread,
+                                            inset: false,
                                         });
                                     }
                                 }
-                            } else {
-                                let inst = GlyphInstance {
-                                    xywh: [
-                                        ndc[0] + ndc[2] * 0.5,
-                                        ndc[1] + ndc[3] * 0.5,
-                                        ndc[2],
-                                        ndc[3],
-                                    ],
-                                    uv: [0.0, 1.0, 1.0, 0.0],
-                                    color: group_color,
-                                    fwd_mat: [1.0, 0.0, 0.0, 1.0],
-                                };
-                                composite = self
-                                    .glyph_color
-                                    .upload(&self.device, &self.queue, encoder, &[inst])
-                                    .map(|(off, cnt)| Cmd::CompositeLayer {
-                                        off,
-                                        cnt,
-                                        layer_id: *layer_id,
-                                        blend: state.blend_mode,
-                                        color: group_color,
-                                    });
                             }
                         }
+                        flush_pending_layer!();
                     }
-                    if let Some(command) = composite {
-                        if shadow_follows {
-                            pending_layer_composite = Some(command);
-                        } else {
-                            current_pass.cmds.push(command);
-                        }
-                    }
-                }
-                SceneNode::CompositeShadow {
-                    layer_id,
-                    blur_px,
-                    offset_px,
-                    color,
-                    shape_px,
-                    spread_px,
-                    inset,
-                } => {
-                    let sigma = blur_sigma(blur_px.0);
-                    let pad = blur_pad(blur_px.0);
-                    let spread = spread_px.0;
-                    let layer = self.layer_pool.get(layer_id).cloned();
-                    if let Some(layer) = layer {
-                        let layer_rect = repose_core::Rect {
-                            x: layer.rect_px.0,
-                            y: layer.rect_px.1,
-                            w: layer.rect_px.2,
-                            h: layer.rect_px.3,
-                        };
-                        let local_layer_rect =
-                            affine_aabb(transform_stack.last().unwrap_or(&t_identity), &layer_rect);
-                        let spread_x = spread.max(-pad).max((1.0 - local_layer_rect.w) * 0.5);
-                        let spread_y = spread.max(-pad).max((1.0 - local_layer_rect.h) * 0.5);
-                        let sx = local_layer_rect.x + offset_px.0.0 - spread_x - pad;
-                        let sy = local_layer_rect.y + offset_px.1.0 - spread_y - pad;
-                        let sw = local_layer_rect.w + 2.0 * (spread_x + pad);
-                        let sh = local_layer_rect.h + 2.0 * (spread_y + pad);
-                        let top_clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                        if !visible(
-                            repose_core::Rect {
-                                x: sx,
-                                y: sy,
-                                w: sw,
-                                h: sh,
-                            },
-                            top_clip,
-                        ) || (*inset && !visible(local_layer_rect, top_clip))
-                        {
-                            flush_pending_layer!();
+                    SceneNode::VectorMesh {
+                        mesh,
+                        transform,
+                        paint,
+                        clip: _,
+                        blend,
+                    } => {
+                        let affine = combine_mesh_affine(current_transform, *transform);
+                        let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                        if !visible(mesh_aabb(mesh, affine), clip) {
                             continue;
                         }
                         flush_batch!();
-                        let shadow_color = color.to_linear();
-                        let max_r = 0.5 * layer.rect_px.2.min(layer.rect_px.3).max(0.0);
-                        let shape = shape_px.map(|r| r.0.clamp(0.0, max_r));
-                        // Decal edges: a drop shadow's falloff lives outside the
-                        // source's own bounds, so out-of-range taps must
-                        // contribute nothing rather than clamp to the edge texel.
-                        let scratch_id = self.emit_separable_blur(
-                            *layer_id,
-                            BLUR_SLOT_SHADOW,
-                            [sigma, sigma],
-                            (pad, pad),
-                            (spread_x, spread_y),
-                            1,
-                            true,
-                            shape,
-                            &mut passes,
-                            &mut current_pass,
-                            &mut next_pass_id,
-                            encoder,
-                        );
-                        if let Some(scratch_id) = scratch_id {
-                            let ndc_tl = to_ndc(
-                                sx,
-                                sy,
-                                sw,
-                                sh,
-                                current_target_size.0,
-                                current_target_size.1,
+                        let needs_isolated = mesh_blend_needs_isolation(*blend, mesh, paint);
+                        if needs_isolated {
+                            let blend_scissor = to_scissor(
+                                &scissor_stack.last().copied().unwrap_or(root_clip_rect),
+                                current_target_size.0 as u32,
+                                current_target_size.1 as u32,
                             );
-                            let inst = BlurInstance {
-                                xywh: [
-                                    ndc_tl[0] + ndc_tl[2] * 0.5,
-                                    ndc_tl[1] + ndc_tl[3] * 0.5,
-                                    ndc_tl[2],
-                                    ndc_tl[3],
-                                ],
-                                uv: [0.0, 0.0, 1.0, 1.0],
-                                color: shadow_color,
-                                sigma_px: [sigma, sigma],
-                                fwd_mat: [1.0, 0.0, 0.0, 1.0],
-                                axis: 1,
-                                edge_mode: 1,
-                                shape: [0.0; 4],
-                            };
-                            if let Some(off) = self.upload_blur_instance(&inst, encoder) {
-                                if *inset {
-                                    // Inverted alpha is only meaningful inside
-                                    // the silhouette, so clip to the unexpanded
-                                    // layer shape for the duration of this draw.
-                                    let inner = intersect(top_clip, local_layer_rect);
-                                    let inner_scissor = to_scissor(
-                                        &inner,
-                                        current_target_size.0 as u32,
-                                        current_target_size.1 as u32,
-                                    );
-                                    let outer_scissor = to_scissor(
-                                        &top_clip,
-                                        current_target_size.0 as u32,
-                                        current_target_size.1 as u32,
-                                    );
-                                    if inner_scissor.2 > 0
-                                        && inner_scissor.3 > 0
-                                        && current_pass.active_scissor.is_some()
-                                    {
-                                        let clip_ndc = to_ndc(
-                                            local_layer_rect.x,
-                                            local_layer_rect.y,
-                                            local_layer_rect.w,
-                                            local_layer_rect.h,
-                                            current_target_size.0,
-                                            current_target_size.1,
-                                        );
-                                        let clip_inst = ClipInstance {
-                                            xywh: [
-                                                clip_ndc[0] + clip_ndc[2] * 0.5,
-                                                clip_ndc[1] + clip_ndc[3] * 0.5,
-                                                clip_ndc[2],
-                                                clip_ndc[3],
-                                            ],
-                                            radii: shape,
-                                            fwd_mat: [1.0, 0.0, 0.0, 1.0],
-                                        };
-                                        let bytes = bytemuck::bytes_of(&clip_inst);
-                                        if self
-                                            .clip_ring
-                                            .grow_to_fit(&self.device, encoder, bytes.len() as u64)
-                                            .is_ok()
-                                            && let Ok(co) =
-                                                self.clip_ring.alloc_write(&self.queue, bytes)
-                                        {
-                                            let saved_scissor = current_pass.active_scissor;
-                                            current_pass.cmds.push(Cmd::ClipPush {
-                                                off: co,
-                                                cnt: 1,
-                                                scissor: inner_scissor,
-                                                difference: false,
-                                                applied: true,
-                                            });
-                                            current_pass.active_scissor = Some(inner_scissor);
-                                            current_pass.cmds.push(Cmd::CompositeShadow {
-                                                off,
-                                                cnt: 1,
-                                                layer_id: scratch_id,
-                                                spread_px: spread,
-                                                inset: true,
-                                            });
-                                            current_pass.cmds.push(Cmd::ClipPop {
-                                                off: co,
-                                                cnt: 1,
-                                                scissor: outer_scissor,
-                                                stencil_scissor: inner_scissor,
-                                                difference: false,
-                                                applied: true,
-                                            });
-                                            current_pass.active_scissor = saved_scissor;
-                                        }
-                                    }
-                                } else {
-                                    current_pass.cmds.push(Cmd::CompositeShadow {
-                                        off,
-                                        cnt: 1,
-                                        layer_id: scratch_id,
-                                        spread_px: spread,
-                                        inset: false,
-                                    });
-                                }
-                            }
-                        }
-                    }
-                    flush_pending_layer!();
-                }
-                SceneNode::VectorMesh {
-                    mesh,
-                    transform,
-                    paint,
-                    clip: _,
-                    blend,
-                } => {
-                    let affine = combine_mesh_affine(current_transform, *transform);
-                    let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    if !visible(mesh_aabb(mesh, affine), clip) {
-                        continue;
-                    }
-                    flush_batch!();
-                    let needs_isolated = mesh_blend_needs_isolation(*blend, mesh, paint);
-                    if needs_isolated {
-                        let blend_scissor = to_scissor(
-                            &scissor_stack.last().copied().unwrap_or(root_clip_rect),
-                            current_target_size.0 as u32,
-                            current_target_size.1 as u32,
-                        );
-                        self.emit_isolated_blend(
-                            mesh.clone(),
-                            *transform,
-                            *paint,
-                            *blend,
-                            [1.0, 1.0, 1.0, 1.0],
-                            ColorFilter::None,
-                            current_transform,
-                            &mut current_pass,
-                            &active_clips,
-                            &mut passes,
-                            &mut flatten_id_head,
-                            &mut next_pass_id,
-                            &mut flatten_ids_used,
-                            blend_scissor,
-                            encoder,
-                            fb_w,
-                            fb_h,
-                        );
-                    } else {
-                        let t_identity = Transform::identity();
-                        let current_transform = transform_stack.last().unwrap_or(&t_identity);
-                        self.emit_vector_mesh(
-                            current_transform,
-                            mesh,
-                            *transform,
-                            paint,
-                            *blend,
-                            &mut current_pass.cmds,
-                        );
-                    }
-                }
-                SceneNode::VectorMeshInstanced {
-                    mesh,
-                    transforms,
-                    paint,
-                    blend,
-                } => {
-                    let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    let t_identity = Transform::identity();
-                    let current_transform = transform_stack.last().unwrap_or(&t_identity);
-                    // Cull per placement: an off-screen instance contributes
-                    // nothing and never reaches the instance buffer.
-                    let live: Vec<[f32; 6]> = transforms
-                        .iter()
-                        .copied()
-                        .filter(|transform| {
-                            let affine = combine_mesh_affine(current_transform, *transform);
-                            visible(mesh_aabb(mesh, affine), clip)
-                        })
-                        .collect();
-                    if live.is_empty() {
-                        continue;
-                    }
-                    flush_batch!();
-                    if mesh_blend_needs_isolation(*blend, mesh, paint) {
-                        // Each of these needs its own isolated source layer, so
-                        // batching them would not save anything.
-                        for transform in &live {
+                            self.emit_isolated_blend(
+                                mesh.clone(),
+                                *transform,
+                                *paint,
+                                *blend,
+                                [1.0, 1.0, 1.0, 1.0],
+                                ColorFilter::None,
+                                current_transform,
+                                &mut current_pass,
+                                &active_clips,
+                                &mut passes,
+                                &mut flatten_id_head,
+                                &mut next_pass_id,
+                                &mut flatten_ids_used,
+                                blend_scissor,
+                                encoder,
+                                fb_w,
+                                fb_h,
+                            );
+                        } else {
+                            let t_identity = Transform::identity();
+                            let current_transform = transform_stack.last().unwrap_or(&t_identity);
                             self.emit_vector_mesh(
                                 current_transform,
                                 mesh,
@@ -12489,263 +12566,318 @@ impl WgpuSceneRenderer {
                                 &mut current_pass.cmds,
                             );
                         }
-                    } else {
-                        self.emit_vector_mesh_affines(
-                            current_transform,
-                            mesh,
-                            &live,
-                            paint,
-                            *blend,
-                            &mut current_pass.cmds,
-                        );
                     }
-                }
-                SceneNode::VectorOverlay { meshes } => {
-                    let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    let has_visible = meshes
-                        .iter()
-                        .any(|mesh| visible(mesh_aabb(mesh, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), clip));
-                    if !has_visible {
-                        continue;
-                    }
-                    flush_batch!();
-                    for (index, m) in meshes.iter().enumerate() {
-                        if !visible(mesh_aabb(m, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), clip) {
+                    SceneNode::VectorMeshInstanced {
+                        mesh,
+                        transforms,
+                        paint,
+                        blend,
+                    } => {
+                        let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                        let t_identity = Transform::identity();
+                        let current_transform = transform_stack.last().unwrap_or(&t_identity);
+                        // Cull per placement: an off-screen instance contributes
+                        // nothing and never reaches the instance buffer.
+                        let live: Vec<[f32; 6]> = transforms
+                            .iter()
+                            .copied()
+                            .filter(|transform| {
+                                let affine = combine_mesh_affine(current_transform, *transform);
+                                visible(mesh_aabb(mesh, affine), clip)
+                            })
+                            .collect();
+                        if live.is_empty() {
                             continue;
                         }
-                        let Some(mesh_gpu) = self.upload_overlay_mesh(meshes, index) else {
-                            continue;
-                        };
-                        let Some(uoff) = self.alloc_mesh_uniform(MeshUniform::identity()) else {
-                            continue;
-                        };
-                        let Some((ioff, icnt)) = self.alloc_mesh_instances(&[IDENTITY_AFFINE])
-                        else {
-                            continue;
-                        };
-                        current_pass.cmds.push(Cmd::VectorOverlay {
-                            mesh: mesh_gpu,
-                            uoff,
-                            ioff,
-                            icnt,
-                        });
-                    }
-                }
-                SceneNode::PushVectorClip { mesh, op } => {
-                    flush_batch!();
-                    let difference = matches!(op, repose_core::ClipOp::Difference);
-                    let t_identity = Transform::identity();
-                    let current_transform = transform_stack.last().unwrap_or(&t_identity);
-                    let affine =
-                        combine_mesh_affine(current_transform, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-                    let aabb = mesh_aabb(mesh, affine);
-                    let top = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    let next = if difference {
-                        top
-                    } else {
-                        intersect(top, aabb)
-                    };
-                    scissor_stack.push(next);
-                    let scissor = to_scissor(
-                        &next,
-                        current_target_size.0 as u32,
-                        current_target_size.1 as u32,
-                    );
-                    let has_inverse = active_clips.iter().any(ActiveClip::difference);
-                    let mut blocked = current_pass.active_scissor.is_none() || has_inverse;
-                    if has_inverse {
-                        log::error!(
-                            "unsupported clip nesting: a Difference clip cannot contain another vector clip"
-                        );
-                    }
-                    let has_area = aabb.x.is_finite()
-                        && aabb.y.is_finite()
-                        && aabb.w.is_finite()
-                        && aabb.h.is_finite()
-                        && aabb.w > 0.0
-                        && aabb.h > 0.0;
-                    let mut applied = false;
-                    let mut geometry = None;
-                    let mut uoff = 0;
-                    let mut ioff = 0;
-                    let mut icnt = 0;
-                    if !blocked
-                        && has_area
-                        && (if difference {
-                            visible(aabb, top)
+                        flush_batch!();
+                        if mesh_blend_needs_isolation(*blend, mesh, paint) {
+                            // Each of these needs its own isolated source layer, so
+                            // batching them would not save anything.
+                            for transform in &live {
+                                self.emit_vector_mesh(
+                                    current_transform,
+                                    mesh,
+                                    *transform,
+                                    paint,
+                                    *blend,
+                                    &mut current_pass.cmds,
+                                );
+                            }
                         } else {
-                            scissor.2 > 0 && scissor.3 > 0
-                        })
-                    {
-                        if let Some(mesh_gpu) = self.upload_mesh_geometry(mesh)
-                            && let Some(slot) = self.alloc_mesh_uniform(mesh_uniform_from_paint(
-                                &repose_core::PaintDesc::Solid,
-                            ))
-                            && let Some((run_off, run_cnt)) = self.alloc_mesh_instances(&[affine])
-                        {
-                            geometry = Some(mesh_gpu.clone());
-                            uoff = slot;
-                            ioff = run_off;
-                            icnt = run_cnt;
-                            applied = true;
-                            current_pass.cmds.push(Cmd::VectorClipPush {
+                            self.emit_vector_mesh_affines(
+                                current_transform,
+                                mesh,
+                                &live,
+                                paint,
+                                *blend,
+                                &mut current_pass.cmds,
+                            );
+                        }
+                    }
+                    SceneNode::VectorOverlay { meshes } => {
+                        let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                        let has_visible = meshes.iter().any(|mesh| {
+                            visible(mesh_aabb(mesh, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), clip)
+                        });
+                        if !has_visible {
+                            continue;
+                        }
+                        flush_batch!();
+                        for (index, m) in meshes.iter().enumerate() {
+                            if !visible(mesh_aabb(m, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), clip) {
+                                continue;
+                            }
+                            let Some(mesh_gpu) = self.upload_overlay_mesh(meshes, index) else {
+                                continue;
+                            };
+                            let Some(uoff) = self.alloc_mesh_uniform(MeshUniform::identity())
+                            else {
+                                continue;
+                            };
+                            let Some((ioff, icnt)) = self.alloc_mesh_instances(&[IDENTITY_AFFINE])
+                            else {
+                                continue;
+                            };
+                            current_pass.cmds.push(Cmd::VectorOverlay {
                                 mesh: mesh_gpu,
                                 uoff,
                                 ioff,
                                 icnt,
-                                scissor,
-                                difference,
-                                applied,
                             });
-                        } else {
-                            blocked = !difference;
                         }
-                    } else if !difference {
-                        blocked = true;
                     }
-                    current_pass.active_scissor = if blocked {
-                        None
-                    } else {
-                        (scissor.2 > 0 && scissor.3 > 0).then_some(scissor)
-                    };
-                    active_clips.push(ActiveClip::Vector {
-                        mesh: geometry,
-                        source: mesh.clone(),
-                        uoff,
-                        ioff,
-                        icnt,
-                        affine,
-                        scissor,
-                        difference,
-                        applied,
-                        blocked,
-                    });
-                }
-                SceneNode::PopVectorClip => {
-                    flush_batch!();
-                    if scissor_stack.is_empty() || active_clips.is_empty() {
-                        log::error!("PopVectorClip does not match an active clip");
-                    } else {
-                        scissor_stack.pop();
-                    }
-                    let clip = active_clips.pop();
-                    let top = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    let scissor = to_scissor(
-                        &top,
-                        current_target_size.0 as u32,
-                        current_target_size.1 as u32,
-                    );
-                    current_pass.active_scissor =
-                        (scissor.2 > 0 && scissor.3 > 0).then_some(scissor);
-                    match clip {
-                        Some(ActiveClip::Vector {
-                            mesh: Some(mesh),
+                    SceneNode::PushVectorClip { mesh, op } => {
+                        flush_batch!();
+                        let difference = matches!(op, repose_core::ClipOp::Difference);
+                        let t_identity = Transform::identity();
+                        let current_transform = transform_stack.last().unwrap_or(&t_identity);
+                        let affine =
+                            combine_mesh_affine(current_transform, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+                        let aabb = mesh_aabb(mesh, affine);
+                        let top = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                        let next = if difference {
+                            top
+                        } else {
+                            intersect(top, aabb)
+                        };
+                        scissor_stack.push(next);
+                        let scissor = to_scissor(
+                            &next,
+                            current_target_size.0 as u32,
+                            current_target_size.1 as u32,
+                        );
+                        let has_inverse = active_clips.iter().any(ActiveClip::difference);
+                        let mut blocked = current_pass.active_scissor.is_none() || has_inverse;
+                        if has_inverse {
+                            log::error!(
+                                "unsupported clip nesting: a Difference clip cannot contain another vector clip"
+                            );
+                        }
+                        let has_area = aabb.x.is_finite()
+                            && aabb.y.is_finite()
+                            && aabb.w.is_finite()
+                            && aabb.h.is_finite()
+                            && aabb.w > 0.0
+                            && aabb.h > 0.0;
+                        let mut applied = false;
+                        let mut geometry = None;
+                        let mut uoff = 0;
+                        let mut ioff = 0;
+                        let mut icnt = 0;
+                        if !blocked
+                            && has_area
+                            && (if difference {
+                                visible(aabb, top)
+                            } else {
+                                scissor.2 > 0 && scissor.3 > 0
+                            })
+                        {
+                            if let Some(mesh_gpu) = self.upload_mesh_geometry(mesh)
+                                && let Some(slot) = self.alloc_mesh_uniform(
+                                    mesh_uniform_from_paint(&repose_core::PaintDesc::Solid),
+                                )
+                                && let Some((run_off, run_cnt)) =
+                                    self.alloc_mesh_instances(&[affine])
+                            {
+                                geometry = Some(mesh_gpu.clone());
+                                uoff = slot;
+                                ioff = run_off;
+                                icnt = run_cnt;
+                                applied = true;
+                                current_pass.cmds.push(Cmd::VectorClipPush {
+                                    mesh: mesh_gpu,
+                                    uoff,
+                                    ioff,
+                                    icnt,
+                                    scissor,
+                                    difference,
+                                    applied,
+                                });
+                            } else {
+                                blocked = !difference;
+                            }
+                        } else if !difference {
+                            blocked = true;
+                        }
+                        current_pass.active_scissor = if blocked {
+                            None
+                        } else {
+                            (scissor.2 > 0 && scissor.3 > 0).then_some(scissor)
+                        };
+                        active_clips.push(ActiveClip::Vector {
+                            mesh: geometry,
+                            source: mesh.clone(),
                             uoff,
                             ioff,
                             icnt,
-                            scissor: stencil_scissor,
+                            affine,
+                            scissor,
                             difference,
                             applied,
-                            ..
-                        }) if applied && mesh.vertex_count > 0 && mesh.index_count > 0 => {
-                            current_pass.cmds.push(Cmd::VectorClipPop {
-                                mesh,
+                            blocked,
+                        });
+                    }
+                    SceneNode::PopVectorClip => {
+                        flush_batch!();
+                        if scissor_stack.is_empty() || active_clips.is_empty() {
+                            log::error!("PopVectorClip does not match an active clip");
+                        } else {
+                            scissor_stack.pop();
+                        }
+                        let clip = active_clips.pop();
+                        let top = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                        let scissor = to_scissor(
+                            &top,
+                            current_target_size.0 as u32,
+                            current_target_size.1 as u32,
+                        );
+                        current_pass.active_scissor =
+                            (scissor.2 > 0 && scissor.3 > 0).then_some(scissor);
+                        match clip {
+                            Some(ActiveClip::Vector {
+                                mesh: Some(mesh),
                                 uoff,
                                 ioff,
                                 icnt,
-                                scissor,
-                                stencil_scissor,
+                                scissor: stencil_scissor,
                                 difference,
-                                applied: true,
-                            });
+                                applied,
+                                ..
+                            }) if applied && mesh.vertex_count > 0 && mesh.index_count > 0 => {
+                                current_pass.cmds.push(Cmd::VectorClipPop {
+                                    mesh,
+                                    uoff,
+                                    ioff,
+                                    icnt,
+                                    scissor,
+                                    stencil_scissor,
+                                    difference,
+                                    applied: true,
+                                });
+                            }
+                            Some(ActiveClip::Rect { .. }) => {
+                                log::error!("PopVectorClip matched a rounded-rect clip");
+                            }
+                            None => {}
+                            _ => {}
                         }
-                        Some(ActiveClip::Rect { .. }) => {
-                            log::error!("PopVectorClip matched a rounded-rect clip");
+                    }
+                    SceneNode::Callback { rect, payload } => {
+                        let t = transform_stack
+                            .last()
+                            .copied()
+                            .unwrap_or(Transform::identity());
+                        let transformed = affine_aabb(&t, rect);
+                        let top = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                        let clip_rect = intersect(transformed, top);
+                        let scissor = to_scissor(
+                            &clip_rect,
+                            current_target_size.0 as u32,
+                            current_target_size.1 as u32,
+                        );
+                        let restore_scissor = to_scissor(
+                            &top,
+                            current_target_size.0 as u32,
+                            current_target_size.1 as u32,
+                        );
+                        if current_pass.active_scissor.is_none()
+                            || !visible(transformed, top)
+                            || scissor.2 == 0
+                            || scissor.3 == 0
+                        {
+                            continue;
                         }
-                        None => {}
-                        _ => {}
+                        flush_batch!();
+                        current_pass.cmds.push(Cmd::Callback {
+                            rect: transformed,
+                            clip_rect,
+                            scissor,
+                            restore_scissor,
+                            callback_id: Arc::as_ptr(payload) as *const () as usize,
+                            payload: payload.clone(),
+                        });
                     }
-                }
-                SceneNode::Callback { rect, payload } => {
-                    let t = transform_stack
-                        .last()
-                        .copied()
-                        .unwrap_or(Transform::identity());
-                    let transformed = affine_aabb(&t, rect);
-                    let top = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                    let clip_rect = intersect(transformed, top);
-                    let scissor = to_scissor(
-                        &clip_rect,
-                        current_target_size.0 as u32,
-                        current_target_size.1 as u32,
-                    );
-                    let restore_scissor = to_scissor(
-                        &top,
-                        current_target_size.0 as u32,
-                        current_target_size.1 as u32,
-                    );
-                    if current_pass.active_scissor.is_none()
-                        || !visible(transformed, top)
-                        || scissor.2 == 0
-                        || scissor.3 == 0
-                    {
-                        continue;
-                    }
-                    flush_batch!();
-                    current_pass.cmds.push(Cmd::Callback {
-                        rect: transformed,
-                        clip_rect,
-                        scissor,
-                        restore_scissor,
-                        callback_id: Arc::as_ptr(payload) as *const () as usize,
-                        payload: payload.clone(),
-                    });
-                }
-                _ => {}
-            }
-        }
-
-        flush_pending_layer!();
-        flush_batch!();
-        passes.push(current_pass);
-
-        if !shape_stops.is_empty() {
-            let rows = shape_stops.len().min(MAX_SHAPE_GRADIENT_TABLES as usize) as u32;
-            let mut pixels =
-                Vec::with_capacity((rows as usize) * (SHAPE_STOPS_TEXELS as usize) * 4);
-            for table in shape_stops.iter().take(rows as usize) {
-                for texel in table.texels {
-                    pixels.extend_from_slice(&texel);
+                    _ => {}
                 }
             }
-            self.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.shape_stops_tex,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                bytemuck::cast_slice(&pixels),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(SHAPE_STOPS_TEXELS * 4 * 4),
-                    rows_per_image: Some(MAX_SHAPE_GRADIENT_TABLES),
-                },
-                wgpu::Extent3d {
-                    width: SHAPE_STOPS_TEXELS,
-                    height: rows,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
+
+            flush_pending_layer!();
+            flush_batch!();
+            passes.push(current_pass);
+
+            if !shape_stops.is_empty() {
+                let rows = shape_stops.len().min(MAX_SHAPE_GRADIENT_TABLES as usize) as u32;
+                let mut pixels =
+                    Vec::with_capacity((rows as usize) * (SHAPE_STOPS_TEXELS as usize) * 4);
+                for table in shape_stops.iter().take(rows as usize) {
+                    for texel in table.texels {
+                        pixels.extend_from_slice(&texel);
+                    }
+                }
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.shape_stops_tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    bytemuck::cast_slice(&pixels),
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(SHAPE_STOPS_TEXELS * 4 * 4),
+                        rows_per_image: Some(MAX_SHAPE_GRADIENT_TABLES),
+                    },
+                    wgpu::Extent3d {
+                        width: SHAPE_STOPS_TEXELS,
+                        height: rows,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+
+            let retainable = passes.iter().all(|pass| {
+                pass.target == PassTarget::Surface
+                    && pass
+                        .cmds
+                        .iter()
+                        .all(|cmd| !matches!(cmd, Cmd::Callback { .. } | Cmd::ImageNv12 { .. }))
+            });
+            self.retained_passes = retainable.then_some((retained_key, passes.clone()));
+            false
+        };
 
         self.last_render_stats = RenderStats {
             scene_nodes: scene.nodes.len(),
             passes: passes.len(),
             cmds: passes.iter().map(|pass| pass.cmds.len()).sum(),
-            uploaded_bytes: self.uploaded_bytes_now(),
+            uploaded_bytes: if retained_hit {
+                0
+            } else {
+                self.uploaded_bytes_now()
+            },
             build_ms: (web_time::Instant::now() - stats_start).as_secs_f32() * 1000.0,
             present_ms: self.last_render_stats.present_ms,
+            retained: retained_hit,
         };
 
         {

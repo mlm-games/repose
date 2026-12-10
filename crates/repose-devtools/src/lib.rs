@@ -222,6 +222,21 @@ impl Hud {
                 bar_x,
                 text_y,
                 200.0,
+                &format!(
+                    "render: {:.1}ms up:{}B{}",
+                    m.render_ms,
+                    m.uploaded_bytes,
+                    if m.retained { " retained" } else { "" }
+                ),
+                "#888888",
+                11.0,
+            );
+            text_y += 14.0;
+            Self::push_text(
+                scene,
+                bar_x,
+                text_y,
+                200.0,
                 &format!("taffy: {:+}/{:+}", m.taffy_created, m.taffy_reused),
                 "#888888",
                 11.0,
@@ -369,6 +384,9 @@ pub struct Metrics {
     pub paint_cache_hits: usize,
     pub paint_cache_misses: usize,
     pub paint_culled: usize,
+    pub render_ms: f32,
+    pub uploaded_bytes: u64,
+    pub retained: bool,
 }
 
 pub struct Inspector {

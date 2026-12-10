@@ -1107,6 +1107,15 @@ pub fn run_android_app_with_options(
                     }
 
                     let _ = take_present_request();
+                    if let Some(backend) = self.backend.as_mut() {
+                        let generation = repose_ui::last_layout_stats().scene_generation;
+                        let generation = if overlay.is_some() || ime_allowed {
+                            generation.wrapping_add(backend.frame_index())
+                        } else {
+                            generation
+                        };
+                        backend.set_scene_generation(generation);
+                    }
                     let presented = self.backend.as_mut().is_some_and(|backend| {
                         backend.frame(
                             overlay.as_ref().unwrap_or(&frame.scene),

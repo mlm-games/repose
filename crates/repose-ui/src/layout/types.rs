@@ -131,6 +131,9 @@ pub struct LayoutEngine {
 
     pub(crate) paint_generation: u64,
 
+    pub(crate) scene_generation: u64,
+    pub(crate) last_interactions_hash: u64,
+
     pub(crate) graphics_scope_epoch: u64,
 
     /// Previous absolute rects for `on_globally_positioned` / `on_size_changed` callbacks.
@@ -177,6 +180,12 @@ pub struct LayoutStats {
 
     /// Total time spent in the paint pass only (ms).
     pub paint_time_ms: f32,
+
+    /// Bumps whenever anything that can change the painted scene changed:
+    /// paint mutation, layout recompute, size change, interaction state, or
+    /// an animated scroll binding. Equal generations may retain the
+    /// previously translated frame.
+    pub scene_generation: u64,
 }
 
 pub(crate) struct SharedElementBundle {

@@ -1516,6 +1516,10 @@ pub fn run_desktop_app_with_config(
                         let widget_count = frame.semantics_nodes.len() + frame.hit_regions.len();
                         let signal_count = self.rt.sched.id_count() as usize;
                         let ls = repose_ui::last_layout_stats();
+                        let render_stats = self
+                            .backend
+                            .as_ref()
+                            .map(|backend| *backend.last_render_stats());
                         inspector.hud.metrics = Some(repose_devtools::Metrics {
                             build_ms: build_layout_ms,
                             layout_ms: ls.layout_time_ms,
@@ -1530,6 +1534,9 @@ pub fn run_desktop_app_with_config(
                             paint_cache_hits: ls.paint_cache_hits,
                             paint_cache_misses: ls.paint_cache_misses,
                             paint_culled: ls.paint_culled,
+                            render_ms: render_stats.map_or(0.0, |stats| stats.build_ms),
+                            uploaded_bytes: render_stats.map_or(0, |stats| stats.uploaded_bytes),
+                            retained: render_stats.is_some_and(|stats| stats.retained),
                         });
                         if let Some(scene) = &mut overlay {
                             inspector.frame(scene);
@@ -1548,6 +1555,15 @@ pub fn run_desktop_app_with_config(
                     self.process_render_commands();
 
                     let _ = take_present_request();
+                    if let Some(backend) = self.backend.as_mut() {
+                        let generation = repose_ui::last_layout_stats().scene_generation;
+                        let generation = if overlay.is_some() || ime_allowed {
+                            generation.wrapping_add(backend.frame_index())
+                        } else {
+                            generation
+                        };
+                        backend.set_scene_generation(generation);
+                    }
                     let presented = if let Some(backend) = self.backend.as_mut() {
                         backend.frame(
                             overlay.as_ref().unwrap_or(&frame.scene),
