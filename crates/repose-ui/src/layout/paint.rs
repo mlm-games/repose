@@ -1788,13 +1788,31 @@ impl LayoutEngine {
                 draw_style,
                 ..
             } => {
-                let tl = self.text_cache.get(&node_id).or_else(|| {
-                    self.node_to_scope.get(&node_id).and_then(|key| {
-                        self.scope_trees
-                            .get(key)
-                            .and_then(|st| st.text_cache.get(&node_id))
+                let tl = self
+                    .wrap_keys
+                    .get(&node_id)
+                    .and_then(|b| self.text_cache.get(&(node_id, *b)))
+                    .or_else(|| {
+                        self.text_cache
+                            .iter()
+                            .find(|((id, _), _)| *id == node_id)
+                            .map(|(_, v)| v)
                     })
-                });
+                    .or_else(|| {
+                        self.node_to_scope.get(&node_id).and_then(|key| {
+                            self.scope_trees.get(key).and_then(|st| {
+                                st.wrap_keys
+                                    .get(&node_id)
+                                    .and_then(|b| st.text_cache.get(&(node_id, *b)))
+                                    .or_else(|| {
+                                        st.text_cache
+                                            .iter()
+                                            .find(|((id, _), _)| *id == node_id)
+                                            .map(|(_, v)| v)
+                                    })
+                            })
+                        })
+                    });
                 let (size_px, line_h_px, lines, line_ranges, line_widths, line_heights) =
                     if let Some(tl) = tl {
                         (

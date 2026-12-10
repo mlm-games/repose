@@ -89,6 +89,8 @@ impl LayoutEngine {
             self.paint_cache.clear();
             self.text_cache.clear();
             self.intrinsic_cache.clear();
+            self.wrap_keys.clear();
+            self.wrap_keys.clear();
         }
 
         let density_scale = locals::effective_density_scale();
@@ -174,7 +176,7 @@ impl LayoutEngine {
         // (font generation, text scale) must dirty text nodes too, or Taffy serves cached sizes.
         if size_changed || locals_changed {
             // Root tree text cache
-            for &node_id in self.text_cache.keys() {
+            for &(node_id, _) in self.text_cache.keys() {
                 if let Some(&taffy_id) = self.taffy_map.get(&node_id) {
                     let _ = self.taffy.mark_dirty(taffy_id);
                 }
@@ -183,34 +185,37 @@ impl LayoutEngine {
             self.intrinsic_cache.clear();
             // Scope tree text caches
             for st in self.scope_trees.values_mut() {
-                for &node_id in st.text_cache.keys() {
+                for &(node_id, _) in st.text_cache.keys() {
                     if let Some(&tid) = st.taffy_map.get(&node_id) {
                         let _ = st.taffy.mark_dirty(tid);
                     }
                 }
                 st.text_cache.clear();
                 st.intrinsic_cache.clear();
+                st.wrap_keys.clear();
             }
         }
 
         if has_tree_mutation {
             let dirty: Vec<NodeId> = self.tree.dirty_nodes().iter().copied().collect();
             for nid in dirty {
-                if self.text_cache.contains_key(&nid) {
+                if self.text_cache.keys().any(|(id, _)| *id == nid) {
                     if let Some(&tid) = self.taffy_map.get(&nid) {
                         let _ = self.taffy.mark_dirty(tid);
                     }
-                    self.text_cache.remove(&nid);
+                    self.text_cache.retain(|(id, _), _| *id != nid);
                 }
                 self.intrinsic_cache.remove(&nid);
+                self.wrap_keys.remove(&nid);
                 for st in self.scope_trees.values_mut() {
-                    if st.text_cache.contains_key(&nid) {
+                    if st.text_cache.keys().any(|(id, _)| *id == nid) {
                         if let Some(&tid) = st.taffy_map.get(&nid) {
                             let _ = st.taffy.mark_dirty(tid);
                         }
-                        st.text_cache.remove(&nid);
+                        st.text_cache.retain(|(id, _), _| *id != nid);
                     }
                     st.intrinsic_cache.remove(&nid);
+                    st.wrap_keys.remove(&nid);
                 }
                 if let Some(&tid) = self.taffy_map.get(&nid) {
                     let _ = self.taffy.mark_dirty(tid);
@@ -266,6 +271,7 @@ impl LayoutEngine {
                     &self.tree,
                     &mut self.text_cache,
                     &mut self.intrinsic_cache,
+                    &mut self.wrap_keys,
                     &self.reverse_map,
                     &self.scope_root_map,
                     &self.node_to_scope,
@@ -479,8 +485,9 @@ impl LayoutEngine {
             },
         };
 
-        let mut text_cache: FxHashMap<NodeId, TextLayout> = FxHashMap::default();
+        let mut text_cache: FxHashMap<TextCacheKey, TextLayout> = FxHashMap::default();
         let mut intrinsic_cache: FxHashMap<NodeId, IntrinsicTextSize> = FxHashMap::default();
+        let mut wrap_keys: FxHashMap<NodeId, u32> = FxHashMap::default();
         let reverse_map: FxHashMap<taffy::NodeId, NodeId> = FxHashMap::default();
         let mut baseline_map: FxHashMap<NodeId, TextBaselines> = FxHashMap::default();
         // Intrinsic queries don't consume shifts; the growth loop needs maps
@@ -495,6 +502,7 @@ impl LayoutEngine {
             &self.tree,
             &mut text_cache,
             &mut intrinsic_cache,
+            &mut wrap_keys,
             &reverse_map,
             &self.scope_root_map,
             &self.node_to_scope,
@@ -535,6 +543,7 @@ impl LayoutEngine {
             shared_element_depth: 0,
             text_cache: FxHashMap::default(),
             intrinsic_cache: FxHashMap::default(),
+            wrap_keys: FxHashMap::default(),
             baseline_map: FxHashMap::default(),
             baseline_shifts: FxHashMap::default(),
             last_size_px: None,

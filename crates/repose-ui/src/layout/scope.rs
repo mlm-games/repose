@@ -87,7 +87,9 @@ impl LayoutEngine {
                         let _ = st.taffy.remove(tid);
                         st.reverse_map.remove(&tid);
                     }
-                    st.text_cache.remove(&node_id);
+                    st.text_cache.retain(|(id, _), _| *id != node_id);
+                    st.intrinsic_cache.remove(&node_id);
+                    st.wrap_keys.remove(&node_id);
                     self.paint_cache.remove(&node_id);
                     self.view_ids.remove(&node_id);
                     changed = true;

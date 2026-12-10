@@ -24,8 +24,9 @@ impl LayoutEngine {
         taffy_root: taffy::NodeId,
         available: taffy::geometry::Size<taffy::style::AvailableSpace>,
         tree: &ViewTree,
-        text_cache: &mut FxHashMap<NodeId, TextLayout>,
+        text_cache: &mut FxHashMap<TextCacheKey, TextLayout>,
         intrinsic_cache: &mut FxHashMap<NodeId, IntrinsicTextSize>,
+        wrap_keys: &mut FxHashMap<NodeId, u32>,
         reverse_map: &FxHashMap<taffy::NodeId, NodeId>,
         scope_root_map: &FxHashMap<NodeId, String>,
         node_to_scope: &FxHashMap<NodeId, String>,
@@ -55,6 +56,7 @@ impl LayoutEngine {
                 |inputs, taffy_node, ctx, style| {
                     // Snapshot text identity for baseline synthesis below.
                     let baseline_key = Self::text_baseline_key(ctx.as_deref());
+                    let wrap_bits_cell = std::cell::RefCell::new(None);
                     let out = taffy::compute_leaf_layout(
                         inputs,
                         style,
@@ -126,18 +128,21 @@ impl LayoutEngine {
                                     return sz;
                                 }
                             }
-                            Self::measure_node(
+                            let (sz, bits) = Self::measure_node(
                                 known,
                                 avail,
                                 taffy_node,
                                 ctx.as_deref(),
                                 text_cache,
                                 intrinsic_cache,
+                                wrap_keys,
                                 reverse_map,
                                 tree,
                                 font_px,
                                 px,
-                            )
+                            );
+                            *wrap_bits_cell.borrow_mut() = bits;
+                            sz
                         },
                     );
                     Self::attach_text_baselines(
@@ -146,6 +151,7 @@ impl LayoutEngine {
                         taffy_node,
                         reverse_map,
                         text_cache,
+                        *wrap_bits_cell.borrow(),
                         font_px,
                         baseline_map,
                     )
@@ -209,6 +215,7 @@ impl LayoutEngine {
         let st_rev = std::mem::take(&mut st.reverse_map);
         let mut st_tc = std::mem::take(&mut st.text_cache);
         let mut st_ic = std::mem::take(&mut st.intrinsic_cache);
+        let mut st_wk = std::mem::take(&mut st.wrap_keys);
         // Fresh per layout pass (see run_measure_pass): entries survive
         // recomputes within this loop, where they are still valid.
         st.baseline_map.clear();
@@ -221,6 +228,7 @@ impl LayoutEngine {
                 scope_avail,
                 |inputs, tn, ctx2, style2| {
                     let baseline_key = Self::text_baseline_key(ctx2.as_deref());
+                    let wrap_bits_cell = std::cell::RefCell::new(None);
                     let out = taffy::compute_leaf_layout(
                         inputs,
                         style2,
@@ -250,18 +258,21 @@ impl LayoutEngine {
                             {
                                 return sz;
                             }
-                            Self::measure_node(
+                            let (sz, bits) = Self::measure_node(
                                 known2,
                                 avail2,
                                 tn,
                                 ctx2.as_deref(),
                                 &mut st_tc,
                                 &mut st_ic,
+                                &mut st_wk,
                                 &st_rev,
                                 tree,
                                 font_px,
                                 px,
-                            )
+                            );
+                            *wrap_bits_cell.borrow_mut() = bits;
+                            sz
                         },
                     );
                     Self::attach_text_baselines(
@@ -270,6 +281,7 @@ impl LayoutEngine {
                         tn,
                         &st_rev,
                         &st_tc,
+                        *wrap_bits_cell.borrow(),
                         font_px,
                         &mut st.baseline_map,
                     )
@@ -297,6 +309,7 @@ impl LayoutEngine {
         st.reverse_map = st_rev;
         st.text_cache = st_tc;
         st.intrinsic_cache = st_ic;
+        st.wrap_keys = st_wk;
         st.last_constraints = Some((known, avail));
         if let Ok(layout) = st.taffy.layout(root_tid) {
             let sz = taffy::geometry::Size {
@@ -476,7 +489,8 @@ impl LayoutEngine {
         key: Option<(Option<&str>, u16, Sp)>,
         taffy_node: taffy::NodeId,
         reverse_map: &FxHashMap<taffy::NodeId, NodeId>,
-        text_cache: &FxHashMap<NodeId, TextLayout>,
+        text_cache: &FxHashMap<TextCacheKey, TextLayout>,
+        wrap_bits: Option<u32>,
         font_px: &dyn Fn(Sp) -> f32,
         baselines_out: &mut FxHashMap<NodeId, TextBaselines>,
     ) -> taffy::LayoutOutput {
@@ -487,7 +501,16 @@ impl LayoutEngine {
         let (ascent, descent) = repose_text::primary_font_vertical_metrics(family, weight, px);
         let em = (ascent + descent).max(1.0);
         let nid = reverse_map.get(&taffy_node).copied();
-        let cached = nid.and_then(|nid| text_cache.get(&nid));
+        let cached = nid.and_then(|nid| {
+            wrap_bits
+                .and_then(|b| text_cache.get(&(nid, b)))
+                .or_else(|| {
+                    text_cache
+                        .iter()
+                        .find(|((id, _), _)| *id == nid)
+                        .map(|(_, v)| v)
+                })
+        });
         let (line_count, first_line_h) = match cached {
             Some(tl) => (
                 tl.lines.len().max(1),
@@ -551,19 +574,21 @@ impl LayoutEngine {
         avail: taffy::geometry::Size<AvailableSpace>,
         taffy_node: taffy::NodeId,
         ctx: Option<&NodeContext>,
-        text_cache: &mut FxHashMap<NodeId, TextLayout>,
+        text_cache: &mut FxHashMap<TextCacheKey, TextLayout>,
         intrinsic_cache: &mut FxHashMap<NodeId, IntrinsicTextSize>,
+        wrap_keys: &mut FxHashMap<NodeId, u32>,
         reverse_map: &FxHashMap<taffy::NodeId, NodeId>,
         tree: &ViewTree,
         font_px: &dyn Fn(Sp) -> f32,
         px: &dyn Fn(Dp) -> f32,
-    ) -> taffy::geometry::Size<f32> {
+    ) -> (taffy::geometry::Size<f32>, Option<u32>) {
         let fill_axis = reverse_map
             .get(&taffy_node)
             .and_then(|id| tree.get(*id))
             .and_then(|node| node.modifier.fill_parent_max_size)
             .map(|(axis, _)| axis);
 
+        let mut wrap_bits: Option<u32> = None;
         let mut size = Self::measure_node_inner(
             known,
             avail,
@@ -571,6 +596,8 @@ impl LayoutEngine {
             ctx,
             text_cache,
             intrinsic_cache,
+            wrap_keys,
+            &mut wrap_bits,
             reverse_map,
             tree,
             font_px,
@@ -591,7 +618,7 @@ impl LayoutEngine {
                 }
             }
         }
-        size
+        (size, wrap_bits)
     }
 
     fn measure_node_inner(
@@ -599,8 +626,10 @@ impl LayoutEngine {
         avail: taffy::geometry::Size<AvailableSpace>,
         taffy_node: taffy::NodeId,
         ctx: Option<&NodeContext>,
-        text_cache: &mut FxHashMap<NodeId, TextLayout>,
+        text_cache: &mut FxHashMap<TextCacheKey, TextLayout>,
         intrinsic_cache: &mut FxHashMap<NodeId, IntrinsicTextSize>,
+        wrap_keys: &mut FxHashMap<NodeId, u32>,
+        wrap_bits_out: &mut Option<u32>,
         reverse_map: &FxHashMap<taffy::NodeId, NodeId>,
         tree: &ViewTree,
         font_px: &dyn Fn(Sp) -> f32,
@@ -664,7 +693,7 @@ impl LayoutEngine {
                 }
                 if let Some(wrap_w) = wrap_candidate
                     && let Some(node_id) = reverse_map.get(&taffy_node)
-                    && let Some(cached) = text_cache.get(node_id)
+                    && let Some(cached) = text_cache.get(&(*node_id, wrap_w.to_bits()))
                     && cached.wrap_w_px == wrap_w
                     && cached.size_px == size_px_val
                     && cached.font_family == *font_family
@@ -684,6 +713,8 @@ impl LayoutEngine {
                     } else {
                         cached.line_h_px * cached.lines.len().max(1) as f32
                     };
+                    *wrap_bits_out = Some(wrap_w.to_bits());
+                    wrap_keys.insert(*node_id, wrap_w.to_bits());
                     return taffy::geometry::Size { width, height };
                 }
                 let fw = font_weight.0;
@@ -1135,8 +1166,10 @@ impl LayoutEngine {
                 };
 
                 if let Some(node_id) = reverse_map.get(&taffy_node) {
+                    *wrap_bits_out = Some(wrap_w_px.to_bits());
+                    wrap_keys.insert(*node_id, wrap_w_px.to_bits());
                     text_cache.insert(
-                        *node_id,
+                        (*node_id, wrap_w_px.to_bits()),
                         TextLayout {
                             lines: lines.clone(),
                             line_ranges,

@@ -32,8 +32,9 @@ pub(crate) struct ScopeLayoutTree {
     pub(crate) last_constraints:
         Option<(taffy::Size<Option<f32>>, taffy::Size<taffy::AvailableSpace>)>,
     pub(crate) cached_size: Option<taffy::Size<f32>>,
-    pub(crate) text_cache: FxHashMap<NodeId, TextLayout>,
+    pub(crate) text_cache: FxHashMap<TextCacheKey, TextLayout>,
     pub(crate) intrinsic_cache: FxHashMap<NodeId, IntrinsicTextSize>,
+    pub(crate) wrap_keys: FxHashMap<NodeId, u32>,
     pub(crate) valid: bool,
     /// Measured text geometry by ViewTree NodeId, filled during measure.
     /// Consumed by the baseline-alignment post-pass (and grow pass).
@@ -56,6 +57,7 @@ impl ScopeLayoutTree {
             cached_size: None,
             text_cache: FxHashMap::default(),
             intrinsic_cache: FxHashMap::default(),
+            wrap_keys: FxHashMap::default(),
             valid: false,
             baseline_map: FxHashMap::default(),
             baseline_shifts: FxHashMap::default(),
@@ -94,9 +96,11 @@ pub struct LayoutEngine {
     pub(crate) shared_element_depth: usize,
 
     /// Cached text layouts for non-scope nodes (persists across frames).
-    pub(crate) text_cache: FxHashMap<NodeId, TextLayout>,
+    pub(crate) text_cache: FxHashMap<TextCacheKey, TextLayout>,
     /// Cached min/max-content text sizes for non-scope nodes.
     pub(crate) intrinsic_cache: FxHashMap<NodeId, IntrinsicTextSize>,
+    /// Wrap-width bits of the text_cache entry each node last measured at.
+    pub(crate) wrap_keys: FxHashMap<NodeId, u32>,
 
     /// Measured text geometry by ViewTree NodeId, filled during measure.
     /// Consumed by the baseline-alignment post-pass (and grow pass).
@@ -329,6 +333,8 @@ pub(crate) fn context_layout_eq(a: &NodeContext, b: &NodeContext) -> bool {
         _ => false,
     }
 }
+
+pub(crate) type TextCacheKey = (NodeId, u32);
 
 #[derive(Clone)]
 pub(crate) struct TextLayout {
