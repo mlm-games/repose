@@ -662,9 +662,14 @@ impl LayoutEngine {
                     0
                 };
 
+                let width_memo =
+                    std::cell::RefCell::new(FxHashMap::<(usize, usize), f32>::default());
                 let annotated_width = |start_b: usize, end_b: usize| -> f32 {
-                    if !has_annotations || start_b >= end_b {
-                        return measure_text(
+                    if let Some(w) = width_memo.borrow().get(&(start_b, end_b)) {
+                        return *w;
+                    }
+                    let w = if !has_annotations || start_b >= end_b {
+                        measure_text(
                             &text[start_b..end_b],
                             size_px_val,
                             TextMeasureConfig {
@@ -675,21 +680,74 @@ impl LayoutEngine {
                                 ..Default::default()
                             },
                         )
-                        .content_width();
-                    }
-                    let annos = annotations.as_ref().unwrap();
-                    let mut width = 0.0f32;
-                    let mut cursor = start_b;
-                    // A centred stroke only overhangs the measured range where a stroked
-                    // span touches that edge; interior overhangs land on neighbouring
-                    // text and add nothing.
-                    let mut leading_expand: Option<f32> = None;
-                    let mut trailing_expand: Option<f32> = None;
-                    for span in annos.iter().filter(|s| s.start < end_b && s.end > start_b) {
-                        let seg_start = span.start.max(start_b);
-                        let seg_end = span.end.min(end_b);
-                        if seg_start > cursor {
-                            let seg_text = &text[cursor..seg_start];
+                        .content_width()
+                    } else {
+                        let annos = annotations.as_ref().unwrap();
+                        let mut width = 0.0f32;
+                        let mut cursor = start_b;
+                        // A centred stroke only overhangs the measured range where a stroked
+                        // span touches that edge; interior overhangs land on neighbouring
+                        // text and add nothing.
+                        let mut leading_expand: Option<f32> = None;
+                        let mut trailing_expand: Option<f32> = None;
+                        for span in annos.iter().filter(|s| s.start < end_b && s.end > start_b) {
+                            let seg_start = span.start.max(start_b);
+                            let seg_end = span.end.min(end_b);
+                            if seg_start > cursor {
+                                let seg_text = &text[cursor..seg_start];
+                                if !seg_text.is_empty() {
+                                    width += measure_text(
+                                        seg_text,
+                                        size_px_val,
+                                        TextMeasureConfig {
+                                            font_family: *font_family,
+                                            font_weight: fw,
+                                            font_style: fs,
+                                            letter_spacing: letter_spacing_px,
+                                            ..Default::default()
+                                        },
+                                    )
+                                    .content_width();
+                                }
+                            }
+                            let seg_text = &text[seg_start..seg_end];
+                            if !seg_text.is_empty() {
+                                let seg_font_sp = span.style.font_size.unwrap_or(*font_sp);
+                                let seg_px = font_px(seg_font_sp);
+                                let seg_fw = span.style.font_weight.unwrap_or(font_weight.0);
+                                let seg_fs = span.style.font_style.unwrap_or(fs);
+                                let seg_ls = span.style.letter_spacing.unwrap_or(*letter_spacing);
+                                let seg_family = span.style.font_family.or(*font_family);
+                                width += measure_text(
+                                    seg_text,
+                                    seg_px,
+                                    TextMeasureConfig {
+                                        font_family: seg_family,
+                                        font_weight: seg_fw,
+                                        font_style: seg_fs,
+                                        letter_spacing: font_px(seg_ls),
+                                        ..Default::default()
+                                    },
+                                )
+                                .content_width();
+                                if let Some(
+                                    repose_core::DrawStyle::Stroke { width: sw, .. }
+                                    | repose_core::DrawStyle::FillAndStroke { width: sw, .. },
+                                ) = &span.style.draw_style
+                                {
+                                    let half = *sw * seg_px * 0.5;
+                                    if seg_start == start_b {
+                                        leading_expand.get_or_insert(half);
+                                    }
+                                    if seg_end == end_b {
+                                        trailing_expand = Some(half);
+                                    }
+                                }
+                            }
+                            cursor = seg_end;
+                        }
+                        if cursor < end_b {
+                            let seg_text = &text[cursor..end_b];
                             if !seg_text.is_empty() {
                                 width += measure_text(
                                     seg_text,
@@ -705,61 +763,11 @@ impl LayoutEngine {
                                 .content_width();
                             }
                         }
-                        let seg_text = &text[seg_start..seg_end];
-                        if !seg_text.is_empty() {
-                            let seg_font_sp = span.style.font_size.unwrap_or(*font_sp);
-                            let seg_px = font_px(seg_font_sp);
-                            let seg_fw = span.style.font_weight.unwrap_or(font_weight.0);
-                            let seg_fs = span.style.font_style.unwrap_or(fs);
-                            let seg_ls = span.style.letter_spacing.unwrap_or(*letter_spacing);
-                            let seg_family = span.style.font_family.or(*font_family);
-                            width += measure_text(
-                                seg_text,
-                                seg_px,
-                                TextMeasureConfig {
-                                    font_family: seg_family,
-                                    font_weight: seg_fw,
-                                    font_style: seg_fs,
-                                    letter_spacing: font_px(seg_ls),
-                                    ..Default::default()
-                                },
-                            )
-                            .content_width();
-                            if let Some(
-                                repose_core::DrawStyle::Stroke { width: sw, .. }
-                                | repose_core::DrawStyle::FillAndStroke { width: sw, .. },
-                            ) = &span.style.draw_style
-                            {
-                                let half = *sw * seg_px * 0.5;
-                                if seg_start == start_b {
-                                    leading_expand.get_or_insert(half);
-                                }
-                                if seg_end == end_b {
-                                    trailing_expand = Some(half);
-                                }
-                            }
-                        }
-                        cursor = seg_end;
-                    }
-                    if cursor < end_b {
-                        let seg_text = &text[cursor..end_b];
-                        if !seg_text.is_empty() {
-                            width += measure_text(
-                                seg_text,
-                                size_px_val,
-                                TextMeasureConfig {
-                                    font_family: *font_family,
-                                    font_weight: fw,
-                                    font_style: fs,
-                                    letter_spacing: letter_spacing_px,
-                                    ..Default::default()
-                                },
-                            )
-                            .content_width();
-                        }
-                    }
-                    width += leading_expand.unwrap_or(0.0) + trailing_expand.unwrap_or(0.0);
-                    width
+                        width += leading_expand.unwrap_or(0.0) + trailing_expand.unwrap_or(0.0);
+                        width
+                    };
+                    width_memo.borrow_mut().insert((start_b, end_b), w);
+                    w
                 };
 
                 let max_content_w = if has_annotations {
