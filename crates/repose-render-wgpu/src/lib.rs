@@ -423,6 +423,7 @@ pub struct WgpuSceneRenderer {
     atlas_generation: u64,
     atlas_mask_pending: AtlasPending,
     atlas_color_pending: AtlasPending,
+    atlas_pending_writes: Vec<PendingGlyphWrite>,
     atlas_last_compact_frame: u64,
     atlas_mask_failures: HashSet<MaskKey>,
     atlas_color_failures: HashSet<repose_text::CacheKey>,
@@ -2726,6 +2727,31 @@ impl<K> GlyphAtlas<K> {
 /// Work an atlas could not do yet, applied at the next frame boundary. Both
 /// growth and compaction re-pack the atlas, which would invalidate UVs already
 /// batched into the frame in flight, so neither may run mid-frame.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum AtlasWriteKind {
+    Mask,
+    Lcd,
+    Color,
+}
+
+impl AtlasWriteKind {
+    fn bpp(self) -> u32 {
+        match self {
+            Self::Mask => 1,
+            Self::Lcd | Self::Color => 4,
+        }
+    }
+}
+
+struct PendingGlyphWrite {
+    kind: AtlasWriteKind,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    data: Vec<u8>,
+}
+
 #[derive(Default, Clone, Copy)]
 struct AtlasPending {
     /// A cell did not fit and the atlas is still below its size cap.
@@ -4197,6 +4223,7 @@ impl WgpuSceneRenderer {
             atlas_generation: repose_text::font_generation(),
             atlas_mask_pending: AtlasPending::default(),
             atlas_color_pending: AtlasPending::default(),
+            atlas_pending_writes: Vec::new(),
             atlas_last_compact_frame: 0,
             atlas_mask_failures: HashSet::new(),
             atlas_color_failures: HashSet::new(),
@@ -7358,49 +7385,34 @@ impl WgpuSceneRenderer {
             return None;
         };
 
-        let texture = if keyp.lcd {
-            &self
-                .atlas_lcd
-                .get_or_insert_with(|| {
-                    let tex = glyph_atlas_texture(
-                        &self.device,
-                        self.atlas_mask.size,
-                        wgpu::TextureFormat::Rgba8Unorm,
-                    );
-                    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-                    let bind = glyph_atlas_bind(
-                        &self.device,
-                        &self.text_bind_layout,
-                        &view,
-                        &self.image_sampler_nearest,
-                    );
-                    (tex, bind)
-                })
-                .0
+        let kind = if keyp.lcd {
+            let _ = self.atlas_lcd.get_or_insert_with(|| {
+                let tex = glyph_atlas_texture(
+                    &self.device,
+                    self.atlas_mask.size,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                );
+                let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+                let bind = glyph_atlas_bind(
+                    &self.device,
+                    &self.text_bind_layout,
+                    &view,
+                    &self.image_sampler_nearest,
+                );
+                (tex, bind)
+            });
+            AtlasWriteKind::Lcd
         } else {
-            &self.atlas_mask.tex
+            AtlasWriteKind::Mask
         };
-        let layout = wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(w * if keyp.lcd { 4 } else { 1 }),
-            rows_per_image: Some(h),
-        };
-        let size = wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        };
-        self.queue.write_texture(
-            wgpu::TexelCopyTextureInfoBase {
-                texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d { x, y, z: 0 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            &gb.data,
-            layout,
-            size,
-        );
+        self.atlas_pending_writes.push(PendingGlyphWrite {
+            kind,
+            x,
+            y,
+            w,
+            h,
+            data: gb.data,
+        });
 
         let info = GlyphInfo {
             u0: x as f32 / self.atlas_mask.size as f32,
@@ -7451,27 +7463,14 @@ impl WgpuSceneRenderer {
             return None;
         };
 
-        let layout = wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(w * 4),
-            rows_per_image: Some(h),
-        };
-        let size = wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        };
-        self.queue.write_texture(
-            wgpu::TexelCopyTextureInfoBase {
-                texture: &self.atlas_color.tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d { x, y, z: 0 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            &gb.data,
-            layout,
-            size,
-        );
+        self.atlas_pending_writes.push(PendingGlyphWrite {
+            kind: AtlasWriteKind::Color,
+            x,
+            y,
+            w,
+            h,
+            data: gb.data,
+        });
         let info = GlyphInfo {
             u0: x as f32 / self.atlas_color.size as f32,
             v0: y as f32 / self.atlas_color.size as f32,
@@ -7486,6 +7485,78 @@ impl WgpuSceneRenderer {
         };
         self.atlas_color.map.insert(keyp, info);
         Some(info)
+    }
+
+    fn flush_atlas_writes(&mut self) {
+        if self.atlas_pending_writes.is_empty() {
+            return;
+        }
+        let mut writes = std::mem::take(&mut self.atlas_pending_writes);
+        writes.sort_by_key(|w| (w.kind as u8, w.y, w.h, w.x));
+        let mut i = 0;
+        while i < writes.len() {
+            let kind = writes[i].kind;
+            let y = writes[i].y;
+            let h = writes[i].h;
+            let x0 = writes[i].x;
+            let mut run_w = writes[i].w;
+            let mut j = i + 1;
+            while j < writes.len()
+                && writes[j].kind == kind
+                && writes[j].y == y
+                && writes[j].h == h
+                && writes[j].x == x0 + run_w
+            {
+                run_w += writes[j].w;
+                j += 1;
+            }
+            let bpp = kind.bpp() as usize;
+            let mut merged: Vec<u8> = Vec::new();
+            let data: &[u8] = if j == i + 1 {
+                &writes[i].data
+            } else {
+                merged.reserve((run_w * h) as usize * bpp);
+                for row in 0..h as usize {
+                    for cell in &writes[i..j] {
+                        let row_b = cell.w as usize * bpp;
+                        let start = row * row_b;
+                        merged.extend_from_slice(&cell.data[start..start + row_b]);
+                    }
+                }
+                &merged
+            };
+            let texture = match kind {
+                AtlasWriteKind::Mask => &self.atlas_mask.tex,
+                AtlasWriteKind::Lcd => {
+                    &self
+                        .atlas_lcd
+                        .as_ref()
+                        .expect("lcd atlas created at upload")
+                        .0
+                }
+                AtlasWriteKind::Color => &self.atlas_color.tex,
+            };
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfoBase {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x: x0, y, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(run_w * kind.bpp()),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: run_w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            i = j;
+        }
     }
 }
 
@@ -12864,6 +12935,8 @@ impl WgpuSceneRenderer {
             self.retained_passes = retainable.then_some((retained_key, passes.clone()));
             false
         };
+
+        self.flush_atlas_writes();
 
         self.last_render_stats = RenderStats {
             scene_nodes: scene.nodes.len(),
