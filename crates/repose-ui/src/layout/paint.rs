@@ -1646,6 +1646,7 @@ impl LayoutEngine {
                     brush,
                     width: b.width.to_px(),
                     radius: round_clip_px,
+                    dash: b.dash.map(|d| d.map(|v| v.to_px())),
                 });
             }
         }

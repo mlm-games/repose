@@ -400,6 +400,7 @@ pub enum SceneNode {
         brush: Brush,
         width: Px,
         radius: [Px; 4],
+        dash: Option<[Px; 2]>,
     },
     /// Fill an arbitrary resolved [`Shape`] with a brush.
     ShapeRect {

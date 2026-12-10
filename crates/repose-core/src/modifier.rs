@@ -206,6 +206,8 @@ pub struct Border {
     /// Fill of the border ring. Mirrors Compose `BorderStroke(width, brush)`.
     pub brush: Brush,
     pub radius: [Dp; 4],
+    /// Dash on/off lengths. Mirrors Compose `PathEffect.dashPathEffect`.
+    pub dash: Option<[Dp; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -1506,6 +1508,23 @@ impl Modifier {
             width,
             brush: Brush::Solid(color),
             radius: [radius; 4],
+            dash: None,
+        });
+        self
+    }
+    pub fn border_dashed(
+        mut self,
+        width: Dp,
+        color: Color,
+        radius: Dp,
+        dash_on: Dp,
+        dash_off: Dp,
+    ) -> Self {
+        self.border = Some(Border {
+            width,
+            brush: Brush::Solid(color),
+            radius: [radius; 4],
+            dash: Some([dash_on, dash_off]),
         });
         self
     }
@@ -1516,6 +1535,7 @@ impl Modifier {
             width,
             brush,
             radius: [radius; 4],
+            dash: None,
         });
         self
     }
@@ -1524,6 +1544,7 @@ impl Modifier {
             width,
             brush: Brush::Solid(color),
             radius: radii,
+            dash: None,
         });
         self
     }
@@ -1533,6 +1554,7 @@ impl Modifier {
             width,
             brush,
             radius: radii,
+            dash: None,
         });
         self
     }
@@ -1542,6 +1564,7 @@ impl Modifier {
             width,
             brush,
             radius: [Dp::ZERO; 4],
+            dash: None,
         });
         self.border_shape = Some(shape);
         self

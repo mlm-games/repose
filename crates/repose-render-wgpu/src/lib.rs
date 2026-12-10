@@ -1096,6 +1096,11 @@ impl Pipelines {
                 field_offset!(BorderInstance, stroke),
                 wgpu::VertexFormat::Float32,
             ),
+            (
+                8,
+                field_offset!(BorderInstance, dash),
+                wgpu::VertexFormat::Float32x2,
+            ),
         ]);
         let ellipse_attrs = vattrs(&[
             (
@@ -2834,7 +2839,7 @@ struct BorderInstance {
     grad: [f32; 4],
     bits: u32,
     stroke: f32,
-    _pad: [f32; 2],
+    dash: [f32; 2],
 }
 
 #[repr(C)]
@@ -10526,6 +10531,7 @@ impl WgpuSceneRenderer {
                         brush,
                         width,
                         radius,
+                        dash,
                     } => {
                         let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
                         if !visible(affine_aabb(current_transform, rect), clip) {
@@ -10559,7 +10565,7 @@ impl WgpuSceneRenderer {
                                 brush_type, grad_kind, tile_mode, 0, stop_table,
                             ),
                             stroke: width.0,
-                            _pad: [0.0; 2],
+                            dash: dash.map_or([0.0, 0.0], |d| [d[0].0, d[1].0]),
                         });
                     }
                     SceneNode::ShapeRect {
@@ -10714,7 +10720,7 @@ impl WgpuSceneRenderer {
                                     brush_type, grad_kind, tile_mode, 0, stop_table,
                                 ),
                                 stroke: width.0,
-                                _pad: [0.0; 2],
+                                dash: [0.0; 2],
                             });
                         }
                         ResolvedShape::Ellipse => {

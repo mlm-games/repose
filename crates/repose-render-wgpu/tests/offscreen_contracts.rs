@@ -676,6 +676,8 @@ fn brush_border_matches_solid_border() {
             brush: Brush::Solid(Color::from_rgba(255, 0, 0, 255)),
             width: Px(2.0),
             radius: [Px::ZERO; 4],
+            dash: None,
+            dash: None,
         }],
     };
     let px = off.render_rgba(&scene, None).expect("render");
@@ -718,6 +720,8 @@ fn linear_border_blends_endpoint_colors() {
             },
             width: Px(2.0),
             radius: [Px::ZERO; 4],
+            dash: None,
+            dash: None,
         }],
     };
     let px = off.render_rgba(&scene, None).expect("render");

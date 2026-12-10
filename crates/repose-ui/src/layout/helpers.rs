@@ -42,6 +42,7 @@ pub(crate) fn push_focus_ring(scene: &mut Scene, rect: repose_core::Rect, radius
         brush: Brush::Solid(locals::theme().focus),
         width,
         radius,
+        dash: None,
     });
 }
 

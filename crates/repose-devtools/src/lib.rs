@@ -298,6 +298,8 @@ impl Hud {
                 brush: Brush::Solid(Color::from_hex("#44AAFF")),
                 width: Px(2.0),
                 radius: [Px(2.0); 4],
+                dash: None,
+                dash: None,
             });
         }
 
@@ -307,6 +309,8 @@ impl Hud {
                 brush: Brush::Solid(Color::from_hex("#FFAA00")),
                 width: Px(2.0),
                 radius: [Px(2.0); 4],
+                dash: None,
+                dash: None,
             });
         }
     }

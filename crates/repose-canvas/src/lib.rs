@@ -1826,6 +1826,7 @@ pub fn paint_draw_commands(
                                     brush: fill,
                                     width: *width,
                                     radius: [*radius; 4],
+                                    dash: None,
                                 });
                             }
                         }

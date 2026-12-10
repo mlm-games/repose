@@ -327,6 +327,8 @@ fn draw_label_chip(scene: &mut Scene, pointer: Vec2, label: &str, accent: Color,
         brush: Brush::Solid(accent.with_alpha(0xFF)),
         width: 1.0.dp().to_px(),
         radius: [r; 4],
+        dash: None,
+        dash: None,
     });
     scene.nodes.push(SceneNode::Text {
         rect: Rect {
@@ -367,6 +369,8 @@ fn draw_default_source_ghost(scene: &mut Scene, ctx: &DragPreviewCtx, accent: Co
         brush: Brush::Solid(accent.with_alpha(0xCC)),
         width: 1.5.dp().to_px(),
         radius: [r; 4],
+        dash: None,
+        dash: None,
     });
 }
 
@@ -911,6 +915,8 @@ pub fn overlay_drag_indicator(
             brush: Brush::Solid(accent),
             width: 2.0.dp().to_px(),
             radius: [r; 4],
+            dash: None,
+            dash: None,
         });
     }
 

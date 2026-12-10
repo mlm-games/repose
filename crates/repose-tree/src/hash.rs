@@ -389,6 +389,15 @@ fn facet_hash_modifier(modifier: &Modifier, hashers: &mut FacetHashers) {
             for radius in border.radius {
                 hash_dp(radius, h);
             }
+            match border.dash {
+                Some(dash) => {
+                    1u8.hash(h);
+                    for len in dash {
+                        hash_dp(len, h);
+                    }
+                }
+                None => 0u8.hash(h),
+            }
         });
     } else {
         hashers.hash(FACET_PAINT, |h| 0u8.hash(h));
@@ -1666,6 +1675,15 @@ fn hash_modifier(m: &Modifier, hasher: &mut impl Hasher) {
             hash_brush(&border.brush, hasher);
             for &radius in &border.radius {
                 hash_dp(radius, hasher);
+            }
+            match border.dash {
+                Some(dash) => {
+                    1u8.hash(hasher);
+                    for len in dash {
+                        hash_dp(len, hasher);
+                    }
+                }
+                None => 0u8.hash(hasher),
             }
         }
         None => 0u8.hash(hasher),
