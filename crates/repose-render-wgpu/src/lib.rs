@@ -285,6 +285,10 @@ struct RetainedKey {
     msaa_samples: u32,
     working_space_msaa_samples: u32,
     working_space: bool,
+    mask_epoch: u32,
+    color_epoch: u32,
+    font_generation: u64,
+    clear_override: Option<[u64; 4]>,
 }
 
 pub struct WgpuSceneRenderer {
@@ -424,6 +428,8 @@ pub struct WgpuSceneRenderer {
     atlas_mask_pending: AtlasPending,
     atlas_color_pending: AtlasPending,
     atlas_pending_writes: Vec<PendingGlyphWrite>,
+    atlas_mask_epoch: u32,
+    atlas_color_epoch: u32,
     atlas_last_compact_frame: u64,
     atlas_mask_failures: HashSet<MaskKey>,
     atlas_color_failures: HashSet<repose_text::CacheKey>,
@@ -479,6 +485,7 @@ pub struct WgpuSceneRenderer {
     last_render_error: Option<String>,
     last_render_stats: RenderStats,
     scene_generation: u64,
+    scene_generation_set: bool,
     retained_passes: Option<(RetainedKey, Vec<Pass>)>,
 }
 
@@ -2745,6 +2752,7 @@ impl AtlasWriteKind {
 
 struct PendingGlyphWrite {
     kind: AtlasWriteKind,
+    epoch: u32,
     x: u32,
     y: u32,
     w: u32,
@@ -4224,6 +4232,8 @@ impl WgpuSceneRenderer {
             atlas_mask_pending: AtlasPending::default(),
             atlas_color_pending: AtlasPending::default(),
             atlas_pending_writes: Vec::new(),
+            atlas_mask_epoch: 0,
+            atlas_color_epoch: 0,
             atlas_last_compact_frame: 0,
             atlas_mask_failures: HashSet::new(),
             atlas_color_failures: HashSet::new(),
@@ -4266,6 +4276,7 @@ impl WgpuSceneRenderer {
             last_render_error: None,
             last_render_stats: RenderStats::default(),
             scene_generation: 0,
+            scene_generation_set: false,
             retained_passes: None,
         };
 
@@ -7035,6 +7046,9 @@ impl WgpuSceneRenderer {
     }
 
     fn reset_atlas_storage(&mut self) {
+        self.atlas_mask_epoch = self.atlas_mask_epoch.wrapping_add(1);
+        self.atlas_color_epoch = self.atlas_color_epoch.wrapping_add(1);
+        self.retained_passes = None;
         self.atlas_mask = init_atlas_mask(&self.device);
         self.atlas_color = init_atlas_color(&self.device);
         self.atlas_mask_bind = self.glyph_atlas_bindings(&self.atlas_mask.view);
@@ -7116,6 +7130,8 @@ impl WgpuSceneRenderer {
     /// surviving entry, preserving its recency so a repack does not make warm
     /// glyphs look cold.
     fn repack_mask(&mut self, new_size: u32) {
+        self.atlas_mask_epoch = self.atlas_mask_epoch.wrapping_add(1);
+        self.retained_passes = None;
         let atlas = GlyphAtlas::new(&self.device, new_size, wgpu::TextureFormat::R8Unorm);
         let old = std::mem::replace(&mut self.atlas_mask, atlas);
         self.atlas_mask_bind = self.glyph_atlas_bindings(&self.atlas_mask.view);
@@ -7134,6 +7150,8 @@ impl WgpuSceneRenderer {
 
     /// Re-pack the color atlas into a `new_size` texture. See [`Self::repack_mask`].
     fn repack_color(&mut self, new_size: u32) {
+        self.atlas_color_epoch = self.atlas_color_epoch.wrapping_add(1);
+        self.retained_passes = None;
         let atlas = GlyphAtlas::new(&self.device, new_size, wgpu::TextureFormat::Rgba8UnormSrgb);
         let old = std::mem::replace(&mut self.atlas_color, atlas);
         self.atlas_color_bind = self.glyph_atlas_bindings(&self.atlas_color.view);
@@ -7380,6 +7398,14 @@ impl WgpuSceneRenderer {
             self.mark_atlas_mask_failure(keyp);
             return None;
         }
+        let Some(expected) = checked_image_bytes_usize(w, h, if keyp.lcd { 4 } else { 1 }) else {
+            self.mark_atlas_mask_failure(keyp);
+            return None;
+        };
+        if gb.data.len() < expected {
+            self.mark_atlas_mask_failure(keyp);
+            return None;
+        }
         let Some((x, y)) = self.atlas_mask.reserve(w, h, &mut self.atlas_mask_pending) else {
             defer_atlas_glyph(&mut self.atlas_mask_deferred, keyp);
             return None;
@@ -7407,6 +7433,7 @@ impl WgpuSceneRenderer {
         };
         self.atlas_pending_writes.push(PendingGlyphWrite {
             kind,
+            epoch: self.atlas_mask_epoch,
             x,
             y,
             w,
@@ -7465,6 +7492,7 @@ impl WgpuSceneRenderer {
 
         self.atlas_pending_writes.push(PendingGlyphWrite {
             kind: AtlasWriteKind::Color,
+            epoch: self.atlas_color_epoch,
             x,
             y,
             w,
@@ -7488,74 +7516,49 @@ impl WgpuSceneRenderer {
     }
 
     fn flush_atlas_writes(&mut self) {
-        if self.atlas_pending_writes.is_empty() {
-            return;
-        }
-        let mut writes = std::mem::take(&mut self.atlas_pending_writes);
-        writes.sort_by_key(|w| (w.kind as u8, w.y, w.h, w.x));
-        let mut i = 0;
-        while i < writes.len() {
-            let kind = writes[i].kind;
-            let y = writes[i].y;
-            let h = writes[i].h;
-            let x0 = writes[i].x;
-            let mut run_w = writes[i].w;
-            let mut j = i + 1;
-            while j < writes.len()
-                && writes[j].kind == kind
-                && writes[j].y == y
-                && writes[j].h == h
-                && writes[j].x == x0 + run_w
-            {
-                run_w += writes[j].w;
-                j += 1;
-            }
-            let bpp = kind.bpp() as usize;
-            let mut merged: Vec<u8> = Vec::new();
-            let data: &[u8] = if j == i + 1 {
-                &writes[i].data
-            } else {
-                merged.reserve((run_w * h) as usize * bpp);
-                for row in 0..h as usize {
-                    for cell in &writes[i..j] {
-                        let row_b = cell.w as usize * bpp;
-                        let start = row * row_b;
-                        merged.extend_from_slice(&cell.data[start..start + row_b]);
-                    }
-                }
-                &merged
+        let writes = std::mem::take(&mut self.atlas_pending_writes);
+        for write in writes {
+            let current_epoch = match write.kind {
+                AtlasWriteKind::Mask | AtlasWriteKind::Lcd => self.atlas_mask_epoch,
+                AtlasWriteKind::Color => self.atlas_color_epoch,
             };
-            let texture = match kind {
+            if write.epoch != current_epoch {
+                continue;
+            }
+            if write.data.len() < (write.w * write.h) as usize * write.kind.bpp() as usize {
+                continue;
+            }
+            let texture = match write.kind {
                 AtlasWriteKind::Mask => &self.atlas_mask.tex,
-                AtlasWriteKind::Lcd => {
-                    &self
-                        .atlas_lcd
-                        .as_ref()
-                        .expect("lcd atlas created at upload")
-                        .0
-                }
+                AtlasWriteKind::Lcd => match self.atlas_lcd.as_ref() {
+                    Some((texture, _)) => texture,
+                    None => continue,
+                },
                 AtlasWriteKind::Color => &self.atlas_color.tex,
             };
             self.queue.write_texture(
                 wgpu::TexelCopyTextureInfoBase {
                     texture,
                     mip_level: 0,
-                    origin: wgpu::Origin3d { x: x0, y, z: 0 },
+                    origin: wgpu::Origin3d {
+                        x: write.x,
+                        y: write.y,
+                        z: 0,
+                    },
                     aspect: wgpu::TextureAspect::All,
                 },
-                data,
+                &write.data,
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(run_w * kind.bpp()),
-                    rows_per_image: Some(h),
+                    bytes_per_row: Some(write.w * write.kind.bpp()),
+                    rows_per_image: Some(write.h),
                 },
                 wgpu::Extent3d {
-                    width: run_w,
-                    height: h,
+                    width: write.w,
+                    height: write.h,
                     depth_or_array_layers: 1,
                 },
             );
-            i = j;
         }
     }
 }
@@ -9842,6 +9845,7 @@ impl WgpuSceneRenderer {
         if !self.frame_active {
             return;
         }
+        self.flush_atlas_writes();
         if let Some(composite) = self.callback_resources.get_mut::<DepthComposite>() {
             composite.end_frame();
         }
@@ -9865,6 +9869,7 @@ impl WgpuSceneRenderer {
 
     pub fn set_scene_generation(&mut self, generation: u64) {
         self.scene_generation = generation;
+        self.scene_generation_set = true;
         if self
             .retained_passes
             .as_ref()
@@ -9878,7 +9883,7 @@ impl WgpuSceneRenderer {
         self.frame_index
     }
 
-    fn retained_key_now(&self) -> RetainedKey {
+    fn retained_key_now(&self, clear_color_override: Option<[f64; 4]>) -> RetainedKey {
         RetainedKey {
             generation: self.scene_generation,
             width: self.output_width,
@@ -9888,6 +9893,10 @@ impl WgpuSceneRenderer {
             msaa_samples: self.msaa_samples,
             working_space_msaa_samples: self.working_space_msaa_samples,
             working_space: self.working_space,
+            mask_epoch: self.atlas_mask_epoch,
+            color_epoch: self.atlas_color_epoch,
+            font_generation: self.atlas_generation,
+            clear_override: clear_color_override.map(|color| color.map(f64::to_bits)),
         }
     }
 
@@ -9941,12 +9950,15 @@ impl WgpuSceneRenderer {
             return;
         }
         let stats_start = web_time::Instant::now();
-        let retained_key = self.retained_key_now();
-        let retained_clone = self
-            .retained_passes
-            .as_ref()
-            .filter(|(key, _)| *key == retained_key)
-            .map(|(_, passes)| passes.clone());
+        let retained_key = self.retained_key_now(clear_color_override);
+        let retained_clone = if self.scene_generation_set {
+            self.retained_passes
+                .as_ref()
+                .filter(|(key, _)| *key == retained_key)
+                .map(|(_, passes)| passes.clone())
+        } else {
+            None
+        };
         let fb_w = self.output_width as f32;
         let fb_h = self.output_height as f32;
         let mut flatten_ids_used: Vec<u32> = Vec::new();
@@ -12932,7 +12944,8 @@ impl WgpuSceneRenderer {
                         .iter()
                         .all(|cmd| !matches!(cmd, Cmd::Callback { .. } | Cmd::ImageNv12 { .. }))
             });
-            self.retained_passes = retainable.then_some((retained_key, passes.clone()));
+            self.retained_passes =
+                (retainable && self.scene_generation_set).then_some((retained_key, passes.clone()));
             false
         };
 
@@ -13599,6 +13612,15 @@ impl WgpuSceneRenderer {
                         tile,
                         blend,
                     } => {
+                        if let Some(image) = self.images.get_mut(&handle) {
+                            let last_used_frame = match image {
+                                ImageTex::Rgba { last_used_frame, .. }
+                                | ImageTex::User { last_used_frame, .. }
+                                | ImageTex::External { last_used_frame, .. }
+                                | ImageTex::Nv12 { last_used_frame, .. } => last_used_frame,
+                            };
+                            *last_used_frame = self.frame_index;
+                        }
                         let bind_opt = match self.images.get(&handle) {
                             Some(ImageTex::Rgba { binds, .. }) => Some(binds.get(filter, tile)),
                             Some(ImageTex::User { binds, .. }) => Some(binds.get(filter, tile)),
@@ -13626,6 +13648,9 @@ impl WgpuSceneRenderer {
                         cnt: n,
                         handle,
                     } => {
+                        if let Some(tile) = self.coverages.get_mut(&handle) {
+                            tile.last_used_frame = self.frame_index;
+                        }
                         if let Some(tile) = self.coverages.get(&handle) {
                             draw_with_bind!(
                                 &pipes.coverage,
@@ -13645,6 +13670,15 @@ impl WgpuSceneRenderer {
                         filter,
                         blend,
                     } => {
+                        if let Some(image) = self.images.get_mut(&handle) {
+                            let last_used_frame = match image {
+                                ImageTex::Rgba { last_used_frame, .. }
+                                | ImageTex::User { last_used_frame, .. }
+                                | ImageTex::External { last_used_frame, .. }
+                                | ImageTex::Nv12 { last_used_frame, .. } => last_used_frame,
+                            };
+                            *last_used_frame = self.frame_index;
+                        }
                         if let Some(ImageTex::Nv12 { binds, .. }) = self.images.get(&handle) {
                             let pipe = match FIXED_FUNCTION_BLENDS.iter().position(|m| *m == blend)
                             {
