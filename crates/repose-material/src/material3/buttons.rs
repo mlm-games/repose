@@ -47,7 +47,7 @@ pub struct ButtonElevation {
 }
 
 /// Configuration for button components (dimensions in [`Dp`]).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ButtonConfig {
     pub modifier: Modifier,
     pub enabled: bool,
@@ -65,6 +65,31 @@ pub struct ButtonConfig {
     pub leading_icon: bool,
     /// Long-press action (Compose `combinedClickable` companion).
     pub on_long_click: Option<Rc<dyn Fn()>>,
+}
+
+impl std::fmt::Debug for ButtonConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ButtonConfig")
+            .field("modifier", &self.modifier)
+            .field("enabled", &self.enabled)
+            .field("content_color", &self.content_color)
+            .field("container_color", &self.container_color)
+            .field("state_colors", &self.state_colors)
+            .field("state_elevation", &self.state_elevation)
+            .field("border", &self.border)
+            .field("shape_radius", &self.shape_radius)
+            .field("content_padding", &self.content_padding)
+            .field("height", &self.height)
+            .field("colors", &self.colors)
+            .field("elevation", &self.elevation)
+            .field(
+                "interaction_source",
+                &self.interaction_source.as_ref().map(|_| ".."),
+            )
+            .field("leading_icon", &self.leading_icon)
+            .field("on_long_click", &self.on_long_click.as_ref().map(|_| ".."))
+            .finish()
+    }
 }
 
 impl Default for ButtonConfig {
