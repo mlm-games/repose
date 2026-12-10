@@ -119,6 +119,14 @@ impl FrameOutput {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameStats {
+    pub compose_ms: f32,
+    pub scene_nodes: usize,
+    pub hit_regions: usize,
+    pub semantics_nodes: usize,
+}
+
 /// Result of a pointer-move event processed by the runtime.
 pub struct PointerMoveResult {
     /// Updated cursor suggestion for the host.
@@ -289,6 +297,7 @@ pub struct ReposeRuntime {
     /// Latest motion-sensor reading per pad and sensor, fed by
     /// [`ReposeRuntime::handle_sensor_sample`].
     pub sensors: HashMap<(u32, SensorKind), [f32; 3]>,
+    last_frame_stats: FrameStats,
 }
 
 /// Live state of one connected gamepad, mirrored from [`GamepadEvent`]s.
@@ -356,6 +365,7 @@ impl ReposeRuntime {
             gamepads: HashMap::new(),
             pending_rumble: Vec::new(),
             sensors: HashMap::new(),
+            last_frame_stats: FrameStats::default(),
         }
     }
 
@@ -547,9 +557,16 @@ impl ReposeRuntime {
         mut root_fn: impl FnMut(&mut Scheduler, &RenderContext) -> View,
         render_ctx: &RenderContext,
     ) -> FrameOutput {
+        let frame_start = web_time::Instant::now();
         let (f, clipboard_text) = repose_core::clipboard::with_captured_clipboard(|| {
             self.compose(&mut root_fn, render_ctx)
         });
+        self.last_frame_stats = FrameStats {
+            compose_ms: (web_time::Instant::now() - frame_start).as_secs_f32() * 1000.0,
+            scene_nodes: f.scene.nodes.len(),
+            hit_regions: f.hit_regions.len(),
+            semantics_nodes: f.semantics_nodes.len(),
+        };
 
         let wants_pointer = self.hover_id.is_some() || self.capture_id.is_some();
 
@@ -756,6 +773,20 @@ impl ReposeRuntime {
             }
         }
         self.last_focused_bounds = bounds;
+    }
+
+    pub fn last_frame_stats(&self) -> FrameStats {
+        self.last_frame_stats
+    }
+
+    /// Owned variant of [`ReposeRuntime::cache_from_output`]: moves the output's
+    /// scene/hit/semantics into the cache instead of cloning them. The caller
+    /// loses the output, so hosts that still need it (to present `out.scene`)
+    /// should keep using `frame()` + `into_shared_frame()` + `cache_frame`.
+    pub fn cache_from_output_owned(&mut self, out: FrameOutput) {
+        let frame = Rc::new(out.into_frame());
+        self.cache_frame(frame.clone());
+        self.after_compose_shared(frame, self.scale);
     }
 
     /// Cache a composed [`FrameOutput`] for hit-testing: rebuilds the retained

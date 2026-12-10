@@ -264,6 +264,16 @@ impl ShapeGradientStopsGpu {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RenderStats {
+    pub scene_nodes: usize,
+    pub passes: usize,
+    pub cmds: usize,
+    pub uploaded_bytes: u64,
+    pub build_ms: f32,
+    pub present_ms: f32,
+}
+
 pub struct WgpuSceneRenderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -453,6 +463,7 @@ pub struct WgpuSceneRenderer {
     blend_snapshot_bytes_total: u64,
     frame_active: bool,
     last_render_error: Option<String>,
+    last_render_stats: RenderStats,
 }
 
 pub struct WgpuSurfaceBackend {
@@ -4209,6 +4220,7 @@ impl WgpuSceneRenderer {
             blend_snapshot_bytes_total: 0,
             frame_active: false,
             last_render_error: None,
+            last_render_stats: RenderStats::default(),
         };
 
         renderer.recreate_msaa_and_depth_stencil();
@@ -8332,6 +8344,7 @@ impl RenderBackend for WgpuSurfaceBackend {
                     label: Some("frame encoder"),
                 });
 
+        let present_start = web_time::Instant::now();
         self.renderer.render_scene_to_encoder_with_texture(
             scene,
             &mut encoder,
@@ -8370,6 +8383,8 @@ impl RenderBackend for WgpuSurfaceBackend {
             request_frame();
             return false;
         }
+        self.renderer.last_render_stats.present_ms =
+            (web_time::Instant::now() - present_start).as_secs_f32() * 1000.0;
         self.renderer.end_frame();
         true
     }
@@ -9754,6 +9769,27 @@ impl WgpuSceneRenderer {
         self.last_render_error.as_deref()
     }
 
+    pub fn last_render_stats(&self) -> &RenderStats {
+        &self.last_render_stats
+    }
+
+    fn uploaded_bytes_now(&self) -> u64 {
+        self.rects.ring.head
+            + self.borders.ring.head
+            + self.ellipses.ring.head
+            + self.ellipse_borders.ring.head
+            + self.arcs.ring.head
+            + self.glyph_mask.ring.head
+            + self.glyph_color.ring.head
+            + self.nv12.ring.head
+            + self.clip_ring.head
+            + self.blur_ring.head
+            + self.slug_ring.head
+            + self.projective_ring.head
+            + self.blend_ring.head
+            + self.mesh_instance_head
+    }
+
     pub fn render_scene_to_encoder(
         &mut self,
         scene: &Scene,
@@ -9786,6 +9822,7 @@ impl WgpuSceneRenderer {
         if self.output_width == 0 || self.output_height == 0 {
             return;
         }
+        let stats_start = web_time::Instant::now();
         self.sync_text_caches();
         fn visible(aabb: repose_core::Rect, clip: repose_core::Rect) -> bool {
             if !aabb.x.is_finite()
@@ -10095,7 +10132,7 @@ impl WgpuSceneRenderer {
             }};
         }
         let mut pending_layer_composite: Option<Cmd> = None;
-        let shadow_layer_ids: HashSet<u32> = scene
+        let shadow_layer_ids: Vec<u32> = scene
             .nodes
             .iter()
             .filter_map(|node| match node {
@@ -12702,8 +12739,17 @@ impl WgpuSceneRenderer {
             );
         }
 
+        self.last_render_stats = RenderStats {
+            scene_nodes: scene.nodes.len(),
+            passes: passes.len(),
+            cmds: passes.iter().map(|pass| pass.cmds.len()).sum(),
+            uploaded_bytes: self.uploaded_bytes_now(),
+            build_ms: (web_time::Instant::now() - stats_start).as_secs_f32() * 1000.0,
+            present_ms: self.last_render_stats.present_ms,
+        };
+
         {
-            let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::new();
+            let mut seen: Vec<usize> = Vec::new();
             let mut prepare_list: Vec<(usize, Arc<Callback>)> = Vec::new();
             for pass in &passes {
                 for command in &pass.cmds {
@@ -12711,10 +12757,11 @@ impl WgpuSceneRenderer {
                         && payload.downcast_ref::<Callback>().is_some()
                     {
                         let ptr = Arc::as_ptr(payload) as *const () as usize;
-                        if seen.insert(ptr)
-                            && let Ok(cb_arc) = payload.clone().downcast::<Callback>()
-                        {
-                            prepare_list.push((ptr, cb_arc));
+                        if !seen.contains(&ptr) {
+                            seen.push(ptr);
+                            if let Ok(cb_arc) = payload.clone().downcast::<Callback>() {
+                                prepare_list.push((ptr, cb_arc));
+                            }
                         }
                     }
                 }

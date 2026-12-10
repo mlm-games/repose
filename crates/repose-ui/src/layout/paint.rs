@@ -738,18 +738,25 @@ impl LayoutEngine {
         if let Some(&cached) = self.deferred_z_cache.get(&node_id) {
             return cached;
         }
-        let Some(node) = self.tree.get(node_id) else {
+        let Some(_node) = self.tree.get(node_id) else {
             self.deferred_z_cache.insert(node_id, false);
             return false;
         };
-        let children = node.children.clone();
-        let result = children.into_iter().any(|child_id| {
+        let children = self
+            .tree
+            .get_mut(node_id)
+            .map(|n| std::mem::take(&mut n.children))
+            .unwrap_or_default();
+        let result = children.iter().copied().any(|child_id| {
             let child_has_z = self
                 .tree
                 .get(child_id)
                 .is_some_and(|child| child.modifier.render_z_index.is_some_and(|z| z != 0.0));
             child_has_z || self.subtree_has_deferred_render_z(child_id)
         });
+        if let Some(n) = self.tree.get_mut(node_id) {
+            n.children = children;
+        }
         self.deferred_z_cache.insert(node_id, result);
         result
     }
@@ -763,11 +770,19 @@ impl LayoutEngine {
             return false;
         };
         let own = node.modifier.shared_element.is_some();
-        let children = node.children.clone();
+        let children = self
+            .tree
+            .get_mut(node_id)
+            .map(|n| std::mem::take(&mut n.children))
+            .unwrap_or_default();
         let result = own
             || children
-                .into_iter()
+                .iter()
+                .copied()
                 .any(|child_id| self.subtree_has_shared_element(child_id));
+        if let Some(n) = self.tree.get_mut(node_id) {
+            n.children = children;
+        }
         self.shared_element_cache.insert(node_id, result);
         result
     }
@@ -797,11 +812,19 @@ impl LayoutEngine {
             || modifier.blur.is_some()
             || modifier.painter.is_some()
             || modifier.paint_callback.is_some();
-        let children = node.children.clone();
+        let children = self
+            .tree
+            .get_mut(node_id)
+            .map(|n| std::mem::take(&mut n.children))
+            .unwrap_or_default();
         let result = node_may_paint_outside
             || children
-                .into_iter()
+                .iter()
+                .copied()
                 .any(|child_id| self.subtree_may_paint_outside(child_id));
+        if let Some(n) = self.tree.get_mut(node_id) {
+            n.children = children;
+        }
         self.transform_layer_cache.insert(node_id, result);
         result
     }
