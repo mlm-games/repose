@@ -150,7 +150,7 @@ impl SheetState {
     pub fn new(peek_height: Dp) -> Self {
         Self {
             anchor: signal(SheetAnchor::Hidden),
-            partial_expansion: true,
+            partial_expansion: false,
             confirm_value_change: RefCell::new(None),
             peek_height: signal(peek_height.0),
             id: unique_component_id(),
@@ -164,6 +164,13 @@ impl SheetState {
     /// Start at the partial anchor when the sheet is taller than half the viewport.
     pub fn with_partial_expansion(mut self) -> Self {
         self.partial_expansion = true;
+        self
+    }
+
+    /// Skip the partial anchor entirely (Compose `skipPartiallyExpanded = true`):
+    /// the sheet always shows fully expanded.
+    pub fn with_skip_partial_expansion(mut self) -> Self {
+        self.partial_expansion = false;
         self
     }
 
