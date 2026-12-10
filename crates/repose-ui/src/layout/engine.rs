@@ -88,6 +88,7 @@ impl LayoutEngine {
             self.layout_valid = false;
             self.paint_cache.clear();
             self.text_cache.clear();
+            self.intrinsic_cache.clear();
         }
 
         let density_scale = locals::effective_density_scale();
@@ -179,6 +180,7 @@ impl LayoutEngine {
                 }
             }
             self.text_cache.clear();
+            self.intrinsic_cache.clear();
             // Scope tree text caches
             for st in self.scope_trees.values_mut() {
                 for &node_id in st.text_cache.keys() {
@@ -187,6 +189,7 @@ impl LayoutEngine {
                     }
                 }
                 st.text_cache.clear();
+                st.intrinsic_cache.clear();
             }
         }
 
@@ -199,6 +202,7 @@ impl LayoutEngine {
                     }
                     self.text_cache.remove(&nid);
                 }
+                self.intrinsic_cache.remove(&nid);
                 for st in self.scope_trees.values_mut() {
                     if st.text_cache.contains_key(&nid) {
                         if let Some(&tid) = st.taffy_map.get(&nid) {
@@ -206,6 +210,7 @@ impl LayoutEngine {
                         }
                         st.text_cache.remove(&nid);
                     }
+                    st.intrinsic_cache.remove(&nid);
                 }
                 if let Some(&tid) = self.taffy_map.get(&nid) {
                     let _ = self.taffy.mark_dirty(tid);
@@ -260,6 +265,7 @@ impl LayoutEngine {
                     available,
                     &self.tree,
                     &mut self.text_cache,
+                    &mut self.intrinsic_cache,
                     &self.reverse_map,
                     &self.scope_root_map,
                     &self.node_to_scope,
@@ -474,6 +480,7 @@ impl LayoutEngine {
         };
 
         let mut text_cache: FxHashMap<NodeId, TextLayout> = FxHashMap::default();
+        let mut intrinsic_cache: FxHashMap<NodeId, IntrinsicTextSize> = FxHashMap::default();
         let reverse_map: FxHashMap<taffy::NodeId, NodeId> = FxHashMap::default();
         let mut baseline_map: FxHashMap<NodeId, TextBaselines> = FxHashMap::default();
         // Intrinsic queries don't consume shifts; the growth loop needs maps
@@ -487,6 +494,7 @@ impl LayoutEngine {
             avail,
             &self.tree,
             &mut text_cache,
+            &mut intrinsic_cache,
             &reverse_map,
             &self.scope_root_map,
             &self.node_to_scope,
@@ -526,6 +534,7 @@ impl LayoutEngine {
             shared_element_bundles: Vec::new(),
             shared_element_depth: 0,
             text_cache: FxHashMap::default(),
+            intrinsic_cache: FxHashMap::default(),
             baseline_map: FxHashMap::default(),
             baseline_shifts: FxHashMap::default(),
             last_size_px: None,

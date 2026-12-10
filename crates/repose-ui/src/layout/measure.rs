@@ -25,6 +25,7 @@ impl LayoutEngine {
         available: taffy::geometry::Size<taffy::style::AvailableSpace>,
         tree: &ViewTree,
         text_cache: &mut FxHashMap<NodeId, TextLayout>,
+        intrinsic_cache: &mut FxHashMap<NodeId, IntrinsicTextSize>,
         reverse_map: &FxHashMap<taffy::NodeId, NodeId>,
         scope_root_map: &FxHashMap<NodeId, String>,
         node_to_scope: &FxHashMap<NodeId, String>,
@@ -131,6 +132,7 @@ impl LayoutEngine {
                                 taffy_node,
                                 ctx.as_deref(),
                                 text_cache,
+                                intrinsic_cache,
                                 reverse_map,
                                 tree,
                                 font_px,
@@ -206,6 +208,7 @@ impl LayoutEngine {
         let mut st_taffy = std::mem::replace(&mut st.taffy, taffy::TaffyTree::new());
         let st_rev = std::mem::take(&mut st.reverse_map);
         let mut st_tc = std::mem::take(&mut st.text_cache);
+        let mut st_ic = std::mem::take(&mut st.intrinsic_cache);
         // Fresh per layout pass (see run_measure_pass): entries survive
         // recomputes within this loop, where they are still valid.
         st.baseline_map.clear();
@@ -253,6 +256,7 @@ impl LayoutEngine {
                                 tn,
                                 ctx2.as_deref(),
                                 &mut st_tc,
+                                &mut st_ic,
                                 &st_rev,
                                 tree,
                                 font_px,
@@ -292,6 +296,7 @@ impl LayoutEngine {
         st.taffy = st_taffy;
         st.reverse_map = st_rev;
         st.text_cache = st_tc;
+        st.intrinsic_cache = st_ic;
         st.last_constraints = Some((known, avail));
         if let Ok(layout) = st.taffy.layout(root_tid) {
             let sz = taffy::geometry::Size {
@@ -547,6 +552,7 @@ impl LayoutEngine {
         taffy_node: taffy::NodeId,
         ctx: Option<&NodeContext>,
         text_cache: &mut FxHashMap<NodeId, TextLayout>,
+        intrinsic_cache: &mut FxHashMap<NodeId, IntrinsicTextSize>,
         reverse_map: &FxHashMap<taffy::NodeId, NodeId>,
         tree: &ViewTree,
         font_px: &dyn Fn(Sp) -> f32,
@@ -564,6 +570,7 @@ impl LayoutEngine {
             taffy_node,
             ctx,
             text_cache,
+            intrinsic_cache,
             reverse_map,
             tree,
             font_px,
@@ -593,6 +600,7 @@ impl LayoutEngine {
         taffy_node: taffy::NodeId,
         ctx: Option<&NodeContext>,
         text_cache: &mut FxHashMap<NodeId, TextLayout>,
+        intrinsic_cache: &mut FxHashMap<NodeId, IntrinsicTextSize>,
         reverse_map: &FxHashMap<taffy::NodeId, NodeId>,
         tree: &ViewTree,
         font_px: &dyn Fn(Sp) -> f32,
@@ -631,6 +639,29 @@ impl LayoutEngine {
                 } else {
                     line_h_px_val + TEXT_LINE_LEADING_PX
                 };
+                if wrap_candidate.is_none()
+                    && let Some(node_id) = reverse_map.get(&taffy_node)
+                    && let Some(entry) = intrinsic_cache.get(node_id)
+                    && entry.size_px == size_px_val
+                    && entry.font_family == *font_family
+                    && entry.font_weight == *font_weight
+                    && entry.font_style == *font_style
+                    && entry.letter_spacing_px == letter_spacing_px
+                    && entry.regular_line_h == regular_line_h
+                    && entry.soft_wrap == *soft_wrap
+                    && entry.max_lines == *max_lines
+                    && entry.overflow == *overflow
+                    && entry.font_variation_settings == *font_variation_settings
+                    && entry.annotations == *annotations
+                {
+                    let sized = match avail.width {
+                        AvailableSpace::MinContent => entry.min_h.map(|h| (entry.min_w, h)),
+                        _ => entry.max_h.map(|h| (entry.max_w, h)),
+                    };
+                    if let Some((width, height)) = sized {
+                        return taffy::geometry::Size { width, height };
+                    }
+                }
                 if let Some(wrap_w) = wrap_candidate
                     && let Some(node_id) = reverse_map.get(&taffy_node)
                     && let Some(cached) = text_cache.get(node_id)
@@ -1130,6 +1161,47 @@ impl LayoutEngine {
                             },
                         },
                     );
+                    let prev = intrinsic_cache.get(node_id).filter(|e| {
+                        e.size_px == size_px_val
+                            && e.font_family == *font_family
+                            && e.font_weight == *font_weight
+                            && e.font_style == *font_style
+                            && e.letter_spacing_px == letter_spacing_px
+                            && e.regular_line_h == regular_line_h
+                            && e.soft_wrap == *soft_wrap
+                            && e.max_lines == *max_lines
+                            && e.overflow == *overflow
+                            && e.font_variation_settings == *font_variation_settings
+                            && e.annotations == *annotations
+                    });
+                    let mut entry = IntrinsicTextSize {
+                        size_px: size_px_val,
+                        font_family: *font_family,
+                        font_weight: *font_weight,
+                        font_style: *font_style,
+                        letter_spacing_px,
+                        regular_line_h,
+                        soft_wrap: *soft_wrap,
+                        max_lines: *max_lines,
+                        overflow: *overflow,
+                        font_variation_settings: font_variation_settings.clone(),
+                        annotations: annotations.clone(),
+                        min_w: min_content_w,
+                        max_w: max_content_w,
+                        min_h: None,
+                        max_h: None,
+                    };
+                    if wrap_w_px == min_content_w {
+                        entry.min_h = Some(total_h);
+                    } else if let Some(prev_h) = prev.and_then(|e| e.min_h) {
+                        entry.min_h = Some(prev_h);
+                    }
+                    if wrap_w_px == max_content_w {
+                        entry.max_h = Some(total_h);
+                    } else if let Some(prev_h) = prev.and_then(|e| e.max_h) {
+                        entry.max_h = Some(prev_h);
+                    }
+                    intrinsic_cache.insert(*node_id, entry);
                 }
                 taffy::geometry::Size {
                     width: max_line_w,

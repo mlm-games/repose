@@ -33,6 +33,7 @@ pub(crate) struct ScopeLayoutTree {
         Option<(taffy::Size<Option<f32>>, taffy::Size<taffy::AvailableSpace>)>,
     pub(crate) cached_size: Option<taffy::Size<f32>>,
     pub(crate) text_cache: FxHashMap<NodeId, TextLayout>,
+    pub(crate) intrinsic_cache: FxHashMap<NodeId, IntrinsicTextSize>,
     pub(crate) valid: bool,
     /// Measured text geometry by ViewTree NodeId, filled during measure.
     /// Consumed by the baseline-alignment post-pass (and grow pass).
@@ -54,6 +55,7 @@ impl ScopeLayoutTree {
             last_constraints: None,
             cached_size: None,
             text_cache: FxHashMap::default(),
+            intrinsic_cache: FxHashMap::default(),
             valid: false,
             baseline_map: FxHashMap::default(),
             baseline_shifts: FxHashMap::default(),
@@ -93,6 +95,8 @@ pub struct LayoutEngine {
 
     /// Cached text layouts for non-scope nodes (persists across frames).
     pub(crate) text_cache: FxHashMap<NodeId, TextLayout>,
+    /// Cached min/max-content text sizes for non-scope nodes.
+    pub(crate) intrinsic_cache: FxHashMap<NodeId, IntrinsicTextSize>,
 
     /// Measured text geometry by ViewTree NodeId, filled during measure.
     /// Consumed by the baseline-alignment post-pass (and grow pass).
@@ -349,4 +353,27 @@ pub(crate) struct TextLayout {
     /// Per-line height in px (accounts for larger annotated font sizes, baseline shifts, stroke).
     /// Uniform fallback is `line_h_px` when empty.
     pub(crate) line_heights: Vec<f32>,
+}
+
+/// Cross-frame cache of a text node's intrinsic sizes. Min/max-content
+/// widths are container-independent, so they survive width changes that
+/// invalidate `TextLayout`; heights are only recorded for the wrap width a
+/// miss actually laid out at.
+#[derive(Clone)]
+pub(crate) struct IntrinsicTextSize {
+    pub(crate) size_px: f32,
+    pub(crate) font_family: Option<&'static str>,
+    pub(crate) font_weight: FontWeight,
+    pub(crate) font_style: FontStyle,
+    pub(crate) letter_spacing_px: f32,
+    pub(crate) regular_line_h: f32,
+    pub(crate) soft_wrap: bool,
+    pub(crate) max_lines: Option<usize>,
+    pub(crate) overflow: TextOverflow,
+    pub(crate) font_variation_settings: Option<Arc<str>>,
+    pub(crate) annotations: Option<Arc<[TextSpan]>>,
+    pub(crate) min_w: f32,
+    pub(crate) max_w: f32,
+    pub(crate) min_h: Option<f32>,
+    pub(crate) max_h: Option<f32>,
 }
