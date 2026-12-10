@@ -63,6 +63,8 @@ pub struct ButtonConfig {
     pub elevation: Option<ButtonElevation>,
     pub interaction_source: Option<MutableInteractionSource>,
     pub leading_icon: bool,
+    /// Long-press action (Compose `combinedClickable` companion).
+    pub on_long_click: Option<Rc<dyn Fn()>>,
 }
 
 impl Default for ButtonConfig {
@@ -82,6 +84,7 @@ impl Default for ButtonConfig {
             elevation: None,
             interaction_source: None,
             leading_icon: false,
+            on_long_click: None,
         }
     }
 }
