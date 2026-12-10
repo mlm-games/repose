@@ -677,7 +677,6 @@ fn brush_border_matches_solid_border() {
             width: Px(2.0),
             radius: [Px::ZERO; 4],
             dash: None,
-            dash: None,
         }],
     };
     let px = off.render_rgba(&scene, None).expect("render");
@@ -694,6 +693,37 @@ fn brush_border_matches_solid_border() {
     // Interior of the ring is untouched.
     let i = at(8, 8);
     assert_eq!(&px[i..i + 4], &[0, 0, 0, 0]);
+}
+
+#[test]
+fn dashed_border_leaves_gaps_along_the_perimeter() {
+    let Some(mut off) = try_offscreen(32, 8) else {
+        return;
+    };
+    let scene = Scene {
+        clear_color: Color::from_rgba(0, 0, 0, 0),
+        nodes: vec![SceneNode::Border {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 32.0,
+                h: 8.0,
+            },
+            brush: Brush::Solid(Color::from_rgba(255, 0, 0, 255)),
+            width: Px(2.0),
+            radius: [Px::ZERO; 4],
+            dash: Some([Px(4.0), Px(4.0)]),
+        }],
+    };
+    let px = off.render_rgba(&scene, None).expect("render");
+    let alpha = |x: usize, y: usize| px[(y * 32 + x) * 4 + 3];
+    assert!(alpha(1, 1) > 200, "dash should start on, got {}", alpha(1, 1));
+    assert_eq!(alpha(5, 1), 0, "gap expected at x=5");
+    assert!(
+        alpha(9, 1) > 200,
+        "second dash expected at x=9, got {}",
+        alpha(9, 1)
+    );
 }
 
 #[test]
@@ -720,7 +750,6 @@ fn linear_border_blends_endpoint_colors() {
             },
             width: Px(2.0),
             radius: [Px::ZERO; 4],
-            dash: None,
             dash: None,
         }],
     };
