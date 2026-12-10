@@ -7,6 +7,37 @@ use repose_ui::{Box, Column, ViewExt};
 
 use super::*;
 
+/// Which sides of the window insets a [`Scaffold`] forwards to its content
+/// padding — the analog of Compose's `contentWindowInsets.only(sides)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct WindowInsetsSides {
+    pub top: bool,
+    pub bottom: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+impl WindowInsetsSides {
+    pub const ALL: Self = Self {
+        top: true,
+        bottom: true,
+        left: true,
+        right: true,
+    };
+    pub const TOP: Self = Self {
+        top: true,
+        bottom: false,
+        left: false,
+        right: false,
+    };
+    pub const NONE: Self = Self {
+        top: false,
+        bottom: false,
+        left: false,
+        right: false,
+    };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum FabPosition {
     #[default]
@@ -27,6 +58,10 @@ pub struct ScaffoldConfig {
     pub content_color: Color,
     pub fab_position: FabPosition,
     pub owns_window_insets: bool,
+    /// Sides of the window insets forwarded to the content padding. Default
+    /// [`WindowInsetsSides::ALL`] matches Compose's default; the timeline
+    /// screens pass [`WindowInsetsSides::TOP`] like Mages' RoomScreen.
+    pub content_insets_sides: WindowInsetsSides,
     pub floating_action_button_fallback_height: Dp,
 }
 
@@ -42,6 +77,7 @@ impl Default for ScaffoldConfig {
             content_color: ScaffoldDefaults::content_color(),
             fab_position: FabPosition::End,
             owns_window_insets: true,
+            content_insets_sides: WindowInsetsSides::ALL,
             floating_action_button_fallback_height: FABDefaults::SIZE,
         }
     }
@@ -123,11 +159,16 @@ fn scaffold_inner(
     } else {
         ibottom
     };
+    let sides = config.content_insets_sides;
     let content_padding = PaddingValues {
-        top: top_reserved,
-        bottom: bottom_reserved,
-        left: ileft,
-        right: iright,
+        top: if sides.top { top_reserved } else { Dp::ZERO },
+        bottom: if sides.bottom {
+            bottom_reserved
+        } else {
+            Dp::ZERO
+        },
+        left: if sides.left { ileft } else { Dp::ZERO },
+        right: if sides.right { iright } else { Dp::ZERO },
     };
 
     let top_bar = config.top_bar.map(|bar| {

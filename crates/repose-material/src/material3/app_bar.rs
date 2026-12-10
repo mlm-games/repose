@@ -393,7 +393,11 @@ pub struct TopAppBarConfig {
     /// [`TopAppBarScrollBehavior::collapsed_fraction`] reactively itself,
     /// so translate and container color stay in sync without manual wiring.
     pub scroll_behavior: Option<Rc<TopAppBarScrollBehavior>>,
-    pub window_insets: WindowInsets,
+    /// Window insets to pad by. `None` (the default) reads the current
+    /// window insets like Compose's `TopAppBarDefaults.windowInsets`
+    /// (`systemBarsForVisualComponents` restricted to Horizontal + Top);
+    /// `Some` overrides them.
+    pub window_insets: Option<WindowInsets>,
     pub content_padding: PaddingValues,
 }
 
@@ -426,7 +430,7 @@ impl Default for TopAppBarConfig {
             scroll_fraction: 0.0,
             scroll_offset: 0.0,
             scroll_behavior: None,
-            window_insets: WindowInsets::default(),
+            window_insets: None,
             content_padding: PaddingValues {
                 left: Dp(4.0),
                 right: Dp(4.0),
@@ -445,7 +449,15 @@ fn top_app_bar_layout(
     config: TopAppBarConfig,
     centered: bool,
 ) -> View {
-    let insets = config.window_insets;
+    let insets = config.window_insets.unwrap_or_else(|| {
+        let current = repose_core::locals::window_insets();
+        WindowInsets {
+            top: current.top,
+            bottom: 0.0,
+            left: current.left,
+            right: current.right,
+        }
+    });
     // When a behavior is attached, read its offset/fraction reactively so the
     // bar's translate and container color track collapse automatically.
     let (scroll_offset, scroll_fraction) = if let Some(ref sb) = config.scroll_behavior {
