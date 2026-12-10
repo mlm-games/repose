@@ -67,12 +67,50 @@ fn resolved_cursor_color(colors: &Option<TextFieldColors>, is_error: bool) -> Co
         })
 }
 
-fn placeholder_alpha(anim_key: &str, value_empty: bool) -> f32 {
-    let target = if value_empty { 1.0 } else { 0.0 };
-    let spec = if value_empty {
-        theme().motion.slow_effects
+#[derive(Clone, Copy, PartialEq)]
+enum PlaceholderPhase {
+    Focused,
+    UnfocusedEmpty,
+    UnfocusedNotEmpty,
+}
+
+fn placeholder_alpha(anim_key: &str, focused: bool, value_empty: bool, has_label: bool) -> f32 {
+    let phase = if focused {
+        PlaceholderPhase::Focused
+    } else if value_empty {
+        PlaceholderPhase::UnfocusedEmpty
     } else {
-        theme().motion.fast_effects
+        PlaceholderPhase::UnfocusedNotEmpty
+    };
+    let prev = remember_with_key(format!("{anim_key}:placeholder_phase"), || {
+        Cell::new(None::<PlaceholderPhase>)
+    });
+    let prev_phase = prev.get();
+    let spec = match (prev_phase, phase) {
+        (Some(PlaceholderPhase::Focused), PlaceholderPhase::UnfocusedEmpty) => {
+            theme().motion.fast_effects
+        }
+        (Some(PlaceholderPhase::UnfocusedEmpty), PlaceholderPhase::Focused) => {
+            theme().motion.slow_effects
+        }
+        (Some(PlaceholderPhase::UnfocusedNotEmpty), PlaceholderPhase::UnfocusedEmpty) => {
+            theme().motion.slow_effects
+        }
+        _ => theme().motion.fast_effects,
+    };
+    if prev_phase != Some(phase) {
+        prev.set(Some(phase));
+    }
+    let target = match phase {
+        PlaceholderPhase::Focused => 1.0,
+        PlaceholderPhase::UnfocusedEmpty => {
+            if has_label {
+                0.0
+            } else {
+                1.0
+            }
+        }
+        PlaceholderPhase::UnfocusedNotEmpty => 0.0,
     };
     animate_f32(format!("{anim_key}:placeholder"), target, spec)
 }
@@ -463,15 +501,7 @@ pub fn OutlinedTextField(
         theme().motion.fast_spatial,
     );
 
-    let tf_placeholder = if has_label {
-        if should_float {
-            config.placeholder.clone().unwrap_or_default()
-        } else {
-            String::new()
-        }
-    } else {
-        config.placeholder.clone().unwrap_or_default()
-    };
+    let tf_placeholder = config.placeholder.clone().unwrap_or_default();
 
     let mut input_modifier = Modifier::new().flex_grow(1.0);
     input_modifier.focus_requester = modifier.focus_requester.take();
@@ -487,7 +517,7 @@ pub fn OutlinedTextField(
             focus_tracker: Some(focus_tracker),
             value: value.clone(),
             center_hint_when_empty: config.center_placeholder_when_empty,
-            hint_alpha: placeholder_alpha(&anim_key, value.is_empty()),
+            hint_alpha: placeholder_alpha(&anim_key, is_focused, value.is_empty(), has_label),
             center_content_vertically: config.center_content_vertically,
             visual_transformation: config.visual_transformation.clone(),
             enabled: config.enabled,
@@ -559,16 +589,7 @@ pub fn OutlinedTextFieldState(
         theme().motion.fast_spatial,
     );
 
-    // Placeholder shows when there's no label, or when label is floating (focused/has content)
-    let tf_placeholder = if has_label {
-        if should_float {
-            config.placeholder.clone().unwrap_or_default()
-        } else {
-            String::new()
-        }
-    } else {
-        config.placeholder.clone().unwrap_or_default()
-    };
+    let tf_placeholder = config.placeholder.clone().unwrap_or_default();
 
     let text_value = state.borrow().text.clone();
     let semantic_value = accessible_value(&text_value, config.visual_transformation.as_ref());
@@ -594,7 +615,7 @@ pub fn OutlinedTextFieldState(
                 &config.colors,
                 config.is_error,
             ))),
-            hint_alpha: placeholder_alpha(&anim_key, text_value.is_empty()),
+            hint_alpha: placeholder_alpha(&anim_key, is_focused, text_value.is_empty(), has_label),
             line_limits: if config.single_line {
                 TextFieldLineLimits::SingleLine
             } else {
@@ -1119,15 +1140,7 @@ pub fn TextField(
         };
     let label_x = label_start_x;
 
-    let tf_placeholder = if has_label {
-        if should_float {
-            config.placeholder.unwrap_or_default()
-        } else {
-            String::new()
-        }
-    } else {
-        config.placeholder.unwrap_or_default()
-    };
+    let tf_placeholder = config.placeholder.unwrap_or_default();
 
     let indicator_active = config.enabled && is_focused;
     let indicator_target_w = if indicator_active { 2.0 } else { 1.0 };
@@ -1220,7 +1233,7 @@ pub fn TextField(
             focus_tracker: Some(focus_tracker),
             value: value.clone(),
             center_hint_when_empty: config.center_placeholder_when_empty,
-            hint_alpha: placeholder_alpha(&anim_key, value.is_empty()),
+            hint_alpha: placeholder_alpha(&anim_key, is_focused, value.is_empty(), has_label),
             visual_transformation: config.visual_transformation.clone(),
             enabled: config.enabled,
             read_only: config.read_only,
