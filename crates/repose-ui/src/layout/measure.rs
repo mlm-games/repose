@@ -501,9 +501,7 @@ impl LayoutEngine {
         let (ascent, descent) = repose_text::primary_font_vertical_metrics(family, weight, px);
         let em = (ascent + descent).max(1.0);
         let nid = reverse_map.get(&taffy_node).copied();
-        let cached = nid.and_then(|nid| {
-            wrap_bits.and_then(|b| text_cache.get(&(nid, b)))
-        });
+        let cached = nid.and_then(|nid| wrap_bits.and_then(|b| text_cache.get(&(nid, b))));
         let (line_count, first_line_h) = match cached {
             Some(tl) => (
                 tl.lines.len().max(1),

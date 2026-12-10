@@ -13614,10 +13614,18 @@ impl WgpuSceneRenderer {
                     } => {
                         if let Some(image) = self.images.get_mut(&handle) {
                             let last_used_frame = match image {
-                                ImageTex::Rgba { last_used_frame, .. }
-                                | ImageTex::User { last_used_frame, .. }
-                                | ImageTex::External { last_used_frame, .. }
-                                | ImageTex::Nv12 { last_used_frame, .. } => last_used_frame,
+                                ImageTex::Rgba {
+                                    last_used_frame, ..
+                                }
+                                | ImageTex::User {
+                                    last_used_frame, ..
+                                }
+                                | ImageTex::External {
+                                    last_used_frame, ..
+                                }
+                                | ImageTex::Nv12 {
+                                    last_used_frame, ..
+                                } => last_used_frame,
                             };
                             *last_used_frame = self.frame_index;
                         }
@@ -13672,10 +13680,18 @@ impl WgpuSceneRenderer {
                     } => {
                         if let Some(image) = self.images.get_mut(&handle) {
                             let last_used_frame = match image {
-                                ImageTex::Rgba { last_used_frame, .. }
-                                | ImageTex::User { last_used_frame, .. }
-                                | ImageTex::External { last_used_frame, .. }
-                                | ImageTex::Nv12 { last_used_frame, .. } => last_used_frame,
+                                ImageTex::Rgba {
+                                    last_used_frame, ..
+                                }
+                                | ImageTex::User {
+                                    last_used_frame, ..
+                                }
+                                | ImageTex::External {
+                                    last_used_frame, ..
+                                }
+                                | ImageTex::Nv12 {
+                                    last_used_frame, ..
+                                } => last_used_frame,
                             };
                             *last_used_frame = self.frame_index;
                         }
