@@ -717,6 +717,104 @@ impl LayoutEngine {
         h.finish()
     }
 
+    pub(crate) fn external_paint_hash(
+        &self,
+        root: NodeId,
+        textfield_states: &HashMap<u64, Rc<RefCell<TextFieldState>>>,
+    ) -> u64 {
+        let mut h = FxHasher::default();
+        let mut has_graphics_scope = false;
+        repose_core::input::input_mode().hash(&mut h);
+        repose_core::animation_driver::live_epoch().hash(&mut h);
+        repose_core::interaction_epoch().hash(&mut h);
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            let Some(n) = self.tree.get(id) else { continue };
+            if let Some(s) = &n.modifier.scroll {
+                match s {
+                    ScrollBinding::Vertical(b) => {
+                        if let Some(get) = &b.get_offset_main {
+                            ((get() * 8.0) as i32).hash(&mut h);
+                        }
+                        b.reversed.hash(&mut h);
+                    }
+                    ScrollBinding::Horizontal(b) => {
+                        if let Some(get) = &b.get_offset_main {
+                            ((get() * 8.0) as i32).hash(&mut h);
+                        }
+                        b.reversed.hash(&mut h);
+                    }
+                    ScrollBinding::Both(b) => {
+                        if let Some(get) = &b.get_offset_xy {
+                            let (x, y) = get();
+                            ((x * 8.0) as i32).hash(&mut h);
+                            ((y * 8.0) as i32).hash(&mut h);
+                        }
+                        b.reversed_x.hash(&mut h);
+                        b.reversed_y.hash(&mut h);
+                    }
+                }
+            }
+            if let Some(selection) = &n.modifier.text_selection {
+                match selection.range() {
+                    Some(range) => {
+                        1u8.hash(&mut h);
+                        range.start.hash(&mut h);
+                        range.end.hash(&mut h);
+                    }
+                    None => 0u8.hash(&mut h),
+                }
+            }
+            if n.modifier.text_input.is_some() {
+                let vid = *self.view_ids.get(&id).unwrap_or(&0);
+                let state = textfield_states.get(&vid);
+                state.is_some().hash(&mut h);
+                if let Some(st_rc) = state {
+                    let st = st_rc.borrow();
+                    let mut th = FxHasher::default();
+                    st.text.hash(&mut th);
+                    th.finish().hash(&mut h);
+                    st.selection.start.hash(&mut h);
+                    st.selection.end.hash(&mut h);
+                    if let Some(r) = &st.composition {
+                        r.start.hash(&mut h);
+                        r.end.hash(&mut h);
+                    } else {
+                        0usize.hash(&mut h);
+                        0usize.hash(&mut h);
+                    }
+                    ((st.scroll_offset * 8.0) as i32).hash(&mut h);
+                    ((st.scroll_offset_y * 8.0) as i32).hash(&mut h);
+                    st.caret_visible().hash(&mut h);
+                    st.inner_width.to_bits().hash(&mut h);
+                    st.inner_height.to_bits().hash(&mut h);
+                    st.visual_transformation
+                        .as_ref()
+                        .map(|transformation| Rc::as_ptr(transformation) as *const () as usize)
+                        .hash(&mut h);
+                    st.offset_map.is_some().hash(&mut h);
+                }
+            }
+            if let Some(ref src) = n.modifier.interaction_source {
+                src.collect_is_hovered().hash(&mut h);
+                src.collect_is_pressed().hash(&mut h);
+                src.collect_is_focus_visible().hash(&mut h);
+                src.collect_is_dragged().hash(&mut h);
+                src.collect_last_press_id().hash(&mut h);
+            }
+            if n.modifier.graphics_layer_scope.is_some() {
+                has_graphics_scope = true;
+            }
+            for &ch in n.children.iter() {
+                stack.push(ch);
+            }
+        }
+        if has_graphics_scope {
+            self.graphics_scope_epoch.hash(&mut h);
+        }
+        h.finish()
+    }
+
     pub(crate) fn find_ancestor_nested_scroll(
         &self,
         node_id: NodeId,
@@ -1789,29 +1887,19 @@ impl LayoutEngine {
                 ..
             } => {
                 let tl = self
-                    .wrap_keys
+                    .node_to_scope
                     .get(&node_id)
-                    .and_then(|b| self.text_cache.get(&(node_id, *b)))
-                    .or_else(|| {
-                        self.text_cache
-                            .iter()
-                            .find(|((id, _), _)| *id == node_id)
-                            .map(|(_, v)| v)
+                    .and_then(|key| {
+                        self.scope_trees.get(key).and_then(|st| {
+                            st.wrap_keys
+                                .get(&node_id)
+                                .and_then(|b| st.text_cache.get(&(node_id, *b)))
+                        })
                     })
                     .or_else(|| {
-                        self.node_to_scope.get(&node_id).and_then(|key| {
-                            self.scope_trees.get(key).and_then(|st| {
-                                st.wrap_keys
-                                    .get(&node_id)
-                                    .and_then(|b| st.text_cache.get(&(node_id, *b)))
-                                    .or_else(|| {
-                                        st.text_cache
-                                            .iter()
-                                            .find(|((id, _), _)| *id == node_id)
-                                            .map(|(_, v)| v)
-                                    })
-                            })
-                        })
+                        self.wrap_keys
+                            .get(&node_id)
+                            .and_then(|b| self.text_cache.get(&(node_id, *b)))
                     });
                 let (size_px, line_h_px, lines, line_ranges, line_widths, line_heights) =
                     if let Some(tl) = tl {

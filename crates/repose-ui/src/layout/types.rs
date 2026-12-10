@@ -141,6 +141,7 @@ pub struct LayoutEngine {
 
     pub(crate) scene_generation: u64,
     pub(crate) last_interactions_hash: u64,
+    pub(crate) last_external_paint_hash: u64,
 
     pub(crate) graphics_scope_epoch: u64,
 

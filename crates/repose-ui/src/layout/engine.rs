@@ -70,7 +70,6 @@ impl LayoutEngine {
             .chain(interactions.pressed.iter())
         {
             interactions_hash ^= id.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            interactions_hash = interactions_hash.rotate_left(7);
         }
         interactions_hash ^= focused.unwrap_or(0).wrapping_mul(0x94d0_49bb_1331_11eb);
         if interactions_hash != self.last_interactions_hash {
@@ -89,7 +88,6 @@ impl LayoutEngine {
             self.paint_cache.clear();
             self.text_cache.clear();
             self.intrinsic_cache.clear();
-            self.wrap_keys.clear();
             self.wrap_keys.clear();
         }
 
@@ -183,6 +181,7 @@ impl LayoutEngine {
             }
             self.text_cache.clear();
             self.intrinsic_cache.clear();
+            self.wrap_keys.clear();
             // Scope tree text caches
             for st in self.scope_trees.values_mut() {
                 for &(node_id, _) in st.text_cache.keys() {
@@ -336,6 +335,12 @@ impl LayoutEngine {
             })
         });
         if has_scroll_tick {
+            self.scene_generation = self.scene_generation.wrapping_add(1);
+            self.stats.scene_generation = self.scene_generation;
+        }
+        let external_hash = self.external_paint_hash(root_node_id, textfield_states);
+        if external_hash != self.last_external_paint_hash {
+            self.last_external_paint_hash = external_hash;
             self.scene_generation = self.scene_generation.wrapping_add(1);
             self.stats.scene_generation = self.scene_generation;
         }
@@ -557,6 +562,7 @@ impl LayoutEngine {
             paint_generation: 0,
             scene_generation: 0,
             last_interactions_hash: 0,
+            last_external_paint_hash: 0,
             graphics_scope_epoch: 0,
             prev_focused: None,
             focus_callbacks: FxHashMap::default(),

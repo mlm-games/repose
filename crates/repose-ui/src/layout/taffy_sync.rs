@@ -139,11 +139,11 @@ impl LayoutEngine {
             if let Some(taffy_id) = self.taffy_map.remove(&node_id) {
                 let _ = self.taffy.remove(taffy_id);
                 self.reverse_map.remove(&taffy_id);
-                self.text_cache.retain(|(id, _), _| *id != node_id);
-                self.intrinsic_cache.remove(&node_id);
-                self.wrap_keys.remove(&node_id);
-                self.paint_cache.remove(&node_id);
             }
+            self.text_cache.retain(|(id, _), _| *id != node_id);
+            self.intrinsic_cache.remove(&node_id);
+            self.wrap_keys.remove(&node_id);
+            self.paint_cache.remove(&node_id);
             self.view_ids.remove(&node_id);
         }
 

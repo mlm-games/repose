@@ -502,14 +502,7 @@ impl LayoutEngine {
         let em = (ascent + descent).max(1.0);
         let nid = reverse_map.get(&taffy_node).copied();
         let cached = nid.and_then(|nid| {
-            wrap_bits
-                .and_then(|b| text_cache.get(&(nid, b)))
-                .or_else(|| {
-                    text_cache
-                        .iter()
-                        .find(|((id, _), _)| *id == nid)
-                        .map(|(_, v)| v)
-                })
+            wrap_bits.and_then(|b| text_cache.get(&(nid, b)))
         });
         let (line_count, first_line_h) = match cached {
             Some(tl) => (
@@ -688,6 +681,8 @@ impl LayoutEngine {
                         _ => entry.max_h.map(|h| (entry.max_w, h)),
                     };
                     if let Some((width, height)) = sized {
+                        *wrap_bits_out = Some(width.to_bits());
+                        wrap_keys.insert(*node_id, width.to_bits());
                         return taffy::geometry::Size { width, height };
                     }
                 }
@@ -1168,6 +1163,23 @@ impl LayoutEngine {
                 if let Some(node_id) = reverse_map.get(&taffy_node) {
                     *wrap_bits_out = Some(wrap_w_px.to_bits());
                     wrap_keys.insert(*node_id, wrap_w_px.to_bits());
+                    while text_cache
+                        .keys()
+                        .filter(|(id, bits)| *id == *node_id && *bits != wrap_w_px.to_bits())
+                        .count()
+                        >= 4
+                    {
+                        let stale = text_cache
+                            .keys()
+                            .find(|(id, bits)| *id == *node_id && *bits != wrap_w_px.to_bits())
+                            .copied();
+                        match stale {
+                            Some(key) => {
+                                text_cache.remove(&key);
+                            }
+                            None => break,
+                        }
+                    }
                     text_cache.insert(
                         (*node_id, wrap_w_px.to_bits()),
                         TextLayout {
