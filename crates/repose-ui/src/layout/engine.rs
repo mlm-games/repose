@@ -317,9 +317,9 @@ impl LayoutEngine {
                     .scroll
                     .as_ref()
                     .is_some_and(|scroll| match scroll {
-                        ScrollBinding::Vertical(binding)
-                        | ScrollBinding::Horizontal(binding)
-                        | ScrollBinding::Both(binding) => binding.tick.is_some(),
+                        ScrollBinding::Vertical(binding) => binding.tick.is_some(),
+                        ScrollBinding::Horizontal(binding) => binding.tick.is_some(),
+                        ScrollBinding::Both(binding) => binding.tick.is_some(),
                     })
             })
         });
