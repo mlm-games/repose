@@ -1,9 +1,13 @@
 #![allow(non_snake_case)]
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
 use repose_core::*;
+use repose_ui::anim_ext::{
+    AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition, fadeIn, fadeOut,
+};
 use repose_ui::{Box, FlowRow, FlowRowConfig, Row, ViewExt, anim::animate_color};
 
 use super::util::{FILTERCHIP_COUNTER, apply_m3_clickable, with_button_semantics};
@@ -174,6 +178,10 @@ struct ChipAnim {
     prefix: &'static str,
     id: u64,
     animate_size: bool,
+    fade_in_spec: AnimationSpec,
+    fade_out_spec: AnimationSpec,
+    expand_spec: AnimationSpec,
+    shrink_spec: AnimationSpec,
 }
 
 /// The label plus its optional leading/trailing adornments.
@@ -306,18 +314,81 @@ fn chip_impl(
     m = apply_m3_clickable(m, &ch_source, label_color, is_enabled, on_click);
     m = with_button_semantics(m, is_enabled);
 
-    let lead = leading_icon
-        .map(|v| chip_icon_slot(v, leading_color, leading_gap, true))
-        .unwrap_or_else(|| Box(Modifier::new()));
-    let row = Row(Modifier::new().align_items(AlignItems::CENTER));
-
-    match trailing_icon {
-        Some(v) => {
-            let trail = chip_icon_slot(v, trailing_color, trailing_gap, false);
-            Box(m).child(row.child((lead, with_content_color(label_color, move || label), trail)))
+    let lead_slot = leading_icon
+        .as_ref()
+        .map(|v| chip_icon_slot(v.clone(), leading_color, leading_gap, true));
+    let trail_slot = trailing_icon
+        .as_ref()
+        .map(|v| chip_icon_slot(v.clone(), trailing_color, trailing_gap, false));
+    let (lead, trail) = match anim {
+        Some(anim) => {
+            let lead_retained =
+                remember_with_key(format!("{}-lead-{}", anim.prefix, anim.id), || {
+                    RefCell::new(None::<View>)
+                });
+            if let Some(slot) = &lead_slot {
+                *lead_retained.borrow_mut() = Some(slot.clone());
+            }
+            let lead_content = lead_slot
+                .clone()
+                .or_else(|| lead_retained.borrow().clone())
+                .unwrap_or_else(|| Box(Modifier::new()));
+            let lead = AnimatedVisibility(
+                leading_icon.is_some(),
+                lead_content,
+                AnimatedVisibilityConfig {
+                    key: format!("{}-lead-{id}", anim.prefix, id = anim.id),
+                    spec: anim.expand_spec,
+                    enter: EnterTransition::ExpandHorizontally {
+                        clip: true,
+                        expand_from: 0.0,
+                        spec: Some(anim.expand_spec),
+                    } + fadeIn(anim.fade_in_spec),
+                    exit: ExitTransition::ShrinkHorizontally {
+                        clip: true,
+                        shrink_towards: 0.0,
+                        spec: Some(anim.shrink_spec),
+                    } + fadeOut(anim.fade_out_spec),
+                },
+            );
+            let trail_retained =
+                remember_with_key(format!("{}-trail-{}", anim.prefix, anim.id), || {
+                    RefCell::new(None::<View>)
+                });
+            if let Some(slot) = &trail_slot {
+                *trail_retained.borrow_mut() = Some(slot.clone());
+            }
+            let trail_content = trail_slot
+                .clone()
+                .or_else(|| trail_retained.borrow().clone())
+                .unwrap_or_else(|| Box(Modifier::new()));
+            let trail = AnimatedVisibility(
+                trailing_icon.is_some(),
+                trail_content,
+                AnimatedVisibilityConfig {
+                    key: format!("{}-trail-{id}", anim.prefix, id = anim.id),
+                    spec: anim.expand_spec,
+                    enter: EnterTransition::ExpandHorizontally {
+                        clip: true,
+                        expand_from: 1.0,
+                        spec: Some(anim.expand_spec),
+                    } + fadeIn(anim.fade_in_spec),
+                    exit: ExitTransition::ShrinkHorizontally {
+                        clip: true,
+                        shrink_towards: 1.0,
+                        spec: Some(anim.shrink_spec),
+                    } + fadeOut(anim.fade_out_spec),
+                },
+            );
+            (lead, trail)
         }
-        None => Box(m).child(row.child((lead, with_content_color(label_color, move || label)))),
-    }
+        None => (
+            lead_slot.unwrap_or_else(|| Box(Modifier::new())),
+            trail_slot.unwrap_or_else(|| Box(Modifier::new())),
+        ),
+    };
+    let row = Row(Modifier::new().align_items(AlignItems::CENTER));
+    Box(m).child(row.child((lead, with_content_color(label_color, move || label), trail)))
 }
 
 /// M3 Assist Chip - a chip for triggering actions.
@@ -403,6 +474,10 @@ pub fn FilterChip(
             prefix: "fc",
             id: *id,
             animate_size: true,
+            fade_in_spec: theme().motion.default_effects,
+            fade_out_spec: theme().motion.default_effects,
+            expand_spec: theme().motion.fast_spatial,
+            shrink_spec: theme().motion.fast_spatial,
         }),
         on_click,
         ChipContent {
@@ -434,6 +509,10 @@ pub fn ElevatedFilterChip(
             prefix: "efc",
             id: *id,
             animate_size: true,
+            fade_in_spec: theme().motion.default_effects,
+            fade_out_spec: theme().motion.default_effects,
+            expand_spec: theme().motion.fast_spatial,
+            shrink_spec: theme().motion.fast_spatial,
         }),
         on_click,
         ChipContent {
@@ -522,6 +601,10 @@ pub fn InputChip(
             prefix: "ic",
             id: *id,
             animate_size: false,
+            fade_in_spec: theme().motion.slow_effects,
+            fade_out_spec: theme().motion.fast_effects,
+            expand_spec: theme().motion.fast_spatial,
+            shrink_spec: theme().motion.default_effects,
         }),
         on_click,
         ChipContent {

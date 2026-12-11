@@ -6,7 +6,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::{Icon, Symbol};
 
 use repose_core::*;
-use repose_ui::{Box, Row, Text, TextStyle, ViewExt};
+use repose_ui::anim::animate_f32;
+use repose_ui::anim_ext::{
+    AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition, fadeIn,
+};
+use repose_ui::{Box, Row, Text, TextStyle, ViewExt, ZStack};
 
 use super::util::apply_m3_clickable;
 use super::*;
@@ -152,27 +156,76 @@ pub fn SegmentedButton(
                     move || cb(),
                 );
 
-                let has_icon = seg.icon.is_some();
-                let icon_view: View = if is_selected {
-                    Box(Modifier::new()
-                        .size(Dp(18.0), Dp(18.0))
-                        .content_alignment(Alignment::Center))
-                    .child(
-                        Icon(Symbol::new("check", '\u{E5CA}'))
-                            .size(Sp(18.0))
-                            .color(fg),
-                    )
-                } else {
-                    seg.icon.unwrap_or(Box(Modifier::new()))
+                let check_view = Box(Modifier::new()
+                    .size(Dp(18.0), Dp(18.0))
+                    .content_alignment(Alignment::Center))
+                .child(
+                    Icon(Symbol::new("check", '\u{E5CA}'))
+                        .size(Sp(18.0))
+                        .color(fg),
+                );
+                let (icon_view, label_offset_dp) = match seg.icon.clone() {
+                    Some(custom) => {
+                        let fade_in = animate_f32(
+                            format!("segx:{_id}:{i}:in"),
+                            if is_selected { 1.0 } else { 0.0 },
+                            th.motion.default_effects,
+                        );
+                        let fade_out = animate_f32(
+                            format!("segx:{_id}:{i}:out"),
+                            if is_selected { 0.0 } else { 1.0 },
+                            th.motion.default_effects,
+                        );
+                        (
+                            ZStack(Modifier::new()).child((
+                                Box(Modifier::new().alpha(fade_out).hit_passthrough())
+                                    .child(custom),
+                                Box(Modifier::new().alpha(fade_in)).child(check_view),
+                            )),
+                            0.0,
+                        )
+                    }
+                    None => {
+                        let progress = animate_f32(
+                            format!("segoff:{_id}:{i}"),
+                            if is_selected { 1.0 } else { 0.0 },
+                            th.motion.fast_spatial,
+                        );
+                        let av = AnimatedVisibility(
+                            is_selected,
+                            check_view,
+                            AnimatedVisibilityConfig {
+                                key: format!("segv:{_id}:{i}"),
+                                enter: fadeIn(th.motion.default_effects)
+                                    + EnterTransition::ScaleIn {
+                                        initial: 0.0,
+                                        origin_x: 0.0,
+                                        origin_y: 1.0,
+                                        spec: Some(th.motion.fast_spatial),
+                                    },
+                                exit: ExitTransition::None,
+                                ..Default::default()
+                            },
+                        );
+                        (
+                            Box(Modifier::new()
+                                .width(Dp(18.0))
+                                .content_alignment(Alignment::Center))
+                            .child(av),
+                            -13.0 * (1.0 - progress),
+                        )
+                    }
+                };
+                let label_offset_px = {
+                    let rtl = repose_core::locals::text_direction()
+                        == repose_core::locals::TextDirection::Rtl;
+                    let v = Dp(label_offset_dp.abs()).to_px().0 * label_offset_dp.signum();
+                    if rtl { -v } else { v }
                 };
                 Row(Modifier::new().flex_grow(1.0).fill_max_height()).child((
-                    Row(content_modifier).child((
+                    Row(content_modifier.translate(label_offset_px, 0.0)).child((
                         icon_view,
-                        Box(Modifier::new().width(if has_icon || is_selected {
-                            Dp(8.0)
-                        } else {
-                            Dp::ZERO
-                        })),
+                        Box(Modifier::new().width(Dp(8.0))),
                         Text(seg.label)
                             .color(fg)
                             .size(th.typography.label_large)

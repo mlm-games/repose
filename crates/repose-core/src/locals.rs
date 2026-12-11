@@ -751,6 +751,8 @@ pub struct MotionScheme {
     pub fast_spatial: AnimationSpec,
     /// M3 SlowSpatial spring (0.9, 300).
     pub slow_spatial: AnimationSpec,
+    /// M3 DefaultEffects spring (1.0, 1600).
+    pub default_effects: AnimationSpec,
     /// M3 FastEffects spring (1.0, 3800).
     pub fast_effects: AnimationSpec,
     /// M3 SlowEffects spring (1.0, 800).
@@ -770,6 +772,7 @@ impl Default for MotionScheme {
             default_spatial: AnimationSpec::spring(SpringSpec::new(0.9, 700.0)),
             fast_spatial: AnimationSpec::spring(SpringSpec::new(0.9, 1400.0)),
             slow_spatial: AnimationSpec::spring(SpringSpec::new(0.9, 300.0)),
+            default_effects: AnimationSpec::spring(SpringSpec::new(1.0, 1600.0)),
             fast_effects: AnimationSpec::spring(SpringSpec::new(1.0, 3800.0)),
             slow_effects: AnimationSpec::spring(SpringSpec::new(1.0, 800.0)),
         };

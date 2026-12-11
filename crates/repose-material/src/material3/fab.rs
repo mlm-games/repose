@@ -1,9 +1,15 @@
 #![allow(non_snake_case)]
 
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use repose_core::*;
+use repose_ui::anim_ext::{
+    AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition, fadeIn, fadeOut,
+};
 use repose_ui::{Box, Row, Text, TextStyle, ViewExt};
+
+static EXTENDED_FAB_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 use super::util::{apply_m3_clickable, with_button_semantics};
 use super::*;
@@ -19,6 +25,8 @@ pub struct FABConfig {
     pub shape_radius: Dp,
     pub size: Dp,
     pub interaction_source: Option<MutableInteractionSource>,
+    /// Extended FABs only: when false, only the icon shows (Compose `expanded`).
+    pub expanded: bool,
 }
 
 impl Default for FABConfig {
@@ -32,6 +40,7 @@ impl Default for FABConfig {
             shape_radius: FABDefaults::SHAPE_RADIUS,
             size: FABDefaults::SIZE,
             interaction_source: None,
+            expanded: true,
         }
     }
 }
@@ -195,9 +204,14 @@ fn extended_fab_impl(
         .map(Rc::new)
         .unwrap_or_else(|| remember(MutableInteractionSource::new));
 
+    let expanded = config.expanded;
     let mut m = Modifier::new()
         .height(config.size)
-        .min_width(config.size.max(min_width))
+        .min_width(if expanded {
+            config.size.max(min_width)
+        } else {
+            config.size
+        })
         .background(bg)
         .state_colors(StateColors {
             default: Color::TRANSPARENT,
@@ -210,12 +224,16 @@ fn extended_fab_impl(
         .state_elevation(elev)
         .clip_rounded(config.shape_radius)
         .padding_values(PaddingValues {
-            left: if has_icon {
-                pad_start_icon
+            left: if expanded {
+                if has_icon {
+                    pad_start_icon
+                } else {
+                    pad_start_no_icon
+                }
             } else {
-                pad_start_no_icon
+                Dp::ZERO
             },
-            right: pad_end,
+            right: if expanded { pad_end } else { Dp::ZERO },
             top: Dp::ZERO,
             bottom: Dp::ZERO,
         })
@@ -232,14 +250,39 @@ fn extended_fab_impl(
         (Some(v), None) => super::util::icon_content_with_color(content_color, v),
         (None, _) => Box(Modifier::new()),
     };
-    Row(m).child((
-        icon_view,
-        Box(Modifier::new().width(if has_icon { icon_gap } else { Dp::ZERO })),
-        Text(label)
-            .color(content_color)
-            .size(text_size)
-            .single_line(),
-    ))
+    let fab_id = remember(|| EXTENDED_FAB_COUNTER.fetch_add(1, Ordering::Relaxed));
+    let label_view = AnimatedVisibility(
+        expanded,
+        Row(Modifier::new().align_items(AlignItems::CENTER)).child((
+            Box(Modifier::new().width(if has_icon { icon_gap } else { Dp::ZERO })),
+            Text(label)
+                .color(content_color)
+                .size(text_size)
+                .single_line(),
+        )),
+        AnimatedVisibilityConfig {
+            key: format!("extfab:{fab_id}"),
+            spec: th.motion.fast_spatial,
+            enter: fadeIn(th.motion.default_effects)
+                + EnterTransition::ExpandHorizontally {
+                    clip: true,
+                    expand_from: 0.0,
+                    spec: Some(th.motion.fast_spatial),
+                },
+            exit: fadeOut(th.motion.fast_effects)
+                + ExitTransition::ShrinkHorizontally {
+                    clip: true,
+                    shrink_towards: 0.0,
+                    spec: Some(th.motion.default_spatial),
+                },
+        },
+    );
+    let row_modifier = if expanded {
+        m
+    } else {
+        m.justify_content(JustifyContent::CENTER)
+    };
+    Row(row_modifier).child((icon_view, label_view))
 }
 
 /// M3 Extended FAB - FAB with icon + label.

@@ -3,9 +3,15 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static DD_ITEM_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 use repose_core::timer::{TimerHandle, delay};
 use repose_core::*;
+use repose_ui::anim_ext::{
+    AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition, fadeIn, fadeOut,
+};
 use repose_ui::{
     Box, Column, Row, Text, TextStyle, ViewExt, ZStack, anim::animate_f32_from,
     overlay::OverlayGuard, overlay::ambient_overlay,
@@ -62,9 +68,11 @@ impl Default for DropdownMenuConfig {
 pub struct DropdownMenuItem {
     pub text: String,
     pub leading_icon: Option<View>,
+    pub selected_leading_icon: Option<View>,
     pub trailing_icon: Option<View>,
     pub on_click: Rc<dyn Fn()>,
     pub enabled: bool,
+    pub selected: bool,
 }
 
 impl DropdownMenuItem {
@@ -72,14 +80,26 @@ impl DropdownMenuItem {
         Self {
             text: text.into(),
             leading_icon: None,
+            selected_leading_icon: None,
             trailing_icon: None,
             on_click: Rc::new(on_click),
             enabled: true,
+            selected: false,
         }
     }
 
     pub fn leading_icon(mut self, icon: View) -> Self {
         self.leading_icon = Some(icon);
+        self
+    }
+
+    pub fn selected_leading_icon(mut self, icon: View) -> Self {
+        self.selected_leading_icon = Some(icon);
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
         self
     }
 
@@ -584,9 +604,47 @@ fn render_dropdown_item(
     }
 
     let mut row_children: Vec<View> = Vec::new();
-    if let Some(icon) = item.leading_icon.clone() {
-        row_children.push(Box(Modifier::new().min_width(Dp(24.0))).child(icon));
-        row_children.push(Box(Modifier::new().width(DDM_ITEM_H_PAD)));
+    let item_id = remember(|| DD_ITEM_COUNTER.fetch_add(1, Ordering::Relaxed));
+    match (
+        item.leading_icon.clone(),
+        item.selected_leading_icon.clone(),
+    ) {
+        (None, Some(selected_icon)) => {
+            let slot = Box(Modifier::new().min_width(Dp(24.0))).child(selected_icon);
+            row_children.push(AnimatedVisibility(
+                item.selected,
+                slot,
+                AnimatedVisibilityConfig {
+                    key: format!("ddsel:{item_id}"),
+                    spec: th.motion.fast_spatial,
+                    enter: EnterTransition::ExpandHorizontally {
+                        clip: true,
+                        expand_from: 0.0,
+                        spec: Some(th.motion.fast_spatial),
+                    } + fadeIn(th.motion.fast_effects),
+                    exit: ExitTransition::ShrinkHorizontally {
+                        clip: true,
+                        shrink_towards: 0.0,
+                        spec: Some(th.motion.fast_spatial),
+                    } + fadeOut(th.motion.fast_effects),
+                },
+            ));
+            row_children.push(Box(Modifier::new().width(DDM_ITEM_H_PAD)));
+        }
+        (leading, Some(selected_icon)) => {
+            let icon = if item.selected {
+                selected_icon
+            } else {
+                leading.unwrap_or_else(|| Box(Modifier::new()))
+            };
+            row_children.push(Box(Modifier::new().min_width(Dp(24.0))).child(icon));
+            row_children.push(Box(Modifier::new().width(DDM_ITEM_H_PAD)));
+        }
+        (Some(icon), None) => {
+            row_children.push(Box(Modifier::new().min_width(Dp(24.0))).child(icon));
+            row_children.push(Box(Modifier::new().width(DDM_ITEM_H_PAD)));
+        }
+        (None, None) => {}
     }
     row_children.push(
         Box(Modifier::new().flex_grow(1.0)).child(

@@ -25,6 +25,8 @@ pub enum EnterTransition {
     /// Scale from initial to 1.0 combined with fade from 0 to 1.
     ScaleIn {
         initial: f32,
+        origin_x: f32,
+        origin_y: f32,
         spec: Option<AnimationSpec>,
     },
     /// Animate layout height 0 -> full and clip (Compose `expandVertically`).
@@ -92,6 +94,16 @@ impl EnterTransition {
     pub fn scale_in(initial: f32) -> Self {
         Self::ScaleIn {
             initial,
+            origin_x: 0.5,
+            origin_y: 0.5,
+            spec: None,
+        }
+    }
+    pub fn scale_in_origin(initial: f32, origin_x: f32, origin_y: f32) -> Self {
+        Self::ScaleIn {
+            initial,
+            origin_x,
+            origin_y,
             spec: None,
         }
     }
@@ -137,6 +149,8 @@ pub enum ExitTransition {
     /// Scale from 1.0 to target combined with fade from 1 to 0.
     ScaleOut {
         target: f32,
+        origin_x: f32,
+        origin_y: f32,
         spec: Option<AnimationSpec>,
     },
     /// Animate layout height full -> 0 and clip (Compose `shrinkVertically`).
@@ -159,6 +173,8 @@ pub enum ExitTransition {
     },
     /// Multiple exit transitions applied together (Compose `+`).
     Composite(Vec<ExitTransition>),
+    /// Remove instantly without animation (Compose `ExitTransition.None`).
+    None,
 }
 
 impl Default for ExitTransition {
@@ -199,7 +215,24 @@ impl ExitTransition {
         }
     }
     pub fn scale_out(target: f32) -> Self {
-        Self::ScaleOut { target, spec: None }
+        Self::ScaleOut {
+            target,
+            origin_x: 0.5,
+            origin_y: 0.5,
+            spec: None,
+        }
+    }
+    pub fn scale_out_origin(target: f32, origin_x: f32, origin_y: f32) -> Self {
+        Self::ScaleOut {
+            target,
+            origin_x,
+            origin_y,
+            spec: None,
+        }
+    }
+    /// Compose `ExitTransition.None`: remove instantly, no animation.
+    pub fn none() -> Self {
+        Self::None
     }
     /// Compose-style `this + other`.
     pub fn and(self, other: Self) -> Self {
@@ -691,6 +724,8 @@ fn apply_enter(
         }
         EnterTransition::ScaleIn {
             initial,
+            origin_x,
+            origin_y,
             spec: vspec,
         } => {
             let s = spec_or(*vspec, spec);
@@ -703,13 +738,17 @@ fn apply_enter(
             if fill {
                 Box(Modifier::new()
                     .fill_max_size()
-                    .transform_origin(0.5, 0.5)
+                    .transform_origin(*origin_x, *origin_y)
                     .scale(scale)
                     .alpha(fade))
                 .child(view)
             } else {
                 let (m, view) = animated_flow_mod(view);
-                Box(m.transform_origin(0.5, 0.5).scale(scale).alpha(fade)).child(view)
+                Box(m
+                    .transform_origin(*origin_x, *origin_y)
+                    .scale(scale)
+                    .alpha(fade))
+                .child(view)
             }
         }
         EnterTransition::ExpandVertically {
@@ -811,6 +850,8 @@ fn apply_exit(
         }
         ExitTransition::ScaleOut {
             target,
+            origin_x,
+            origin_y,
             spec: vspec,
         } => {
             let s = spec_or(*vspec, spec);
@@ -822,13 +863,17 @@ fn apply_exit(
             };
             if fill {
                 Box(exit_mod_fill()
-                    .transform_origin(0.5, 0.5)
+                    .transform_origin(*origin_x, *origin_y)
                     .scale(scale)
                     .alpha(fade))
                 .child(view)
             } else {
                 let (m, view) = exit_mod_flow(view);
-                Box(m.transform_origin(0.5, 0.5).scale(scale).alpha(fade)).child(view)
+                Box(m
+                    .transform_origin(*origin_x, *origin_y)
+                    .scale(scale)
+                    .alpha(fade))
+                .child(view)
             }
         }
         ExitTransition::ShrinkVertically {
@@ -872,6 +917,7 @@ fn apply_exit(
             spec_or(*vspec, spec),
             view,
         ),
+        ExitTransition::None => Box(Modifier::new().gone()),
         ExitTransition::Composite(transitions) => {
             let mut v = view;
             for t in transitions {
@@ -951,6 +997,7 @@ fn exit_animation_done(key: &str, version: u64, exit: &ExitTransition) -> bool {
                 .map(|v| v < 0.005)
                 .unwrap_or(false)
         }
+        ExitTransition::None => true,
         ExitTransition::Composite(ts) => ts.iter().all(|t| exit_animation_done(key, version, t)),
     }
 }
