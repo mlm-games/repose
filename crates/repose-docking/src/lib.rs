@@ -1947,4 +1947,89 @@ mod ui_tests {
             "first panel still painted after gesture in scrolling page"
         );
     }
+
+    #[test]
+    fn dropping_a_tab_to_the_edge_keeps_both_panels_painted() {
+        use repose_ui::scroll::{ScrollArea, remember_scroll_state};
+
+        fn scroll_panel(id: u64, title: &str, color: Color, key: &'static str) -> DockPanel {
+            DockPanel {
+                id,
+                title: title.to_string(),
+                icon: None,
+                content: Rc::new(move || {
+                    ScrollArea(
+                        Modifier::new().fill_max_size(),
+                        remember_scroll_state(key),
+                        Box(Modifier::new()
+                            .fill_max_width()
+                            .height(Dp(200.0))
+                            .background(color)),
+                    )
+                }),
+            }
+        }
+
+        let state = Rc::new(RefCell::new(DockState::new_with_tabs(vec![1, 2])));
+        let st = state.clone();
+        let ui = UiTest::new((400, 600), move || {
+            ScrollArea(
+                Modifier::new().fill_max_size(),
+                remember_scroll_state("page2"),
+                Column(Modifier::new().fill_max_width().gap(Dp(8.0))).child((
+                    Text("Hint above the dock").size(Sp(12.0)),
+                    DockArea(
+                        "nested2",
+                        Modifier::new()
+                            .height(Dp(300.0))
+                            .fill_max_width()
+                            .border(Dp(1.0), Color::from_rgb(90, 90, 90), Dp(8.0))
+                            .clip_rounded(Dp(8.0))
+                            .test_tag("dock"),
+                        st.clone(),
+                        vec![
+                            scroll_panel(1, "First", Color::from_rgb(255, 0, 0), "dock:q1"),
+                            scroll_panel(2, "Second", Color::from_rgb(0, 0, 255), "dock:q2"),
+                        ],
+                        DockCallbacks::default(),
+                    ),
+                )),
+            )
+        });
+
+        let red = Color::from_rgb(255, 0, 0);
+        let blue = Color::from_rgb(0, 0, 255);
+        assert!(
+            panel_color_present(&ui, red),
+            "first panel not painted initially"
+        );
+
+        let tabs = tab_regions(&ui);
+        assert_eq!(tabs.len(), 2, "expected 2 tab hit regions, got {tabs:?}");
+        let target = tabs[1];
+        let dock_origin = ui.on_node_with_tag("dock").bounds_in_window();
+        let start = Vec2 {
+            x: target.x + target.w / 2.0 - dock_origin.x,
+            y: target.y + target.h / 2.0 - dock_origin.y,
+        };
+        let zone = Vec2 { x: 36.0, y: 180.0 };
+        let delta = zone - start;
+
+        ui.on_node_with_tag("dock").perform_touch_input(|touch| {
+            touch.down_at(start);
+            touch.move_by_steps(delta, 12);
+            touch.pump();
+            touch.up();
+        });
+
+        let root_is_split = matches!(state.borrow().root.kind, DockKind::Split { .. });
+        let red_now = panel_color_present(&ui, red);
+        let blue_now = panel_color_present(&ui, blue);
+        assert!(
+            red_now && blue_now,
+            "split panels not both painted after edge drop: red={red_now} blue={blue_now} \
+             nodes={} root_is_split={root_is_split}",
+            ui.frame().scene.nodes.len()
+        );
+    }
 }
