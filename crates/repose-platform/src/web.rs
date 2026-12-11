@@ -169,6 +169,7 @@ pub fn run_web_app(
     repose_core::animation::set_clock(Box::new(repose_core::animation::SystemClock));
 
     let event_loop = EventLoop::new().map_err(|e| JsValue::from_str(&format!("{e:?}")))?;
+    crate::set_event_loop_proxy(event_loop.create_proxy());
     let mut app = App::new(Box::new(root), options);
 
     if let Some(w) = web_sys::window() {
@@ -1362,6 +1363,10 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
 }
 
 impl ApplicationHandler<()> for App {
+    fn user_event(&mut self, _: &ActiveEventLoop, _: ()) {
+        repose_core::request_frame();
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
         let _event_scope = repose_app::lifecycle::enter_dispatchers(self.rt.event_dispatchers());
         if self.window.is_some() {

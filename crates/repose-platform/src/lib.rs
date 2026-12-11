@@ -124,7 +124,6 @@ pub fn set_app_window(window: Arc<Window>) {
 }
 
 /// Store the event loop proxy so tray commands / deeplinks can wake the event loop.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn set_event_loop_proxy(proxy: winit::event_loop::EventLoopProxy<()>) {
     *EVENT_LOOP_PROXY.lock().unwrap_or_else(|e| e.into_inner()) = Some(proxy);
 }
@@ -138,7 +137,6 @@ pub fn set_about_to_wait_callback(cb: Box<dyn Fn() + Send>) {
 }
 
 /// Wake the winit event loop from another thread (e.g. tray's GTK thread, JNI callback).
-#[cfg(not(target_arch = "wasm32"))]
 pub fn wake_event_loop() {
     if let Some(proxy) = EVENT_LOOP_PROXY
         .lock()
