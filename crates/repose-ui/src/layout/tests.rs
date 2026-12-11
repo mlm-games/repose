@@ -3275,7 +3275,7 @@ fn pager_height_modifier_sizes_pager_and_keeps_controls_below() {
         HorizontalPager(
             "probe",
             state,
-            |_p| RBox(Modifier::new().fill_max_size().background(face)),
+            move |_p| RBox(Modifier::new().fill_max_size().background(face)),
             PagerConfig {
                 modifier: Modifier::new()
                     .fill_max_size()
