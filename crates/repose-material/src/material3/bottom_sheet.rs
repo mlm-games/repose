@@ -1232,7 +1232,7 @@ mod tests {
     }
 
     #[test]
-    fn probe_modal_sheet_scrollarea_content_frames() {
+    fn modal_sheet_rises_to_expanded_anchor_after_show() {
         use repose_core::locals::{Density, get_window_container_height, with_density};
         use repose_ui::scroll::{ScrollArea, ScrollState};
         let overlay = OverlayHandle::new();
@@ -1258,31 +1258,45 @@ mod tests {
                     ModalBottomSheet(state.clone(), Modifier::new(), content, config.clone())
                 });
                 let root = overlay.host(Modifier::new().fill_max_size(), view);
-                for frame in 0..6 {
-                    let (scene, hits, _) = eng.layout_frame(
+                let sheet_rect = |eng: &mut LayoutEngine| {
+                    let (scene, _, _) = eng.layout_frame(
                         &root,
                         (1080, 2400),
                         &HashMap::new(),
                         &repose_ui::Interactions::default(),
                         None,
                     );
-                    let sheet = scene.nodes.iter().find_map(|node| match node {
+                    scene.nodes.iter().find_map(|node| match node {
                         SceneNode::Rect {
                             rect,
                             brush: Brush::Solid(color),
                             ..
                         } if *color == container_color => Some((*rect).clone()),
                         _ => None,
-                    });
-                    let scroll_hits: Vec<f32> = hits
-                        .iter()
-                        .filter(|h| h.on_scroll.is_some())
-                        .map(|h| h.rect.h)
-                        .collect();
-                    eprintln!(
-                        "PROBE f{frame} viewport={viewport} sheet={sheet:?} scrollhits={scroll_hits:?}"
-                    );
+                    })
+                };
+                let hidden = sheet_rect(&mut eng).expect("sheet mounted after show");
+                let mut settled = hidden.clone();
+                for _ in 0..120 {
+                    repose_core::animation_driver::tick();
+                    let next = sheet_rect(&mut eng).expect("sheet while rising");
+                    settled = next;
+                    if (settled.y + settled.h - 2400.0).abs() < 1.0 {
+                        break;
+                    }
                 }
+                assert!(
+                    settled.h > 200.0,
+                    "sheet should measure content height, got {settled:?}"
+                );
+                assert!(
+                    (settled.y + settled.h - 2400.0).abs() < 1.0,
+                    "expanded sheet must sit flush with the bottom edge, got {settled:?}"
+                );
+                assert!(
+                    hidden.h > 200.0 && (hidden.y + hidden.h - 2400.0).abs() < 1.0,
+                    "sheet must mount at the expanded anchor, got {hidden:?}"
+                );
             });
         });
         drop(guard);
