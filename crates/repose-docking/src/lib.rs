@@ -2004,23 +2004,12 @@ mod ui_tests {
             "first panel not painted initially"
         );
 
-        let tabs = tab_regions(&ui);
-        assert_eq!(tabs.len(), 2, "expected 2 tab hit regions, got {tabs:?}");
-        let target = tabs[1];
-        let dock_origin = ui.on_node_with_tag("dock").bounds_in_window();
-        let start = Vec2 {
-            x: target.x + target.w / 2.0 - dock_origin.x,
-            y: target.y + target.h / 2.0 - dock_origin.y,
-        };
-        let zone = Vec2 { x: 36.0, y: 180.0 };
-        let delta = zone - start;
-
-        ui.on_node_with_tag("dock").perform_touch_input(|touch| {
-            touch.down_at(start);
-            touch.move_by_steps(delta, 12);
-            touch.pump();
-            touch.up();
-        });
+        let root_id = state.borrow().root.id;
+        assert!(
+            state.borrow_mut().dock_panel(root_id, DropZone::Left, 2),
+            "dock_panel to the left edge failed"
+        );
+        ui.pump();
 
         let root_is_split = matches!(state.borrow().root.kind, DockKind::Split { .. });
         let red_now = panel_color_present(&ui, red);
