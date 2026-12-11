@@ -588,13 +588,19 @@ impl LayoutEngine {
         let m = &node.modifier;
         if self.inside_scroll_main_axis(node, true)
             && (m.fill_max_h.is_some() || m.fill_max.is_some())
-            && matches!(s.size.height, Dimension::Percentage(_))
+            && matches!(
+                s.size.height.expand(),
+                taffy::style::ExpandedDimension::Percent(_)
+            )
         {
             s.size.height = Dimension::auto();
         }
         if self.inside_scroll_main_axis(node, false)
             && (m.fill_max_w.is_some() || m.fill_max.is_some())
-            && matches!(s.size.width, Dimension::Percentage(_))
+            && matches!(
+                s.size.width.expand(),
+                taffy::style::ExpandedDimension::Percent(_)
+            )
         {
             s.size.width = Dimension::auto();
         }
