@@ -403,15 +403,18 @@ impl LayoutEngine {
     }
 
     fn bring_focused_into_view(&mut self, focused: u64) {
+        log::info!("bring: focused={focused}");
         let Some(&start_id) = self
             .view_ids
             .iter()
             .find(|(_, v)| **v == focused)
             .map(|(k, _)| k)
         else {
+            log::info!("bring: vid not in view_ids");
             return;
         };
         let Some(start_node) = self.tree.get(start_id) else {
+            log::info!("bring: node missing");
             return;
         };
         // Only text inputs reveal themselves (Compose BasicTextField
@@ -430,6 +433,7 @@ impl LayoutEngine {
             cur = node.parent;
         }
         let Some(input_id) = input_id else {
+            log::info!("bring: no text_input chain={}", chain.len());
             return;
         };
         let input_pos = chain.iter().position(|id| *id == input_id).unwrap();
@@ -459,6 +463,9 @@ impl LayoutEngine {
                 rel_x += lx;
                 rel_y += ly;
             }
+            log::info!(
+                "bring: depth={depth} rel=({rel_x},{rel_y}) vp={vp_w}x{vp_h} input={input_w}x{input_h}"
+            );
             if !rel_x.is_finite() || !rel_y.is_finite() {
                 continue;
             }
@@ -512,6 +519,7 @@ impl LayoutEngine {
                         off
                     };
                     if new_off != off {
+                        log::info!("bring: vertical set {off} -> {new_off}");
                         set(new_off);
                         adjusted = true;
                     }

@@ -1435,6 +1435,80 @@ mod tests {
         (container, label, text)
     }
 
+    #[test]
+    fn focused_outlined_field_is_revealed_when_keyboard_opens() {
+        use repose_ui::scroll::{ScrollArea, ScrollState};
+
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        let offset = scope.run(|| {
+            with_density(Density { scale: 1.0 }, || {
+                let state = ScrollState::new();
+                let build = |ime_pad: f32| {
+                    Box(Modifier::new()
+                        .fill_max_size()
+                        .padding_values(PaddingValues {
+                            bottom: Dp(ime_pad),
+                            ..Default::default()
+                        }))
+                    .child(ScrollArea(
+                        Modifier::new().fill_max_size(),
+                        Rc::new(state.clone()),
+                        Column(
+                            Modifier::new()
+                                .fill_max_size()
+                                .padding(Dp(24.0))
+                                .justify_content(JustifyContent::CENTER),
+                        )
+                        .child((
+                            Box(Modifier::new().height(Dp(300.0))),
+                            OutlinedTextField(
+                                Modifier::new().fill_max_width(),
+                                String::new(),
+                                |_| {},
+                                OutlinedTextFieldConfig {
+                                    label: Some("Username".into()),
+                                    single_line: true,
+                                    ..Default::default()
+                                },
+                            ),
+                            Box(Modifier::new().height(Dp(300.0))),
+                        )),
+                    ))
+                };
+                let mut engine = LayoutEngine::new();
+                let root0 = build(0.0);
+                let (_, _, sems) = engine.layout_frame(
+                    &root0,
+                    (360, 640),
+                    &HashMap::new(),
+                    &Interactions::default(),
+                    None,
+                );
+                let fid = sems
+                    .iter()
+                    .find(|s| s.role == repose_core::semantics::Role::TextField)
+                    .map(|s| s.id)
+                    .expect("text field semantics");
+                let root1 = build(300.0);
+                engine.layout_frame(
+                    &root1,
+                    (360, 640),
+                    &HashMap::new(),
+                    &Interactions::default(),
+                    Some(fid),
+                );
+                state.get()
+            })
+        });
+        drop(guard);
+        scope.dispose();
+        assert!(
+            offset > 0.0,
+            "focused field should scroll into view when the IME shrinks the viewport, offset={offset}"
+        );
+    }
+
     const LONG: &str = "instruments (comma separated, empty = all)";
 
     #[test]
