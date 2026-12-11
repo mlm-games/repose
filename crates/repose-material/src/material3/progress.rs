@@ -1656,7 +1656,7 @@ mod tests {
         for pair in arcs.windows(2) {
             assert_eq!(pair[0].len(), pair[1].len(), "active arc count changed");
         }
-        let prints: Vec<u64> = frames.iter().map(scene_fingerprint).collect();
+        let prints: Vec<u64> = frames.iter().map(|f| scene_fingerprint(f)).collect();
         for pair in prints.windows(2) {
             assert_ne!(pair[0], pair[1], "wave did not move between frames");
         }
