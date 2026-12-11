@@ -740,6 +740,9 @@ pub struct Modifier {
     /// This is the “escape hatch” for dynamic lists / conditional UI where index-based identity
     /// would otherwise shift.
     pub key: Option<u64>,
+    /// Removes the node from layout entirely (Compose: content leaves the
+    /// composition), so spaced arrangements add no gap for it.
+    pub gone: bool,
 
     pub size: Option<DpSize>,
     pub width: Option<Dp>,
@@ -1699,6 +1702,10 @@ impl Modifier {
 
     pub fn hit_passthrough(mut self) -> Self {
         self.hit_passthrough = true;
+        self
+    }
+    pub fn gone(mut self) -> Self {
+        self.gone = true;
         self
     }
     pub fn clickable(mut self) -> Self {

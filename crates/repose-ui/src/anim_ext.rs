@@ -14,28 +14,40 @@ pub type ExpandFrom = f32;
 /// Describes how content enters the screen.
 #[derive(Clone, Debug)]
 pub enum EnterTransition {
-    /// Fade from alpha 0 to 1.
-    FadeIn,
+    /// Fade from alpha 0 to 1. `spec` overrides the config spec when set.
+    FadeIn { spec: Option<AnimationSpec> },
     /// Slide from the given offset (dx, dy in [`Dp`]) to position (0,0).
-    SlideIn { offset_x: Dp, offset_y: Dp },
+    SlideIn {
+        offset_x: Dp,
+        offset_y: Dp,
+        spec: Option<AnimationSpec>,
+    },
     /// Scale from initial to 1.0 combined with fade from 0 to 1.
-    ScaleIn { initial: f32 },
+    ScaleIn {
+        initial: f32,
+        spec: Option<AnimationSpec>,
+    },
     /// Animate layout height 0 -> full and clip (Compose `expandVertically`).
     /// Participates in layout: siblings reflow as the height animates.
     ExpandVertically {
         /// Clip content to the animated bounds (Compose default: true).
         clip: bool,
-        /// 0.0 = top, 0.5 = center, 1.0 = bottom.
+        /// 0.0 = top, 0.5 = center, 1.0 = bottom (Compose default: bottom).
         expand_from: ExpandFrom,
+        spec: Option<AnimationSpec>,
     },
     /// Animate layout width 0 -> full and clip (Compose `expandHorizontally`).
     ExpandHorizontally {
         clip: bool,
         /// 0.0 = start/left, 1.0 = end/right.
         expand_from: ExpandFrom,
+        spec: Option<AnimationSpec>,
     },
     /// Expand both axes (Compose `expandIn`).
-    ExpandIn { clip: bool },
+    ExpandIn {
+        clip: bool,
+        spec: Option<AnimationSpec>,
+    },
     /// Multiple enter transitions applied together (Compose `+`).
     Composite(Vec<EnterTransition>),
 }
@@ -48,28 +60,40 @@ impl Default for EnterTransition {
 
 impl EnterTransition {
     pub fn fade_in() -> Self {
-        Self::FadeIn
+        Self::FadeIn { spec: None }
     }
     pub fn expand_vertically() -> Self {
         Self::ExpandVertically {
             clip: true,
-            expand_from: 0.0,
+            expand_from: 1.0,
+            spec: None,
         }
     }
     pub fn expand_horizontally() -> Self {
         Self::ExpandHorizontally {
             clip: true,
-            expand_from: 0.0,
+            expand_from: 1.0,
+            spec: None,
         }
     }
     pub fn expand_in() -> Self {
-        Self::ExpandIn { clip: true }
+        Self::ExpandIn {
+            clip: true,
+            spec: None,
+        }
     }
     pub fn slide_in(offset_x: Dp, offset_y: Dp) -> Self {
-        Self::SlideIn { offset_x, offset_y }
+        Self::SlideIn {
+            offset_x,
+            offset_y,
+            spec: None,
+        }
     }
     pub fn scale_in(initial: f32) -> Self {
-        Self::ScaleIn { initial }
+        Self::ScaleIn {
+            initial,
+            spec: None,
+        }
     }
     /// Compose-style `this + other`.
     pub fn and(self, other: Self) -> Self {
@@ -92,28 +116,47 @@ impl EnterTransition {
     }
 }
 
+impl std::ops::Add for EnterTransition {
+    type Output = Self;
+    fn add(self, other: Self) -> Self {
+        self.and(other)
+    }
+}
+
 /// Describes how content exits the screen.
 #[derive(Clone, Debug)]
 pub enum ExitTransition {
-    /// Fade from alpha 1 to 0.
-    FadeOut,
+    /// Fade from alpha 1 to 0. `spec` overrides the config spec when set.
+    FadeOut { spec: Option<AnimationSpec> },
     /// Slide from position (0,0) to the given offset (dx, dy in [`Dp`]).
-    SlideOut { offset_x: Dp, offset_y: Dp },
+    SlideOut {
+        offset_x: Dp,
+        offset_y: Dp,
+        spec: Option<AnimationSpec>,
+    },
     /// Scale from 1.0 to target combined with fade from 1 to 0.
-    ScaleOut { target: f32 },
+    ScaleOut {
+        target: f32,
+        spec: Option<AnimationSpec>,
+    },
     /// Animate layout height full -> 0 and clip (Compose `shrinkVertically`).
     ShrinkVertically {
         clip: bool,
-        /// 0.0 = toward top, 1.0 = toward bottom.
+        /// 0.0 = toward top, 1.0 = toward bottom (Compose default: bottom).
         shrink_towards: ExpandFrom,
+        spec: Option<AnimationSpec>,
     },
     /// Animate layout width full -> 0 and clip (Compose `shrinkHorizontally`).
     ShrinkHorizontally {
         clip: bool,
         shrink_towards: ExpandFrom,
+        spec: Option<AnimationSpec>,
     },
     /// Shrink both axes (Compose `shrinkOut`).
-    ShrinkOut { clip: bool },
+    ShrinkOut {
+        clip: bool,
+        spec: Option<AnimationSpec>,
+    },
     /// Multiple exit transitions applied together (Compose `+`).
     Composite(Vec<ExitTransition>),
 }
@@ -126,28 +169,37 @@ impl Default for ExitTransition {
 
 impl ExitTransition {
     pub fn fade_out() -> Self {
-        Self::FadeOut
+        Self::FadeOut { spec: None }
     }
     pub fn shrink_vertically() -> Self {
         Self::ShrinkVertically {
             clip: true,
-            shrink_towards: 0.0,
+            shrink_towards: 1.0,
+            spec: None,
         }
     }
     pub fn shrink_horizontally() -> Self {
         Self::ShrinkHorizontally {
             clip: true,
-            shrink_towards: 0.0,
+            shrink_towards: 1.0,
+            spec: None,
         }
     }
     pub fn shrink_out() -> Self {
-        Self::ShrinkOut { clip: true }
+        Self::ShrinkOut {
+            clip: true,
+            spec: None,
+        }
     }
     pub fn slide_out(offset_x: Dp, offset_y: Dp) -> Self {
-        Self::SlideOut { offset_x, offset_y }
+        Self::SlideOut {
+            offset_x,
+            offset_y,
+            spec: None,
+        }
     }
     pub fn scale_out(target: f32) -> Self {
-        Self::ScaleOut { target }
+        Self::ScaleOut { target, spec: None }
     }
     /// Compose-style `this + other`.
     pub fn and(self, other: Self) -> Self {
@@ -167,6 +219,45 @@ impl ExitTransition {
             }
             (a, b) => Self::Composite(vec![a, b]),
         }
+    }
+}
+
+impl std::ops::Add for ExitTransition {
+    type Output = Self;
+    fn add(self, other: Self) -> Self {
+        self.and(other)
+    }
+}
+
+/// Compose `fadeIn(animationSpec)`.
+#[allow(non_snake_case)]
+pub fn fadeIn(spec: AnimationSpec) -> EnterTransition {
+    EnterTransition::FadeIn { spec: Some(spec) }
+}
+
+/// Compose `fadeOut(animationSpec)`.
+#[allow(non_snake_case)]
+pub fn fadeOut(spec: AnimationSpec) -> ExitTransition {
+    ExitTransition::FadeOut { spec: Some(spec) }
+}
+
+/// Compose `expandVertically(animationSpec)` (expands from the bottom, clipped).
+#[allow(non_snake_case)]
+pub fn expandVertically(spec: AnimationSpec) -> EnterTransition {
+    EnterTransition::ExpandVertically {
+        clip: true,
+        expand_from: 1.0,
+        spec: Some(spec),
+    }
+}
+
+/// Compose `shrinkVertically(animationSpec)` (shrinks toward the bottom, clipped).
+#[allow(non_snake_case)]
+pub fn shrinkVertically(spec: AnimationSpec) -> ExitTransition {
+    ExitTransition::ShrinkVertically {
+        clip: true,
+        shrink_towards: 1.0,
+        spec: Some(spec),
     }
 }
 
@@ -264,8 +355,8 @@ impl Default for AnimatedContentConfig {
         Self {
             key: "anim_content".into(),
             spec: AnimationSpec::default(),
-            enter: EnterTransition::FadeIn,
-            exit: ExitTransition::FadeOut,
+            enter: EnterTransition::fade_in(),
+            exit: ExitTransition::fade_out(),
         }
     }
 }
@@ -519,7 +610,7 @@ where
     let mut new_view = content(target_state.clone());
     new_view.scope_key = None;
     new_view.modifier.repaint_boundary = true;
-    let mut new_view = apply_enter(&key, v, &enter, &spec, new_view);
+    let mut new_view = apply_enter(&key, v, &enter, &spec, new_view, true, false);
     new_view.modifier.key = Some(transition_child_key(&key, v, "ac_enter"));
 
     let old_view = {
@@ -530,7 +621,7 @@ where
                 *oc = None;
                 None
             } else {
-                let mut exit_view = apply_exit(&key, v, &exit, &spec, ov.clone());
+                let mut exit_view = apply_exit(&key, v, &exit, &spec, ov.clone(), true, false);
                 exit_view.modifier.key = Some(transition_child_key(&key, v, "ac_exit"));
                 Some(exit_view)
             }
@@ -545,19 +636,43 @@ where
     }
 }
 
+fn spec_or(variant: Option<AnimationSpec>, fallback: &AnimationSpec) -> AnimationSpec {
+    variant.unwrap_or(*fallback)
+}
+
+/// Applies an enter transition. `fill` wraps content in a full-size box
+/// (AnimatedContent stacking); otherwise the wrapper respects the content's
+/// flow modifiers (AnimatedVisibility in-flow). `single` is set for members
+/// of a composite, where scale does not add its own fade.
 fn apply_enter(
     key: &str,
     version: u64,
     enter: &EnterTransition,
     spec: &AnimationSpec,
     view: View,
+    fill: bool,
+    single: bool,
 ) -> View {
     match enter {
-        EnterTransition::FadeIn => {
-            let val = animate_f32_from(format!("{key}:v{version}:enter:fade"), 0.0, 1.0, *spec);
-            Box(Modifier::new().fill_max_size().alpha(val)).child(view)
+        EnterTransition::FadeIn { spec: vspec } => {
+            let val = animate_f32_from(
+                format!("{key}:v{version}:enter:fade"),
+                0.0,
+                1.0,
+                spec_or(*vspec, spec),
+            );
+            if fill {
+                Box(Modifier::new().fill_max_size().alpha(val)).child(view)
+            } else {
+                let (m, view) = animated_flow_mod(view);
+                Box(m.alpha(val)).child(view)
+            }
         }
-        EnterTransition::SlideIn { offset_x, offset_y } => {
+        EnterTransition::SlideIn {
+            offset_x,
+            offset_y,
+            spec: vspec,
+        } => {
             let offset = animate_vec2_from(
                 format!("{key}:v{version}:enter:slide"),
                 Vec2 {
@@ -565,26 +680,43 @@ fn apply_enter(
                     y: offset_y.to_px().0,
                 },
                 Vec2::default(),
-                *spec,
+                spec_or(*vspec, spec),
             );
-            Box(Modifier::new().fill_max_size().translate_vec2(offset)).child(view)
+            if fill {
+                Box(Modifier::new().fill_max_size().translate_vec2(offset)).child(view)
+            } else {
+                let (m, view) = animated_flow_mod(view);
+                Box(m.translate_vec2(offset)).child(view)
+            }
         }
-        EnterTransition::ScaleIn { initial } => {
-            let s = animate_f32_from(
-                format!("{key}:v{version}:enter:scale"),
-                *initial,
-                1.0,
-                *spec,
-            );
-            let a = animate_f32_from(format!("{key}:v{version}:enter:fade"), 0.0, 1.0, *spec);
-            Box(Modifier::new()
-                .fill_max_size()
-                .transform_origin(0.5, 0.5)
-                .scale(s)
-                .alpha(a))
-            .child(view)
+        EnterTransition::ScaleIn {
+            initial,
+            spec: vspec,
+        } => {
+            let s = spec_or(*vspec, spec);
+            let scale = animate_f32_from(format!("{key}:v{version}:enter:scale"), *initial, 1.0, s);
+            let fade = if single {
+                1.0
+            } else {
+                animate_f32_from(format!("{key}:v{version}:enter:fade"), 0.0, 1.0, s)
+            };
+            if fill {
+                Box(Modifier::new()
+                    .fill_max_size()
+                    .transform_origin(0.5, 0.5)
+                    .scale(scale)
+                    .alpha(fade))
+                .child(view)
+            } else {
+                let (m, view) = animated_flow_mod(view);
+                Box(m.transform_origin(0.5, 0.5).scale(scale).alpha(fade)).child(view)
+            }
         }
-        EnterTransition::ExpandVertically { clip, expand_from } => apply_size_fraction(
+        EnterTransition::ExpandVertically {
+            clip,
+            expand_from,
+            spec: vspec,
+        } => apply_size_fraction(
             &format!("{key}:meas"),
             &format!("{key}:v{version}:enter:expand_v"),
             SizeAxis::Vertical,
@@ -592,10 +724,14 @@ fn apply_enter(
             1.0,
             *clip,
             *expand_from,
-            *spec,
+            spec_or(*vspec, spec),
             view,
         ),
-        EnterTransition::ExpandHorizontally { clip, expand_from } => apply_size_fraction(
+        EnterTransition::ExpandHorizontally {
+            clip,
+            expand_from,
+            spec: vspec,
+        } => apply_size_fraction(
             &format!("{key}:meas"),
             &format!("{key}:v{version}:enter:expand_h"),
             SizeAxis::Horizontal,
@@ -603,10 +739,10 @@ fn apply_enter(
             1.0,
             *clip,
             *expand_from,
-            *spec,
+            spec_or(*vspec, spec),
             view,
         ),
-        EnterTransition::ExpandIn { clip } => apply_size_fraction(
+        EnterTransition::ExpandIn { clip, spec: vspec } => apply_size_fraction(
             &format!("{key}:meas"),
             &format!("{key}:v{version}:enter:expand_in"),
             SizeAxis::Both,
@@ -614,112 +750,49 @@ fn apply_enter(
             1.0,
             *clip,
             0.0,
-            *spec,
+            spec_or(*vspec, spec),
             view,
         ),
         EnterTransition::Composite(transitions) => {
             let mut v = view;
             for t in transitions {
-                v = apply_enter_single(key, version, t, spec, v);
+                v = apply_enter(key, version, t, spec, v, fill, true);
             }
             v
         }
     }
 }
 
-fn apply_enter_single(
-    key: &str,
-    version: u64,
-    enter: &EnterTransition,
-    spec: &AnimationSpec,
-    view: View,
-) -> View {
-    match enter {
-        EnterTransition::FadeIn => {
-            let val = animate_f32_from(format!("{key}:v{version}:enter:fade"), 0.0, 1.0, *spec);
-            Box(Modifier::new().fill_max_size().alpha(val)).child(view)
-        }
-        EnterTransition::SlideIn { offset_x, offset_y } => {
-            let offset = animate_vec2_from(
-                format!("{key}:v{version}:enter:slide"),
-                Vec2 {
-                    x: offset_x.to_px().0,
-                    y: offset_y.to_px().0,
-                },
-                Vec2::default(),
-                *spec,
-            );
-            Box(Modifier::new().fill_max_size().translate_vec2(offset)).child(view)
-        }
-        EnterTransition::ScaleIn { initial } => {
-            let s = animate_f32_from(
-                format!("{key}:v{version}:enter:scale"),
-                *initial,
-                1.0,
-                *spec,
-            );
-            Box(Modifier::new()
-                .fill_max_size()
-                .transform_origin(0.5, 0.5)
-                .scale(s))
-            .child(view)
-        }
-        EnterTransition::ExpandVertically { clip, expand_from } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:enter:expand_v"),
-            SizeAxis::Vertical,
-            0.0,
-            1.0,
-            *clip,
-            *expand_from,
-            *spec,
-            view,
-        ),
-        EnterTransition::ExpandHorizontally { clip, expand_from } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:enter:expand_h"),
-            SizeAxis::Horizontal,
-            0.0,
-            1.0,
-            *clip,
-            *expand_from,
-            *spec,
-            view,
-        ),
-        EnterTransition::ExpandIn { clip } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:enter:expand_in"),
-            SizeAxis::Both,
-            0.0,
-            1.0,
-            *clip,
-            0.0,
-            *spec,
-            view,
-        ),
-        EnterTransition::Composite(inner) => {
-            let mut v = view;
-            for t in inner {
-                v = apply_enter_single(key, version, t, spec, v);
-            }
-            v
-        }
-    }
-}
-
+/// Applies an exit transition; see [`apply_enter`] for `fill`/`single`.
 fn apply_exit(
     key: &str,
     version: u64,
     exit: &ExitTransition,
     spec: &AnimationSpec,
     view: View,
+    fill: bool,
+    single: bool,
 ) -> View {
     match exit {
-        ExitTransition::FadeOut => {
-            let val = animate_f32_from(format!("{key}:v{version}:exit:fade"), 1.0, 0.0, *spec);
-            Box(exit_mod_fill().alpha(val)).child(view)
+        ExitTransition::FadeOut { spec: vspec } => {
+            let val = animate_f32_from(
+                format!("{key}:v{version}:exit:fade"),
+                1.0,
+                0.0,
+                spec_or(*vspec, spec),
+            );
+            if fill {
+                Box(exit_mod_fill().alpha(val)).child(view)
+            } else {
+                let (m, view) = exit_mod_flow(view);
+                Box(m.alpha(val)).child(view)
+            }
         }
-        ExitTransition::SlideOut { offset_x, offset_y } => {
+        ExitTransition::SlideOut {
+            offset_x,
+            offset_y,
+            spec: vspec,
+        } => {
             let offset = animate_vec2_from(
                 format!("{key}:v{version}:exit:slide"),
                 Vec2::default(),
@@ -727,18 +800,41 @@ fn apply_exit(
                     x: offset_x.to_px().0,
                     y: offset_y.to_px().0,
                 },
-                *spec,
+                spec_or(*vspec, spec),
             );
-            Box(exit_mod_fill().translate_vec2(offset)).child(view)
+            if fill {
+                Box(exit_mod_fill().translate_vec2(offset)).child(view)
+            } else {
+                let (m, view) = exit_mod_flow(view);
+                Box(m.translate_vec2(offset)).child(view)
+            }
         }
-        ExitTransition::ScaleOut { target } => {
-            let s = animate_f32_from(format!("{key}:v{version}:exit:scale"), 1.0, *target, *spec);
-            let a = animate_f32_from(format!("{key}:v{version}:exit:fade"), 1.0, 0.0, *spec);
-            Box(exit_mod_fill().transform_origin(0.5, 0.5).scale(s).alpha(a)).child(view)
+        ExitTransition::ScaleOut {
+            target,
+            spec: vspec,
+        } => {
+            let s = spec_or(*vspec, spec);
+            let scale = animate_f32_from(format!("{key}:v{version}:exit:scale"), 1.0, *target, s);
+            let fade = if single {
+                1.0
+            } else {
+                animate_f32_from(format!("{key}:v{version}:exit:fade"), 1.0, 0.0, s)
+            };
+            if fill {
+                Box(exit_mod_fill()
+                    .transform_origin(0.5, 0.5)
+                    .scale(scale)
+                    .alpha(fade))
+                .child(view)
+            } else {
+                let (m, view) = exit_mod_flow(view);
+                Box(m.transform_origin(0.5, 0.5).scale(scale).alpha(fade)).child(view)
+            }
         }
         ExitTransition::ShrinkVertically {
             clip,
             shrink_towards,
+            spec: vspec,
         } => apply_size_fraction(
             &format!("{key}:meas"),
             &format!("{key}:v{version}:exit:expand_v"),
@@ -747,12 +843,13 @@ fn apply_exit(
             0.0,
             *clip,
             *shrink_towards,
-            *spec,
+            spec_or(*vspec, spec),
             view,
         ),
         ExitTransition::ShrinkHorizontally {
             clip,
             shrink_towards,
+            spec: vspec,
         } => apply_size_fraction(
             &format!("{key}:meas"),
             &format!("{key}:v{version}:exit:expand_h"),
@@ -761,10 +858,10 @@ fn apply_exit(
             0.0,
             *clip,
             *shrink_towards,
-            *spec,
+            spec_or(*vspec, spec),
             view,
         ),
-        ExitTransition::ShrinkOut { clip } => apply_size_fraction(
+        ExitTransition::ShrinkOut { clip, spec: vspec } => apply_size_fraction(
             &format!("{key}:meas"),
             &format!("{key}:v{version}:exit:expand_in"),
             SizeAxis::Both,
@@ -772,411 +869,13 @@ fn apply_exit(
             0.0,
             *clip,
             0.0,
-            *spec,
+            spec_or(*vspec, spec),
             view,
         ),
         ExitTransition::Composite(transitions) => {
             let mut v = view;
             for t in transitions {
-                v = apply_exit_single(key, version, t, spec, v);
-            }
-            v
-        }
-    }
-}
-
-fn apply_exit_single(
-    key: &str,
-    version: u64,
-    exit: &ExitTransition,
-    spec: &AnimationSpec,
-    view: View,
-) -> View {
-    match exit {
-        ExitTransition::FadeOut => {
-            let val = animate_f32_from(format!("{key}:v{version}:exit:fade"), 1.0, 0.0, *spec);
-            Box(exit_mod_fill().alpha(val)).child(view)
-        }
-        ExitTransition::SlideOut { offset_x, offset_y } => {
-            let offset = animate_vec2_from(
-                format!("{key}:v{version}:exit:slide"),
-                Vec2::default(),
-                Vec2 {
-                    x: offset_x.to_px().0,
-                    y: offset_y.to_px().0,
-                },
-                *spec,
-            );
-            Box(exit_mod_fill().translate_vec2(offset)).child(view)
-        }
-        ExitTransition::ScaleOut { target } => {
-            let s = animate_f32_from(format!("{key}:v{version}:exit:scale"), 1.0, *target, *spec);
-            Box(exit_mod_fill().transform_origin(0.5, 0.5).scale(s)).child(view)
-        }
-        ExitTransition::ShrinkVertically {
-            clip,
-            shrink_towards,
-        } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:exit:expand_v"),
-            SizeAxis::Vertical,
-            1.0,
-            0.0,
-            *clip,
-            *shrink_towards,
-            *spec,
-            view,
-        ),
-        ExitTransition::ShrinkHorizontally {
-            clip,
-            shrink_towards,
-        } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:exit:expand_h"),
-            SizeAxis::Horizontal,
-            1.0,
-            0.0,
-            *clip,
-            *shrink_towards,
-            *spec,
-            view,
-        ),
-        ExitTransition::ShrinkOut { clip } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:exit:expand_in"),
-            SizeAxis::Both,
-            1.0,
-            0.0,
-            *clip,
-            0.0,
-            *spec,
-            view,
-        ),
-        ExitTransition::Composite(inner) => {
-            let mut v = view;
-            for t in inner {
-                v = apply_exit_single(key, version, t, spec, v);
-            }
-            v
-        }
-    }
-}
-
-/// In-flow enter transitions respect the wrapped view's layout constraints.
-fn apply_enter_inflow(
-    key: &str,
-    version: u64,
-    enter: &EnterTransition,
-    spec: &AnimationSpec,
-    view: View,
-) -> View {
-    match enter {
-        EnterTransition::FadeIn => {
-            let val = animate_f32_from(format!("{key}:v{version}:enter:fade"), 0.0, 1.0, *spec);
-            let (m, view) = animated_flow_mod(view);
-            Box(m.alpha(val)).child(view)
-        }
-        EnterTransition::SlideIn { offset_x, offset_y } => {
-            let offset = animate_vec2_from(
-                format!("{key}:v{version}:enter:slide"),
-                Vec2 {
-                    x: offset_x.to_px().0,
-                    y: offset_y.to_px().0,
-                },
-                Vec2::default(),
-                *spec,
-            );
-            let (m, view) = animated_flow_mod(view);
-            Box(m.translate_vec2(offset)).child(view)
-        }
-        EnterTransition::ScaleIn { initial } => {
-            let s = animate_f32_from(
-                format!("{key}:v{version}:enter:scale"),
-                *initial,
-                1.0,
-                *spec,
-            );
-            let a = animate_f32_from(format!("{key}:v{version}:enter:fade"), 0.0, 1.0, *spec);
-            let (m, view) = animated_flow_mod(view);
-            Box(m.transform_origin(0.5, 0.5).scale(s).alpha(a)).child(view)
-        }
-        EnterTransition::ExpandVertically { clip, expand_from } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:enter:expand_v"),
-            SizeAxis::Vertical,
-            0.0,
-            1.0,
-            *clip,
-            *expand_from,
-            *spec,
-            view,
-        ),
-        EnterTransition::ExpandHorizontally { clip, expand_from } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:enter:expand_h"),
-            SizeAxis::Horizontal,
-            0.0,
-            1.0,
-            *clip,
-            *expand_from,
-            *spec,
-            view,
-        ),
-        EnterTransition::ExpandIn { clip } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:enter:expand_in"),
-            SizeAxis::Both,
-            0.0,
-            1.0,
-            *clip,
-            0.0,
-            *spec,
-            view,
-        ),
-        EnterTransition::Composite(transitions) => {
-            let mut v = view;
-            for t in transitions {
-                v = apply_enter_inflow_single(key, version, t, spec, v);
-            }
-            v
-        }
-    }
-}
-
-fn apply_enter_inflow_single(
-    key: &str,
-    version: u64,
-    enter: &EnterTransition,
-    spec: &AnimationSpec,
-    view: View,
-) -> View {
-    match enter {
-        EnterTransition::FadeIn => {
-            let val = animate_f32_from(format!("{key}:v{version}:enter:fade"), 0.0, 1.0, *spec);
-            let (m, view) = animated_flow_mod(view);
-            Box(m.alpha(val)).child(view)
-        }
-        EnterTransition::SlideIn { offset_x, offset_y } => {
-            let offset = animate_vec2_from(
-                format!("{key}:v{version}:enter:slide"),
-                Vec2 {
-                    x: offset_x.to_px().0,
-                    y: offset_y.to_px().0,
-                },
-                Vec2::default(),
-                *spec,
-            );
-            let (m, view) = animated_flow_mod(view);
-            Box(m.translate_vec2(offset)).child(view)
-        }
-        EnterTransition::ScaleIn { initial } => {
-            let s = animate_f32_from(
-                format!("{key}:v{version}:enter:scale"),
-                *initial,
-                1.0,
-                *spec,
-            );
-            let (m, view) = animated_flow_mod(view);
-            Box(m.transform_origin(0.5, 0.5).scale(s)).child(view)
-        }
-        EnterTransition::ExpandVertically { clip, expand_from } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:enter:expand_v"),
-            SizeAxis::Vertical,
-            0.0,
-            1.0,
-            *clip,
-            *expand_from,
-            *spec,
-            view,
-        ),
-        EnterTransition::ExpandHorizontally { clip, expand_from } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:enter:expand_h"),
-            SizeAxis::Horizontal,
-            0.0,
-            1.0,
-            *clip,
-            *expand_from,
-            *spec,
-            view,
-        ),
-        EnterTransition::ExpandIn { clip } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:enter:expand_in"),
-            SizeAxis::Both,
-            0.0,
-            1.0,
-            *clip,
-            0.0,
-            *spec,
-            view,
-        ),
-        EnterTransition::Composite(inner) => {
-            let mut v = view;
-            for t in inner {
-                v = apply_enter_inflow_single(key, version, t, spec, v);
-            }
-            v
-        }
-    }
-}
-
-fn apply_exit_inflow(
-    key: &str,
-    version: u64,
-    exit: &ExitTransition,
-    spec: &AnimationSpec,
-    view: View,
-) -> View {
-    match exit {
-        ExitTransition::FadeOut => {
-            let val = animate_f32_from(format!("{key}:v{version}:exit:fade"), 1.0, 0.0, *spec);
-            let (m, view) = exit_mod_flow(view);
-            Box(m.alpha(val)).child(view)
-        }
-        ExitTransition::SlideOut { offset_x, offset_y } => {
-            let offset = animate_vec2_from(
-                format!("{key}:v{version}:exit:slide"),
-                Vec2::default(),
-                Vec2 {
-                    x: offset_x.to_px().0,
-                    y: offset_y.to_px().0,
-                },
-                *spec,
-            );
-            let (m, view) = exit_mod_flow(view);
-            Box(m.translate_vec2(offset)).child(view)
-        }
-        ExitTransition::ScaleOut { target } => {
-            let s = animate_f32_from(format!("{key}:v{version}:exit:scale"), 1.0, *target, *spec);
-            let a = animate_f32_from(format!("{key}:v{version}:exit:fade"), 1.0, 0.0, *spec);
-            let (m, view) = exit_mod_flow(view);
-            Box(m.transform_origin(0.5, 0.5).scale(s).alpha(a)).child(view)
-        }
-        ExitTransition::ShrinkVertically {
-            clip,
-            shrink_towards,
-        } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:exit:expand_v"),
-            SizeAxis::Vertical,
-            1.0,
-            0.0,
-            *clip,
-            *shrink_towards,
-            *spec,
-            view,
-        ),
-        ExitTransition::ShrinkHorizontally {
-            clip,
-            shrink_towards,
-        } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:exit:expand_h"),
-            SizeAxis::Horizontal,
-            1.0,
-            0.0,
-            *clip,
-            *shrink_towards,
-            *spec,
-            view,
-        ),
-        ExitTransition::ShrinkOut { clip } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:exit:expand_in"),
-            SizeAxis::Both,
-            1.0,
-            0.0,
-            *clip,
-            0.0,
-            *spec,
-            view,
-        ),
-        ExitTransition::Composite(transitions) => {
-            let mut v = view;
-            for t in transitions {
-                v = apply_exit_inflow_single(key, version, t, spec, v);
-            }
-            v
-        }
-    }
-}
-
-fn apply_exit_inflow_single(
-    key: &str,
-    version: u64,
-    exit: &ExitTransition,
-    spec: &AnimationSpec,
-    view: View,
-) -> View {
-    match exit {
-        ExitTransition::FadeOut => {
-            let val = animate_f32_from(format!("{key}:v{version}:exit:fade"), 1.0, 0.0, *spec);
-            let (m, view) = exit_mod_flow(view);
-            Box(m.alpha(val)).child(view)
-        }
-        ExitTransition::SlideOut { offset_x, offset_y } => {
-            let offset = animate_vec2_from(
-                format!("{key}:v{version}:exit:slide"),
-                Vec2::default(),
-                Vec2 {
-                    x: offset_x.to_px().0,
-                    y: offset_y.to_px().0,
-                },
-                *spec,
-            );
-            let (m, view) = exit_mod_flow(view);
-            Box(m.translate_vec2(offset)).child(view)
-        }
-        ExitTransition::ScaleOut { target } => {
-            let s = animate_f32_from(format!("{key}:v{version}:exit:scale"), 1.0, *target, *spec);
-            let (m, view) = exit_mod_flow(view);
-            Box(m.transform_origin(0.5, 0.5).scale(s)).child(view)
-        }
-        ExitTransition::ShrinkVertically {
-            clip,
-            shrink_towards,
-        } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:exit:expand_v"),
-            SizeAxis::Vertical,
-            1.0,
-            0.0,
-            *clip,
-            *shrink_towards,
-            *spec,
-            view,
-        ),
-        ExitTransition::ShrinkHorizontally {
-            clip,
-            shrink_towards,
-        } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:exit:expand_h"),
-            SizeAxis::Horizontal,
-            1.0,
-            0.0,
-            *clip,
-            *shrink_towards,
-            *spec,
-            view,
-        ),
-        ExitTransition::ShrinkOut { clip } => apply_size_fraction(
-            &format!("{key}:meas"),
-            &format!("{key}:v{version}:exit:expand_in"),
-            SizeAxis::Both,
-            1.0,
-            0.0,
-            *clip,
-            0.0,
-            *spec,
-            view,
-        ),
-        ExitTransition::Composite(inner) => {
-            let mut v = view;
-            for t in inner {
-                v = apply_exit_inflow_single(key, version, t, spec, v);
+                v = apply_exit(key, version, t, spec, v, fill, true);
             }
             v
         }
@@ -1212,10 +911,14 @@ fn read_anim_vec2_value(key: &str, default: Vec2) -> Option<Vec2> {
 /// Check whether an exit animation has completed (read-only, no advancement).
 fn exit_animation_done(key: &str, version: u64, exit: &ExitTransition) -> bool {
     match exit {
-        ExitTransition::FadeOut => read_anim_value(&format!("{key}:v{version}:exit:fade"), 1.0)
-            .map(|v| v < 0.005)
-            .unwrap_or(false),
-        ExitTransition::SlideOut { offset_x, offset_y } => {
+        ExitTransition::FadeOut { .. } => {
+            read_anim_value(&format!("{key}:v{version}:exit:fade"), 1.0)
+                .map(|v| v < 0.005)
+                .unwrap_or(false)
+        }
+        ExitTransition::SlideOut {
+            offset_x, offset_y, ..
+        } => {
             let target = Vec2 {
                 x: offset_x.to_px().0,
                 y: offset_y.to_px().0,
@@ -1224,7 +927,7 @@ fn exit_animation_done(key: &str, version: u64, exit: &ExitTransition) -> bool {
                 .map(|v| (v.x - target.x).abs() < 0.5 && (v.y - target.y).abs() < 0.5)
                 .unwrap_or(false)
         }
-        ExitTransition::ScaleOut { target } => {
+        ExitTransition::ScaleOut { target, .. } => {
             let done_scale = read_anim_value(&format!("{key}:v{version}:exit:scale"), 1.0)
                 .map(|v| (v - target).abs() < 0.005)
                 .unwrap_or(false);
@@ -1321,7 +1024,7 @@ pub fn AnimatedVisibility(visible: bool, content: View, config: AnimatedVisibili
                 *oc = None;
                 None
             } else {
-                let mut exit_view = apply_exit_inflow(&key, v, &exit, &spec, old.clone());
+                let mut exit_view = apply_exit(&key, v, &exit, &spec, old.clone(), false, false);
                 exit_view.modifier.key = Some(transition_child_key(&key, v, "av_exit"));
                 Some(exit_view)
             }
@@ -1335,14 +1038,14 @@ pub fn AnimatedVisibility(visible: bool, content: View, config: AnimatedVisibili
         content.scope_key = None;
         content.modifier.repaint_boundary = true;
         let mut entering = if v > 0 {
-            apply_enter_inflow(&key, v, &enter, &spec, content)
+            apply_enter(&key, v, &enter, &spec, content, false, false)
         } else {
             content
         };
         entering.modifier.key = Some(transition_child_key(&key, v, "av_enter"));
         entering
     } else {
-        exiting.unwrap_or_else(|| Box(Modifier::new().height(Dp::ZERO)))
+        exiting.unwrap_or_else(|| Box(Modifier::new().gone()))
     }
 }
 
@@ -1390,7 +1093,7 @@ where
                 *oc = None;
                 None
             } else {
-                let mut exit_view = apply_exit_inflow(&key, v, &exit, &spec, old.clone());
+                let mut exit_view = apply_exit(&key, v, &exit, &spec, old.clone(), false, false);
                 exit_view.modifier.key = Some(transition_child_key(&key, v, "av_exit"));
                 Some(exit_view)
             }
@@ -1404,13 +1107,13 @@ where
         content.scope_key = None;
         content.modifier.repaint_boundary = true;
         let mut entering = if v > 0 {
-            apply_enter_inflow(&key, v, &enter, &spec, content)
+            apply_enter(&key, v, &enter, &spec, content, false, false)
         } else {
             content
         };
         entering.modifier.key = Some(transition_child_key(&key, v, "av_enter"));
         entering
     } else {
-        exiting.unwrap_or_else(|| Box(Modifier::new().height(Dp::ZERO)))
+        exiting.unwrap_or_else(|| Box(Modifier::new().gone()))
     }
 }

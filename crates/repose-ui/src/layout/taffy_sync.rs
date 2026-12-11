@@ -541,6 +541,9 @@ impl LayoutEngine {
     ) -> taffy::Style {
         let overlay_box = overlay_box(&node.kind, &node.modifier, node.children.len());
         let mut s = self.style_from_kind(&node.kind, &node.modifier, overlay_box, font_px);
+        if node.modifier.gone {
+            s.display = Display::None;
+        }
         // Compose resolves weights against the incoming max constraint: a flex
         // container with weighted children takes the definite main size its
         // parent offers. A shrink-wrapped container instead sizes to the

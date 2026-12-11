@@ -169,14 +169,14 @@ pub fn screen() -> View {
 
         Section("AnimatedContent", {
             let enter = match transition_kind.get() {
-                0 => EnterTransition::FadeIn,
-                1 => EnterTransition::SlideIn { offset_x: Dp(200.0), offset_y: Dp::ZERO },
-                _ => EnterTransition::ScaleIn { initial: 0.5 },
+                0 => EnterTransition::fade_in(),
+                1 => EnterTransition::slide_in(Dp(200.0), Dp::ZERO),
+                _ => EnterTransition::scale_in(0.5),
             };
             let exit = match transition_kind.get() {
-                0 => ExitTransition::FadeOut,
-                1 => ExitTransition::SlideOut { offset_x: Dp(-200.0), offset_y: Dp::ZERO },
-                _ => ExitTransition::ScaleOut { target: 0.5 },
+                0 => ExitTransition::fade_out(),
+                1 => ExitTransition::slide_out(Dp(-200.0), Dp::ZERO),
+                _ => ExitTransition::scale_out(0.5),
             };
 
             Column(Modifier::new().padding(sp::MD).gap(sp::MD)).child((

@@ -116,7 +116,7 @@ fn placeholder_alpha(anim_key: &str, focused: bool, value_empty: bool, has_label
 }
 
 const TEXT_FIELD_PADDING: Dp = Dp(16.0);
-const TEXT_FIELD_ICON_PADDING: Dp = Dp(4.0);
+const TEXT_FIELD_ICON_PADDING: Dp = Dp(2.0);
 const TEXT_FIELD_ICON_SLOT: Dp = IconButtonDefaults::MIN_INTERACTIVE_SIZE;
 
 fn text_field_icon(color: Color, icon: Option<View>) -> View {
@@ -1439,7 +1439,7 @@ mod tests {
 
     #[test]
     fn outlined_placeholder_uses_the_same_inset_with_any_small_icon() {
-        for (icon_width, expected_inset) in [(0.0, 16.0), (20.0, 52.0), (24.0, 52.0)] {
+        for (icon_width, expected_inset) in [(0.0, 16.0), (20.0, 50.0), (24.0, 50.0)] {
             let (container, placeholder, text) = measure(|| {
                 OutlinedTextField(
                     Modifier::new(),

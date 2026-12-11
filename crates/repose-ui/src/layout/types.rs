@@ -124,6 +124,10 @@ pub struct LayoutEngine {
     /// Tracks the previously focused view ID to detect focus changes.
     pub(crate) prev_focused: Option<u64>,
 
+    /// Last frame's IME inset, to re-reveal the focused field when the
+    /// keyboard opens or closes.
+    pub(crate) prev_ime_bottom: f32,
+
     /// Callbacks registered via `on_focus_changed` modifier, keyed by view ID.
     pub(crate) focus_callbacks: FxHashMap<u64, Rc<dyn Fn(bool)>>,
 

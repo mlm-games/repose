@@ -358,7 +358,8 @@ impl LayoutEngine {
         self.stats.paint_time_ms = (web_time::Instant::now() - t_paint).as_secs_f32() * 1000.0;
 
         // Fire focus change callbacks.
-        if self.prev_focused != focused {
+        let focus_changed = self.prev_focused != focused;
+        if focus_changed {
             if let Some(old_id) = self.prev_focused {
                 if let Some(cb) = self.focus_callbacks.get(&old_id) {
                     (cb)(false);
@@ -378,6 +379,17 @@ impl LayoutEngine {
             self.prev_focused = focused;
         }
 
+        // Compose keeps the focused text field visible: reveal it in every
+        // enclosing scroller on focus gain and when the IME inset changes.
+        let ime_bottom = repose_core::locals::window_insets().ime_bottom;
+        let ime_changed = (ime_bottom - self.prev_ime_bottom).abs() > 1.0;
+        self.prev_ime_bottom = ime_bottom;
+        if let Some(fid) = focused
+            && (focus_changed || ime_changed)
+        {
+            self.bring_focused_into_view(fid);
+        }
+
         // Clean up callbacks for removed nodes
         for &node_id in &self.tree.removed_ids {
             if let Some(&vid) = self.view_ids.get(&node_id) {
@@ -388,6 +400,112 @@ impl LayoutEngine {
 
         self.tree.clear_dirty();
         (scene, hits, sems)
+    }
+
+    fn bring_focused_into_view(&mut self, focused: u64) {
+        let Some(node) = self.tree.get_by_view_id(focused) else {
+            return;
+        };
+        let Some(cache) = node.layout_cache.as_ref() else {
+            return;
+        };
+        let mut rect = cache.screen_rect;
+        let margin = Dp(16.0).to_px().0;
+        let mut parent = node.parent;
+        let mut adjusted = false;
+        while let Some(pid) = parent {
+            let Some(pnode) = self.tree.get(pid) else {
+                break;
+            };
+            let scroll = pnode.modifier.scroll.clone();
+            let vp = pnode.layout_cache.as_ref().map(|c| c.screen_rect);
+            parent = pnode.parent;
+            let (Some(scroll), Some(vp)) = (scroll, vp) else {
+                continue;
+            };
+            match scroll {
+                ScrollBinding::Vertical(b) => {
+                    if b.reversed {
+                        continue;
+                    }
+                    let (Some(get), Some(set)) = (b.get_offset_main, b.set_offset_main) else {
+                        continue;
+                    };
+                    let delta = if rect.y < vp.y + margin {
+                        rect.y - (vp.y + margin)
+                    } else if rect.y + rect.h > vp.y + vp.h - margin {
+                        (rect.y + rect.h) - (vp.y + vp.h - margin)
+                    } else {
+                        0.0
+                    };
+                    if delta != 0.0 {
+                        set(get() + delta);
+                        rect.y -= delta;
+                        adjusted = true;
+                    }
+                }
+                ScrollBinding::Horizontal(b) => {
+                    if b.reversed {
+                        continue;
+                    }
+                    let (Some(get), Some(set)) = (b.get_offset_main, b.set_offset_main) else {
+                        continue;
+                    };
+                    let delta = if rect.x < vp.x + margin {
+                        rect.x - (vp.x + margin)
+                    } else if rect.x + rect.w > vp.x + vp.w - margin {
+                        (rect.x + rect.w) - (vp.x + vp.w - margin)
+                    } else {
+                        0.0
+                    };
+                    if delta != 0.0 {
+                        set(get() + delta);
+                        rect.x -= delta;
+                        adjusted = true;
+                    }
+                }
+                ScrollBinding::Both(b) => {
+                    let (Some(get), Some(set)) = (b.get_offset_xy, b.set_offset_xy) else {
+                        continue;
+                    };
+                    let (mut ox, mut oy) = get();
+                    if !b.reversed_y {
+                        let delta = if rect.y < vp.y + margin {
+                            rect.y - (vp.y + margin)
+                        } else if rect.y + rect.h > vp.y + vp.h - margin {
+                            (rect.y + rect.h) - (vp.y + vp.h - margin)
+                        } else {
+                            0.0
+                        };
+                        if delta != 0.0 {
+                            oy += delta;
+                            rect.y -= delta;
+                            adjusted = true;
+                        }
+                    }
+                    if !b.reversed_x {
+                        let delta = if rect.x < vp.x + margin {
+                            rect.x - (vp.x + margin)
+                        } else if rect.x + rect.w > vp.x + vp.w - margin {
+                            (rect.x + rect.w) - (vp.x + vp.w - margin)
+                        } else {
+                            0.0
+                        };
+                        if delta != 0.0 {
+                            ox += delta;
+                            rect.x -= delta;
+                            adjusted = true;
+                        }
+                    }
+                    if adjusted {
+                        set(ox, oy);
+                    }
+                }
+            }
+        }
+        if adjusted {
+            request_frame();
+        }
     }
 
     /// Invoke every `Modifier::layout_content` builder under `root` and install
@@ -565,6 +683,7 @@ impl LayoutEngine {
             last_external_paint_hash: 0,
             graphics_scope_epoch: 0,
             prev_focused: None,
+            prev_ime_bottom: 0.0,
             focus_callbacks: FxHashMap::default(),
             focus_interaction_sources: FxHashMap::default(),
             prev_observed_rects: FxHashMap::default(),

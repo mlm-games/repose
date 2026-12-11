@@ -2871,7 +2871,7 @@ fn animated_visibility_action_does_not_fill_the_row() {
                     visible,
                     RBox(Modifier::new().size(Dp(48.0), Dp(32.0))),
                     AnimatedVisibilityConfig {
-                        enter: EnterTransition::FadeIn,
+                        enter: EnterTransition::fade_in(),
                         ..AnimatedVisibilityConfig::with_key("title:clear-action")
                     },
                 ),
@@ -2920,8 +2920,8 @@ fn animated_visibility_overlay_fills_parent_height() {
 
     let config = AnimatedVisibilityConfig {
         key: "overlay".into(),
-        enter: EnterTransition::ScaleIn { initial: 0.95 },
-        exit: ExitTransition::ScaleOut { target: 0.95 },
+        enter: EnterTransition::scale_in(0.95),
+        exit: ExitTransition::scale_out(0.95),
         ..Default::default()
     };
     let scope = Scope::new();

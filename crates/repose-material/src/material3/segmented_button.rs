@@ -3,6 +3,8 @@
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::{Icon, Symbol};
+
 use repose_core::*;
 use repose_ui::{Box, Row, Text, TextStyle, ViewExt};
 
@@ -155,7 +157,11 @@ pub fn SegmentedButton(
                     Box(Modifier::new()
                         .size(Dp(18.0), Dp(18.0))
                         .content_alignment(Alignment::Center))
-                    .child(Text("\u{2713}").size(Sp(18.0)).color(fg))
+                    .child(
+                        Icon(Symbol::new("check", '\u{E5CA}'))
+                            .size(Sp(18.0))
+                            .color(fg),
+                    )
                 } else {
                     seg.icon.unwrap_or(Box(Modifier::new()))
                 };

@@ -405,6 +405,7 @@ fn facet_hash_modifier(modifier: &Modifier, hashers: &mut FacetHashers) {
     hashers.hash(FACET_PAINT, |h| {
         hash_opt_shape(modifier.border_shape.as_ref(), h)
     });
+    hashers.hash(FACET_LAYOUT, |h| modifier.gone.hash(h));
     hash_opt_f32_value!(FACET_LAYOUT, modifier.flex_grow);
     hash_opt_f32_value!(FACET_LAYOUT, modifier.flex_shrink);
     hash_opt_dp_value!(FACET_LAYOUT, modifier.flex_basis);
@@ -1689,6 +1690,7 @@ fn hash_modifier(m: &Modifier, hasher: &mut impl Hasher) {
         None => 0u8.hash(hasher),
     }
     hash_opt_shape(m.border_shape.as_ref(), hasher);
+    m.gone.hash(hasher);
     hash_opt_f32(m.flex_grow, hasher);
     hash_opt_f32(m.flex_shrink, hasher);
     hash_opt_dp(m.flex_basis, hasher);
