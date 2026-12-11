@@ -3284,9 +3284,7 @@ fn pager_height_modifier_sizes_pager_and_keeps_controls_below() {
                 ..Default::default()
             },
         ),
-        RBox(Modifier::new()
-            .height(Dp(48.0))
-            .background(controls_color)),
+        RBox(Modifier::new().height(Dp(48.0)).background(controls_color)),
     ));
     let (scene, _, _) = LayoutEngine::new().layout_frame(
         &root,

@@ -671,13 +671,7 @@ fn star_loop(waves: usize, inner_radius: f32, rect: Rect, stroke_px: f32) -> Sta
         let b = a + std::f32::consts::PI / waves as f32;
         verts.push((b.cos() * inner_radius, b.sin() * inner_radius));
     }
-    let rounding = |i: usize| -> (f32, f32) {
-        if i % 2 == 0 {
-            (0.35, 0.4)
-        } else {
-            (0.5, 0.0)
-        }
-    };
+    let rounding = |i: usize| -> (f32, f32) { if i % 2 == 0 { (0.35, 0.4) } else { (0.5, 0.0) } };
     let mut expected: Vec<(f32, f32)> = Vec::with_capacity(n);
     for i in 0..n {
         let (radius, smoothing) = rounding(i);
@@ -695,15 +689,13 @@ fn star_loop(waves: usize, inner_radius: f32, rect: Rect, stroke_px: f32) -> Sta
         let round_sum = expected[i].0 + expected[j].0;
         let cut_sum = expected[i].1 + expected[j].1;
         let side = pt_len(pt_sub(verts[j], verts[i]));
-        edge_ratios.push(
-            if round_sum > side {
-                (side / round_sum, 0.0)
-            } else if cut_sum > side {
-                (1.0, (side - round_sum) / (cut_sum - round_sum))
-            } else {
-                (1.0, 1.0)
-            },
-        );
+        edge_ratios.push(if round_sum > side {
+            (side / round_sum, 0.0)
+        } else if cut_sum > side {
+            (1.0, (side - round_sum) / (cut_sum - round_sum))
+        } else {
+            (1.0, 1.0)
+        });
     }
     let mut corners: Vec<Vec<CubicBez>> = Vec::with_capacity(n);
     let mut arc_mid_unit: Option<Pt> = None;
@@ -782,8 +774,7 @@ fn star_loop(waves: usize, inner_radius: f32, rect: Rect, stroke_px: f32) -> Sta
     if pts.len() > 1 && pt_len(pt_sub(*pts.last().unwrap(), pts[0])) < 1e-3 {
         pts.pop();
     }
-    let (mut bmin_x, mut bmin_y, mut bmax_x, mut bmax_y) =
-        (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    let (mut bmin_x, mut bmin_y, mut bmax_x, mut bmax_y) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for p in &pts {
         bmin_x = bmin_x.min(p.0);
         bmin_y = bmin_y.min(p.1);
@@ -850,8 +841,7 @@ fn loop_segment(loop_: &StarLoop, start_dist: f32, seg_len: f32) -> Vec<Pt> {
         return Vec::new();
     }
     let start_mod = start_dist.rem_euclid(loop_.total);
-    let mut offsets: Vec<f32> = loop_
-        .cum[1..]
+    let mut offsets: Vec<f32> = loop_.cum[1..]
         .iter()
         .map(|&c| (c - start_mod).rem_euclid(loop_.total))
         .filter(|&o| o > 1e-6 && o < seg_len - 1e-6)

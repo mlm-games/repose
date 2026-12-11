@@ -1327,10 +1327,10 @@ where
             on_scroll,
             on_scroll_with_source: None,
             set_viewport_main: Some(set_viewport),
-        get_viewport_main: Some({
-            let st = state.clone();
-            Rc::new(move || st.core.axis.viewport.get())
-        }),
+            get_viewport_main: Some({
+                let st = state.clone();
+                Rc::new(move || st.core.axis.viewport.get())
+            }),
             set_content_main: Some(Rc::new(move |h| measured_h(h))),
             get_offset_main: Some(get_scroll),
             set_offset_main: Some(set_scroll),
@@ -1613,10 +1613,10 @@ where
             on_scroll,
             on_scroll_with_source: None,
             set_viewport_main: Some(set_viewport_w),
-        get_viewport_main: Some({
-            let st = state.clone();
-            Rc::new(move || st.core.axis.viewport.get())
-        }),
+            get_viewport_main: Some({
+                let st = state.clone();
+                Rc::new(move || st.core.axis.viewport.get())
+            }),
             set_content_main: Some(set_content_w),
             get_offset_main: Some(get_scroll),
             set_offset_main: Some(set_scroll),
@@ -2349,10 +2349,10 @@ where
             on_scroll,
             on_scroll_with_source: None,
             set_viewport_main: Some(set_viewport),
-        get_viewport_main: Some({
-            let st = state.clone();
-            Rc::new(move || st.core.axis.viewport.get())
-        }),
+            get_viewport_main: Some({
+                let st = state.clone();
+                Rc::new(move || st.core.axis.viewport.get())
+            }),
             set_content_main: Some(Rc::new(move |h| measured_h(h))),
             get_offset_main: Some(get_scroll),
             set_offset_main: Some(set_scroll),

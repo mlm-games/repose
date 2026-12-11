@@ -540,11 +540,15 @@ pub fn LabeledSlider(
 ) -> View {
     Column(
         Modifier::new()
+            .fill_max_width()
             .align_items(AlignItems::STRETCH)
             .gap(Dp(6.0)),
     )
     .child((
-        Row(Modifier::new().align_items(AlignItems::CENTER)).child((
+        Row(Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::CENTER))
+        .child((
             Text(label).size(Sp(14.0)).color(theme().on_surface_variant),
             Spacer(),
             Text(format!("{value:.2}"))

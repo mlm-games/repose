@@ -145,11 +145,7 @@ fn scaffold_inner(
     let measured_top = top_height.get();
     let measured_bottom = bottom_height.get();
     let measured_fab: f32 = fab_height.get();
-    let top_reserved = if has_top {
-        Dp(measured_top)
-    } else {
-        itop
-    };
+    let top_reserved = if has_top { Dp(measured_top) } else { itop };
     let bottom_reserved = if has_bottom {
         Dp(measured_bottom)
     } else {

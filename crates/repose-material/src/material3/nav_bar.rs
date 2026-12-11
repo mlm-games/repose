@@ -84,10 +84,7 @@ pub fn NavigationBar(
         }
     });
     let bottom_inset = Px(insets.bottom).to_dp();
-    let side_insets = (
-        Px(insets.left).to_dp(),
-        Px(insets.right).to_dp(),
-    );
+    let side_insets = (Px(insets.left).to_dp(), Px(insets.right).to_dp());
 
     let mut bar_m = Modifier::new()
         .fill_max_width()
