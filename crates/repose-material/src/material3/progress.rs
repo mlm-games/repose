@@ -662,6 +662,14 @@ struct StarLoop {
     total: f32,
 }
 
+#[derive(PartialEq)]
+struct StarLoopKey {
+    waves: usize,
+    inner_bits: u32,
+    rect_bits: [u32; 4],
+    stroke_bits: u32,
+}
+
 fn star_loop(waves: usize, inner_radius: f32, rect: Rect, stroke_px: f32) -> StarLoop {
     let n = waves * 2;
     let mut verts: Vec<Pt> = Vec::with_capacity(n);
@@ -817,6 +825,22 @@ fn star_loop(waves: usize, inner_radius: f32, rect: Rect, stroke_px: f32) -> Sta
     StarLoop { pts, cum, total }
 }
 
+fn wavy_wave_count(radius_px: f32, wavelength_px: f32) -> usize {
+    if wavelength_px > 0.0 {
+        ((std::f32::consts::TAU * radius_px) / wavelength_px)
+            .round()
+            .max(5.0) as usize
+    } else {
+        5
+    }
+}
+
+fn wavy_wave_duration_ms(wavelength_px: f32, wave_speed_px: f32, waves: usize) -> u64 {
+    ((wavelength_px / wave_speed_px) * 1000.0 * waves as f32)
+        .round()
+        .max(50.0) as u64
+}
+
 fn loop_point_at(loop_: &StarLoop, dist: f32) -> Pt {
     if loop_.pts.is_empty() || loop_.total <= f32::EPSILON {
         return (0.0, 0.0);
@@ -841,16 +865,29 @@ fn loop_segment(loop_: &StarLoop, start_dist: f32, seg_len: f32) -> Vec<Pt> {
         return Vec::new();
     }
     let start_mod = start_dist.rem_euclid(loop_.total);
-    let mut offsets: Vec<f32> = loop_.cum[1..]
-        .iter()
-        .map(|&c| (c - start_mod).rem_euclid(loop_.total))
-        .filter(|&o| o > 1e-6 && o < seg_len - 1e-6)
-        .collect();
-    offsets.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    offsets.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-    let mut out = vec![loop_point_at(loop_, start_dist)];
-    for o in offsets {
-        out.push(loop_point_at(loop_, start_dist + o));
+    let n = loop_.pts.len();
+    let start_idx = loop_
+        .cum
+        .partition_point(|&c| c <= start_mod)
+        .saturating_sub(1)
+        .min(n - 1);
+    let mut out = Vec::with_capacity(n.min(64) + 2);
+    out.push(loop_point_at(loop_, start_dist));
+    let mut last_offset = 0.0f32;
+    for step in 1..=n {
+        let j = (start_idx + step) % n;
+        let mut offset = loop_.cum[j] - start_mod;
+        if offset <= 0.0 {
+            offset += loop_.total;
+        }
+        if offset >= seg_len - 1e-6 {
+            break;
+        }
+        if offset <= 1e-6 || offset - last_offset < 1e-6 {
+            continue;
+        }
+        out.push(loop_.pts[j]);
+        last_offset = offset;
     }
     out.push(loop_point_at(loop_, start_dist + seg_len));
     out
@@ -981,7 +1018,13 @@ pub fn CircularWavyProgressIndicator(
     let wavelength_px = config.wavelength.to_px().0;
     let wave_speed_px = config.wave_speed.to_px().0;
     let wave_driver = if wavelength_px > 0.0 && wave_speed_px > 0.0 && config.amplitude > 0.0 {
-        let duration_ms = ((wavelength_px / wave_speed_px) * 1000.0).round().max(50.0) as u64;
+        let radius_px =
+            (config.size.to_px().0 * 0.5 - config.stroke_width.to_px().0 * 0.5).max(0.0);
+        let duration_ms = wavy_wave_duration_ms(
+            wavelength_px,
+            wave_speed_px,
+            wavy_wave_count(radius_px, wavelength_px),
+        );
         Some(indeterminate_value(
             &format!("{identity}:wavy-phase"),
             0.0,
@@ -1055,6 +1098,10 @@ pub fn CircularWavyProgressIndicator(
         AnimationSpec::tween(Duration::from_millis(500), Easing::Custom(amp_easing)),
     );
     *amp_last.borrow_mut() = amp_target;
+    let star_cache = remember_state_with_key(
+        format!("{identity}:wavy-star"),
+        || -> Option<(StarLoopKey, StarLoop)> { None },
+    );
 
     Box(Modifier::new().size(sz, sz).then(config.modifier).painter(
         move |scene: &mut Scene, rect: Rect, alpha: f32| {
@@ -1087,32 +1134,34 @@ pub fn CircularWavyProgressIndicator(
                 h: r * 2.0,
             };
             let base_amp = animated_amp;
-            let waves = if wavelength_px > 0.0 {
-                ((std::f32::consts::TAU * r) / wavelength_px)
-                    .round()
-                    .max(5.0) as usize
-            } else {
-                5
-            };
-            let star = if base_amp > f32::EPSILON {
-                Some(star_loop(
+            let waves = wavy_wave_count(r, wavelength_px);
+            let mut cache = star_cache.borrow_mut();
+            let star: Option<&StarLoop> = if base_amp > f32::EPSILON {
+                let inner_radius = 1.0 - 0.25 * base_amp.clamp(0.0, 1.0);
+                let key = StarLoopKey {
                     waves,
-                    1.0 - 0.25 * base_amp.clamp(0.0, 1.0),
-                    rect,
-                    stroke_px,
-                ))
+                    inner_bits: inner_radius.to_bits(),
+                    rect_bits: [
+                        rect.x.to_bits(),
+                        rect.y.to_bits(),
+                        rect.w.to_bits(),
+                        rect.h.to_bits(),
+                    ],
+                    stroke_bits: stroke_px.to_bits(),
+                };
+                if !matches!(&*cache, Some((k, _)) if *k == key) {
+                    *cache = Some((key, star_loop(waves, inner_radius, rect, stroke_px)));
+                }
+                cache.as_ref().map(|(_, lp)| lp)
             } else {
                 None
             };
-            let progress_len = star
-                .as_ref()
-                .map(|s| s.total)
-                .unwrap_or(std::f32::consts::TAU * r);
+            let progress_len = star.map(|s| s.total).unwrap_or(std::f32::consts::TAU * r);
             let draw_segment = |scene: &mut Scene,
                                 end_progress: f32,
                                 rotation_rad: f32,
                                 brush: Brush| {
-                if let Some(star) = &star {
+                if let Some(star) = star {
                     let shift = wave_offset.map(|o| o * star.total).unwrap_or(0.0);
                     let mut pts = loop_segment(star, shift, end_progress * star.total);
                     if let Some(off) = wave_offset {
@@ -1476,6 +1525,155 @@ mod tests {
         );
         let mid = loop_point_at(&lp, lp.total * 0.25);
         assert!(pt_len(pt_sub(mid, (cx, cy))) > 10.0);
+    }
+
+    #[test]
+    fn wavy_wave_count_and_duration_match_compose_formula() {
+        assert_eq!(wavy_wave_count(22.0, 15.0), 9);
+        assert_eq!(wavy_wave_count(22.0, 28.0), 5);
+        assert_eq!(wavy_wave_count(22.0, 0.0), 5);
+        assert_eq!(wavy_wave_duration_ms(15.0, 15.0, 9), 9000);
+        assert_eq!(wavy_wave_duration_ms(28.0, 218.75, 5), 640);
+        assert_eq!(wavy_wave_duration_ms(1.0, 1000.0, 5), 50);
+    }
+
+    #[test]
+    fn loop_segment_walks_vertices_in_travel_order() {
+        let rect = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 48.0,
+            h: 48.0,
+        };
+        let lp = star_loop(5, 0.75, rect, 4.0);
+        let n = lp.pts.len();
+        for (start_frac, len_frac) in [(0.0f32, 1.0f32), (0.37, 0.5), (0.99, 0.1), (0.5, 1.0)] {
+            let start = lp.total * start_frac;
+            let seg_len = lp.total * len_frac;
+            let seg = loop_segment(&lp, start, seg_len);
+            assert!(seg.len() >= 2, "segment for {start_frac}/{len_frac}");
+            assert!(
+                pt_len(pt_sub(seg[0], loop_point_at(&lp, start))) < 1e-4,
+                "segment start for {start_frac}/{len_frac}"
+            );
+            assert!(
+                pt_len(pt_sub(
+                    *seg.last().unwrap(),
+                    loop_point_at(&lp, start + seg_len)
+                )) < 1e-4,
+                "segment end for {start_frac}/{len_frac}"
+            );
+            let mut prev: Option<usize> = None;
+            for p in &seg[1..seg.len() - 1] {
+                let mut best = 0usize;
+                let mut best_d = f32::MAX;
+                for (j, v) in lp.pts.iter().enumerate() {
+                    let d = pt_len(pt_sub(*p, *v));
+                    if d < best_d {
+                        best_d = d;
+                        best = j;
+                    }
+                }
+                assert!(best_d < 1e-4, "interior point off loop: {best_d}");
+                if let Some(prev_idx) = prev {
+                    assert_eq!(
+                        best,
+                        (prev_idx + 1) % n,
+                        "interior vertices out of travel order for {start_frac}/{len_frac}"
+                    );
+                }
+                prev = Some(best);
+            }
+            if len_frac == 1.0 {
+                assert!(
+                    seg.len() >= n,
+                    "full-loop segment has {} points for {} vertices",
+                    seg.len(),
+                    n
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn circular_wavy_wave_matches_compose_over_sixty_frames() {
+        use repose_core::runtime::Frame;
+        use repose_ui_test::{UiTest, scene_fingerprint};
+
+        let active = Color::from_rgb(9, 8, 7);
+        let track = Color::from_rgb(200, 0, 0);
+        let config = CircularWavyProgressIndicatorConfig {
+            color: active,
+            track_color: track,
+            indeterminate_track_color: track,
+            wavelength: Dp(28.0),
+            wave_speed: Dp(218.75),
+            ..CircularWavyProgressIndicatorConfig::default()
+        };
+        let ui = UiTest::new((200, 200), move || {
+            CircularWavyProgressIndicator(Some(0.5), config.clone())
+        });
+
+        let mut frames = vec![ui.frame()];
+        frames.extend(ui.advance_frames(60));
+        assert_eq!(frames.len(), 61);
+
+        let active_arcs = |frame: &Frame| -> Vec<(Rect, f32, f32)> {
+            frame
+                .scene
+                .nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::Arc {
+                        rect,
+                        start_angle,
+                        sweep_angle,
+                        brush: Brush::Solid(color),
+                        ..
+                    } if *color == active => Some((*rect, *start_angle, *sweep_angle)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let arc_diff = |a: &[(Rect, f32, f32)], b: &[(Rect, f32, f32)]| -> f32 {
+            assert_eq!(a.len(), b.len(), "active arc count changed");
+            let mut m = 0.0f32;
+            for (x, y) in a.iter().zip(b) {
+                m = m
+                    .max((x.0.x - y.0.x).abs())
+                    .max((x.0.y - y.0.y).abs())
+                    .max((x.0.w - y.0.w).abs())
+                    .max((x.0.h - y.0.h).abs())
+                    .max((x.2 - y.2).abs());
+                let da = (x.1 - y.1).rem_euclid(std::f32::consts::TAU);
+                m = m.max(da.min(std::f32::consts::TAU - da));
+            }
+            m
+        };
+
+        let arcs: Vec<Vec<(Rect, f32, f32)>> = frames.iter().map(|f| active_arcs(f)).collect();
+        assert!(arcs[0].len() > 1, "expected wavy active arcs");
+        for pair in arcs.windows(2) {
+            assert_eq!(pair[0].len(), pair[1].len(), "active arc count changed");
+        }
+        let prints: Vec<u64> = frames.iter().map(scene_fingerprint).collect();
+        for pair in prints.windows(2) {
+            assert_ne!(pair[0], pair[1], "wave did not move between frames");
+        }
+        assert!(
+            arc_diff(&arcs[4], &arcs[0]) > 0.5,
+            "half visual period (64ms) should differ from frame 0"
+        );
+        assert!(
+            arc_diff(&arcs[8], &arcs[0]) < 0.05,
+            "frame 8 (128ms) should repeat frame 0: {}",
+            arc_diff(&arcs[8], &arcs[0])
+        );
+        assert!(
+            arc_diff(&arcs[40], &arcs[0]) < 0.05,
+            "frame 40 (640ms full wave cycle) should repeat frame 0: {}",
+            arc_diff(&arcs[40], &arcs[0])
+        );
     }
 
     #[test]
