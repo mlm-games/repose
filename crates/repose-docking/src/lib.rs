@@ -2012,12 +2012,30 @@ mod ui_tests {
         ui.pump();
 
         let root_is_split = matches!(state.borrow().root.kind, DockKind::Split { .. });
-        let red_now = panel_color_present(&ui, red);
-        let blue_now = panel_color_present(&ui, blue);
+        let rects_of = |color: Color| -> Vec<String> {
+            ui.frame()
+                .scene
+                .nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::Rect {
+                        brush: Brush::Solid(c),
+                        rect,
+                        ..
+                    } if *c == color => Some(format!(
+                        "({:.0},{:.0} {:.0}x{:.0})",
+                        rect.x, rect.y, rect.w, rect.h
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        let red_rects = rects_of(red);
+        let blue_rects = rects_of(blue);
         assert!(
-            red_now && blue_now,
-            "split panels not both painted after edge drop: red={red_now} blue={blue_now} \
-             nodes={} root_is_split={root_is_split}",
+            panel_color_present(&ui, red) && panel_color_present(&ui, blue),
+            "split panels not both painted after edge drop: red_rects={red_rects:?} \
+             blue_rects={blue_rects:?} nodes={} root_is_split={root_is_split}",
             ui.frame().scene.nodes.len()
         );
     }
