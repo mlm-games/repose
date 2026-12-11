@@ -534,6 +534,41 @@ impl LayoutEngine {
         Self::make_children_absolute_on(is_zstack, is_box, child_taffy_ids, &mut self.taffy);
     }
 
+    fn inside_scroll_main_axis(&self, node: &TreeNode, vertical: bool) -> bool {
+        let mut parent = node.parent;
+        while let Some(pid) = parent {
+            let Some(p) = self.tree.get(pid) else {
+                return false;
+            };
+            if let Some(scroll) = &p.modifier.scroll {
+                let axis = scroll.axis();
+                let on_axis = if vertical {
+                    matches!(axis, ScrollAxis::Vertical | ScrollAxis::Both)
+                } else {
+                    matches!(axis, ScrollAxis::Horizontal | ScrollAxis::Both)
+                };
+                if on_axis {
+                    return true;
+                }
+            }
+            let m = &p.modifier;
+            let definite = if vertical {
+                m.height.is_some()
+                    || m.size.is_some_and(|s| s.height.is_finite())
+                    || m.required_size.is_some_and(|s| s.height.0.is_finite())
+            } else {
+                m.width.is_some()
+                    || m.size.is_some_and(|s| s.width.is_finite())
+                    || m.required_size.is_some_and(|s| s.width.0.is_finite())
+            };
+            if definite {
+                return false;
+            }
+            parent = p.parent;
+        }
+        false
+    }
+
     pub(crate) fn style_from_node(
         &self,
         node: &TreeNode,
@@ -543,6 +578,21 @@ impl LayoutEngine {
         let mut s = self.style_from_kind(&node.kind, &node.modifier, overlay_box, font_px);
         if node.modifier.gone {
             s.display = Display::None;
+        }
+        // Compose measures scroll content with an unbounded main-axis
+        // constraint: percentage sizes against the viewport are indefinite
+        // there, so content grows and scrolls instead of flex-shrinking to
+        // fit the viewport (which squashes fixed-size children).
+        let m = &node.modifier;
+        if self.inside_scroll_main_axis(node, true)
+            && (m.fill_max_h.is_some() || m.fill_max.is_some())
+        {
+            s.size.height = Dimension::auto();
+        }
+        if self.inside_scroll_main_axis(node, false)
+            && (m.fill_max_w.is_some() || m.fill_max.is_some())
+        {
+            s.size.width = Dimension::auto();
         }
         // Compose resolves weights against the incoming max constraint: a flex
         // container with weighted children takes the definite main size its
