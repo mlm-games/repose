@@ -147,6 +147,19 @@ impl Hud {
             );
             text_y += 16.0;
 
+            if let Some(min_fps) = self.fps_history.iter().copied().reduce(f32::min) {
+                Self::push_text(
+                    scene,
+                    bar_x,
+                    text_y,
+                    160.0,
+                    &format!("worst: {:.1}ms", 1000.0 / min_fps.max(f32::EPSILON)),
+                    "#FF8888",
+                    11.0,
+                );
+                text_y += 14.0;
+            }
+
             Self::push_text(
                 scene,
                 bar_x,
