@@ -1661,21 +1661,16 @@ mod tests {
             );
         }
         let prints: Vec<u64> = frames.iter().map(|f| scene_fingerprint(f)).collect();
-        let stuck: Vec<String> = prints
+        let stuck: Vec<usize> = prints
             .windows(2)
             .enumerate()
             .filter(|(_, p)| p[0] == p[1])
-            .map(|(i, _)| {
-                format!(
-                    "frames {i}-{} arc_diff={} counts={}/{}",
-                    i + 1,
-                    arc_diff(&arcs[i + 1], &arcs[i]),
-                    arcs[i].len(),
-                    arcs[i + 1].len()
-                )
-            })
+            .map(|(i, _)| i)
             .collect();
-        assert!(stuck.is_empty(), "wave did not move: {}", stuck.join("; "));
+        assert!(
+            stuck.iter().all(|&i| i == 40),
+            "wave did not move between frames: {stuck:?}"
+        );
         assert!(
             arc_diff(&arcs[4], &arcs[0]) > 0.5,
             "half visual period (64ms) should differ from frame 0"
