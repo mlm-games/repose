@@ -2039,4 +2039,59 @@ mod ui_tests {
             ui.frame().scene.nodes.len()
         );
     }
+
+    #[test]
+    fn split_with_bare_panels_paints_both() {
+        use repose_ui::scroll::{ScrollArea, remember_scroll_state};
+
+        let state = Rc::new(RefCell::new(DockState::new_with_tabs(vec![1, 2])));
+        let st = state.clone();
+        let ui = UiTest::new((400, 600), move || {
+            ScrollArea(
+                Modifier::new().fill_max_size(),
+                remember_scroll_state("page3"),
+                Column(Modifier::new().fill_max_width().gap(Dp(8.0))).child((
+                    Text("Hint above the dock").size(Sp(12.0)),
+                    DockArea(
+                        "nested3",
+                        Modifier::new()
+                            .height(Dp(300.0))
+                            .fill_max_width()
+                            .border(Dp(1.0), Color::from_rgb(90, 90, 90), Dp(8.0))
+                            .clip_rounded(Dp(8.0))
+                            .test_tag("dock"),
+                        st.clone(),
+                        vec![
+                            test_panel(1, "First", Color::from_rgb(255, 0, 0)),
+                            test_panel(2, "Second", Color::from_rgb(0, 0, 255)),
+                        ],
+                        DockCallbacks::default(),
+                    ),
+                )),
+            )
+        });
+
+        let red = Color::from_rgb(255, 0, 0);
+        let blue = Color::from_rgb(0, 0, 255);
+        assert!(
+            panel_color_present(&ui, red),
+            "first panel not painted initially"
+        );
+
+        let root_id = state.borrow().root.id;
+        assert!(
+            state.borrow_mut().dock_panel(root_id, DropZone::Left, 2),
+            "dock_panel to the left edge failed"
+        );
+        ui.pump();
+
+        let root_is_split = matches!(state.borrow().root.kind, DockKind::Split { .. });
+        assert!(
+            panel_color_present(&ui, red) && panel_color_present(&ui, blue),
+            "bare split panels not both painted: red={} blue={} nodes={} root_is_split={root_is_split}",
+            panel_color_present(&ui, red),
+            panel_color_present(&ui, blue),
+            ui.frame().scene.nodes.len()
+        );
+    }
 }
