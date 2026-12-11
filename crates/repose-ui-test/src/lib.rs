@@ -116,6 +116,20 @@ impl UiTest {
         }
     }
 
+    /// Advance the clock by one frame at a time, returning the frame composed
+    /// after each step. Frame `i` was composed at `index + i + 1` frame times
+    /// after the frame current on entry, so a sequence can be compared
+    /// frame-by-frame the way Compose's `advanceTimeByFrame` loops are.
+    pub fn advance_frames(&self, frames: u32) -> Vec<Rc<Frame>> {
+        let mut out = Vec::with_capacity(frames as usize);
+        for _ in 0..frames {
+            self.clock.advance(FRAME_INTERVAL);
+            self.pump_now();
+            out.push(self.frame());
+        }
+        out
+    }
+
     /// Compose frames until no animation driver tick is registered.
     ///
     /// Panics after roughly ten simulated seconds so an endless animation
@@ -533,6 +547,15 @@ impl TouchInput<'_> {
     fn world(&self, position: Vec2) -> Vec2 {
         self.origin + position
     }
+}
+
+/// Hash of a frame's scene graph, for comparing frames captured by
+/// [`UiTest::advance_frames`] without keeping every scene alive.
+pub fn scene_fingerprint(frame: &Frame) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    format!("{:?}", frame.scene).hash(&mut hasher);
+    hasher.finish()
 }
 
 fn intersects(a: Rect, b: Rect) -> bool {
