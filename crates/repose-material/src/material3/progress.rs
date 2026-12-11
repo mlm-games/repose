@@ -415,9 +415,8 @@ impl Default for CircularWavyProgressIndicatorConfig {
         Self {
             modifier: Modifier::new(),
             color: ProgressIndicatorDefaults::circular_color(),
-            track_color: ProgressIndicatorDefaults::circular_track_color(),
-            indeterminate_track_color:
-                ProgressIndicatorDefaults::circular_indeterminate_track_color(),
+            track_color: ProgressIndicatorDefaults::wavy_track_color(),
+            indeterminate_track_color: ProgressIndicatorDefaults::wavy_track_color(),
             stroke_width: ProgressIndicatorDefaults::CIRCULAR_STROKE_WIDTH,
             stroke_cap: StrokeCap::Round,
             gap_size: ProgressIndicatorDefaults::CIRCULAR_TRACK_ACTIVE_SPACE,
@@ -430,9 +429,37 @@ impl Default for CircularWavyProgressIndicatorConfig {
     }
 }
 
-/// Draws the active arc of the wavy circular indicator as overlapping arc
-/// segments whose radius oscillates between the outer radius and 75% of it,
-/// matching the Compose star-polygon morph extremes.
+/// Radius of the Compose star polygon (outer vertices at `r`, inner at
+/// `inner`, first outer vertex at 12 o'clock) at absolute angle `phi`,
+/// following the straight Cartesian edges between alternating vertices.
+/// `amp_factor` morphs the inner radius via `inner = r * (1 - 0.25 * amp)`.
+fn wavy_radius(phi: f32, r: f32, inner: f32, waves: f32) -> f32 {
+    let half = std::f32::consts::PI / waves;
+    let rel = phi + std::f32::consts::FRAC_PI_2;
+    let k = (rel / half).floor();
+    let frac = rel / half - k;
+    let k_start = k as i64;
+    let point = |vertex: i64| -> (f32, f32) {
+        let ang = -std::f32::consts::FRAC_PI_2 + vertex as f32 * half;
+        let rad = if k_start.rem_euclid(2) == 0 {
+            if vertex == k_start { r } else { inner }
+        } else if vertex == k_start {
+            inner
+        } else {
+            r
+        };
+        (ang.cos() * rad, ang.sin() * rad)
+    };
+    let (ax, ay) = point(k_start);
+    let (bx, by) = point(k_start + 1);
+    let px = ax + (bx - ax) * frac;
+    let py = ay + (by - ay) * frac;
+    (px * px + py * py).sqrt()
+}
+
+/// Draws the active arc of the wavy circular indicator as fine overlapping
+/// arc segments sampling the Compose star-polygon morph (radius between
+/// `r` and `75% * r`), phase-shifted by the wave travel offset.
 #[allow(clippy::too_many_arguments)]
 fn draw_wavy_arc(
     scene: &mut Scene,
@@ -451,7 +478,6 @@ fn draw_wavy_arc(
     if sweep_rad.abs() <= f32::EPSILON {
         return;
     }
-    let depth = r * 0.25 * amp_factor;
     let waves = if wavelength_px > 0.0 {
         ((std::f32::consts::TAU * r) / wavelength_px)
             .round()
@@ -459,8 +485,9 @@ fn draw_wavy_arc(
     } else {
         5.0
     };
+    let inner = r * (1.0 - 0.25 * amp_factor.clamp(0.0, 1.0));
     let wave_len_rad = std::f32::consts::TAU / waves;
-    let step = wave_len_rad / 8.0;
+    let step = wave_len_rad / 12.0;
     let count = (sweep_rad.abs() / step).ceil().max(1.0) as usize;
     for i in 0..count {
         let rel = i as f32 * step;
@@ -469,8 +496,7 @@ fn draw_wavy_arc(
             break;
         }
         let mid = rel + seg_sweep * 0.5;
-        let rad = r - depth
-            * (0.5 - 0.5 * (std::f32::consts::TAU * mid / wave_len_rad - phase_rad).cos());
+        let rad = wavy_radius(start_angle + mid + phase_rad, r, inner, waves);
         let seg_rect = Rect {
             x: cx - rad,
             y: cy - rad,
@@ -559,6 +585,33 @@ pub fn CircularWavyProgressIndicator(
     } else {
         (None, None, None)
     };
+    let amp_target = match val {
+        Some(p) => {
+            if p <= 0.1 || p >= 0.95 {
+                0.0
+            } else {
+                config.amplitude.clamp(0.0, 1.0)
+            }
+        }
+        None => config.amplitude.clamp(0.0, 1.0),
+    };
+    let amp_last = remember_state_with_key(format!("{identity}:wavy-amp-last"), || f32::NAN);
+    let amp_increasing = {
+        let last = *amp_last.borrow();
+        last.is_nan() || amp_target >= last
+    };
+    let amp_easing = if amp_increasing {
+        CubicBezier::new(0.2, 0.0, 0.0, 1.0)
+    } else {
+        CubicBezier::new(0.3, 0.0, 0.8, 0.15)
+    };
+    let animated_amp = animate_f32_from(
+        format!("{identity}:wavy-amp"),
+        amp_target,
+        amp_target,
+        AnimationSpec::tween(Duration::from_millis(500), Easing::Custom(amp_easing)),
+    );
+    *amp_last.borrow_mut() = amp_target;
 
     Box(Modifier::new().size(sz, sz).then(config.modifier).painter(
         move |scene: &mut Scene, rect: Rect, alpha: f32| {
@@ -601,7 +654,7 @@ pub fn CircularWavyProgressIndicator(
                 w: r * 2.0,
                 h: r * 2.0,
             };
-            let base_amp = config.amplitude.clamp(0.0, 1.0);
+            let base_amp = animated_amp;
 
             match val {
                 Some(p) => {
@@ -623,7 +676,7 @@ pub fn CircularWavyProgressIndicator(
                     }
 
                     if p > 0.0 {
-                        let amp_factor = if p <= 0.1 || p >= 0.95 { 0.0 } else { base_amp };
+                        let amp_factor = base_amp;
                         let brush = Brush::Solid(mul_c(config.color));
                         if amp_factor <= f32::EPSILON {
                             scene.nodes.push(SceneNode::Arc {
@@ -653,8 +706,9 @@ pub fn CircularWavyProgressIndicator(
                     }
                 }
                 None => {
-                    let radians =
-                        (global_rotation + additional_rotation) * std::f32::consts::PI / 180.0;
+                    let radians = (global_rotation + additional_rotation + 90.0)
+                        * std::f32::consts::PI
+                        / 180.0;
                     let start_angle = radians;
                     let sweep_rad = sweep_val * std::f32::consts::TAU;
                     let effective_gap = gap_sweep_rad.min(sweep_rad);
@@ -933,6 +987,25 @@ mod tests {
             CircularProgressIndicatorConfig::default().indeterminate_track_color,
             Color::TRANSPARENT
         );
+    }
+
+    #[test]
+    fn wavy_indeterminate_track_defaults_to_theme_track_color() {
+        let config = CircularWavyProgressIndicatorConfig::default();
+        assert_eq!(config.size, Dp(48.0));
+        assert_eq!(config.indeterminate_track_color, config.track_color);
+        assert_ne!(config.indeterminate_track_color, Color::TRANSPARENT);
+    }
+
+    #[test]
+    fn wavy_radius_hits_star_vertices() {
+        let waves = 9.0;
+        let top = -std::f32::consts::FRAC_PI_2;
+        assert!((wavy_radius(top, 20.0, 15.0, waves) - 20.0).abs() < 0.001);
+        let inner_angle = top + std::f32::consts::PI / waves;
+        assert!((wavy_radius(inner_angle, 20.0, 15.0, waves) - 15.0).abs() < 0.001);
+        let mid = wavy_radius(top + std::f32::consts::PI / (2.0 * waves), 20.0, 15.0, waves);
+        assert!(mid > 15.0 && mid < 20.0);
     }
 
     #[test]

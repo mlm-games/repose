@@ -127,6 +127,9 @@ impl ProgressIndicatorDefaults {
     pub fn circular_indeterminate_track_color() -> Color {
         Color::TRANSPARENT
     }
+    pub fn wavy_track_color() -> Color {
+        theme().secondary_container
+    }
     pub const CIRCULAR_INDICATOR_SIZE: Dp = Dp(40.0);
     pub const CIRCULAR_WAVE_SIZE: Dp = Dp(48.0);
     pub const CIRCULAR_WAVE_WAVELENGTH: Dp = Dp(15.0);
