@@ -3,7 +3,7 @@ members = ["crates/*", "examples/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.39.41"
+version = "0.39.42"
 edition = "2024"
 license = "MPL-2.0"
 repository = "https://github.com/mlm-games/repose"
@@ -91,20 +91,20 @@ rustc-hash = "2.1"
 rapidhash = "4.5"
 webbrowser = "1.2"
 
-repose-app = { path = "crates/repose-app", version = "0.39.41" }
-repose-core = { path = "crates/repose-core", version = "0.39.41" }
-repose-ui = { path = "crates/repose-ui", version = "0.39.41" }
-repose-material = { path = "crates/repose-material", version = "0.39.41" }
-repose-canvas = { path = "crates/repose-canvas", version = "0.39.41" }
-repose-navigation = { path = "crates/repose-navigation", version = "0.39.41" }
-repose-devtools = { path = "crates/repose-devtools", version = "0.39.41" }
-repose-text = { path = "crates/repose-text", version = "0.39.41" }
-repose-render-wgpu = { path = "crates/repose-render-wgpu", version = "0.39.41" }
-repose-platform = { path = "crates/repose-platform", version = "0.39.41" }
-repose-tree = { path = "crates/repose-tree", version = "0.39.41" }
-repose-ui-test = { path = "crates/repose-ui-test", version = "0.39.41" }
-repose-docking = { path = "crates/repose-docking", version = "0.39.41" }
-repose-macros = { path = "crates/repose-macros", version = "0.39.41" }
+repose-app = { path = "crates/repose-app", version = "0.39.42" }
+repose-core = { path = "crates/repose-core", version = "0.39.42" }
+repose-ui = { path = "crates/repose-ui", version = "0.39.42" }
+repose-material = { path = "crates/repose-material", version = "0.39.42" }
+repose-canvas = { path = "crates/repose-canvas", version = "0.39.42" }
+repose-navigation = { path = "crates/repose-navigation", version = "0.39.42" }
+repose-devtools = { path = "crates/repose-devtools", version = "0.39.42" }
+repose-text = { path = "crates/repose-text", version = "0.39.42" }
+repose-render-wgpu = { path = "crates/repose-render-wgpu", version = "0.39.42" }
+repose-platform = { path = "crates/repose-platform", version = "0.39.42" }
+repose-tree = { path = "crates/repose-tree", version = "0.39.42" }
+repose-ui-test = { path = "crates/repose-ui-test", version = "0.39.42" }
+repose-docking = { path = "crates/repose-docking", version = "0.39.42" }
+repose-macros = { path = "crates/repose-macros", version = "0.39.42" }
 
 # [patch.crates-io]
 # repose-core = { path = "../repose/crates/repose-core" }
