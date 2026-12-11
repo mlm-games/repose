@@ -38,11 +38,14 @@ fn dots(state: &Rc<PagerState>) -> View {
                 let size = 8.0 + 4.0 * selected;
                 let st = state.clone();
                 Box(Modifier::new()
-                    .size(Dp(size), Dp(size))
-                    .margin(Dp(4.0))
-                    .background(color)
-                    .clip_rounded(Dp(size / 2.0))
+                    .size(Dp(28.0), Dp(28.0))
+                    .align_items(AlignItems::CENTER)
+                    .justify_content(JustifyContent::CENTER)
                     .on_click(move || st.set_page(i)))
+                .child(Box(Modifier::new()
+                    .size(Dp(size), Dp(size))
+                    .background(color)
+                    .clip_rounded(Dp(size / 2.0))))
             })
             .collect::<Vec<_>>(),
     )
