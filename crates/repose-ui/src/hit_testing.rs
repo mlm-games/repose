@@ -812,10 +812,11 @@ mod tests {
             semantics_nodes: Vec::new(),
             focus_chain: Vec::new(),
         };
-        let hit = hit_test_frame(&frame, Vec2 { x: 15.0, y: 15.0 })
-            .expect("a hit at the child rect");
+        let hit =
+            hit_test_frame(&frame, Vec2 { x: 15.0, y: 15.0 }).expect("a hit at the child rect");
         assert_eq!(
-            hit.id, 8,
+            hit.id,
+            8,
             "child (index {}) must win over parent (index {}) at equal z",
             parent_index + 1,
             parent_index

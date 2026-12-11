@@ -27,9 +27,11 @@ fn nested_clickable_child_is_first_hit_over_ancestors() {
     use std::rc::Rc;
     let fired: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(Vec::new()));
     let avatar_fired = fired.clone();
-    let avatar = RBox(Modifier::new().clickable().on_click(move || {
-        avatar_fired.borrow_mut().push("avatar")
-    }))
+    let avatar = RBox(
+        Modifier::new()
+            .clickable()
+            .on_click(move || avatar_fired.borrow_mut().push("avatar")),
+    )
     .child(RBox(Modifier::new().size(Dp(36.0), Dp(36.0))));
     let bubble_fired = fired.clone();
     let bubble_long_fired = fired.clone();
