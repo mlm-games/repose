@@ -267,16 +267,16 @@ pub fn TopBar(current: Route, vm: SettingsVm, compact: bool) -> View {
                 },
                 IconButtonConfig::default(),
             ),
-            Dialog(
-                settings_state.clone(),
-                Modifier::new(),
-                DialogProperties {
-                    ..Default::default()
-                },
-                SettingsPanel(vm),
-            ),
         )),
     )
+    .child(Dialog(
+        settings_state,
+        Modifier::new(),
+        DialogProperties {
+            ..Default::default()
+        },
+        SettingsPanel(vm),
+    ))
 }
 
 fn BrandBlock(current: Route, compact: bool) -> View {
