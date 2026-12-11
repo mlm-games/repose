@@ -2016,11 +2016,13 @@ fn test_scrollbar_image_visuals_preserve_thumb_geometry() {
         .with_fixed_thumb_length(Some(Dp(16.0)))
         .with_track_visuals(ControlVisualSet::default().with_normal(track))
         .with_thumb_visuals(ControlVisualSet::default().with_normal(thumb));
+    let scroll_state = ScrollState::new();
+    scroll_state.set_show_scrollbar(true);
     let scroll = crate::scroll::ScrollArea(
         Modifier::new()
             .size(Dp(100.0), Dp(200.0))
             .scrollbar_style(style),
-        std::rc::Rc::new(ScrollState::new()),
+        std::rc::Rc::new(scroll_state),
         RBox(Modifier::new().size(Dp(100.0), Dp(400.0))),
     );
     let root = scroll;
@@ -2046,11 +2048,13 @@ fn test_scrollbar_image_visuals_preserve_thumb_geometry() {
     assert_eq!(images[1].0.h, 16.0);
     assert!(hits.iter().any(|hit| hit.rect.h == 16.0));
 
+    let default_state = ScrollState::new();
+    default_state.set_show_scrollbar(true);
     let default_scroll = crate::scroll::ScrollArea(
         Modifier::new()
             .size(Dp(100.0), Dp(200.0))
             .scrollbar_style(ScrollbarStyle::default().with_fade_enabled(false)),
-        std::rc::Rc::new(ScrollState::new()),
+        std::rc::Rc::new(default_state),
         RBox(Modifier::new().size(Dp(100.0), Dp(400.0))),
     );
     let mut engine = LayoutEngine::new();
@@ -3286,6 +3290,74 @@ fn pager_height_modifier_sizes_pager_and_keeps_controls_below() {
         ),
         RBox(Modifier::new().height(Dp(48.0)).background(controls_color)),
     ));
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (400, 800),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let find = |scene: &Scene, color: Color| {
+        scene.nodes.iter().find_map(|node| match node {
+            SceneNode::Rect {
+                rect,
+                brush: Brush::Solid(c),
+                ..
+            } if *c == color => Some(*rect),
+            _ => None,
+        })
+    };
+    let face_rect = find(&scene, face).expect("page face painted");
+    let controls_rect = find(&scene, controls_color).expect("controls painted");
+    assert!(
+        (face_rect.h - 200.0).abs() < 1.0,
+        "face height {} (y={})",
+        face_rect.h,
+        face_rect.y
+    );
+    assert!(
+        controls_rect.y >= face_rect.y + face_rect.h - 1.0,
+        "controls y {} overlaps face bottom {}",
+        controls_rect.y,
+        face_rect.y + face_rect.h
+    );
+}
+
+#[test]
+fn pager_height_in_demo_section_nesting() {
+    use crate::pager::{HorizontalPager, PagerConfig, PagerState};
+    use std::rc::Rc;
+
+    let face = Color::from_rgb(255, 0, 0);
+    let controls_color = Color::from_rgb(0, 0, 255);
+    let state = Rc::new(PagerState::new(3));
+    let pager = HorizontalPager(
+        "probe2",
+        state,
+        move |_p| RBox(Modifier::new().fill_max_size().background(face)),
+        PagerConfig {
+            modifier: Modifier::new()
+                .fill_max_size()
+                .height(Dp(200.0))
+                .margin(Dp(8.0)),
+            ..Default::default()
+        },
+    );
+    let body = Column(Modifier::new().fill_max_size()).child((
+        RBox(Modifier::new().height(Dp(28.0))),
+        pager,
+        RBox(Modifier::new().height(Dp(48.0)).background(controls_color)),
+    ));
+    let card = RBox(Modifier::new().fill_max_width().padding(Dp(24.0))).child(
+        Column(
+            Modifier::new()
+                .fill_max_size()
+                .align_items(AlignItems::STRETCH),
+        )
+        .child(body),
+    );
+    let root = Column(Modifier::new().fill_max_width().gap(Dp(8.0)))
+        .child((RBox(Modifier::new().height(Dp(28.0))), card));
     let (scene, _, _) = LayoutEngine::new().layout_frame(
         &root,
         (400, 800),
