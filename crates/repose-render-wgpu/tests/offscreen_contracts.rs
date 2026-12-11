@@ -717,7 +717,11 @@ fn dashed_border_leaves_gaps_along_the_perimeter() {
     };
     let px = off.render_rgba(&scene, None).expect("render");
     let alpha = |x: usize, y: usize| px[(y * 32 + x) * 4 + 3];
-    assert!(alpha(1, 1) > 200, "dash should start on, got {}", alpha(1, 1));
+    assert!(
+        alpha(1, 1) > 200,
+        "dash should start on, got {}",
+        alpha(1, 1)
+    );
     assert_eq!(alpha(5, 1), 0, "gap expected at x=5");
     assert!(
         alpha(9, 1) > 200,
