@@ -14,8 +14,11 @@ pub type ExpandFrom = f32;
 /// Describes how content enters the screen.
 #[derive(Clone, Debug)]
 pub enum EnterTransition {
-    /// Fade from alpha 0 to 1. `spec` overrides the config spec when set.
-    FadeIn { spec: Option<AnimationSpec> },
+    /// Fade from `initial_alpha` to 1. `spec` overrides the config spec when set.
+    FadeIn {
+        spec: Option<AnimationSpec>,
+        initial_alpha: f32,
+    },
     /// Slide from the given offset (dx, dy in [`Dp`]) to position (0,0).
     SlideIn {
         offset_x: Dp,
@@ -62,7 +65,10 @@ impl Default for EnterTransition {
 
 impl EnterTransition {
     pub fn fade_in() -> Self {
-        Self::FadeIn { spec: None }
+        Self::FadeIn {
+            spec: None,
+            initial_alpha: 0.0,
+        }
     }
     pub fn expand_vertically() -> Self {
         Self::ExpandVertically {
@@ -265,7 +271,19 @@ impl std::ops::Add for ExitTransition {
 /// Compose `fadeIn(animationSpec)`.
 #[allow(non_snake_case)]
 pub fn fadeIn(spec: AnimationSpec) -> EnterTransition {
-    EnterTransition::FadeIn { spec: Some(spec) }
+    EnterTransition::FadeIn {
+        spec: Some(spec),
+        initial_alpha: 0.0,
+    }
+}
+
+/// Compose `fadeIn(animationSpec, initialAlpha)`.
+#[allow(non_snake_case)]
+pub fn fadeInFrom(spec: AnimationSpec, initial_alpha: f32) -> EnterTransition {
+    EnterTransition::FadeIn {
+        spec: Some(spec),
+        initial_alpha,
+    }
 }
 
 /// Compose `fadeOut(animationSpec)`.
@@ -687,10 +705,13 @@ fn apply_enter(
     single: bool,
 ) -> View {
     match enter {
-        EnterTransition::FadeIn { spec: vspec } => {
+        EnterTransition::FadeIn {
+            spec: vspec,
+            initial_alpha,
+        } => {
             let val = animate_f32_from(
                 format!("{key}:v{version}:enter:fade"),
-                0.0,
+                *initial_alpha,
                 1.0,
                 spec_or(*vspec, spec),
             );

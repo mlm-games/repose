@@ -4,8 +4,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use repose_core::*;
+use repose_ui::anim_ext::{
+    AnimatedVisibility, AnimatedVisibilityConfig, expandVertically, fadeInFrom, fadeOut,
+    shrinkVertically,
+};
 use repose_ui::{
-    Box, Column, Row, Spacer, Text, TextStyle, ViewExt,
+    Box, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack,
     anim::{animate_color, animate_f32_from},
 };
 
@@ -729,295 +733,308 @@ pub fn DatePicker(
             Modifier::new().fill_max_width(),
             None,
         ))
-    } else if year_open {
-        let sel_bg = config.colors.year_selected_container_color;
-        let sel_fg = config.colors.year_selected_content_color;
-        let unsel_fg = config.colors.year_unselected_content_color;
-        let border_color = config.colors.today_border_color;
-        let current_year = today.0;
-        let years: Vec<i32> = (YEAR_RANGE_FIRST..=YEAR_RANGE_LAST).collect();
-        let rows: Vec<View> = years
-            .chunks(3)
-            .map(|chunk| {
-                let cells: Vec<View> = chunk
-                    .iter()
-                    .map(|&y| {
-                        let selected = y == year;
-                        let s = state.clone();
-                        let yp = year_picker_open.clone();
-                        let mut m = Modifier::new()
-                            .size(
-                                DatePickerDefaults::YEAR_CELL_WIDTH,
-                                DatePickerDefaults::YEAR_CELL_HEIGHT,
-                            )
-                            .background(if selected { sel_bg } else { Color::TRANSPARENT })
-                            .clip_rounded(DatePickerDefaults::YEAR_CELL_HEIGHT * 0.5)
-                            .align_items(AlignItems::CENTER)
-                            .justify_content(JustifyContent::CENTER)
-                            .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
-                                color: Some(theme().on_surface),
-                                bounded: true,
-                                ..Default::default()
-                            }))
-                            .clickable()
-                            .on_click(move || {
-                                s.set_year(y);
-                                yp.set_neq(false);
-                            })
-                            .semantics(Semantics {
-                                role: Role::Button,
-                                label: Some(l10n::get_with_arg(
-                                    MaterialString::DatePickerNavigateToYearDescription,
-                                    &y.to_string(),
-                                )),
-                                enabled: true,
-                                selected: Some(selected),
-                                ..Default::default()
-                            });
-                        if y == current_year && !selected {
-                            m = m.border(
-                                DatePickerDefaults::TODAY_BORDER_WIDTH,
-                                border_color,
-                                DatePickerDefaults::YEAR_CELL_HEIGHT * 0.5,
-                            );
-                        }
-                        Box(m).child(
-                            Text(y.to_string())
-                                .size(th.typography.body_large)
-                                .color(if selected { sel_fg } else { unsel_fg }),
-                        )
-                    })
-                    .collect();
-                Row(Modifier::new()
-                    .fill_max_width()
-                    .justify_content(JustifyContent::SPACE_EVENLY))
-                .with_children(cells)
-            })
-            .collect();
-        repose_ui::scroll::ScrollArea(
-            Modifier::new().fill_max_width().height(Dp(336.0)),
-            year_scroll.clone(),
-            Column(
-                Modifier::new()
-                    .fill_max_width()
-                    .semantics(
-                        Semantics::new(Role::Container).with_pane_title(l10n::get(
-                            MaterialString::DatePickerYearPickerPaneTitle,
-                        )),
-                    )
-                    .gap(Dp(16.0))
-                    .padding_values(PaddingValues {
-                        top: Dp(4.0),
-                        bottom: Dp(4.0),
-                        ..PaddingValues::default()
-                    }),
-            )
-            .child(rows),
-        )
     } else {
-        Column(
-            Modifier::new()
-                .fill_max_width()
-                .offset(Dp(total_offset), Dp(0.0))
-                .on_pointer_down({
-                    let drag_start = drag_start.clone();
-                    let drag_last = drag_last.clone();
-                    let drag_first = drag_first.clone();
-                    let drag_x = drag_x.clone();
-                    let dragging = dragging.clone();
-                    let was_touch = was_touch.clone();
-                    let start_drag_watch = start_drag_watch.clone();
-                    move |e: PointerEvent| {
-                        drag_start.set(e.position.x);
-                        drag_first.set((e.position.x, web_time::Instant::now()));
-                        drag_last.set((e.position.x, web_time::Instant::now()));
-                        drag_x.set(0.0);
-                        was_touch.set(repose_core::scroll::touch_gesture_active());
-                        dragging.set(true);
-                        start_drag_watch();
-                    }
-                })
-                .on_pointer_move({
-                    let drag_start = drag_start.clone();
-                    let drag_last = drag_last.clone();
-                    let drag_first = drag_first.clone();
-                    let drag_x = drag_x.clone();
-                    let dragging = dragging.clone();
-                    let was_touch = was_touch.clone();
-                    let start_drag_watch = start_drag_watch.clone();
-                    move |e: PointerEvent| {
-                        if !*dragging.get() {
-                            if repose_core::scroll::touch_gesture_active() {
-                                was_touch.set(true);
-                                dragging.set(true);
-                                drag_start.set(e.position.x);
-                                drag_first.set((e.position.x, web_time::Instant::now()));
-                                drag_last.set((e.position.x, web_time::Instant::now()));
-                                drag_x.set(0.0);
-                                start_drag_watch();
-                            }
-                            return;
-                        }
-                        let start = *drag_start.get();
-                        let page_w_px = Dp(336.0).to_px().0;
-                        drag_x.set((e.position.x - start).clamp(-page_w_px, page_w_px));
-                        drag_last.set((e.position.x, web_time::Instant::now()));
-                    }
-                })
-                .on_pointer_up({
-                    let drag_last = drag_last.clone();
-                    let finish_drag = finish_drag.clone();
-                    move |e: PointerEvent| {
-                        drag_last.set((e.position.x, web_time::Instant::now()));
-                        finish_drag(true);
-                    }
-                })
-                .on_pointer_cancel({
-                    let finish_drag = finish_drag.clone();
-                    move |_e: PointerEvent| {
-                        finish_drag(false);
-                    }
-                }),
-        )
-        .child({
-            let slot = Dp(48.0);
-            let mut rows: Vec<View> = Vec::new();
-            let dow_headers: Vec<View> = l10n::weekday_headers(true)
-                .into_iter()
-                .map(|d| {
-                    Box(Modifier::new()
-                        .size(slot, slot)
-                        .align_items(AlignItems::CENTER)
-                        .justify_content(JustifyContent::CENTER))
-                    .child(
-                        Text(d.to_string())
-                            .size(th.typography.body_large)
-                            .color(config.colors.weekday_color),
-                    )
-                })
-                .collect();
-            rows.push(
-                Row(Modifier::new()
-                    .fill_max_width()
-                    .height(slot)
-                    .justify_content(JustifyContent::SPACE_EVENLY))
-                .with_children(dow_headers),
-            );
-
-            for w in 0..6u32 {
-                let mut week: Vec<View> = Vec::new();
-                for d in 0..7u32 {
-                    let cell_idx = w * 7 + d;
-                    if cell_idx < start_dow {
-                        week.push(Box(Modifier::new().size(slot, slot)));
-                    } else {
-                        let day_num = (cell_idx - start_dow + 1) as i32;
-                        if day_num <= dim as i32 {
-                            let is_selected = day_num == day as i32;
-                            let is_today =
-                                today.0 == year && today.1 == month && today.2 == day_num as u32;
+        let year_picker: View = {
+            let sel_bg = config.colors.year_selected_container_color;
+            let sel_fg = config.colors.year_selected_content_color;
+            let unsel_fg = config.colors.year_unselected_content_color;
+            let border_color = config.colors.today_border_color;
+            let current_year = today.0;
+            let years: Vec<i32> = (YEAR_RANGE_FIRST..=YEAR_RANGE_LAST).collect();
+            let rows: Vec<View> = years
+                .chunks(3)
+                .map(|chunk| {
+                    let cells: Vec<View> = chunk
+                        .iter()
+                        .map(|&y| {
+                            let selected = y == year;
                             let s = state.clone();
-                            let day_value = format!("{year:04}-{month:02}-{day_num:02}");
-                            let day_label = if is_today {
-                                format!(
-                                    "{day_num}, {}",
-                                    l10n::get(MaterialString::DatePickerTodayDescription)
-                                )
-                            } else {
-                                format!("{day_num}")
-                            };
-                            let day_color = if is_selected {
-                                config.colors.selected_day_color
-                            } else if is_today {
-                                config.colors.today_content_color
-                            } else {
-                                config.colors.day_color
-                            };
-                            let cell_bg = animate_color(
-                                s.key(&format!("bg-{}-{}-{}", year, month, day_num)),
-                                if is_selected {
-                                    config.colors.selected_day_container_color
-                                } else {
-                                    Color::TRANSPARENT
-                                },
-                                th.motion.color,
-                            );
-                            let cell_fg = animate_color(
-                                s.key(&format!("fg-{}-{}-{}", year, month, day_num)),
-                                day_color,
-                                th.motion.color,
-                            );
-                            let mut cell_mod = Modifier::new()
+                            let yp = year_picker_open.clone();
+                            let mut m = Modifier::new()
                                 .size(
-                                    DatePickerDefaults::DATE_CELL_SIZE,
-                                    DatePickerDefaults::DATE_CELL_SIZE,
+                                    DatePickerDefaults::YEAR_CELL_WIDTH,
+                                    DatePickerDefaults::YEAR_CELL_HEIGHT,
                                 )
-                                .background(cell_bg)
-                                .clip_rounded(DatePickerDefaults::DATE_CELL_SIZE * 0.5)
+                                .background(if selected { sel_bg } else { Color::TRANSPARENT })
+                                .clip_rounded(DatePickerDefaults::YEAR_CELL_HEIGHT * 0.5)
+                                .align_items(AlignItems::CENTER)
+                                .justify_content(JustifyContent::CENTER)
                                 .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
                                     color: Some(theme().on_surface),
                                     bounded: true,
                                     ..Default::default()
                                 }))
-                                .align_items(AlignItems::CENTER)
-                                .justify_content(JustifyContent::CENTER)
                                 .clickable()
                                 .on_click(move || {
-                                    let (y, m, _) = s.selected_date();
-                                    s.set_date(y, m, day_num as u32);
+                                    s.set_year(y);
+                                    yp.set_neq(false);
                                 })
                                 .semantics(Semantics {
                                     role: Role::Button,
-                                    label: Some(day_label),
+                                    label: Some(l10n::get_with_arg(
+                                        MaterialString::DatePickerNavigateToYearDescription,
+                                        &y.to_string(),
+                                    )),
                                     enabled: true,
-                                    selected: Some(is_selected),
-                                    value: Some(day_value),
+                                    selected: Some(selected),
                                     ..Default::default()
                                 });
-                            if is_today && !is_selected {
-                                cell_mod = cell_mod.border(
+                            if y == current_year && !selected {
+                                m = m.border(
                                     DatePickerDefaults::TODAY_BORDER_WIDTH,
-                                    config.colors.today_border_color,
-                                    DatePickerDefaults::DATE_CELL_SIZE * 0.5,
+                                    border_color,
+                                    DatePickerDefaults::YEAR_CELL_HEIGHT * 0.5,
                                 );
                             }
-                            week.push(
-                                Box(Modifier::new()
-                                    .size(slot, slot)
-                                    .align_items(AlignItems::CENTER)
-                                    .justify_content(JustifyContent::CENTER))
-                                .child(
-                                    Box(cell_mod).child(
-                                        Text(day_num.to_string())
-                                            .size(th.typography.body_large)
-                                            .color(cell_fg),
-                                    ),
-                                ),
-                            );
-                        } else {
-                            week.push(Box(Modifier::new().size(slot, slot)));
+                            Box(m).child(
+                                Text(y.to_string())
+                                    .size(th.typography.body_large)
+                                    .color(if selected { sel_fg } else { unsel_fg }),
+                            )
+                        })
+                        .collect();
+                    Row(Modifier::new()
+                        .fill_max_width()
+                        .justify_content(JustifyContent::SPACE_EVENLY))
+                    .with_children(cells)
+                })
+                .collect();
+            repose_ui::scroll::ScrollArea(
+                Modifier::new().fill_max_width().height(Dp(336.0)),
+                year_scroll.clone(),
+                Column(
+                    Modifier::new()
+                        .fill_max_width()
+                        .semantics(Semantics::new(Role::Container).with_pane_title(l10n::get(
+                            MaterialString::DatePickerYearPickerPaneTitle,
+                        )))
+                        .gap(Dp(16.0))
+                        .padding_values(PaddingValues {
+                            top: Dp(4.0),
+                            bottom: Dp(4.0),
+                            ..PaddingValues::default()
+                        }),
+                )
+                .child(rows),
+            )
+        };
+        let calendar: View = {
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .offset(Dp(total_offset), Dp(0.0))
+                    .on_pointer_down({
+                        let drag_start = drag_start.clone();
+                        let drag_last = drag_last.clone();
+                        let drag_first = drag_first.clone();
+                        let drag_x = drag_x.clone();
+                        let dragging = dragging.clone();
+                        let was_touch = was_touch.clone();
+                        let start_drag_watch = start_drag_watch.clone();
+                        move |e: PointerEvent| {
+                            drag_start.set(e.position.x);
+                            drag_first.set((e.position.x, web_time::Instant::now()));
+                            drag_last.set((e.position.x, web_time::Instant::now()));
+                            drag_x.set(0.0);
+                            was_touch.set(repose_core::scroll::touch_gesture_active());
+                            dragging.set(true);
+                            start_drag_watch();
                         }
-                    }
-                }
+                    })
+                    .on_pointer_move({
+                        let drag_start = drag_start.clone();
+                        let drag_last = drag_last.clone();
+                        let drag_first = drag_first.clone();
+                        let drag_x = drag_x.clone();
+                        let dragging = dragging.clone();
+                        let was_touch = was_touch.clone();
+                        let start_drag_watch = start_drag_watch.clone();
+                        move |e: PointerEvent| {
+                            if !*dragging.get() {
+                                if repose_core::scroll::touch_gesture_active() {
+                                    was_touch.set(true);
+                                    dragging.set(true);
+                                    drag_start.set(e.position.x);
+                                    drag_first.set((e.position.x, web_time::Instant::now()));
+                                    drag_last.set((e.position.x, web_time::Instant::now()));
+                                    drag_x.set(0.0);
+                                    start_drag_watch();
+                                }
+                                return;
+                            }
+                            let start = *drag_start.get();
+                            let page_w_px = Dp(336.0).to_px().0;
+                            drag_x.set((e.position.x - start).clamp(-page_w_px, page_w_px));
+                            drag_last.set((e.position.x, web_time::Instant::now()));
+                        }
+                    })
+                    .on_pointer_up({
+                        let drag_last = drag_last.clone();
+                        let finish_drag = finish_drag.clone();
+                        move |e: PointerEvent| {
+                            drag_last.set((e.position.x, web_time::Instant::now()));
+                            finish_drag(true);
+                        }
+                    })
+                    .on_pointer_cancel({
+                        let finish_drag = finish_drag.clone();
+                        move |_e: PointerEvent| {
+                            finish_drag(false);
+                        }
+                    }),
+            )
+            .child({
+                let slot = Dp(48.0);
+                let mut rows: Vec<View> = Vec::new();
+                let dow_headers: Vec<View> = l10n::weekday_headers(true)
+                    .into_iter()
+                    .map(|d| {
+                        Box(Modifier::new()
+                            .size(slot, slot)
+                            .align_items(AlignItems::CENTER)
+                            .justify_content(JustifyContent::CENTER))
+                        .child(
+                            Text(d.to_string())
+                                .size(th.typography.body_large)
+                                .color(config.colors.weekday_color),
+                        )
+                    })
+                    .collect();
                 rows.push(
                     Row(Modifier::new()
                         .fill_max_width()
                         .height(slot)
                         .justify_content(JustifyContent::SPACE_EVENLY))
-                    .with_children(week),
+                    .with_children(dow_headers),
                 );
-            }
-            rows
-        })
+
+                for w in 0..6u32 {
+                    let mut week: Vec<View> = Vec::new();
+                    for d in 0..7u32 {
+                        let cell_idx = w * 7 + d;
+                        if cell_idx < start_dow {
+                            week.push(Box(Modifier::new().size(slot, slot)));
+                        } else {
+                            let day_num = (cell_idx - start_dow + 1) as i32;
+                            if day_num <= dim as i32 {
+                                let is_selected = day_num == day as i32;
+                                let is_today = today.0 == year
+                                    && today.1 == month
+                                    && today.2 == day_num as u32;
+                                let s = state.clone();
+                                let day_value = format!("{year:04}-{month:02}-{day_num:02}");
+                                let day_label = if is_today {
+                                    format!(
+                                        "{day_num}, {}",
+                                        l10n::get(MaterialString::DatePickerTodayDescription)
+                                    )
+                                } else {
+                                    format!("{day_num}")
+                                };
+                                let day_color = if is_selected {
+                                    config.colors.selected_day_color
+                                } else if is_today {
+                                    config.colors.today_content_color
+                                } else {
+                                    config.colors.day_color
+                                };
+                                let cell_bg = animate_color(
+                                    s.key(&format!("bg-{}-{}-{}", year, month, day_num)),
+                                    if is_selected {
+                                        config.colors.selected_day_container_color
+                                    } else {
+                                        Color::TRANSPARENT
+                                    },
+                                    th.motion.color,
+                                );
+                                let cell_fg = animate_color(
+                                    s.key(&format!("fg-{}-{}-{}", year, month, day_num)),
+                                    day_color,
+                                    th.motion.color,
+                                );
+                                let mut cell_mod = Modifier::new()
+                                    .size(
+                                        DatePickerDefaults::DATE_CELL_SIZE,
+                                        DatePickerDefaults::DATE_CELL_SIZE,
+                                    )
+                                    .background(cell_bg)
+                                    .clip_rounded(DatePickerDefaults::DATE_CELL_SIZE * 0.5)
+                                    .indication(crate::ripple::ripple(
+                                        crate::ripple::RippleConfig {
+                                            color: Some(theme().on_surface),
+                                            bounded: true,
+                                            ..Default::default()
+                                        },
+                                    ))
+                                    .align_items(AlignItems::CENTER)
+                                    .justify_content(JustifyContent::CENTER)
+                                    .clickable()
+                                    .on_click(move || {
+                                        let (y, m, _) = s.selected_date();
+                                        s.set_date(y, m, day_num as u32);
+                                    })
+                                    .semantics(Semantics {
+                                        role: Role::Button,
+                                        label: Some(day_label),
+                                        enabled: true,
+                                        selected: Some(is_selected),
+                                        value: Some(day_value),
+                                        ..Default::default()
+                                    });
+                                if is_today && !is_selected {
+                                    cell_mod = cell_mod.border(
+                                        DatePickerDefaults::TODAY_BORDER_WIDTH,
+                                        config.colors.today_border_color,
+                                        DatePickerDefaults::DATE_CELL_SIZE * 0.5,
+                                    );
+                                }
+                                week.push(
+                                    Box(Modifier::new()
+                                        .size(slot, slot)
+                                        .align_items(AlignItems::CENTER)
+                                        .justify_content(JustifyContent::CENTER))
+                                    .child(
+                                        Box(cell_mod).child(
+                                            Text(day_num.to_string())
+                                                .size(th.typography.body_large)
+                                                .color(cell_fg),
+                                        ),
+                                    ),
+                                );
+                            } else {
+                                week.push(Box(Modifier::new().size(slot, slot)));
+                            }
+                        }
+                    }
+                    rows.push(
+                        Row(Modifier::new()
+                            .fill_max_width()
+                            .height(slot)
+                            .justify_content(JustifyContent::SPACE_EVENLY))
+                        .with_children(week),
+                    );
+                }
+                rows
+            })
+        };
+        ZStack(Modifier::new().fill_max_width()).child((
+            calendar,
+            AnimatedVisibility(
+                year_open,
+                year_picker,
+                AnimatedVisibilityConfig {
+                    key: state.key("year-picker-anim"),
+                    spec: th.motion.default_effects,
+                    enter: expandVertically(th.motion.default_effects)
+                        + fadeInFrom(th.motion.default_effects, 0.6),
+                    exit: shrinkVertically(th.motion.default_effects)
+                        + fadeOut(th.motion.fast_effects),
+                },
+            ),
+        ))
     };
 
-    let mode_key = if is_input_mode {
-        "input"
-    } else if year_open {
-        "years"
-    } else {
-        "calendar"
-    };
+    let mode_key = if is_input_mode { "input" } else { "calendar" };
     let fade_counter = remember_mutable_with_key(state.key("fade-count"), || 0i32);
     let prev_mode = remember_mutable_with_key(state.key("prev-mode"), || String::new());
     let current_mode = prev_mode.get().clone();

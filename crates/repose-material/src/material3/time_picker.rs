@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use repose_core::*;
+use repose_ui::anim_ext::{Crossfade, CrossfadeConfig};
 use repose_ui::{Box, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack, anim::animate_f32};
 
 use super::l10n::{self, MaterialString};
@@ -379,11 +380,6 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
     let scale = dial_size / 256.0;
     let outer = 101.0 * scale;
     let inner = 69.0 * scale;
-    let angle = |value: u32| (value % divisions) as f32 * std::f32::consts::TAU / divisions as f32;
-    let point = |value: u32, radius: f32| {
-        let (x, y) = angle(value).sin_cos();
-        (x * radius, -y * radius)
-    };
     let (sel_value, sel_radius) = match mode {
         DialMode::Hour12 => (display_hour_val % 12, outer),
         DialMode::Hour24 => (hour24 % 12, if hour24 >= 12 { inner } else { outer }),
@@ -461,86 +457,111 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
         tick_selected: bool,
         logic: u32,
     }
-    let labels: Vec<DialLabel> = match mode {
-        DialMode::Hour12 => (0..12)
-            .map(|v| DialLabel {
-                pos: v,
-                text: if v == 0 { "12".into() } else { v.to_string() },
-                radius: outer,
-                tick_selected: v == display_hour_val % 12,
-                logic: v,
-            })
-            .collect(),
-        DialMode::Hour24 => (0..24)
-            .map(|v| DialLabel {
-                pos: v % 12,
-                text: if v == 0 { "12".into() } else { v.to_string() },
-                radius: if v >= 12 { inner } else { outer },
-                tick_selected: v == hour24,
-                logic: v,
-            })
-            .collect(),
-        DialMode::Minute => (0..60)
-            .step_by(5)
-            .map(|v| DialLabel {
-                pos: v,
-                text: v.to_string(),
-                radius: outer,
-                tick_selected: ((minute + 2) / 5 * 5) % 60 == v,
-                logic: v,
-            })
-            .collect(),
-    };
-    for label in labels {
-        let (lx, ly) = point(label.pos, label.radius);
-        let st = state.clone();
-        let logic = label.logic;
-        face.push(
-            Box(Modifier::new()
-                .size(Dp(48.0), Dp(48.0))
-                .absolute()
-                .inset(
-                    Some(Dp(center - 24.0 + lx)),
-                    Some(Dp(center - 24.0 + ly)),
-                    None,
-                    None,
-                )
-                .content_alignment(Alignment::Center)
-                .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
-                    color: Some(colors.clock_dial_unselected_content_color),
-                    radius: Some(Dp(24.0)),
-                    bounded: true,
-                    ..Default::default()
-                }))
-                .clickable()
-                .on_click(move || match mode {
-                    DialMode::Hour12 => {
-                        st.set_hour(logic);
-                        st.selected_field.set_neq(TimePickerField::Minute);
-                    }
-                    DialMode::Hour24 => {
-                        st.set_period(logic < 12);
-                        st.set_hour(logic);
-                        st.selected_field.set_neq(TimePickerField::Minute);
-                    }
-                    DialMode::Minute => st.set_minute(logic),
+    let cf_state = state.clone();
+    let cf_colors = colors.clone();
+    let labels_layer = move |m: DialMode| -> View {
+        let st = cf_state.clone();
+        let colors = cf_colors.clone();
+        let divisions: u32 = if m == DialMode::Minute { 60 } else { 12 };
+        let angle =
+            |value: u32| (value % divisions) as f32 * std::f32::consts::TAU / divisions as f32;
+        let point = |value: u32, radius: f32| {
+            let (x, y) = angle(value).sin_cos();
+            (x * radius, -y * radius)
+        };
+        let labels: Vec<DialLabel> = match m {
+            DialMode::Hour12 => (0..12)
+                .map(|v| DialLabel {
+                    pos: v,
+                    text: if v == 0 { "12".into() } else { v.to_string() },
+                    radius: outer,
+                    tick_selected: v == display_hour_val % 12,
+                    logic: v,
                 })
-                .semantics(Semantics {
-                    role: Role::Button,
-                    label: Some(label.text.clone()),
-                    selected: Some(label.tick_selected),
-                    enabled: true,
-                    ..Default::default()
-                }))
-            .child(Text(label.text).size(theme().typography.body_large).color(
-                if label.tick_selected {
-                    colors.clock_dial_selected_content_color
-                } else {
-                    colors.clock_dial_unselected_content_color
-                },
-            )),
-        );
-    }
+                .collect(),
+            DialMode::Hour24 => (0..24)
+                .map(|v| DialLabel {
+                    pos: v % 12,
+                    text: if v == 0 { "12".into() } else { v.to_string() },
+                    radius: if v >= 12 { inner } else { outer },
+                    tick_selected: v == hour24,
+                    logic: v,
+                })
+                .collect(),
+            DialMode::Minute => (0..60)
+                .step_by(5)
+                .map(|v| DialLabel {
+                    pos: v,
+                    text: v.to_string(),
+                    radius: outer,
+                    tick_selected: ((minute + 2) / 5 * 5) % 60 == v,
+                    logic: v,
+                })
+                .collect(),
+        };
+        let mut layer: Vec<View> = Vec::new();
+        for label in labels {
+            let (lx, ly) = point(label.pos, label.radius);
+            let st = st.clone();
+            let logic = label.logic;
+            layer.push(
+                Box(Modifier::new()
+                    .size(Dp(48.0), Dp(48.0))
+                    .absolute()
+                    .inset(
+                        Some(Dp(center - 24.0 + lx)),
+                        Some(Dp(center - 24.0 + ly)),
+                        None,
+                        None,
+                    )
+                    .content_alignment(Alignment::Center)
+                    .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+                        color: Some(colors.clock_dial_unselected_content_color),
+                        radius: Some(Dp(24.0)),
+                        bounded: true,
+                        ..Default::default()
+                    }))
+                    .clickable()
+                    .on_click(move || match m {
+                        DialMode::Hour12 => {
+                            st.set_hour(logic);
+                            st.selected_field.set_neq(TimePickerField::Minute);
+                        }
+                        DialMode::Hour24 => {
+                            st.set_period(logic < 12);
+                            st.set_hour(logic);
+                            st.selected_field.set_neq(TimePickerField::Minute);
+                        }
+                        DialMode::Minute => st.set_minute(logic),
+                    })
+                    .semantics(Semantics {
+                        role: Role::Button,
+                        label: Some(label.text.clone()),
+                        selected: Some(label.tick_selected),
+                        enabled: true,
+                        ..Default::default()
+                    }))
+                .child(
+                    Text(label.text).size(theme().typography.body_large).color(
+                        if label.tick_selected {
+                            colors.clock_dial_selected_content_color
+                        } else {
+                            colors.clock_dial_unselected_content_color
+                        },
+                    ),
+                ),
+            );
+        }
+        ZStack(Modifier::new().size(Dp(dial_size), Dp(dial_size))).with_children(layer)
+    };
+    face.push(Crossfade(
+        mode,
+        CrossfadeConfig {
+            key: state.key("dial-crossfade"),
+            spec: theme().motion.default_effects,
+        },
+        labels_layer,
+    ));
 
     let active_pointer = remember(|| Cell::new(None::<(PointerId, Vec2, bool)>));
     let center_px = Dp(dial_size / 2.0).to_px().0;
