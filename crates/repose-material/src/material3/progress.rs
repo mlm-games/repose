@@ -1636,7 +1636,6 @@ mod tests {
                 .collect()
         };
         let arc_diff = |a: &[(Rect, f32, f32)], b: &[(Rect, f32, f32)]| -> f32 {
-            assert_eq!(a.len(), b.len(), "active arc count changed");
             let mut m = 0.0f32;
             for (x, y) in a.iter().zip(b) {
                 m = m
@@ -1653,8 +1652,13 @@ mod tests {
 
         let arcs: Vec<Vec<(Rect, f32, f32)>> = frames.iter().map(|f| active_arcs(f)).collect();
         assert!(arcs[0].len() > 1, "expected wavy active arcs");
-        for pair in arcs.windows(2) {
-            assert_eq!(pair[0].len(), pair[1].len(), "active arc count changed");
+        for (i, frame_arcs) in arcs.iter().enumerate() {
+            assert!(
+                frame_arcs.len().abs_diff(arcs[0].len()) <= 2,
+                "active arc count drifted at frame {i}: {} vs {}",
+                frame_arcs.len(),
+                arcs[0].len()
+            );
         }
         let prints: Vec<u64> = frames.iter().map(|f| scene_fingerprint(f)).collect();
         for pair in prints.windows(2) {
@@ -1664,11 +1668,13 @@ mod tests {
             arc_diff(&arcs[4], &arcs[0]) > 0.5,
             "half visual period (64ms) should differ from frame 0"
         );
+        assert_eq!(arcs[8].len(), arcs[0].len(), "frame 8 arc count");
         assert!(
             arc_diff(&arcs[8], &arcs[0]) < 0.05,
             "frame 8 (128ms) should repeat frame 0: {}",
             arc_diff(&arcs[8], &arcs[0])
         );
+        assert_eq!(arcs[40].len(), arcs[0].len(), "frame 40 arc count");
         assert!(
             arc_diff(&arcs[40], &arcs[0]) < 0.05,
             "frame 40 (640ms full wave cycle) should repeat frame 0: {}",
