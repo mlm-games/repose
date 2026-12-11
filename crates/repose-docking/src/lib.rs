@@ -2094,4 +2094,77 @@ mod ui_tests {
             ui.frame().scene.nodes.len()
         );
     }
+
+    #[test]
+    fn split_layout_variants() {
+        use repose_ui::scroll::{ScrollArea, remember_scroll_state};
+
+        let red = Color::from_rgb(255, 0, 0);
+        let blue = Color::from_rgb(0, 0, 255);
+        let mut diags: Vec<String> = Vec::new();
+
+        {
+            let state = Rc::new(RefCell::new(DockState::new_with_tabs(vec![1, 2])));
+            let st = state.clone();
+            let ui = UiTest::new((400, 300), move || {
+                DockArea(
+                    "var1",
+                    Modifier::new().size(Dp(400.0), Dp(300.0)),
+                    st.clone(),
+                    vec![
+                        test_panel(1, "First", Color::from_rgb(255, 0, 0)),
+                        test_panel(2, "Second", Color::from_rgb(0, 0, 255)),
+                    ],
+                    DockCallbacks::default(),
+                )
+            });
+            let root_id = state.borrow().root.id;
+            assert!(state.borrow_mut().dock_panel(root_id, DropZone::Left, 2));
+            ui.pump();
+            diags.push(format!(
+                "no-page-scroll split-after-first-frame: red={} blue={} nodes={}",
+                panel_color_present(&ui, red),
+                panel_color_present(&ui, blue),
+                ui.frame().scene.nodes.len()
+            ));
+        }
+
+        {
+            let state = Rc::new(RefCell::new(DockState::new_with_tabs(vec![1, 2])));
+            let root_id = state.borrow().root.id;
+            assert!(state.borrow_mut().dock_panel(root_id, DropZone::Left, 2));
+            let st = state.clone();
+            let ui = UiTest::new((400, 600), move || {
+                ScrollArea(
+                    Modifier::new().fill_max_size(),
+                    remember_scroll_state("page4"),
+                    Column(Modifier::new().fill_max_width().gap(Dp(8.0))).child((
+                        Text("Hint above the dock").size(Sp(12.0)),
+                        DockArea(
+                            "var2",
+                            Modifier::new().height(Dp(300.0)).fill_max_width(),
+                            st.clone(),
+                            vec![
+                                test_panel(1, "First", Color::from_rgb(255, 0, 0)),
+                                test_panel(2, "Second", Color::from_rgb(0, 0, 255)),
+                            ],
+                            DockCallbacks::default(),
+                        ),
+                    )),
+                )
+            });
+            diags.push(format!(
+                "page-scroll split-before-first-frame: red={} blue={} nodes={}",
+                panel_color_present(&ui, red),
+                panel_color_present(&ui, blue),
+                ui.frame().scene.nodes.len()
+            ));
+        }
+
+        assert!(
+            diags.iter().all(|d| d.contains("red=true blue=true")),
+            "split variants failed:\n{}",
+            diags.join("\n")
+        );
+    }
 }
