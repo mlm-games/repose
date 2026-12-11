@@ -3261,3 +3261,62 @@ fn nested_absolute_overlay_resolves_against_its_containing_block() {
         "overlay must resolve against the middle box (30,40), not the root"
     );
 }
+
+#[test]
+fn pager_height_modifier_sizes_pager_and_keeps_controls_below() {
+    use crate::pager::{HorizontalPager, PagerConfig, PagerState};
+    use std::rc::Rc;
+
+    let face = Color::from_rgb(255, 0, 0);
+    let controls_color = Color::from_rgb(0, 0, 255);
+    let state = Rc::new(PagerState::new(3));
+    let root = Column(Modifier::new().fill_max_size()).child((
+        RBox(Modifier::new().height(Dp(28.0))),
+        HorizontalPager(
+            "probe",
+            state,
+            |_p| RBox(Modifier::new().fill_max_size().background(face)),
+            PagerConfig {
+                modifier: Modifier::new()
+                    .fill_max_size()
+                    .height(Dp(200.0))
+                    .margin(Dp(8.0)),
+                ..Default::default()
+            },
+        ),
+        RBox(Modifier::new()
+            .height(Dp(48.0))
+            .background(controls_color)),
+    ));
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (400, 800),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let find = |scene: &Scene, color: Color| {
+        scene.nodes.iter().find_map(|node| match node {
+            SceneNode::Rect {
+                rect,
+                brush: Brush::Solid(c),
+                ..
+            } if *c == color => Some(*rect),
+            _ => None,
+        })
+    };
+    let face_rect = find(&scene, face).expect("page face painted");
+    let controls_rect = find(&scene, controls_color).expect("controls painted");
+    assert!(
+        (face_rect.h - 200.0).abs() < 1.0,
+        "face height {} (y={})",
+        face_rect.h,
+        face_rect.y
+    );
+    assert!(
+        controls_rect.y >= face_rect.y + face_rect.h - 1.0,
+        "controls y {} overlaps face bottom {}",
+        controls_rect.y,
+        face_rect.y + face_rect.h
+    );
+}
