@@ -162,6 +162,44 @@ fn release_below_halfway_snaps_back() {
 }
 
 #[test]
+fn rapid_next_clicks_accumulate_from_the_target_page() {
+    let state = Rc::new(PagerState::new(6));
+    let ui = ui_with_pager(&state);
+
+    for _ in 0..5 {
+        state.set_page(state.target_page() + 1);
+    }
+    assert_eq!(state.target_page(), 5);
+    assert_eq!(state.current_page(), 0, "current_page tracks the position");
+    assert_eq!(state.settled_page(), 0, "settled_page froze at the start");
+
+    ui.advance_until_idle();
+    assert!(
+        (state.position() - 5.0).abs() < 1e-3,
+        "{}",
+        state.position()
+    );
+    assert_eq!(state.current_page(), 5);
+    assert_eq!(state.target_page(), 5);
+    assert_eq!(state.settled_page(), 5);
+
+    for _ in 0..2 {
+        state.set_page(state.target_page().saturating_sub(1));
+    }
+    assert_eq!(state.target_page(), 3);
+    assert_eq!(state.settled_page(), 5, "settled_page froze at page 5");
+
+    ui.advance_until_idle();
+    assert!(
+        (state.position() - 3.0).abs() < 1e-3,
+        "{}",
+        state.position()
+    );
+    assert_eq!(state.current_page(), 3);
+    assert_eq!(state.settled_page(), 3);
+}
+
+#[test]
 fn page_state_survives_a_drag() {
     let state = Rc::new(PagerState::new(3));
     let last_build = Rc::new(Cell::new(0usize));

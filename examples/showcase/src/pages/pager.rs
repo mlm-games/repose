@@ -76,9 +76,9 @@ fn page_face(p: usize, hint: &'static str) -> View {
 fn controls(state: Rc<PagerState>, current: usize) -> View {
     let prev = {
         let st = state.clone();
-        move || st.set_page(st.current_page().saturating_sub(1))
+        move || st.set_page(st.target_page().saturating_sub(1))
     };
-    let next = move || state.set_page((state.current_page() + 1).min(PAGES - 1));
+    let next = move || state.set_page((state.target_page() + 1).min(PAGES - 1));
     FlowRow(
         Modifier::new()
             .fill_max_width()

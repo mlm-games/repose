@@ -51,6 +51,8 @@ struct PagerInner {
     page_count: Signal<usize>,
     animation: Option<AnimatedValue<f32>>,
     animation_target: f32,
+    settled_frozen: usize,
+    scroll_in_progress: bool,
 }
 
 struct DragState {
@@ -105,6 +107,8 @@ impl PagerState {
                 page_count: signal(page_count.max(1)),
                 animation: None,
                 animation_target: 0.0,
+                settled_frozen: 0,
+                scroll_in_progress: false,
             })),
             drag: Rc::new(RefCell::new(DragState::new())),
             page_extent: Rc::new(Cell::new(0.0)),
@@ -120,32 +124,53 @@ impl PagerState {
         self.inner.borrow().position.get()
     }
 
-    /// The page the pager is settled on, or animating toward.
+    /// The page closest to the current position.
     ///
-    /// Mirrors Compose's `PagerState.currentPage`: while a scroll animation
-    /// is running this already reports the destination, so rapid
-    /// `set_page(current_page() + 1)` calls accumulate one page per call
-    /// instead of collapsing onto the first target.
+    /// Mirrors Compose's `PagerState.currentPage`: it updates continuously
+    /// while scrolling (by drag or animation) and does not jump to an
+    /// animation's destination. See [`target_page`](Self::target_page) for
+    /// the intended settle page during a scroll.
     pub fn current_page(&self) -> usize {
-        let inner = self.inner.borrow();
-        let max = (inner.page_count.get().max(1) - 1) as f32;
-        let base = if inner.animation.is_some() {
-            inner.animation_target
-        } else {
-            inner.position.get()
-        };
-        base.round().clamp(0.0, max) as usize
-    }
-
-    /// The page nearest the current animated position, ignoring any
-    /// in-flight animation target.
-    pub fn settled_page(&self) -> usize {
         let max = (self.page_count().max(1) - 1) as f32;
         self.position().round().clamp(0.0, max) as usize
     }
 
-    /// How far the pager sits from the settled page, in
-    /// `-0.5..=0.5` pages. Negative means the next page is being revealed.
+    /// The page the current scroll started from.
+    ///
+    /// Mirrors Compose's `PagerState.settledPage`: frozen at the page where
+    /// the running drag or animation began, and equal to
+    /// [`current_page`](Self::current_page) when idle.
+    pub fn settled_page(&self) -> usize {
+        let inner = self.inner.borrow();
+        if inner.scroll_in_progress {
+            inner.settled_frozen
+        } else {
+            drop(inner);
+            self.current_page()
+        }
+    }
+
+    /// The page this pager intends to settle on.
+    ///
+    /// Mirrors Compose's `PagerState.targetPage`: while a snap animation is
+    /// running this is its destination, so button handlers can accumulate
+    /// rapid taps with `set_page(target_page() + 1)` instead of collapsing
+    /// onto the first target. When idle it equals
+    /// [`current_page`](Self::current_page); during a drag the settle page
+    /// is only decided at release, so this also reports `current_page`.
+    pub fn target_page(&self) -> usize {
+        let inner = self.inner.borrow();
+        if inner.animation.is_some() {
+            let max = (inner.page_count.get().max(1) - 1) as f32;
+            inner.animation_target.round().clamp(0.0, max) as usize
+        } else {
+            drop(inner);
+            self.current_page()
+        }
+    }
+
+    /// How far the pager sits from [`current_page`](Self::current_page), in
+    /// `-0.5..=0.5` pages. Positive means the next page is being revealed.
     pub fn current_page_offset_fraction(&self) -> f32 {
         let position = self.position();
         position - position.round()
@@ -173,6 +198,7 @@ impl PagerState {
         let mut inner = self.inner.borrow_mut();
         inner.animation = None;
         inner.animation_target = target;
+        inner.scroll_in_progress = false;
         inner.position.set_neq(target);
     }
 
@@ -186,6 +212,7 @@ impl PagerState {
         if position > max {
             inner.animation = None;
             inner.animation_target = max;
+            inner.scroll_in_progress = false;
             inner.position.set_neq(max);
         }
     }
@@ -204,6 +231,7 @@ impl PagerState {
         let max = (self.page_count().saturating_sub(1)) as f32;
         let mut inner = self.inner.borrow_mut();
         inner.animation = None;
+        inner.scroll_in_progress = false;
         let position = (inner.position.get() + delta_pages).clamp(0.0, max);
         inner.animation_target = position;
         inner.position.set_neq(position);
@@ -213,6 +241,11 @@ impl PagerState {
         let mut inner = self.inner.borrow_mut();
         inner.animation = None;
         let position = inner.position.get();
+        if !inner.scroll_in_progress {
+            let max = (inner.page_count.get().max(1) - 1) as f32;
+            inner.settled_frozen = position.round().clamp(0.0, max) as usize;
+            inner.scroll_in_progress = true;
+        }
         drop(inner);
 
         let mut drag = self.drag.borrow_mut();
@@ -316,6 +349,7 @@ impl PagerState {
     fn snap_to_nearest(&self, spec: AnimationSpec) {
         let position = self.position();
         if (position - position.round()).abs() < 1e-4 {
+            self.inner.borrow_mut().scroll_in_progress = false;
             return;
         }
         let max = (self.page_count().saturating_sub(1)) as f32;
@@ -329,16 +363,17 @@ impl PagerState {
         if (current - target).abs() < 1e-4 {
             inner.animation = None;
             inner.animation_target = target;
+            inner.scroll_in_progress = false;
             inner.position.set_neq(target);
             return;
         }
-        let velocity = inner
-            .animation
-            .as_ref()
-            .map(|animation| animation.current_velocity())
-            .unwrap_or(0.0);
+        if !inner.scroll_in_progress {
+            let max = (inner.page_count.get().max(1) - 1) as f32;
+            inner.settled_frozen = current.round().clamp(0.0, max) as usize;
+            inner.scroll_in_progress = true;
+        }
         let mut animation = AnimatedValue::new(current, spec);
-        animation.set_target_with_velocity(target, velocity);
+        animation.set_target(target);
         inner.animation = Some(animation);
         inner.animation_target = target;
         drop(inner);
@@ -364,6 +399,7 @@ impl PagerState {
                 if !still {
                     inner.position.set_neq(inner.animation_target);
                     inner.animation = None;
+                    inner.scroll_in_progress = false;
                 }
                 still
             })),
@@ -563,20 +599,4 @@ pub fn VerticalPager(
     config: PagerConfig,
 ) -> View {
     pager_view(state, page_builder, config, false)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rapid_set_page_from_current_accumulates() {
-        let state = PagerState::new(6);
-        for _ in 0..5 {
-            let next = state.current_page() + 1;
-            state.set_page(next);
-        }
-        assert_eq!(state.current_page(), 5);
-        assert_eq!(state.settled_page(), 0);
-    }
 }
