@@ -554,10 +554,12 @@ impl LayoutEngine {
             let m = &p.modifier;
             let definite = if vertical {
                 m.height.is_some()
+                    || m.min_height.is_some_and(|v| v.0.is_finite())
                     || m.size.is_some_and(|s| s.height.is_finite())
                     || m.required_size.is_some_and(|s| s.height.0.is_finite())
             } else {
                 m.width.is_some()
+                    || m.min_width.is_some_and(|v| v.0.is_finite())
                     || m.size.is_some_and(|s| s.width.is_finite())
                     || m.required_size.is_some_and(|s| s.width.0.is_finite())
             };
