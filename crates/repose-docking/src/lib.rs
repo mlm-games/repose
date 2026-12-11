@@ -1840,4 +1840,97 @@ mod ui_tests {
             "first panel still painted after press-move-release"
         );
     }
+
+    #[test]
+    fn dock_survives_gesture_inside_scrolling_page() {
+        use repose_ui::scroll::{ScrollArea, remember_scroll_state};
+
+        fn scroll_panel(id: u64, title: &str, color: Color, key: &'static str) -> DockPanel {
+            DockPanel {
+                id,
+                title: title.to_string(),
+                icon: None,
+                content: Rc::new(move || {
+                    ScrollArea(
+                        Modifier::new().fill_max_size(),
+                        remember_scroll_state(key),
+                        Box(Modifier::new()
+                            .fill_max_width()
+                            .height(Dp(200.0))
+                            .background(color)),
+                    )
+                }),
+            }
+        }
+
+        let state = Rc::new(RefCell::new(DockState::new_with_tabs(vec![1, 2])));
+        let st = state.clone();
+        let ui = UiTest::new((400, 600), move || {
+            ScrollArea(
+                Modifier::new().fill_max_size(),
+                remember_scroll_state("page"),
+                Column(Modifier::new().fill_max_width().gap(Dp(8.0))).child((
+                    Text("Hint above the dock").size(Sp(12.0)),
+                    DockArea(
+                        "nested",
+                        Modifier::new()
+                            .height(Dp(300.0))
+                            .fill_max_width()
+                            .border(Dp(1.0), Color::from_rgb(90, 90, 90), Dp(8.0))
+                            .clip_rounded(Dp(8.0))
+                            .test_tag("dock"),
+                        st.clone(),
+                        vec![
+                            scroll_panel(1, "First", Color::from_rgb(255, 0, 0), "dock:p1"),
+                            scroll_panel(2, "Second", Color::from_rgb(0, 0, 255), "dock:p2"),
+                        ],
+                        DockCallbacks::default(),
+                    ),
+                )),
+            )
+        });
+
+        let red = Color::from_rgb(255, 0, 0);
+        let blue = Color::from_rgb(0, 0, 255);
+        let initial_nodes = ui.frame().scene.nodes.len();
+        assert!(
+            panel_color_present(&ui, red),
+            "first panel not painted initially ({initial_nodes} nodes)"
+        );
+
+        let tabs = tab_regions(&ui);
+        assert_eq!(tabs.len(), 2, "expected 2 tab hit regions, got {tabs:?}");
+        let target = tabs[1];
+        let center = Vec2 {
+            x: target.x + target.w / 2.0,
+            y: target.y + target.h / 2.0,
+        };
+
+        let mut step_frames: Vec<usize> = Vec::new();
+        ui.on_node_with_tag("dock").perform_touch_input(|touch| {
+            touch.down_at(center);
+            touch.pump();
+            step_frames.push(touch.test().frame().scene.nodes.len());
+            touch.move_by(Vec2 { x: 24.0, y: 0.0 });
+            touch.pump();
+            step_frames.push(touch.test().frame().scene.nodes.len());
+            touch.up();
+        });
+
+        for (i, count) in step_frames.iter().enumerate() {
+            assert!(
+                *count > 10,
+                "nested dock scene collapsed at gesture step {i}: {count} nodes (initial {initial_nodes})"
+            );
+        }
+        assert!(
+            panel_color_present(&ui, blue),
+            "second panel not painted after gesture in scrolling page ({} nodes)",
+            ui.frame().scene.nodes.len()
+        );
+        assert!(
+            !panel_color_present(&ui, red),
+            "first panel still painted after gesture in scrolling page"
+        );
+    }
 }
