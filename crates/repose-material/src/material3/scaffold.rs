@@ -153,8 +153,12 @@ fn scaffold_inner(
     };
     let sides = config.content_insets_sides;
     let content_padding = PaddingValues {
-        top: if sides.top { top_reserved } else { Dp::ZERO },
-        bottom: if sides.bottom {
+        top: if has_top || sides.top {
+            top_reserved
+        } else {
+            Dp::ZERO
+        },
+        bottom: if has_bottom || sides.bottom {
             bottom_reserved
         } else {
             Dp::ZERO
