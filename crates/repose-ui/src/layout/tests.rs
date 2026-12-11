@@ -723,6 +723,56 @@ fn test_vertical_scroll_content_can_exceed_viewport() {
 }
 
 #[test]
+fn focused_node_is_revealed_in_scroll_viewport() {
+    use crate::scroll::{ScrollArea, ScrollState};
+    use std::rc::Rc;
+
+    let state = ScrollState::new();
+    let root = ScrollArea(
+        Modifier::new().height(Dp(100.0)).width(Dp(200.0)),
+        Rc::new(state.clone()),
+        Column(Modifier::new())
+            .child(RBox(Modifier::new().height(Dp(80.0))))
+            .child(RBox(
+                Modifier::new()
+                    .height(Dp(20.0))
+                    .background(Color::BLACK)
+                    .text_input(repose_core::modifier::TextInputConfig::default()),
+            ))
+            .child(RBox(Modifier::new().height(Dp(80.0)))),
+    );
+    let mut eng = LayoutEngine::new();
+    eng.layout_frame(
+        &root,
+        (200, 100),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let target_vid = eng
+        .view_ids
+        .iter()
+        .filter_map(|(nid, vid)| {
+            let node = eng.tree.get(*nid)?;
+            node.modifier.text_input.is_some().then_some(*vid)
+        })
+        .next()
+        .expect("text input laid out");
+    eng.layout_frame(
+        &root,
+        (200, 100),
+        &HashMap::new(),
+        &Interactions::default(),
+        Some(target_vid),
+    );
+    assert!(
+        state.get() > 0.0,
+        "focusing an off-viewport node should scroll it into view, offset={}",
+        state.get()
+    );
+}
+
+#[test]
 fn test_nested_scroll_nav_like() {
     use crate::scroll::{ScrollArea, ScrollState};
     use std::rc::Rc;

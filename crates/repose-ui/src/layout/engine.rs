@@ -403,26 +403,95 @@ impl LayoutEngine {
     }
 
     fn bring_focused_into_view(&mut self, focused: u64) {
-        let Some(node) = self.tree.get_by_view_id(focused) else {
+        let Some(&start_id) = self
+            .view_ids
+            .iter()
+            .find(|(_, v)| **v == focused)
+            .map(|(k, _)| k)
+        else {
             return;
         };
-        let Some(cache) = node.layout_cache.as_ref() else {
+        let Some(start_node) = self.tree.get(start_id) else {
             return;
         };
-        let mut rect = cache.screen_rect;
-        let margin = Dp(16.0).to_px().0;
-        let mut parent = node.parent;
-        let mut adjusted = false;
-        while let Some(pid) = parent {
-            let Some(pnode) = self.tree.get(pid) else {
+        // Only text inputs reveal themselves (Compose BasicTextField
+        // bringIntoView on the cursor rect); climb to the input node.
+        let mut chain: Vec<NodeId> = Vec::new();
+        let mut cur = Some(start_node.id);
+        let mut input_id = None;
+        while let Some(nid) = cur {
+            chain.push(nid);
+            let Some(node) = self.tree.get(nid) else {
                 break;
             };
-            let scroll = pnode.modifier.scroll.clone();
-            let vp = pnode.layout_cache.as_ref().map(|c| c.screen_rect);
-            parent = pnode.parent;
-            let (Some(scroll), Some(vp)) = (scroll, vp) else {
+            if input_id.is_none() && node.modifier.text_input.is_some() {
+                input_id = Some(nid);
+            }
+            cur = node.parent;
+        }
+        let Some(input_id) = input_id else {
+            return;
+        };
+        let input_pos = chain.iter().position(|id| *id == input_id).unwrap();
+        let geom_of = |this: &Self, nid: NodeId| {
+            let l = this.layout_for_node(nid);
+            (l.location.x, l.location.y, l.size.width, l.size.height)
+        };
+        let (_, _, input_w, input_h) = geom_of(self, input_id);
+        let margin = Dp(16.0).to_px().0;
+        let mut adjusted = false;
+        // Walk scroller ancestors innermost-first. `rel` is recomputed per
+        // scroller from parent-relative rects minus the offsets of any
+        // scrollers between the input and that scroller (already adjusted
+        // this pass), so nested scrollers compose.
+        for depth in input_pos..chain.len() {
+            let Some(scroller) = self.tree.get(chain[depth]) else {
                 continue;
             };
+            let Some(scroll) = scroller.modifier.scroll.clone() else {
+                continue;
+            };
+            let (_, _, vp_w, vp_h) = geom_of(self, chain[depth]);
+            let mut rel_x = 0.0f32;
+            let mut rel_y = 0.0f32;
+            for &nid in &chain[input_pos..depth] {
+                let (lx, ly, _, _) = geom_of(self, nid);
+                rel_x += lx;
+                rel_y += ly;
+            }
+            if !rel_x.is_finite() || !rel_y.is_finite() {
+                continue;
+            }
+            // Subtract offsets of scrollers strictly between input and this one.
+            for &nid in &chain[input_pos + 1..depth] {
+                let Some(mid) = self.tree.get(nid) else {
+                    continue;
+                };
+                match &mid.modifier.scroll {
+                    Some(ScrollBinding::Vertical(b)) if !b.reversed => {
+                        if let Some(get) = &b.get_offset_main {
+                            rel_y -= get();
+                        }
+                    }
+                    Some(ScrollBinding::Horizontal(b)) if !b.reversed => {
+                        if let Some(get) = &b.get_offset_main {
+                            rel_x -= get();
+                        }
+                    }
+                    Some(ScrollBinding::Both(b)) => {
+                        if let Some(get) = &b.get_offset_xy {
+                            let (ox, oy) = get();
+                            if !b.reversed_x {
+                                rel_x -= ox;
+                            }
+                            if !b.reversed_y {
+                                rel_y -= oy;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
             match scroll {
                 ScrollBinding::Vertical(b) => {
                     if b.reversed {
@@ -431,16 +500,19 @@ impl LayoutEngine {
                     let (Some(get), Some(set)) = (b.get_offset_main, b.set_offset_main) else {
                         continue;
                     };
-                    let delta = if rect.y < vp.y + margin {
-                        rect.y - (vp.y + margin)
-                    } else if rect.y + rect.h > vp.y + vp.h - margin {
-                        (rect.y + rect.h) - (vp.y + vp.h - margin)
+                    let off = get();
+                    let vh = vp_h;
+                    let top = rel_y;
+                    let bottom = rel_y + input_h;
+                    let new_off = if top < off + margin {
+                        top - margin
+                    } else if bottom > off + vh - margin {
+                        bottom - vh + margin
                     } else {
-                        0.0
+                        off
                     };
-                    if delta != 0.0 {
-                        set(get() + delta);
-                        rect.y -= delta;
+                    if new_off != off {
+                        set(new_off);
                         adjusted = true;
                     }
                 }
@@ -451,16 +523,19 @@ impl LayoutEngine {
                     let (Some(get), Some(set)) = (b.get_offset_main, b.set_offset_main) else {
                         continue;
                     };
-                    let delta = if rect.x < vp.x + margin {
-                        rect.x - (vp.x + margin)
-                    } else if rect.x + rect.w > vp.x + vp.w - margin {
-                        (rect.x + rect.w) - (vp.x + vp.w - margin)
+                    let off = get();
+                    let vw = vp_w;
+                    let left = rel_x;
+                    let right = rel_x + input_w;
+                    let new_off = if left < off + margin {
+                        left - margin
+                    } else if right > off + vw - margin {
+                        right - vw + margin
                     } else {
-                        0.0
+                        off
                     };
-                    if delta != 0.0 {
-                        set(get() + delta);
-                        rect.x -= delta;
+                    if new_off != off {
+                        set(new_off);
                         adjusted = true;
                     }
                 }
@@ -469,36 +544,42 @@ impl LayoutEngine {
                         continue;
                     };
                     let (mut ox, mut oy) = get();
+                    let mut changed = false;
                     if !b.reversed_y {
-                        let delta = if rect.y < vp.y + margin {
-                            rect.y - (vp.y + margin)
-                        } else if rect.y + rect.h > vp.y + vp.h - margin {
-                            (rect.y + rect.h) - (vp.y + vp.h - margin)
+                        let off = oy;
+                        let top = rel_y;
+                        let bottom = rel_y + input_h;
+                        let new_off = if top < off + margin {
+                            top - margin
+                        } else if bottom > off + vp_h - margin {
+                            bottom - vp_h + margin
                         } else {
-                            0.0
+                            off
                         };
-                        if delta != 0.0 {
-                            oy += delta;
-                            rect.y -= delta;
-                            adjusted = true;
+                        if new_off != off {
+                            oy = new_off;
+                            changed = true;
                         }
                     }
                     if !b.reversed_x {
-                        let delta = if rect.x < vp.x + margin {
-                            rect.x - (vp.x + margin)
-                        } else if rect.x + rect.w > vp.x + vp.w - margin {
-                            (rect.x + rect.w) - (vp.x + vp.w - margin)
+                        let off = ox;
+                        let left = rel_x;
+                        let right = rel_x + input_w;
+                        let new_off = if left < off + margin {
+                            left - margin
+                        } else if right > off + vp_w - margin {
+                            right - vp_w + margin
                         } else {
-                            0.0
+                            off
                         };
-                        if delta != 0.0 {
-                            ox += delta;
-                            rect.x -= delta;
-                            adjusted = true;
+                        if new_off != off {
+                            ox = new_off;
+                            changed = true;
                         }
                     }
-                    if adjusted {
+                    if changed {
                         set(ox, oy);
+                        adjusted = true;
                     }
                 }
             }
