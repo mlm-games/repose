@@ -429,84 +429,537 @@ impl Default for CircularWavyProgressIndicatorConfig {
     }
 }
 
-/// Radius of the Compose star polygon (outer vertices at `r`, inner at
-/// `inner`, first outer vertex at 12 o'clock) at absolute angle `phi`,
-/// following the straight Cartesian edges between alternating vertices.
-/// `amp_factor` morphs the inner radius via `inner = r * (1 - 0.25 * amp)`.
-fn wavy_radius(phi: f32, r: f32, inner: f32, waves: f32) -> f32 {
-    let half = std::f32::consts::PI / waves;
-    let rel = phi + std::f32::consts::FRAC_PI_2;
-    let k = (rel / half).floor();
-    let frac = rel / half - k;
-    let k_start = k as i64;
-    let point = |vertex: i64| -> (f32, f32) {
-        let ang = -std::f32::consts::FRAC_PI_2 + vertex as f32 * half;
-        let rad = if k_start.rem_euclid(2) == 0 {
-            if vertex == k_start { r } else { inner }
-        } else if vertex == k_start {
-            inner
-        } else {
-            r
-        };
-        (ang.cos() * rad, ang.sin() * rad)
-    };
-    let (ax, ay) = point(k_start);
-    let (bx, by) = point(k_start + 1);
-    let px = ax + (bx - ax) * frac;
-    let py = ay + (by - ay) * frac;
-    (px * px + py * py).sqrt()
+type Pt = (f32, f32);
+
+fn pt_add(a: Pt, b: Pt) -> Pt {
+    (a.0 + b.0, a.1 + b.1)
+}
+fn pt_sub(a: Pt, b: Pt) -> Pt {
+    (a.0 - b.0, a.1 - b.1)
+}
+fn pt_scale(a: Pt, s: f32) -> Pt {
+    (a.0 * s, a.1 * s)
+}
+fn pt_dot(a: Pt, b: Pt) -> f32 {
+    a.0 * b.0 + a.1 * b.1
+}
+fn pt_len(a: Pt) -> f32 {
+    pt_dot(a, a).sqrt()
+}
+fn pt_unit(a: Pt) -> Pt {
+    let l = pt_len(a);
+    if l > f32::EPSILON {
+        pt_scale(a, 1.0 / l)
+    } else {
+        (0.0, 0.0)
+    }
+}
+fn pt_rot90(a: Pt) -> Pt {
+    (-a.1, a.0)
+}
+fn pt_lerp(a: Pt, b: Pt, t: f32) -> Pt {
+    (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+}
+fn pt_rotate(a: Pt, cos: f32, sin: f32) -> Pt {
+    (a.0 * cos - a.1 * sin, a.0 * sin + a.1 * cos)
 }
 
-/// Draws the active arc of the wavy circular indicator as fine overlapping
-/// arc segments sampling the Compose star-polygon morph (radius between
-/// `r` and `75% * r`), phase-shifted by the wave travel offset.
+#[derive(Clone, Copy)]
+struct CubicBez {
+    p0: Pt,
+    c0: Pt,
+    c1: Pt,
+    p1: Pt,
+}
+
+impl CubicBez {
+    fn straight(a: Pt, b: Pt) -> Self {
+        Self {
+            p0: a,
+            c0: pt_lerp(a, b, 1.0 / 3.0),
+            c1: pt_lerp(a, b, 2.0 / 3.0),
+            p1: b,
+        }
+    }
+    fn reversed(self) -> Self {
+        Self {
+            p0: self.p1,
+            c0: self.c1,
+            c1: self.c0,
+            p1: self.p0,
+        }
+    }
+    fn point(&self, t: f32) -> Pt {
+        let u = 1.0 - t;
+        let w0 = u * u * u;
+        let w1 = 3.0 * u * u * t;
+        let w2 = 3.0 * u * t * t;
+        let w3 = t * t * t;
+        (
+            self.p0.0 * w0 + self.c0.0 * w1 + self.c1.0 * w2 + self.p1.0 * w3,
+            self.p0.1 * w0 + self.c0.1 * w1 + self.c1.1 * w2 + self.p1.1 * w3,
+        )
+    }
+    fn circular_arc(center: Pt, p0: Pt, p1: Pt) -> Self {
+        let d0 = pt_sub(p0, center);
+        let d1 = pt_sub(p1, center);
+        let u0 = pt_unit(d0);
+        let u1 = pt_unit(d1);
+        let r0 = pt_rot90(u0);
+        let r1 = pt_rot90(u1);
+        let clockwise = pt_dot(r0, d1) >= 0.0;
+        let cosa = pt_dot(u0, u1).clamp(-1.0, 1.0);
+        if cosa > 0.999 {
+            return Self::straight(p0, p1);
+        }
+        let k = pt_len(d0) * 4.0 / 3.0 * ((2.0 * (1.0 - cosa)).sqrt() - (1.0 - cosa * cosa).sqrt())
+            / (1.0 - cosa)
+            * if clockwise { 1.0 } else { -1.0 };
+        Self {
+            p0,
+            c0: pt_add(p0, pt_scale(r0, k)),
+            c1: pt_sub(p1, pt_scale(r1, k)),
+            p1,
+        }
+    }
+    fn transformed(&self, f: impl Fn(Pt) -> Pt) -> Self {
+        Self {
+            p0: f(self.p0),
+            c0: f(self.c0),
+            c1: f(self.c1),
+            p1: f(self.p1),
+        }
+    }
+}
+
+fn line_intersection(p0: Pt, d0: Pt, p1: Pt, d1: Pt) -> Option<Pt> {
+    let rd1 = pt_rot90(d1);
+    let den = pt_dot(d0, rd1);
+    if den.abs() < 1e-4 {
+        return None;
+    }
+    let num = pt_dot(pt_sub(p1, p0), rd1);
+    if den.abs() < 1e-4 * num.abs() {
+        return None;
+    }
+    Some(pt_add(p0, pt_scale(d0, num / den)))
+}
+
 #[allow(clippy::too_many_arguments)]
-fn draw_wavy_arc(
+fn flanking_curve(
+    round_cut: f32,
+    smoothing: f32,
+    corner: Pt,
+    side_start: Pt,
+    seg_intersect: Pt,
+    other_intersect: Pt,
+    center: Pt,
+    radius: f32,
+) -> CubicBez {
+    let side_dir = pt_unit(pt_sub(side_start, corner));
+    let curve_start = pt_add(corner, pt_scale(side_dir, round_cut * (1.0 + smoothing)));
+    let mid = pt_scale(pt_add(seg_intersect, other_intersect), 0.5);
+    let p = pt_lerp(seg_intersect, mid, smoothing);
+    let curve_end = pt_add(center, pt_scale(pt_unit(pt_sub(p, center)), radius));
+    let tangent = pt_rot90(pt_sub(curve_end, center));
+    let anchor_end =
+        line_intersection(side_start, side_dir, curve_end, tangent).unwrap_or(seg_intersect);
+    let anchor_start = pt_scale(pt_add(curve_start, pt_scale(anchor_end, 2.0)), 1.0 / 3.0);
+    CubicBez {
+        p0: curve_start,
+        c0: anchor_start,
+        c1: anchor_end,
+        p1: curve_end,
+    }
+}
+
+fn corner_expected_cuts(prev: Pt, v: Pt, next: Pt, radius: f32, smoothing: f32) -> (f32, f32) {
+    let d1v = pt_sub(prev, v);
+    let d2v = pt_sub(next, v);
+    let (l1, l2) = (pt_len(d1v), pt_len(d2v));
+    if l1 <= 0.0 || l2 <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let d1 = pt_scale(d1v, 1.0 / l1);
+    let d2 = pt_scale(d2v, 1.0 / l2);
+    let cos_a = pt_dot(d1, d2).clamp(-1.0, 1.0);
+    let sin_a = (1.0 - cos_a * cos_a).max(0.0).sqrt();
+    let round_cut = if sin_a > 1e-3 {
+        radius * (1.0 + cos_a) / sin_a
+    } else {
+        0.0
+    };
+    (round_cut, (1.0 + smoothing) * round_cut)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rounded_corner_cubics(
+    prev: Pt,
+    v: Pt,
+    next: Pt,
+    radius: f32,
+    smoothing: f32,
+    expected_round: f32,
+    allowed0: f32,
+    allowed1: f32,
+) -> Vec<CubicBez> {
+    let d1v = pt_sub(prev, v);
+    let d2v = pt_sub(next, v);
+    let (l1, l2) = (pt_len(d1v), pt_len(d2v));
+    let allowed = allowed0.min(allowed1);
+    if l1 <= 0.0 || l2 <= 0.0 || expected_round < 1e-4 || allowed < 1e-4 || radius < 1e-4 {
+        return vec![CubicBez::straight(v, v)];
+    }
+    let d1 = pt_scale(d1v, 1.0 / l1);
+    let d2 = pt_scale(d2v, 1.0 / l2);
+    let actual_round = allowed.min(expected_round);
+    let expected_cut = (1.0 + smoothing) * expected_round;
+    let actual_smoothing = |a: f32| {
+        if a > expected_cut {
+            smoothing
+        } else if a > expected_round && expected_cut > expected_round {
+            smoothing * (a - expected_round) / (expected_cut - expected_round)
+        } else {
+            0.0
+        }
+    };
+    let actual_r = radius * actual_round / expected_round;
+    let center_dist = (actual_r * actual_r + actual_round * actual_round).sqrt();
+    let center = pt_add(v, pt_scale(pt_unit(pt_add(d1, d2)), center_dist));
+    let c0 = pt_add(v, pt_scale(d1, actual_round));
+    let c2 = pt_add(v, pt_scale(d2, actual_round));
+    let f0 = flanking_curve(
+        actual_round,
+        actual_smoothing(allowed0),
+        v,
+        prev,
+        c0,
+        c2,
+        center,
+        actual_r,
+    );
+    let f2 = flanking_curve(
+        actual_round,
+        actual_smoothing(allowed1),
+        v,
+        next,
+        c2,
+        c0,
+        center,
+        actual_r,
+    )
+    .reversed();
+    let arc = CubicBez::circular_arc(center, f0.p1, f2.p0);
+    vec![f0, arc, f2]
+}
+
+/// Sampled closed loop for the Compose star polygon at the given amplitude
+/// morph, normalized and scaled into `rect` like Compose's `processPath`,
+/// starting at 12 o'clock like Compose's `toPath(startAngle = 270)`.
+struct StarLoop {
+    pts: Vec<Pt>,
+    cum: Vec<f32>,
+    total: f32,
+}
+
+fn star_loop(waves: usize, inner_radius: f32, rect: Rect, stroke_px: f32) -> StarLoop {
+    let n = waves * 2;
+    let mut verts: Vec<Pt> = Vec::with_capacity(n);
+    for i in 0..waves {
+        let a = std::f32::consts::TAU * i as f32 / waves as f32;
+        verts.push((a.cos(), a.sin()));
+        let b = a + std::f32::consts::PI / waves as f32;
+        verts.push((b.cos() * inner_radius, b.sin() * inner_radius));
+    }
+    let rounding = |i: usize| -> (f32, f32) {
+        if i % 2 == 0 {
+            (0.35, 0.4)
+        } else {
+            (0.5, 0.0)
+        }
+    };
+    let mut expected: Vec<(f32, f32)> = Vec::with_capacity(n);
+    for i in 0..n {
+        let (radius, smoothing) = rounding(i);
+        expected.push(corner_expected_cuts(
+            verts[(i + n - 1) % n],
+            verts[i],
+            verts[(i + 1) % n],
+            radius,
+            smoothing,
+        ));
+    }
+    let mut edge_ratios: Vec<(f32, f32)> = Vec::with_capacity(n);
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let round_sum = expected[i].0 + expected[j].0;
+        let cut_sum = expected[i].1 + expected[j].1;
+        let side = pt_len(pt_sub(verts[j], verts[i]));
+        edge_ratios.push(
+            if round_sum > side {
+                (side / round_sum, 0.0)
+            } else if cut_sum > side {
+                (1.0, (side - round_sum) / (cut_sum - round_sum))
+            } else {
+                (1.0, 1.0)
+            },
+        );
+    }
+    let mut corners: Vec<Vec<CubicBez>> = Vec::with_capacity(n);
+    let mut arc_mid_unit: Option<Pt> = None;
+    for i in 0..n {
+        let (radius, smoothing) = rounding(i);
+        let prev_ratio = edge_ratios[(i + n - 1) % n];
+        let next_ratio = edge_ratios[i];
+        let allowed0 =
+            expected[i].0 * prev_ratio.0 + (expected[i].1 - expected[i].0) * prev_ratio.1;
+        let allowed1 =
+            expected[i].0 * next_ratio.0 + (expected[i].1 - expected[i].0) * next_ratio.1;
+        let corner = rounded_corner_cubics(
+            verts[(i + n - 1) % n],
+            verts[i],
+            verts[(i + 1) % n],
+            radius,
+            smoothing,
+            expected[i].0,
+            allowed0,
+            allowed1,
+        );
+        if i == 0 && corner.len() == 3 {
+            arc_mid_unit = Some(corner[1].point(0.5));
+        }
+        corners.push(corner);
+    }
+    let mut cubics: Vec<CubicBez> = Vec::new();
+    for i in 0..n {
+        let last = corners[i].last().map(|c| c.p1).unwrap_or(verts[i]);
+        let first_next = corners[(i + 1) % n]
+            .first()
+            .map(|c| c.p0)
+            .unwrap_or(verts[(i + 1) % n]);
+        cubics.extend(corners[i].iter().copied());
+        cubics.push(CubicBez::straight(last, first_next));
+    }
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for c in &cubics {
+        for p in [c.p0, c.c0, c.c1, c.p1] {
+            min_x = min_x.min(p.0);
+            min_y = min_y.min(p.1);
+            max_x = max_x.max(p.0);
+            max_y = max_y.max(p.1);
+        }
+    }
+    let (w, h) = (max_x - min_x, max_y - min_y);
+    let side = w.max(h).max(1e-6);
+    let off_x = (side - w) / 2.0 - min_x;
+    let off_y = (side - h) / 2.0 - min_y;
+    let scale_x = (rect.w - stroke_px).max(1.0);
+    let scale_y = (rect.h - stroke_px).max(1.0);
+    let xf = |p: Pt| -> Pt {
+        (
+            (p.0 + off_x) / side * scale_x,
+            (p.1 + off_y) / side * scale_y,
+        )
+    };
+    let mut pts: Vec<Pt> = Vec::new();
+    for cubic in &cubics {
+        let cubic = cubic.transformed(xf);
+        let est = pt_len(pt_sub(cubic.c0, cubic.p0))
+            + pt_len(pt_sub(cubic.c1, cubic.c0))
+            + pt_len(pt_sub(cubic.p1, cubic.c1));
+        let steps = ((est / 1.5).ceil() as usize).clamp(1, 40);
+        for s in 0..steps {
+            let p = cubic.point(s as f32 / steps as f32);
+            if pts
+                .last()
+                .is_some_and(|last: &Pt| pt_len(pt_sub(p, *last)) < 1e-4)
+            {
+                continue;
+            }
+            pts.push(p);
+        }
+    }
+    if pts.len() > 1 && pt_len(pt_sub(*pts.last().unwrap(), pts[0])) < 1e-3 {
+        pts.pop();
+    }
+    let (mut bmin_x, mut bmin_y, mut bmax_x, mut bmax_y) =
+        (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for p in &pts {
+        bmin_x = bmin_x.min(p.0);
+        bmin_y = bmin_y.min(p.1);
+        bmax_x = bmax_x.max(p.0);
+        bmax_y = bmax_y.max(p.1);
+    }
+    let cx = rect.x + rect.w * 0.5;
+    let cy = rect.y + rect.h * 0.5;
+    let tx = cx - (bmin_x + bmax_x) * 0.5;
+    let ty = cy - (bmin_y + bmax_y) * 0.5;
+    for p in &mut pts {
+        *p = (p.0 + tx, p.1 + ty);
+    }
+    if let Some(mid) = arc_mid_unit {
+        let mid = pt_add(xf(mid), (tx, ty));
+        let mid_angle = (mid.1 - cy).atan2(mid.0 - cx);
+        let delta = -std::f32::consts::FRAC_PI_2 - mid_angle;
+        let (sin, cos) = delta.sin_cos();
+        let mut best = 0usize;
+        let mut best_dist = f32::MAX;
+        for (i, p) in pts.iter().enumerate() {
+            let d = pt_len(pt_sub(*p, mid));
+            if d < best_dist {
+                best_dist = d;
+                best = i;
+            }
+        }
+        for p in &mut pts {
+            let d = pt_sub(*p, (cx, cy));
+            *p = pt_add((cx, cy), pt_rotate(d, cos, sin));
+        }
+        pts.rotate_left(best);
+    }
+    let mut cum = vec![0.0f32];
+    for i in 0..pts.len() {
+        let next = pts[(i + 1) % pts.len()];
+        cum.push(cum[i] + pt_len(pt_sub(next, pts[i])));
+    }
+    let total = *cum.last().unwrap_or(&0.0);
+    StarLoop { pts, cum, total }
+}
+
+fn loop_point_at(loop_: &StarLoop, dist: f32) -> Pt {
+    if loop_.pts.is_empty() || loop_.total <= f32::EPSILON {
+        return (0.0, 0.0);
+    }
+    let d = dist.rem_euclid(loop_.total);
+    let idx = loop_
+        .cum
+        .partition_point(|&c| c <= d)
+        .saturating_sub(1)
+        .min(loop_.pts.len() - 1);
+    let seg_len = loop_.cum[idx + 1] - loop_.cum[idx];
+    let t = if seg_len > f32::EPSILON {
+        (d - loop_.cum[idx]) / seg_len
+    } else {
+        0.0
+    };
+    pt_lerp(loop_.pts[idx], loop_.pts[(idx + 1) % loop_.pts.len()], t)
+}
+
+fn loop_segment(loop_: &StarLoop, start_dist: f32, seg_len: f32) -> Vec<Pt> {
+    if seg_len <= f32::EPSILON || loop_.total <= f32::EPSILON {
+        return Vec::new();
+    }
+    let start_mod = start_dist.rem_euclid(loop_.total);
+    let mut offsets: Vec<f32> = loop_
+        .cum[1..]
+        .iter()
+        .map(|&c| (c - start_mod).rem_euclid(loop_.total))
+        .filter(|&o| o > 1e-6 && o < seg_len - 1e-6)
+        .collect();
+    offsets.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    offsets.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    let mut out = vec![loop_point_at(loop_, start_dist)];
+    for o in offsets {
+        out.push(loop_point_at(loop_, start_dist + o));
+    }
+    out.push(loop_point_at(loop_, start_dist + seg_len));
+    out
+}
+
+fn draw_wavy_track(
     scene: &mut Scene,
     cx: f32,
     cy: f32,
     r: f32,
-    start_angle: f32,
-    sweep_rad: f32,
+    end_progress: f32,
+    progress_len: f32,
+    rotation_rad: f32,
+    stroke_px: f32,
+    gap_px: f32,
+    size_w: f32,
+    size_h: f32,
+    brush: Brush,
+    cap: StrokeCap,
+) {
+    let track_len = std::f32::consts::TAU * r;
+    if track_len <= f32::EPSILON {
+        return;
+    }
+    let p_stop = end_progress * progress_len;
+    let cap_width = if cap == StrokeCap::Butt || size_h > size_w {
+        0.0
+    } else {
+        stroke_px * 0.5
+    };
+    let spacing = 2.0 * p_stop.min(cap_width) + p_stop.min(gap_px);
+    let t_start = end_progress * track_len + spacing;
+    let t_stop = track_len - spacing;
+    if t_stop <= t_start {
+        return;
+    }
+    scene.nodes.push(SceneNode::Arc {
+        rect: Rect {
+            x: cx - r,
+            y: cy - r,
+            w: r * 2.0,
+            h: r * 2.0,
+        },
+        start_angle: -std::f32::consts::FRAC_PI_2
+            + rotation_rad
+            + t_start / track_len * std::f32::consts::TAU,
+        sweep_angle: (t_stop - t_start) / track_len * std::f32::consts::TAU,
+        stroke_width: Px(stroke_px),
+        brush,
+        cap,
+    });
+}
+
+fn push_polyline_arcs(
+    scene: &mut Scene,
+    cx: f32,
+    cy: f32,
+    pts: &[Pt],
     stroke_px: f32,
     brush: Brush,
     cap: StrokeCap,
-    amp_factor: f32,
-    wavelength_px: f32,
-    phase_rad: f32,
 ) {
-    if sweep_rad.abs() <= f32::EPSILON {
+    if pts.len() < 2 {
         return;
     }
-    let waves = if wavelength_px > 0.0 {
-        ((std::f32::consts::TAU * r) / wavelength_px)
-            .round()
-            .max(5.0)
-    } else {
-        5.0
-    };
-    let inner = r * (1.0 - 0.25 * amp_factor.clamp(0.0, 1.0));
-    let wave_len_rad = std::f32::consts::TAU / waves;
-    let step = wave_len_rad / 12.0;
-    let count = (sweep_rad.abs() / step).ceil().max(1.0) as usize;
-    for i in 0..count {
-        let rel = i as f32 * step;
-        let seg_sweep = step.min(sweep_rad.abs() - rel);
-        if seg_sweep <= 0.0 {
-            break;
+    let last = pts.len() - 2;
+    for i in 0..last + 1 {
+        let a = pts[i];
+        let b = pts[i + 1];
+        let da = (a.1 - cy).atan2(a.0 - cx);
+        let db = (b.1 - cy).atan2(b.0 - cx);
+        let mut dang = (db - da).rem_euclid(std::f32::consts::TAU);
+        if dang > std::f32::consts::PI {
+            dang -= std::f32::consts::TAU;
         }
-        let mid = rel + seg_sweep * 0.5;
-        let rad = wavy_radius(start_angle + mid + phase_rad, r, inner, waves);
-        let seg_rect = Rect {
-            x: cx - rad,
-            y: cy - rad,
-            w: rad * 2.0,
-            h: rad * 2.0,
+        if dang.abs() <= 1e-6 {
+            continue;
+        }
+        let mid = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
+        let rad = pt_len(pt_sub(mid, (cx, cy)));
+        if rad <= f32::EPSILON {
+            continue;
+        }
+        let cap_pad = if cap == StrokeCap::Butt {
+            0.0
+        } else {
+            stroke_px * 0.5 / rad
         };
+        let start_pad = dang * 0.5 + if i == 0 { cap_pad } else { 0.0 };
+        let end_pad = dang * 0.5 + if i == last { cap_pad } else { 0.0 };
         scene.nodes.push(SceneNode::Arc {
-            rect: seg_rect,
-            start_angle: start_angle + rel - step * 0.5,
-            sweep_angle: seg_sweep + step,
+            rect: Rect {
+                x: cx - rad,
+                y: cy - rad,
+                w: rad * 2.0,
+                h: rad * 2.0,
+            },
+            start_angle: da - start_pad,
+            sweep_angle: dang + start_pad + end_pad,
             stroke_width: Px(stroke_px),
             brush: brush.clone(),
             cap,
@@ -617,14 +1070,6 @@ pub fn CircularWavyProgressIndicator(
         move |scene: &mut Scene, rect: Rect, alpha: f32| {
             let stroke_px = config.stroke_width.to_px().0;
             let gap_px = config.gap_size.to_px().0;
-            let outer_diameter_px = rect.w.max(1.0);
-            let adjusted_gap_px = (if config.stroke_cap == StrokeCap::Butt || rect.h > rect.w {
-                gap_px
-            } else {
-                gap_px + stroke_px
-            })
-            .max(0.0);
-            let gap_sweep_rad = adjusted_gap_px / outer_diameter_px * 2.0;
             let (global_rotation, additional_rotation, sweep_val) =
                 if let (Some(global), Some(additional), Some(sweep)) =
                     (&global_animation, &add_animation, &sweep_animation)
@@ -633,10 +1078,7 @@ pub fn CircularWavyProgressIndicator(
                 } else {
                     (0.0, 0.0, 0.0)
                 };
-            let phase_rad = wave_driver
-                .as_ref()
-                .map(|driver| driver.get() * std::f32::consts::TAU)
-                .unwrap_or(0.0);
+            let wave_offset = wave_driver.as_ref().map(|driver| driver.get());
             let mul_c = |c: Color| {
                 Color(
                     c.0,
@@ -655,102 +1097,122 @@ pub fn CircularWavyProgressIndicator(
                 h: r * 2.0,
             };
             let base_amp = animated_amp;
+            let waves = if wavelength_px > 0.0 {
+                ((std::f32::consts::TAU * r) / wavelength_px)
+                    .round()
+                    .max(5.0) as usize
+            } else {
+                5
+            };
+            let star = if base_amp > f32::EPSILON {
+                Some(star_loop(
+                    waves,
+                    1.0 - 0.25 * base_amp.clamp(0.0, 1.0),
+                    rect,
+                    stroke_px,
+                ))
+            } else {
+                None
+            };
+            let progress_len = star
+                .as_ref()
+                .map(|s| s.total)
+                .unwrap_or(std::f32::consts::TAU * r);
+            let draw_segment = |scene: &mut Scene,
+                                end_progress: f32,
+                                rotation_rad: f32,
+                                brush: Brush| {
+                if let Some(star) = &star {
+                    let shift = wave_offset.map(|o| o * star.total).unwrap_or(0.0);
+                    let mut pts = loop_segment(star, shift, end_progress * star.total);
+                    if let Some(off) = wave_offset {
+                        let (sin, cos) = (-off * std::f32::consts::TAU).sin_cos();
+                        for p in &mut pts {
+                            let d = pt_sub(*p, (cx, cy));
+                            *p = pt_add((cx, cy), pt_rotate(d, cos, sin));
+                        }
+                    }
+                    if rotation_rad.abs() > f32::EPSILON {
+                        let (sin, cos) = rotation_rad.sin_cos();
+                        for p in &mut pts {
+                            let d = pt_sub(*p, (cx, cy));
+                            *p = pt_add((cx, cy), pt_rotate(d, cos, sin));
+                        }
+                    }
+                    push_polyline_arcs(scene, cx, cy, &pts, stroke_px, brush, config.stroke_cap);
+                }
+            };
 
             match val {
                 Some(p) => {
-                    let sweep_rad = p * std::f32::consts::TAU;
-                    let start_angle = -std::f32::consts::FRAC_PI_2;
-                    let effective_gap = gap_sweep_rad.min(sweep_rad);
-
-                    let track_start = start_angle + sweep_rad + effective_gap;
-                    let track_sweep = std::f32::consts::TAU - sweep_rad - 2.0 * effective_gap;
-                    if config.track_color.3 > 0 && track_sweep.abs() > f32::EPSILON {
-                        scene.nodes.push(SceneNode::Arc {
-                            rect: circle,
-                            start_angle: track_start,
-                            sweep_angle: track_sweep,
-                            stroke_width: Px(stroke_px),
-                            brush: Brush::Solid(mul_c(config.track_color)),
-                            cap: config.stroke_cap,
-                        });
+                    if config.track_color.3 > 0 {
+                        draw_wavy_track(
+                            scene,
+                            cx,
+                            cy,
+                            r,
+                            p,
+                            progress_len,
+                            0.0,
+                            stroke_px,
+                            gap_px,
+                            rect.w,
+                            rect.h,
+                            Brush::Solid(mul_c(config.track_color)),
+                            config.stroke_cap,
+                        );
                     }
 
                     if p > 0.0 {
-                        let amp_factor = base_amp;
                         let brush = Brush::Solid(mul_c(config.color));
-                        if amp_factor <= f32::EPSILON {
+                        if base_amp <= f32::EPSILON {
                             scene.nodes.push(SceneNode::Arc {
                                 rect: circle,
-                                start_angle,
-                                sweep_angle: sweep_rad,
+                                start_angle: -std::f32::consts::FRAC_PI_2,
+                                sweep_angle: p * std::f32::consts::TAU,
                                 stroke_width: Px(stroke_px),
                                 brush,
                                 cap: config.stroke_cap,
                             });
                         } else {
-                            draw_wavy_arc(
-                                scene,
-                                cx,
-                                cy,
-                                r,
-                                start_angle,
-                                sweep_rad,
-                                stroke_px,
-                                brush,
-                                config.stroke_cap,
-                                amp_factor,
-                                wavelength_px,
-                                phase_rad,
-                            );
+                            draw_segment(scene, p, 0.0, brush);
                         }
                     }
                 }
                 None => {
-                    let radians = (global_rotation + additional_rotation + 90.0)
+                    let rotation_rad = (global_rotation + additional_rotation + 90.0)
                         * std::f32::consts::PI
                         / 180.0;
-                    let start_angle = radians;
-                    let sweep_rad = sweep_val * std::f32::consts::TAU;
-                    let effective_gap = gap_sweep_rad.min(sweep_rad);
-
-                    let track_start = start_angle + sweep_rad + effective_gap;
-                    let track_sweep = std::f32::consts::TAU - sweep_rad - 2.0 * effective_gap;
-                    if config.indeterminate_track_color.3 > 0 && track_sweep.abs() > f32::EPSILON {
-                        scene.nodes.push(SceneNode::Arc {
-                            rect: circle,
-                            start_angle: track_start,
-                            sweep_angle: track_sweep,
-                            stroke_width: Px(stroke_px),
-                            brush: Brush::Solid(mul_c(config.indeterminate_track_color)),
-                            cap: config.stroke_cap,
-                        });
+                    if config.indeterminate_track_color.3 > 0 {
+                        draw_wavy_track(
+                            scene,
+                            cx,
+                            cy,
+                            r,
+                            sweep_val,
+                            progress_len,
+                            rotation_rad,
+                            stroke_px,
+                            gap_px,
+                            rect.w,
+                            rect.h,
+                            Brush::Solid(mul_c(config.indeterminate_track_color)),
+                            config.stroke_cap,
+                        );
                     }
 
                     let brush = Brush::Solid(mul_c(config.color));
                     if base_amp <= f32::EPSILON {
                         scene.nodes.push(SceneNode::Arc {
                             rect: circle,
-                            start_angle,
-                            sweep_angle: sweep_rad,
+                            start_angle: -std::f32::consts::FRAC_PI_2 + rotation_rad,
+                            sweep_angle: sweep_val * std::f32::consts::TAU,
                             stroke_width: Px(stroke_px),
                             brush,
                             cap: config.stroke_cap,
                         });
                     } else {
-                        draw_wavy_arc(
-                            scene,
-                            cx,
-                            cy,
-                            r,
-                            start_angle,
-                            sweep_rad,
-                            stroke_px,
-                            brush,
-                            config.stroke_cap,
-                            base_amp,
-                            wavelength_px,
-                            phase_rad,
-                        );
+                        draw_segment(scene, sweep_val, rotation_rad, brush);
                     }
                 }
             }
@@ -998,14 +1460,32 @@ mod tests {
     }
 
     #[test]
-    fn wavy_radius_hits_star_vertices() {
-        let waves = 9.0;
-        let top = -std::f32::consts::FRAC_PI_2;
-        assert!((wavy_radius(top, 20.0, 15.0, waves) - 20.0).abs() < 0.001);
-        let inner_angle = top + std::f32::consts::PI / waves;
-        assert!((wavy_radius(inner_angle, 20.0, 15.0, waves) - 15.0).abs() < 0.001);
-        let mid = wavy_radius(top + std::f32::consts::PI / (2.0 * waves), 20.0, 15.0, waves);
-        assert!(mid > 15.0 && mid < 20.0);
+    fn wavy_star_loop_radius_extremes_and_top_start() {
+        let rect = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 48.0,
+            h: 48.0,
+        };
+        let lp = star_loop(9, 0.75, rect, 4.0);
+        let (cx, cy) = (24.0, 24.0);
+        let (mut min_r, mut max_r) = (f32::MAX, 0.0f32);
+        for p in &lp.pts {
+            let r = pt_len(pt_sub(*p, (cx, cy)));
+            min_r = min_r.min(r);
+            max_r = max_r.max(r);
+        }
+        assert!(max_r > 19.0 && max_r < 22.5, "outer radius {max_r}");
+        assert!(min_r > 16.0 && min_r < 19.5, "inner radius {min_r}");
+        assert!(min_r < max_r * 0.92, "wave depth {min_r} vs {max_r}");
+        assert!(lp.total > 100.0, "perimeter {}", lp.total);
+        assert!(
+            (lp.pts[0].0 - cx).abs() < 2.5 && lp.pts[0].1 < cy - 17.0,
+            "loop starts at top, got {:?}",
+            lp.pts[0]
+        );
+        let mid = loop_point_at(&lp, lp.total * 0.25);
+        assert!(pt_len(pt_sub(mid, (cx, cy))) > 10.0);
     }
 
     #[test]
