@@ -749,15 +749,18 @@ fn focused_node_is_revealed_in_scroll_viewport() {
         &Interactions::default(),
         None,
     );
-    let target_vid = eng
+    let input_nid = eng
         .view_ids
-        .iter()
-        .filter_map(|(nid, vid)| {
-            let node = eng.tree.get(*nid)?;
-            node.modifier.text_input.is_some().then_some(*vid)
+        .keys()
+        .copied()
+        .find(|nid| {
+            eng.tree
+                .get(*nid)
+                .is_some_and(|n| n.modifier.text_input.is_some())
         })
-        .next()
         .expect("text input laid out");
+    let parent_nid = eng.tree.get(input_nid).unwrap().parent.unwrap();
+    let target_vid = eng.view_ids[&parent_nid];
     eng.layout_frame(
         &root,
         (200, 100),

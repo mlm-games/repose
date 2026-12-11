@@ -403,18 +403,15 @@ impl LayoutEngine {
     }
 
     fn bring_focused_into_view(&mut self, focused: u64) {
-        log::info!("bring: focused={focused}");
         let Some(&start_id) = self
             .view_ids
             .iter()
             .find(|(_, v)| **v == focused)
             .map(|(k, _)| k)
         else {
-            log::info!("bring: vid not in view_ids");
             return;
         };
         let Some(start_node) = self.tree.get(start_id) else {
-            log::info!("bring: node missing");
             return;
         };
         // Only text inputs reveal themselves (Compose BasicTextField
@@ -432,9 +429,36 @@ impl LayoutEngine {
             }
             cur = node.parent;
         }
-        let Some(input_id) = input_id else {
-            log::info!("bring: no text_input chain={}", chain.len());
-            return;
+        let input_id = match input_id {
+            Some(id) => id,
+            None => {
+                // Focus resolved to an ancestor of the input (e.g. the field
+                // root via its FocusRequester): search the focused subtree.
+                let mut found = None;
+                let mut stack = vec![(start_id, 0usize)];
+                while let Some((nid, depth)) = stack.pop() {
+                    let Some(node) = self.tree.get(nid) else {
+                        continue;
+                    };
+                    if node.modifier.text_input.is_some() {
+                        found = Some(nid);
+                        break;
+                    }
+                    if depth < 8 {
+                        stack.extend(node.children.iter().map(|c| (*c, depth + 1)));
+                    }
+                }
+                let Some(found_id) = found else {
+                    return;
+                };
+                chain.clear();
+                let mut cur = Some(found_id);
+                while let Some(nid) = cur {
+                    chain.push(nid);
+                    cur = self.tree.get(nid).and_then(|n| n.parent);
+                }
+                found_id
+            }
         };
         let input_pos = chain.iter().position(|id| *id == input_id).unwrap();
         let geom_of = |this: &Self, nid: NodeId| {
@@ -519,7 +543,6 @@ impl LayoutEngine {
                         off
                     };
                     if new_off != off {
-                        log::info!("bring: vertical set {off} -> {new_off}");
                         set(new_off);
                         adjusted = true;
                     }
