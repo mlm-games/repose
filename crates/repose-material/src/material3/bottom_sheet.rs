@@ -492,7 +492,9 @@ pub fn ModalBottomSheet(
     let last_spatial_motion =
         remember_with_key(format!("mbs_anim_spatial_{mbs_id}"), || Cell::new(true));
     let anim_key = format!("mbs_anim_driver_{mbs_id}");
-    repose_core::animation_driver::touch(&anim_key);
+    if state.is_visible() || anim.borrow().is_animating() {
+        repose_core::animation_driver::touch(&anim_key);
+    }
 
     if state.is_visible() && drag_release_in_flight.get() {
         drag_release_in_flight.set(false);
@@ -528,7 +530,7 @@ pub fn ModalBottomSheet(
         if still_animating && !repose_core::animation_driver::is_registered(&anim_key) {
             let registered_anim = anim.clone();
             let registered_release_target = drag_release_in_flight.clone();
-            repose_core::animation_driver::register(
+            repose_core::animation_driver::register_tracked(
                 anim_key.clone(),
                 Rc::new(RefCell::new(move || {
                     let still = registered_anim.borrow_mut().update();
@@ -638,7 +640,7 @@ pub fn ModalBottomSheet(
                             let viewport_height_dp = viewport_height_dp.clone();
 
                             move |size| {
-                                if size.y.is_finite() {
+                                if size.y.is_finite() && size.y > 0.0 {
                                     let height = size.y.max(0.0);
                                     if (sheet_height.get() - height).abs() > f32::EPSILON {
                                         sheet_height.set(height);
@@ -1224,6 +1226,64 @@ mod tests {
             assert!(sheet.h < 600.0);
             assert!((sheet.y + sheet.h - 600.0).abs() < 1.0);
             assert!((sheet.x - (800.0 - sheet.w) * 0.5).abs() < 1.0);
+        });
+        drop(guard);
+        scope.dispose();
+    }
+
+    #[test]
+    fn probe_modal_sheet_scrollarea_content_frames() {
+        use repose_core::locals::{Density, get_window_container_height, with_density};
+        use repose_ui::scroll::{ScrollArea, ScrollState};
+        let overlay = OverlayHandle::new();
+        let state = Rc::new(SheetState::new(Dp(320.0)));
+        state.show();
+        let config = BottomSheetConfig::default();
+        let container_color = config.container_color;
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        let mut eng = LayoutEngine::new();
+        scope.run(|| {
+            with_density(Density { scale: 2.75 }, || {
+                let viewport = get_window_container_height();
+                let rows: Vec<_> = (0..30).map(|_| Text("row")).collect();
+                let content = ScrollArea(
+                    Modifier::new()
+                        .fill_max_width()
+                        .max_height(Dp((viewport - 48.0).max(0.0))),
+                    Rc::new(ScrollState::new()),
+                    Column(Modifier::new()).with_children(rows),
+                );
+                let view = with_ambient_overlay(overlay.clone(), || {
+                    ModalBottomSheet(state.clone(), Modifier::new(), content, config.clone())
+                });
+                let root = overlay.host(Modifier::new().fill_max_size(), view);
+                for frame in 0..6 {
+                    let (scene, hits, _) = eng.layout_frame(
+                        &root,
+                        (1080, 2400),
+                        &HashMap::new(),
+                        &repose_ui::Interactions::default(),
+                        None,
+                    );
+                    let sheet = scene.nodes.iter().find_map(|node| match node {
+                        SceneNode::Rect {
+                            rect,
+                            brush: Brush::Solid(color),
+                            ..
+                        } if *color == container_color => Some((*rect).clone()),
+                        _ => None,
+                    });
+                    let scroll_hits: Vec<f32> = hits
+                        .iter()
+                        .filter(|h| h.on_scroll.is_some())
+                        .map(|h| h.rect.h)
+                        .collect();
+                    eprintln!(
+                        "PROBE f{frame} viewport={viewport} sheet={sheet:?} scrollhits={scroll_hits:?}"
+                    );
+                }
+            });
         });
         drop(guard);
         scope.dispose();
