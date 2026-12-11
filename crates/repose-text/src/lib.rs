@@ -3986,7 +3986,7 @@ mod tests {
 
     #[test]
     fn wrap_never_breaks_before_closing_punctuation() {
-        let text = "Mages (Android - Xiaomi 2201116PI)";
+        let text = "Mages (Android - Xiaomi 0000000PI)";
         let mut saw_two_line_wrap = false;
         for width in (120..=400).map(|w| w as f32) {
             let (ranges, _) = wrap_line_ranges_with_family(
@@ -4009,7 +4009,7 @@ mod tests {
                     "line {line:?} ends with opening punctuation at width {width}"
                 );
             }
-            if lines.len() == 2 && lines[1] == "2201116PI)" {
+            if lines.len() == 2 && lines[1] == "0000000PI)" {
                 saw_two_line_wrap = true;
             }
         }
