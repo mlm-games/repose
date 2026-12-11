@@ -49,7 +49,6 @@ static WINDOW_OCCLUDED: AtomicBool = AtomicBool::new(false);
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(false);
 
-#[cfg(not(target_arch = "wasm32"))]
 static EVENT_LOOP_PROXY: Mutex<Option<winit::event_loop::EventLoopProxy<()>>> = Mutex::new(None);
 
 /// Optional callback invoked on every AboutToWait, regardless of redraw state.
