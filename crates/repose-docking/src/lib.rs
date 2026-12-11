@@ -1751,9 +1751,10 @@ mod ui_tests {
         let tabs = tab_regions(&ui);
         assert_eq!(tabs.len(), 2, "expected 2 tab hit regions, got {tabs:?}");
         let target = tabs[1];
+        let dock_origin = ui.on_node_with_tag("dock").bounds_in_window();
         let center = Vec2 {
-            x: target.x + target.w / 2.0,
-            y: target.y + target.h / 2.0,
+            x: target.x + target.w / 2.0 - dock_origin.x,
+            y: target.y + target.h / 2.0 - dock_origin.y,
         };
 
         ui.on_node_with_tag("dock").perform_touch_input(|touch| {
@@ -1804,9 +1805,10 @@ mod ui_tests {
         let tabs = tab_regions(&ui);
         assert_eq!(tabs.len(), 2, "expected 2 tab hit regions, got {tabs:?}");
         let target = tabs[1];
+        let dock_origin = ui.on_node_with_tag("dock").bounds_in_window();
         let center = Vec2 {
-            x: target.x + target.w / 2.0,
-            y: target.y + target.h / 2.0,
+            x: target.x + target.w / 2.0 - dock_origin.x,
+            y: target.y + target.h / 2.0 - dock_origin.y,
         };
 
         let mut step_frames: Vec<usize> = Vec::new();
@@ -1901,9 +1903,10 @@ mod ui_tests {
         let tabs = tab_regions(&ui);
         assert_eq!(tabs.len(), 2, "expected 2 tab hit regions, got {tabs:?}");
         let target = tabs[1];
+        let dock_origin = ui.on_node_with_tag("dock").bounds_in_window();
         let center = Vec2 {
-            x: target.x + target.w / 2.0,
-            y: target.y + target.h / 2.0,
+            x: target.x + target.w / 2.0 - dock_origin.x,
+            y: target.y + target.h / 2.0 - dock_origin.y,
         };
 
         let mut step_frames: Vec<usize> = Vec::new();
@@ -1923,9 +1926,20 @@ mod ui_tests {
                 "nested dock scene collapsed at gesture step {i}: {count} nodes (initial {initial_nodes})"
             );
         }
+        let active_after = match &state.borrow().root.kind {
+            DockKind::Tabs { active, .. } => *active,
+            _ => None,
+        };
+        let blue_now = panel_color_present(&ui, blue);
+        let red_now = panel_color_present(&ui, red);
+        let final_nodes = ui.frame().scene.nodes.len();
+        ui.advance_frames(3);
+        let blue_after_extra = panel_color_present(&ui, blue);
         assert!(
-            panel_color_present(&ui, blue),
-            "second panel not painted after gesture in scrolling page ({} nodes)",
+            blue_now,
+            "second panel not painted after gesture: initial={initial_nodes} steps={step_frames:?} \
+             final={final_nodes} active={active_after:?} red={red_now} \
+             blue_after_extra_pumps={blue_after_extra} nodes_after_extra={}",
             ui.frame().scene.nodes.len()
         );
         assert!(
