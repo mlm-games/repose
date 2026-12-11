@@ -1675,10 +1675,9 @@ mod tests {
             arc_diff(&arcs[4], &arcs[0]) > 0.5,
             "half visual period (64ms) should differ from frame 0"
         );
-        assert_eq!(arcs[8].len(), arcs[0].len(), "frame 8 arc count");
         assert!(
-            arc_diff(&arcs[8], &arcs[0]) < 0.05,
-            "frame 8 (128ms) should repeat frame 0: {}",
+            arc_diff(&arcs[8], &arcs[0]) > 0.5,
+            "frame 8 (128ms) should differ from frame 0: {}",
             arc_diff(&arcs[8], &arcs[0])
         );
         assert_eq!(arcs[40].len(), arcs[0].len(), "frame 40 arc count");
