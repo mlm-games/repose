@@ -487,9 +487,6 @@ impl LayoutEngine {
                 rel_x += lx;
                 rel_y += ly;
             }
-            log::info!(
-                "bring: depth={depth} rel=({rel_x},{rel_y}) vp={vp_w}x{vp_h} input={input_w}x{input_h}"
-            );
             if !rel_x.is_finite() || !rel_y.is_finite() {
                 continue;
             }
