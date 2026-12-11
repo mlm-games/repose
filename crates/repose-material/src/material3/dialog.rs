@@ -1137,6 +1137,69 @@ mod tests {
     }
 
     #[test]
+    fn alert_dialog_height_stable_across_frames_at_density() {
+        use repose_core::locals::{Density, with_density};
+        use repose_ui::scroll::{ScrollArea, ScrollState};
+        let overlay = OverlayHandle::new();
+        let state = Rc::new(DialogState::new());
+        state.show();
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        let mut eng = LayoutEngine::new();
+        scope.run(|| {
+            with_density(Density { scale: 2.75 }, || {
+                let rows: Vec<_> = (0..10).map(|_| Text("row")).collect();
+                let body = Column(Modifier::new()).with_children(rows);
+                let list = ScrollArea(
+                    Modifier::new().fill_max_width().max_height(Dp(360.0)),
+                    Rc::new(ScrollState::new()),
+                    body,
+                );
+                let view = with_ambient_overlay(overlay.clone(), || {
+                    AlertDialog(
+                        state.clone(),
+                        Text("Members"),
+                        list,
+                        Text("Save"),
+                        Some(Text("Cancel")),
+                        AlertDialogConfig::default(),
+                    )
+                });
+                let root = overlay.host(Modifier::new().fill_max_size(), view);
+                let mut dialog_heights = Vec::new();
+                for _frame in 0..3 {
+                    let (scene, _hits, _) = eng.layout_frame(
+                        &root,
+                        (1080, 2400),
+                        &HashMap::new(),
+                        &repose_ui::Interactions::default(),
+                        None,
+                    );
+                    let dialog_h = scene
+                        .nodes
+                        .iter()
+                        .filter_map(|n| match n {
+                            SceneNode::PushClip { rect, .. } => Some(rect.h),
+                            _ => None,
+                        })
+                        .fold(0.0f32, f32::max);
+                    dialog_heights.push(dialog_h);
+                }
+                assert!(
+                    dialog_heights[0] > 700.0,
+                    "dialog should size to tall content, got {dialog_heights:?}"
+                );
+                assert!(
+                    (dialog_heights[2] - dialog_heights[0]).abs() < 1.0,
+                    "dialog height must not shrink across frames, got {dialog_heights:?}"
+                );
+            });
+        });
+        drop(guard);
+        scope.dispose();
+    }
+
+    #[test]
     fn unmounting_unopened_dialog_does_not_clear_focus() {
         let scope = Scope::new();
         let overlay = OverlayHandle::new();
