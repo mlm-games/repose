@@ -612,11 +612,11 @@ impl ViewTree {
                 }
                 if let Some(cache) = &node.layout_cache {
                     let w = cache.rect.w;
-                    if w >= 0.0 && w.is_finite() {
+                    if w > 0.0 && w.is_finite() {
                         scope.max_width = scope.max_width.min(repose_core::Dp(w));
                     }
                     let h = cache.rect.h;
-                    if h >= 0.0 && h.is_finite() {
+                    if h > 0.0 && h.is_finite() {
                         scope.max_height = scope.max_height.min(repose_core::Dp(h));
                     }
                 }

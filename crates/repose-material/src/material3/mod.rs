@@ -144,7 +144,11 @@ pub(crate) fn alert_dialog_body(
         let title_h = measure(&title_box, content_w);
         let buttons_h = measure(&buttons, content_w);
         let text_h = measure(&text, content_w);
-        let slot_avail = viewport.y - (pad24 + title_h + Dp(16.0).to_px().0 + buttons_h + pad24);
+        let slot_avail = if viewport.y > 0.5 {
+            viewport.y - (pad24 + title_h + Dp(16.0).to_px().0 + buttons_h + pad24)
+        } else {
+            f32::MAX
+        };
         let mut text_modifier = Modifier::new()
             .fill_max_width()
             .min_height(Dp::ZERO)
