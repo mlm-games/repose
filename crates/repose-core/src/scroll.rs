@@ -161,6 +161,9 @@ pub struct ScrollAxisBinding {
     pub on_scroll_with_source: Option<Rc<dyn Fn(Vec2, ScrollSource) -> Vec2>>,
     /// Set viewport size along the scroll axis (height for V, width for H).
     pub set_viewport_main: Option<Rc<dyn Fn(f32)>>,
+    /// Current viewport size along the scroll axis as last reported by
+    /// paint (the padding box, not the border box).
+    pub get_viewport_main: Option<Rc<dyn Fn() -> f32>>,
     /// Set content size along the scroll axis.
     pub set_content_main: Option<Rc<dyn Fn(f32)>>,
     pub get_offset_main: Option<Rc<dyn Fn() -> f32>>,
@@ -182,6 +185,7 @@ impl std::fmt::Debug for ScrollAxisBinding {
                 &self.on_scroll_with_source.is_some(),
             )
             .field("set_viewport_main", &self.set_viewport_main.is_some())
+            .field("get_viewport_main", &self.get_viewport_main.is_some())
             .field("set_content_main", &self.set_content_main.is_some())
             .field("get_offset_main", &self.get_offset_main.is_some())
             .field("set_offset_main", &self.set_offset_main.is_some())
@@ -203,6 +207,8 @@ pub struct ScrollBothBinding {
     pub on_scroll_with_source: Option<Rc<dyn Fn(Vec2, ScrollSource) -> Vec2>>,
     pub set_viewport_width: Option<Rc<dyn Fn(f32)>>,
     pub set_viewport_height: Option<Rc<dyn Fn(f32)>>,
+    pub get_viewport_width: Option<Rc<dyn Fn() -> f32>>,
+    pub get_viewport_height: Option<Rc<dyn Fn() -> f32>>,
     pub set_content_width: Option<Rc<dyn Fn(f32)>>,
     pub set_content_height: Option<Rc<dyn Fn(f32)>>,
     pub get_offset_xy: Option<Rc<dyn Fn() -> (f32, f32)>>,
@@ -225,6 +231,8 @@ impl std::fmt::Debug for ScrollBothBinding {
             )
             .field("set_viewport_width", &self.set_viewport_width.is_some())
             .field("set_viewport_height", &self.set_viewport_height.is_some())
+            .field("get_viewport_width", &self.get_viewport_width.is_some())
+            .field("get_viewport_height", &self.get_viewport_height.is_some())
             .field("set_content_width", &self.set_content_width.is_some())
             .field("set_content_height", &self.set_content_height.is_some())
             .field("get_offset_xy", &self.get_offset_xy.is_some())
@@ -954,6 +962,10 @@ impl ScrollState {
         self.reversed.set(reversed);
     }
 
+    pub fn viewport_height(&self) -> f32 {
+        self.viewport_height.get()
+    }
+
     pub fn set_viewport_height(&self, h: f32) {
         let h = h.max(0.0);
         if (self.viewport_height.get() - h).abs() > 0.5 {
@@ -1165,6 +1177,10 @@ impl ScrollState {
             let this = Rc::clone(&this);
             Rc::new(move |h: f32| this.set_viewport_height(h))
         };
+        let c_get_viewport = {
+            let this = Rc::clone(&this);
+            Rc::new(move || this.viewport_height())
+        };
         let c_set_content = {
             let this = Rc::clone(&this);
             Rc::new(move |h: f32| this.set_content_height(h))
@@ -1193,6 +1209,7 @@ impl ScrollState {
             on_scroll: Some(c_on_scroll),
             on_scroll_with_source: Some(c_on_scroll_with_source),
             set_viewport_main: Some(c_set_viewport),
+            get_viewport_main: Some(c_get_viewport),
             set_content_main: Some(c_set_content),
             get_offset_main: Some(c_get),
             set_offset_main: Some(c_set),
@@ -1496,6 +1513,10 @@ impl HorizontalScrollState {
             let this = Rc::clone(&this);
             Rc::new(move |w: f32| this.set_viewport_width(w))
         };
+        let c_get_vp = {
+            let this = Rc::clone(&this);
+            Rc::new(move || this.viewport_width())
+        };
         let c_set_ct = {
             let this = Rc::clone(&this);
             Rc::new(move |w: f32| this.set_content_width(w))
@@ -1524,6 +1545,7 @@ impl HorizontalScrollState {
             on_scroll: Some(c_on_scroll),
             on_scroll_with_source: Some(c_on_scroll_with_source),
             set_viewport_main: Some(c_set_vp),
+            get_viewport_main: Some(c_get_vp),
             set_content_main: Some(c_set_ct),
             get_offset_main: Some(c_get),
             set_offset_main: Some(c_set),
@@ -1906,6 +1928,14 @@ impl ScrollStateXY {
             let this = Rc::clone(&this);
             Rc::new(move |h: f32| this.set_viewport(this.vp_w.get(), h))
         };
+        let c_get_vw = {
+            let this = Rc::clone(&this);
+            Rc::new(move || this.vp_w.get())
+        };
+        let c_get_vh = {
+            let this = Rc::clone(&this);
+            Rc::new(move || this.vp_h.get())
+        };
         let c_set_cw = {
             let this = Rc::clone(&this);
             Rc::new(move |w: f32| this.set_content(w, this.c_h.get()))
@@ -1943,6 +1973,8 @@ impl ScrollStateXY {
             on_scroll_with_source: Some(c_on_scroll_with_source),
             set_viewport_width: Some(c_set_vw),
             set_viewport_height: Some(c_set_vh),
+            get_viewport_width: Some(c_get_vw),
+            get_viewport_height: Some(c_get_vh),
             set_content_width: Some(c_set_cw),
             set_content_height: Some(c_set_ch),
             get_offset_xy: Some(c_get_xy),

@@ -529,7 +529,12 @@ impl LayoutEngine {
                         continue;
                     };
                     let off = get();
-                    let vh = vp_h;
+                    let vh = b
+                        .get_viewport_main
+                        .as_ref()
+                        .map(|g| g())
+                        .filter(|v| *v > 0.0)
+                        .unwrap_or(vp_h);
                     let top = rel_y;
                     let bottom = rel_y + input_h;
                     let new_off = if top < off + margin {
@@ -552,7 +557,12 @@ impl LayoutEngine {
                         continue;
                     };
                     let off = get();
-                    let vw = vp_w;
+                    let vw = b
+                        .get_viewport_main
+                        .as_ref()
+                        .map(|g| g())
+                        .filter(|v| *v > 0.0)
+                        .unwrap_or(vp_w);
                     let left = rel_x;
                     let right = rel_x + input_w;
                     let new_off = if left < off + margin {
@@ -573,14 +583,26 @@ impl LayoutEngine {
                     };
                     let (mut ox, mut oy) = get();
                     let mut changed = false;
+                    let vh = b
+                        .get_viewport_height
+                        .as_ref()
+                        .map(|g| g())
+                        .filter(|v| *v > 0.0)
+                        .unwrap_or(vp_h);
+                    let vw = b
+                        .get_viewport_width
+                        .as_ref()
+                        .map(|g| g())
+                        .filter(|v| *v > 0.0)
+                        .unwrap_or(vp_w);
                     if !b.reversed_y {
                         let off = oy;
                         let top = rel_y;
                         let bottom = rel_y + input_h;
                         let new_off = if top < off + margin {
                             top - margin
-                        } else if bottom > off + vp_h - margin {
-                            bottom - vp_h + margin
+                        } else if bottom > off + vh - margin {
+                            bottom - vh + margin
                         } else {
                             off
                         };
@@ -595,8 +617,8 @@ impl LayoutEngine {
                         let right = rel_x + input_w;
                         let new_off = if left < off + margin {
                             left - margin
-                        } else if right > off + vp_w - margin {
-                            right - vp_w + margin
+                        } else if right > off + vw - margin {
+                            right - vw + margin
                         } else {
                             off
                         };
