@@ -20,7 +20,7 @@ fn pager_colors() -> [Color; PAGES] {
     ]
 }
 
-fn dots(state: &PagerState) -> View {
+fn dots(state: &Rc<PagerState>) -> View {
     let colors = pager_colors();
     let position = state.position();
     FlowRow(
@@ -36,11 +36,13 @@ fn dots(state: &PagerState) -> View {
                 let selected = (1.0 - (i as f32 - position).abs()).clamp(0.0, 1.0);
                 let color = theme().outline_variant.interpolate(&colors[i], selected);
                 let size = 8.0 + 4.0 * selected;
+                let st = state.clone();
                 Box(Modifier::new()
                     .size(Dp(size), Dp(size))
                     .margin(Dp(4.0))
                     .background(color)
-                    .clip_rounded(Dp(size / 2.0)))
+                    .clip_rounded(Dp(size / 2.0))
+                    .on_click(move || st.set_page(i)))
             })
             .collect::<Vec<_>>(),
     )
@@ -101,7 +103,7 @@ fn pager_section(title: &str, state: Rc<PagerState>, pager: View) -> View {
     Section(
         title,
         Column(Modifier::new().fill_max_size()).child((
-            dots(&state),
+            dots(&state.clone()),
             pager,
             controls(state, current),
         )),

@@ -120,13 +120,31 @@ impl PagerState {
         self.inner.borrow().position.get()
     }
 
-    /// The page closest to the current position.
+    /// The page the pager is settled on, or animating toward.
+    ///
+    /// Mirrors Compose's `PagerState.currentPage`: while a scroll animation
+    /// is running this already reports the destination, so rapid
+    /// `set_page(current_page() + 1)` calls accumulate one page per call
+    /// instead of collapsing onto the first target.
     pub fn current_page(&self) -> usize {
-        let max = self.page_count().saturating_sub(1) as f32;
+        let inner = self.inner.borrow();
+        let max = (inner.page_count.get().max(1) - 1) as f32;
+        let base = if inner.animation.is_some() {
+            inner.animation_target
+        } else {
+            inner.position.get()
+        };
+        base.round().clamp(0.0, max) as usize
+    }
+
+    /// The page nearest the current animated position, ignoring any
+    /// in-flight animation target.
+    pub fn settled_page(&self) -> usize {
+        let max = (self.page_count().max(1) - 1) as f32;
         self.position().round().clamp(0.0, max) as usize
     }
 
-    /// How far the pager sits from [`current_page`](Self::current_page), in
+    /// How far the pager sits from the settled page, in
     /// `-0.5..=0.5` pages. Negative means the next page is being revealed.
     pub fn current_page_offset_fraction(&self) -> f32 {
         let position = self.position();
@@ -314,8 +332,13 @@ impl PagerState {
             inner.position.set_neq(target);
             return;
         }
+        let velocity = inner
+            .animation
+            .as_ref()
+            .map(|animation| animation.current_velocity())
+            .unwrap_or(0.0);
         let mut animation = AnimatedValue::new(current, spec);
-        animation.set_target(target);
+        animation.set_target_with_velocity(target, velocity);
         inner.animation = Some(animation);
         inner.animation_target = target;
         drop(inner);
@@ -540,4 +563,20 @@ pub fn VerticalPager(
     config: PagerConfig,
 ) -> View {
     pager_view(state, page_builder, config, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rapid_set_page_from_current_accumulates() {
+        let state = PagerState::new(6);
+        for _ in 0..5 {
+            let next = state.current_page() + 1;
+            state.set_page(next);
+        }
+        assert_eq!(state.current_page(), 5);
+        assert_eq!(state.settled_page(), 0);
+    }
 }
