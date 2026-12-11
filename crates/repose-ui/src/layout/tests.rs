@@ -22,6 +22,72 @@ fn explicit_text_line_height_sets_the_measured_height() {
 }
 
 #[test]
+fn nested_clickable_child_is_first_hit_over_ancestors() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let fired: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(Vec::new()));
+    let avatar_fired = fired.clone();
+    let avatar = RBox(Modifier::new().clickable().on_click(move || {
+        avatar_fired.borrow_mut().push("avatar")
+    }))
+    .child(RBox(Modifier::new().size(Dp(36.0), Dp(36.0))));
+    let bubble_fired = fired.clone();
+    let bubble_long_fired = fired.clone();
+    let bubble = RBox(
+        Modifier::new()
+            .clickable()
+            .on_click(move || bubble_fired.borrow_mut().push("bubble"))
+            .on_long_click(move || bubble_long_fired.borrow_mut().push("bubble-long")),
+    )
+    .child(avatar);
+    let row_fired = fired.clone();
+    let row_long_fired = fired.clone();
+    let root = RBox(
+        Modifier::new()
+            .clickable()
+            .on_click(move || row_fired.borrow_mut().push("row"))
+            .on_long_click(move || row_long_fired.borrow_mut().push("row-long")),
+    )
+    .child(bubble);
+    let (scene, hits, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (400, 200),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let innermost = hits
+        .iter()
+        .filter(|h| h.rect.w > 0.0)
+        .min_by(|a, b| a.rect.w.total_cmp(&b.rect.w))
+        .expect("innermost hit");
+    let center = Vec2 {
+        x: innermost.rect.x + innermost.rect.w / 2.0,
+        y: innermost.rect.y + innermost.rect.h / 2.0,
+    };
+    let mut frame = Frame {
+        scene,
+        hit_regions: hits,
+        semantics_nodes: Vec::new(),
+        focus_chain: Vec::new(),
+    };
+    let path = crate::hit_testing::hit_test_frame_path(&frame, center);
+    let first = frame
+        .hit_regions
+        .iter()
+        .find(|h| Some(h.id) == path.first().copied())
+        .expect("first hit");
+    let click = first.on_click.clone().expect("first hit has on_click");
+    click();
+    assert_eq!(
+        *fired.borrow(),
+        vec!["avatar"],
+        "innermost clickable must own the tap, hit path was {path:?}"
+    );
+    assert!(first.on_long_click.is_none() || path.len() >= 1);
+}
+
+#[test]
 fn fractional_max_width_caps_long_content_and_preserves_short_content() {
     let long = Color::from_rgb(255, 0, 0);
     let short = Color::from_rgb(0, 255, 0);

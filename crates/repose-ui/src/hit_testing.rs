@@ -767,4 +767,58 @@ mod tests {
         event.position = local;
         assert_eq!(event.position_in_window(), global);
     }
+
+    #[test]
+    fn later_child_hit_wins_over_parent_at_same_z_with_many_regions() {
+        let mut regions = Vec::new();
+        for i in 0..400 {
+            regions.push(HitRegion {
+                id: 1000 + i,
+                rect: Rect {
+                    x: 0.0,
+                    y: (i * 10) as f32,
+                    w: 100.0,
+                    h: 10.0,
+                },
+                ..Default::default()
+            });
+        }
+        let parent = HitRegion {
+            id: 7,
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 100.0,
+                h: 4000.0,
+            },
+            ..Default::default()
+        };
+        let child = HitRegion {
+            id: 8,
+            rect: Rect {
+                x: 10.0,
+                y: 10.0,
+                w: 20.0,
+                h: 20.0,
+            },
+            ..Default::default()
+        };
+        let parent_index = regions.len();
+        regions.push(parent);
+        regions.push(child);
+        let mut frame = Frame {
+            scene: repose_core::Scene::default(),
+            hit_regions: regions,
+            semantics_nodes: Vec::new(),
+            focus_chain: Vec::new(),
+        };
+        let hit = hit_test_frame(&frame, Vec2 { x: 15.0, y: 15.0 })
+            .expect("a hit at the child rect");
+        assert_eq!(
+            hit.id, 8,
+            "child (index {}) must win over parent (index {}) at equal z",
+            parent_index + 1,
+            parent_index
+        );
+    }
 }
