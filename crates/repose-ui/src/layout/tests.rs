@@ -3390,3 +3390,89 @@ fn pager_height_in_demo_section_nesting() {
         face_rect.y + face_rect.h
     );
 }
+
+#[test]
+fn pager_height_inside_scroll_area() {
+    use crate::pager::{HorizontalPager, PagerConfig, PagerState};
+    use crate::scroll::{ScrollArea, ScrollState};
+    use std::rc::Rc;
+
+    let face = Color::from_rgb(255, 0, 0);
+    let controls_color = Color::from_rgb(0, 0, 255);
+    let state = Rc::new(PagerState::new(3));
+    let pager = HorizontalPager(
+        "probe3",
+        state,
+        move |_p| RBox(Modifier::new().fill_max_size().background(face)),
+        PagerConfig {
+            modifier: Modifier::new()
+                .fill_max_size()
+                .height(Dp(200.0))
+                .margin(Dp(8.0)),
+            ..Default::default()
+        },
+    );
+    let body = Column(Modifier::new().fill_max_size()).child((
+        RBox(Modifier::new().height(Dp(28.0))),
+        pager,
+        RBox(Modifier::new().height(Dp(48.0)).background(controls_color)),
+    ));
+    let card = RBox(Modifier::new().fill_max_width().padding(Dp(24.0))).child(
+        Column(
+            Modifier::new()
+                .fill_max_size()
+                .align_items(AlignItems::STRETCH),
+        )
+        .child(body),
+    );
+    let section = Column(Modifier::new().fill_max_width().gap(Dp(8.0)))
+        .child((RBox(Modifier::new().height(Dp(28.0))), card));
+    let scroll_state = ScrollState::new();
+    scroll_state.set_show_scrollbar(true);
+    let root = ScrollArea(
+        Modifier::new().fill_max_size().padding(Dp(24.0)),
+        Rc::new(scroll_state),
+        Column(
+            Modifier::new()
+                .fill_max_width()
+                .max_width(Dp(1180.0))
+                .gap(Dp(24.0)),
+        )
+        .child((
+            RBox(Modifier::new().height(Dp(150.0))),
+            section,
+            RBox(Modifier::new().height(Dp(300.0))),
+        )),
+    );
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (400, 400),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let find = |scene: &Scene, color: Color| {
+        scene.nodes.iter().find_map(|node| match node {
+            SceneNode::Rect {
+                rect,
+                brush: Brush::Solid(c),
+                ..
+            } if *c == color => Some(*rect),
+            _ => None,
+        })
+    };
+    let face_rect = find(&scene, face).expect("page face painted");
+    let controls_rect = find(&scene, controls_color).expect("controls painted");
+    assert!(
+        (face_rect.h - 200.0).abs() < 1.0,
+        "face height {} (y={})",
+        face_rect.h,
+        face_rect.y
+    );
+    assert!(
+        controls_rect.y >= face_rect.y + face_rect.h - 1.0,
+        "controls y {} overlaps face bottom {}",
+        controls_rect.y,
+        face_rect.y + face_rect.h
+    );
+}
