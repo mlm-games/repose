@@ -3382,6 +3382,7 @@ version = "0.39.45"
 dependencies = [
  "repose-core",
  "repose-ui",
+ "repose-ui-test",
  "web-time",
 ]
 
