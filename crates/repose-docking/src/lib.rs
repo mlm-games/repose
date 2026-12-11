@@ -1686,3 +1686,93 @@ mod tests {
         assert_eq!(p.open_t, 1.0);
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use super::*;
+    use repose_ui_test::UiTest;
+
+    fn test_panel(id: u64, title: &str, color: Color) -> DockPanel {
+        DockPanel {
+            id,
+            title: title.to_string(),
+            icon: None,
+            content: Rc::new(move || Box(Modifier::new().fill_max_size().background(color))),
+        }
+    }
+
+    fn panel_color_present(ui: &UiTest, color: Color) -> bool {
+        ui.frame().scene.nodes.iter().any(|node| {
+            matches!(
+                node,
+                SceneNode::Rect { brush: Brush::Solid(c), rect, .. }
+                    if *c == color && rect.w * rect.h > 1000.0
+            )
+        })
+    }
+
+    fn tab_regions(ui: &UiTest) -> Vec<Rect> {
+        let mut rects: Vec<Rect> = ui
+            .frame()
+            .hit_regions
+            .iter()
+            .map(|hit| hit.rect)
+            .filter(|r| r.y < 44.0 && (30.0..=34.0).contains(&r.h))
+            .collect();
+        rects.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
+        rects.dedup_by(|a, b| (a.x - b.x).abs() < 1.0 && (a.y - b.y).abs() < 1.0);
+        rects
+    }
+
+    #[test]
+    fn clicking_a_tab_switches_the_visible_panel() {
+        let state = Rc::new(RefCell::new(DockState::new_with_tabs(vec![1, 2])));
+        let st = state.clone();
+        let ui = UiTest::new((400, 300), move || {
+            DockArea(
+                "test",
+                Modifier::new().size(Dp(400.0), Dp(300.0)).test_tag("dock"),
+                st.clone(),
+                vec![
+                    test_panel(1, "First", Color::from_rgb(255, 0, 0)),
+                    test_panel(2, "Second", Color::from_rgb(0, 0, 255)),
+                ],
+                DockCallbacks::default(),
+            )
+        });
+
+        let red = Color::from_rgb(255, 0, 0);
+        let blue = Color::from_rgb(0, 0, 255);
+        assert!(
+            panel_color_present(&ui, red),
+            "first panel not painted initially"
+        );
+
+        let tabs = tab_regions(&ui);
+        assert_eq!(tabs.len(), 2, "expected 2 tab hit regions, got {tabs:?}");
+        let target = tabs[1];
+        let center = Vec2 {
+            x: target.x + target.w / 2.0,
+            y: target.y + target.h / 2.0,
+        };
+
+        ui.on_node_with_tag("dock").perform_touch_input(|touch| {
+            touch.down_at(center);
+            touch.up();
+        });
+
+        let active = match &state.borrow().root.kind {
+            DockKind::Tabs { active, .. } => *active,
+            _ => None,
+        };
+        assert_eq!(active, Some(2), "tab click did not activate panel 2");
+        assert!(
+            panel_color_present(&ui, blue),
+            "second panel not painted after tab click"
+        );
+        assert!(
+            !panel_color_present(&ui, red),
+            "first panel still painted after tab click"
+        );
+    }
+}
