@@ -820,6 +820,163 @@ fn test_nested_scroll_nav_like() {
 }
 
 #[test]
+fn probe_nested_scroll_max_height_in_dialog_like_outer() {
+    use crate::scroll::{ScrollArea, ScrollState};
+    use std::rc::Rc;
+
+    let white = Color::WHITE;
+    let run = |label: &str, inner_mod: Modifier, outer_scroll: bool| {
+        let inner_state = ScrollState::new();
+        let inner = ScrollArea(
+            inner_mod,
+            Rc::new(inner_state),
+            Column(Modifier::new())
+                .child(RBox(Modifier::new().height(Dp(600.0)).background(white))),
+        );
+        let body = Column(Modifier::new()).child((
+            RBox(Modifier::new().height(Dp(40.0))),
+            inner,
+            RBox(Modifier::new().height(Dp(48.0))),
+        ));
+        let root = if outer_scroll {
+            let outer_state = ScrollState::new();
+            ScrollArea(
+                Modifier::new().fill_max_width().max_height(Dp(800.0)),
+                Rc::new(outer_state),
+                body,
+            )
+        } else {
+            RBox(Modifier::new().size(Dp(400.0), Dp(900.0))).child(body)
+        };
+        let mut eng = LayoutEngine::new();
+        let (scene, hits, _) = eng.layout_frame(
+            &root,
+            (400, 900),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        let scroll_heights: Vec<f32> = hits
+            .iter()
+            .filter(|h| h.on_scroll.is_some())
+            .map(|h| h.rect.h)
+            .collect();
+        let white_h = scene.nodes.iter().find_map(|n| match n {
+            SceneNode::Rect {
+                brush: Brush::Solid(c),
+                rect,
+                ..
+            } if *c == white => Some(rect.h),
+            _ => None,
+        });
+        eprintln!("PROBE {label}: scroll_heights={scroll_heights:?} white={white_h:?}");
+        for (i, h) in hits.iter().enumerate() {
+            eprintln!(
+                "PROBE {label} hit{i}: y={} h={} scroll={}",
+                h.rect.y,
+                h.rect.h,
+                h.on_scroll.is_some()
+            );
+        }
+    };
+    run(
+        "max_height+outer_scroll",
+        Modifier::new().fill_max_width().max_height(Dp(360.0)),
+        true,
+    );
+    run(
+        "max_height+plain_parent",
+        Modifier::new().fill_max_width().max_height(Dp(360.0)),
+        false,
+    );
+    run(
+        "height+outer_scroll",
+        Modifier::new().fill_max_width().height(Dp(360.0)),
+        true,
+    );
+    run(
+        "max+min_height+outer_scroll",
+        Modifier::new()
+            .fill_max_width()
+            .max_height(Dp(360.0))
+            .min_height(Dp(360.0)),
+        true,
+    );
+    // Dialog shape: Box + vertical_scroll (no ScrollArea wrapper fn).
+    {
+        use repose_core::scroll::ScrollBinding;
+        let inner_state = ScrollState::new();
+        let inner = ScrollArea(
+            Modifier::new().fill_max_width().max_height(Dp(360.0)),
+            Rc::new(inner_state),
+            Column(Modifier::new())
+                .child(RBox(Modifier::new().height(Dp(600.0)).background(white))),
+        );
+        let body = Column(Modifier::new()).child((
+            RBox(Modifier::new().height(Dp(40.0))),
+            inner,
+            RBox(Modifier::new().height(Dp(48.0))),
+        ));
+        let outer_state = ScrollState::new();
+        let binding = match outer_state.to_binding() {
+            ScrollBinding::Vertical(b) => b,
+            _ => unreachable!(),
+        };
+        let root = crate::Box(
+            Modifier::new()
+                .fill_max_width()
+                .max_height(Dp(800.0))
+                .vertical_scroll(binding),
+        )
+        .child(body);
+        let mut eng = LayoutEngine::new();
+        let (_scene, hits, _) = eng.layout_frame(
+            &root,
+            (400, 900),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        let scroll_heights: Vec<f32> = hits
+            .iter()
+            .filter(|h| h.on_scroll.is_some())
+            .map(|h| h.rect.h)
+            .collect();
+        eprintln!("PROBE dialog_box_scroll: {scroll_heights:?}");
+    }
+    // Inner scroller as direct child of outer scroller (no Column).
+    {
+        let outer_state = ScrollState::new();
+        let inner_state = ScrollState::new();
+        let inner = ScrollArea(
+            Modifier::new().fill_max_width().max_height(Dp(360.0)),
+            Rc::new(inner_state),
+            Column(Modifier::new())
+                .child(RBox(Modifier::new().height(Dp(600.0)).background(white))),
+        );
+        let root = ScrollArea(
+            Modifier::new().fill_max_width().max_height(Dp(800.0)),
+            Rc::new(outer_state),
+            inner,
+        );
+        let mut eng = LayoutEngine::new();
+        let (_scene, hits, _) = eng.layout_frame(
+            &root,
+            (400, 900),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        let scroll_heights: Vec<f32> = hits
+            .iter()
+            .filter(|h| h.on_scroll.is_some())
+            .map(|h| h.rect.h)
+            .collect();
+        eprintln!("PROBE direct_child: {scroll_heights:?}");
+    }
+}
+
+#[test]
 fn test_intrinsic_size_scroll_content_height() {
     use crate::scroll::{ScrollArea, ScrollState};
     use std::rc::Rc;

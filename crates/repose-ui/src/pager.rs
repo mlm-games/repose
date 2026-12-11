@@ -482,6 +482,7 @@ fn pager_view(
 
     let mut modifier = Modifier::new()
         .fill_max_size()
+        .flex_shrink(0.0)
         .then(config.modifier.clone());
     if config.user_scroll_enabled {
         let (on_down, on_move, on_up, on_cancel) = pager_handlers(&state, &config, horizontal);
