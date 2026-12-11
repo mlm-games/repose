@@ -3985,6 +3985,41 @@ mod tests {
     }
 
     #[test]
+    fn wrap_never_breaks_before_closing_punctuation() {
+        let text = "Mages (Android - Samsung S99 Ultra Pro Max Enhanced Banger Edition)";
+        let mut saw_two_line_wrap = false;
+        for width in (120..=800).map(|w| w as f32) {
+            let (ranges, _) = wrap_line_ranges_with_family(
+                text, 16.0, width, None, true, None, 400, 0, 0.0, None,
+            );
+            let lines: Vec<&str> = ranges
+                .iter()
+                .map(|&(start, end)| text[start..end].trim())
+                .filter(|line| !line.is_empty())
+                .collect();
+            for line in &lines {
+                let first = line.chars().next().expect("non-empty line");
+                assert!(
+                    !is_closing_punctuation(first),
+                    "line {line:?} starts with closing punctuation at width {width}"
+                );
+                let last = line.chars().last().expect("non-empty line");
+                assert!(
+                    !is_opening_punctuation(last),
+                    "line {line:?} ends with opening punctuation at width {width}"
+                );
+            }
+            if lines.len() == 2 && lines[1] == "Edition)" {
+                saw_two_line_wrap = true;
+            }
+        }
+        assert!(
+            saw_two_line_wrap,
+            "expected a width wrapping before the last token"
+        );
+    }
+
+    #[test]
     fn wrap_lines_are_greedy_maximal() {
         let text = "Storing your keys securely on the server. You can turn this off, \
                     but you won't be able to recover them.";
