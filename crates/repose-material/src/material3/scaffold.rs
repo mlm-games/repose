@@ -89,10 +89,6 @@ pub fn Scaffold(content: impl Fn(PaddingValues) -> View, config: ScaffoldConfig)
     with_material_indication(|| scaffold_inner(content, config, *instance_id))
 }
 
-fn max_dp(a: Dp, b: Dp) -> Dp {
-    if a > b { a } else { b }
-}
-
 fn scaffold_identity(modifier: &Modifier, instance_id: u64) -> String {
     match modifier.key {
         Some(key) => format!("scaffold:key:{key}"),
@@ -150,12 +146,12 @@ fn scaffold_inner(
     let measured_bottom = bottom_height.get();
     let measured_fab: f32 = fab_height.get();
     let top_reserved = if has_top {
-        max_dp(itop, itop + Dp(measured_top))
+        Dp(measured_top)
     } else {
         itop
     };
     let bottom_reserved = if has_bottom {
-        max_dp(ibottom, ibottom + Dp(measured_bottom))
+        Dp(measured_bottom)
     } else {
         ibottom
     };
@@ -178,7 +174,7 @@ fn scaffold_inner(
             top_height,
             Modifier::new().key(*key).absolute().inset(
                 Some(Dp::ZERO),
-                Some(itop),
+                Some(Dp::ZERO),
                 Some(Dp::ZERO),
                 None,
             ),
@@ -193,7 +189,7 @@ fn scaffold_inner(
                 Some(Dp::ZERO),
                 None,
                 Some(Dp::ZERO),
-                Some(ibottom),
+                Some(Dp::ZERO),
             ),
         )
     });

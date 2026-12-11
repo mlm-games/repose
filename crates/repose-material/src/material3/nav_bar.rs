@@ -36,6 +36,7 @@ pub struct NavigationBarConfig {
     pub indicator_width: Dp,
     pub indicator_height: Dp,
     pub always_show_label: bool,
+    pub window_insets: Option<repose_core::locals::WindowInsets>,
 }
 
 impl Default for NavigationBarConfig {
@@ -57,6 +58,7 @@ impl Default for NavigationBarConfig {
             indicator_width: NavigationBarDefaults::ACTIVE_INDICATOR_WIDTH,
             indicator_height: NavigationBarDefaults::ACTIVE_INDICATOR_HEIGHT,
             always_show_label: true,
+            window_insets: None,
         }
     }
 }
@@ -70,10 +72,26 @@ pub fn NavigationBar(
 ) -> View {
     let th = theme();
     let id = remember(|| NAVBAR_COUNTER.fetch_add(1, Ordering::Relaxed));
+    let insets = config.window_insets.unwrap_or_else(|| {
+        let current = repose_core::locals::window_insets();
+        repose_core::locals::WindowInsets {
+            top: 0.0,
+            bottom: current.bottom,
+            left: current.left,
+            right: current.right,
+            ime_bottom: 0.0,
+            corner_radius: 0.0,
+        }
+    });
+    let bottom_inset = Px(insets.bottom).to_dp();
+    let side_insets = (
+        Px(insets.left).to_dp(),
+        Px(insets.right).to_dp(),
+    );
 
     let mut bar_m = Modifier::new()
         .fill_max_width()
-        .min_height(config.height)
+        .min_height(config.height + bottom_inset)
         .background(config.container_color)
         .then(config.modifier);
 
@@ -93,6 +111,12 @@ pub fn NavigationBar(
             .fill_max_size()
             .align_items(AlignItems::CENTER)
             .column_gap(config.item_spacing)
+            .padding_values(PaddingValues {
+                left: side_insets.0,
+                right: side_insets.1,
+                top: Dp::ZERO,
+                bottom: bottom_inset,
+            })
             .semantics(Semantics::new(Role::Container).with_selectable_group()))
         .child(
             items
