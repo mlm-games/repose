@@ -1775,4 +1775,69 @@ mod ui_tests {
             "first panel still painted after tab click"
         );
     }
+
+    #[test]
+    fn dock_survives_frames_between_press_and_release() {
+        let state = Rc::new(RefCell::new(DockState::new_with_tabs(vec![1, 2])));
+        let st = state.clone();
+        let ui = UiTest::new((400, 300), move || {
+            DockArea(
+                "test2",
+                Modifier::new().size(Dp(400.0), Dp(300.0)).test_tag("dock"),
+                st.clone(),
+                vec![
+                    test_panel(1, "First", Color::from_rgb(255, 0, 0)),
+                    test_panel(2, "Second", Color::from_rgb(0, 0, 255)),
+                ],
+                DockCallbacks::default(),
+            )
+        });
+
+        let red = Color::from_rgb(255, 0, 0);
+        let blue = Color::from_rgb(0, 0, 255);
+        let initial_nodes = ui.frame().scene.nodes.len();
+        assert!(
+            initial_nodes > 10,
+            "dock scene unexpectedly small: {initial_nodes}"
+        );
+
+        let tabs = tab_regions(&ui);
+        assert_eq!(tabs.len(), 2, "expected 2 tab hit regions, got {tabs:?}");
+        let target = tabs[1];
+        let center = Vec2 {
+            x: target.x + target.w / 2.0,
+            y: target.y + target.h / 2.0,
+        };
+
+        let mut step_frames: Vec<usize> = Vec::new();
+        ui.on_node_with_tag("dock").perform_touch_input(|touch| {
+            touch.down_at(center);
+            touch.pump();
+            step_frames.push(touch.test().frame().scene.nodes.len());
+            touch.move_by(Vec2 { x: 24.0, y: 0.0 });
+            touch.pump();
+            step_frames.push(touch.test().frame().scene.nodes.len());
+            touch.up();
+        });
+
+        for (i, count) in step_frames.iter().enumerate() {
+            assert!(
+                *count > 10,
+                "dock scene collapsed at gesture step {i}: {count} nodes (initial {initial_nodes})"
+            );
+        }
+        assert!(
+            ui.frame().scene.nodes.len() > 10,
+            "dock scene collapsed after release: {} nodes",
+            ui.frame().scene.nodes.len()
+        );
+        assert!(
+            panel_color_present(&ui, blue),
+            "second panel not painted after press-move-release"
+        );
+        assert!(
+            !panel_color_present(&ui, red),
+            "first panel still painted after press-move-release"
+        );
+    }
 }
