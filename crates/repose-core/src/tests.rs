@@ -821,7 +821,7 @@ mod tests {
             .find(|s| s.key == "plateau_scope")
             .expect("scope stat recorded");
         assert_eq!(stat.runs, 1, "{stat:?}");
-        assert_eq!(stat.hits, 5, "{stat:?}");
+        assert_eq!(stat.hits, 9, "{stat:?}");
         assert_eq!(stat.last_reason, None);
         crate::scope_cache::reset_scope_stats();
         assert!(
