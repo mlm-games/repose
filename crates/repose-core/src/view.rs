@@ -304,7 +304,7 @@ impl View {
         }
     }
     pub fn modifier(mut self, m: Modifier) -> Self {
-        self.modifier = m;
+        self.modifier = self.modifier.clone().then(m);
         self
     }
     /// Mark this view as disabled - ignores pointer events.

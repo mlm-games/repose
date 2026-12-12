@@ -142,11 +142,12 @@ macro_rules! impl_option_fields {
                     on_action, cursor, animate_content_size, focus_requester, on_focus_changed,
                     bring_into_view, on_focused_bounds_changed,
                     interaction_source, text_input, text_selection,
-                    visible,
+                    visible, layout_content, on_set_progress, on_expand, on_collapse,
+                    on_dismiss,
                 );
                         merge_flags!(self, other;
                     hit_passthrough, input_blocker, repaint_boundary, click, disabled,
-                    propagate_min, focus_group, match_parent_size,
+                    propagate_min, focus_group, match_parent_size, gone,
                 );
 
                 // `flex_basis_content` is a plain bool flag: OR like the rest.
