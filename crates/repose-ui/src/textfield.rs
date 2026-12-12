@@ -196,9 +196,10 @@ pub fn ensure_caret_visible_with_metrics(
     if multiline {
         let (cx, cy, _) =
             caret_xy_for_byte_with_metrics(&display, wrap_width, display_caret, metrics);
-        state.ensure_caret_visible_xy(
+        state.ensure_caret_rect_visible_xy(
             cx,
             cy,
+            metrics.line_height_px.max(1.0),
             state.inner_width,
             state.inner_height,
             Dp(2.0).to_px().0,
@@ -471,7 +472,7 @@ impl Default for TextFieldMetrics {
             font_style: 0,
             letter_spacing_px: 0.0,
             font_variation_settings: None,
-            line_height_px: font_px,
+            line_height_px: Sp(24.0).to_px().0,
         }
     }
 }
@@ -492,7 +493,11 @@ impl TextFieldMetrics {
             letter_spacing_px: style.letter_spacing.to_px().0,
             font_variation_settings: style.font_variation_settings.clone(),
             line_height_px: if style.line_height == Sp::ZERO {
-                font_px
+                if style.font_size == Sp::ZERO {
+                    Sp(24.0).to_px().0
+                } else {
+                    font_px
+                }
             } else {
                 style.line_height.to_px().0
             },
@@ -2003,6 +2008,24 @@ impl TextFieldState {
             self.scroll_target_y = (caret_y_px - inset_px).max(0.0);
         } else if caret_y_px > bot_px {
             self.scroll_target_y = (caret_y_px - inner_h_px + inset_px).max(0.0);
+        }
+    }
+
+    pub fn ensure_caret_rect_visible_xy(
+        &mut self,
+        caret_x_px: f32,
+        caret_y_px: f32,
+        caret_h_px: f32,
+        inner_w_px: f32,
+        inner_h_px: f32,
+        inset_px: f32,
+    ) {
+        self.ensure_caret_visible_xy(caret_x_px, caret_y_px, inner_w_px, inner_h_px, inset_px);
+        let inset_px = inset_px.max(0.0);
+        let bot_px = self.scroll_offset_y + inner_h_px - inset_px;
+        if caret_y_px + caret_h_px > bot_px {
+            self.scroll_target_y =
+                (caret_y_px + caret_h_px - inner_h_px + inset_px).max(0.0);
         }
     }
 

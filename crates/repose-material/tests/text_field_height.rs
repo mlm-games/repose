@@ -60,7 +60,7 @@ fn multiline_field_hugs_line_count() {
             "three-line field should grow past the minimum, was {one_line}px now {three_lines}px"
         );
         assert!(
-            three_lines < 100.0 * 2.75,
+            three_lines < 110.0 * 2.75,
             "three-line field should not use the old fixed height, got {three_lines}px"
         );
 

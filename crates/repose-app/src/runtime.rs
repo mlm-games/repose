@@ -2731,8 +2731,46 @@ impl ReposeRuntime {
                 edited.preferred_x_px = Some(preferred);
                 true
             }
+            Key::PageUp if hit.tf_multiline => {
+                let page = (edited.inner_height / metrics.line_height_px.max(1.0)) as i32;
+                let (next_display, preferred) =
+                    repose_ui::textfield::move_caret_vertical_with_metrics(
+                        &display,
+                        edited.inner_width.max(1.0),
+                        display_caret,
+                        -page.max(1),
+                        edited.preferred_x_px,
+                        &metrics,
+                    );
+                let next = mapping.as_ref().map_or(next_display, |mapping| {
+                    mapping.transformed_to_original(next_display)
+                });
+                set_caret(&mut edited, next, shift);
+                edited.preferred_x_px = Some(preferred);
+                true
+            }
+            Key::PageDown if hit.tf_multiline => {
+                let page = (edited.inner_height / metrics.line_height_px.max(1.0)) as i32;
+                let (next_display, preferred) =
+                    repose_ui::textfield::move_caret_vertical_with_metrics(
+                        &display,
+                        edited.inner_width.max(1.0),
+                        display_caret,
+                        page.max(1),
+                        edited.preferred_x_px,
+                        &metrics,
+                    );
+                let next = mapping.as_ref().map_or(next_display, |mapping| {
+                    mapping.transformed_to_original(next_display)
+                });
+                set_caret(&mut edited, next, shift);
+                edited.preferred_x_px = Some(preferred);
+                true
+            }
             Key::Home => {
-                let next_display = if hit.tf_multiline {
+                let next_display = if word {
+                    0
+                } else if hit.tf_multiline {
                     repose_ui::textfield::line_home_end_with_metrics(
                         &display,
                         edited.inner_width.max(1.0),
@@ -2751,7 +2789,9 @@ impl ReposeRuntime {
                 true
             }
             Key::End => {
-                let next_display = if hit.tf_multiline {
+                let next_display = if word {
+                    display.len()
+                } else if hit.tf_multiline {
                     repose_ui::textfield::line_home_end_with_metrics(
                         &display,
                         edited.inner_width.max(1.0),
