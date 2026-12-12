@@ -313,7 +313,11 @@ fn modal_sheet_release_target(
 }
 
 fn modal_sheet_partial_offset(sheet_height: f32, viewport_height: f32) -> f32 {
-    (sheet_height - sheet_height.min(viewport_height) * 0.5).max(0.0)
+    if sheet_height <= viewport_height * 0.5 {
+        0.0
+    } else {
+        sheet_height - viewport_height * 0.5
+    }
 }
 
 fn modal_sheet_drag_anchor(
@@ -1154,8 +1158,8 @@ mod tests {
     #[test]
     fn modal_sheet_partial_anchor_can_expand_and_dismiss() {
         let partial = modal_sheet_partial_offset(540.0, 600.0);
-        assert_eq!(partial, 270.0);
-        assert_eq!(modal_sheet_partial_offset(150.0, 600.0), 75.0);
+        assert_eq!(partial, 240.0);
+        assert_eq!(modal_sheet_partial_offset(150.0, 600.0), 0.0);
         assert_eq!(
             modal_sheet_drag_anchor(40.0, 0.0, 541.0, partial, -200.0, 56.0, 125.0),
             (SheetAnchor::Expanded, 0.0)
