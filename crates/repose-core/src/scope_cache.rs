@@ -12,9 +12,25 @@ struct ScopeFrame {
 }
 
 #[derive(Default)]
+struct ScopeStat {
+    hits: u64,
+    runs: u64,
+    last_reason: Option<&'static str>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeStatSnapshot {
+    pub key: String,
+    pub hits: u64,
+    pub runs: u64,
+    pub last_reason: Option<String>,
+}
+
+#[derive(Default)]
 struct ScopeState {
     stack: RefCell<Vec<String>>,
     current: RefCell<Option<String>>,
+    stats: RefCell<FxHashMap<String, ScopeStat>>,
     signal_deps: RefCell<FxHashMap<usize, FxHashSet<String>>>,
     signals_by_scope: RefCell<FxHashMap<String, FxHashSet<usize>>>,
     dirty_epochs: RefCell<FxHashMap<String, u64>>,
@@ -343,21 +359,88 @@ fn cached_locals_changed(key: &str) -> bool {
     })
 }
 
-pub fn should_run(key: &str, input_hash: u64) -> bool {
-    if SCOPES.with(|scopes| scopes.pending_dirty.borrow().contains(key)) {
-        return true;
-    }
-    if has_cached_scope_children(key) {
-        return true;
-    }
-    let locals_changed = cached_locals_changed(key);
-    crate::runtime::COMPOSER.with(|composer| {
-        let composer = composer.borrow();
-        match composer.scope_caches.get(key) {
-            Some(cache) => !cache.clean || cache.input_hash != input_hash || locals_changed,
-            None => true,
+fn record_scope_stat(key: &str, run: bool, reason: Option<&'static str>) {
+    let _ = SCOPES.try_with(|scopes| {
+        if let Ok(mut stats) = scopes.stats.try_borrow_mut() {
+            let stat = stats.entry(key.to_string()).or_default();
+            if run {
+                stat.runs += 1;
+            } else {
+                stat.hits += 1;
+            }
+            stat.last_reason = reason;
         }
+    });
+}
+
+pub fn should_run(key: &str, input_hash: u64) -> bool {
+    let (run, reason) = if SCOPES.with(|scopes| scopes.pending_dirty.borrow().contains(key)) {
+        (true, Some("pending_dirty"))
+    } else if has_cached_scope_children(key) {
+        (true, Some("cached_children"))
+    } else {
+        let locals_changed = cached_locals_changed(key);
+        crate::runtime::COMPOSER.with(|composer| {
+            let composer = composer.borrow();
+            match composer.scope_caches.get(key) {
+                Some(cache) => {
+                    let reason = if !cache.clean {
+                        Some("dirty")
+                    } else if cache.input_hash != input_hash {
+                        Some("input_changed")
+                    } else if locals_changed {
+                        Some("locals_changed")
+                    } else {
+                        None
+                    };
+                    (reason.is_some(), reason)
+                }
+                None => (true, Some("uncached")),
+            }
+        })
+    };
+    record_scope_stat(key, run, reason);
+    run
+}
+
+/// Per-scope hit/run counters, sorted by runs descending then key. Empty
+/// until scopes have been evaluated; grows with distinct scope keys.
+pub fn scope_stats() -> Vec<ScopeStatSnapshot> {
+    let mut out: Vec<ScopeStatSnapshot> = SCOPES.with(|scopes| {
+        scopes
+            .stats
+            .borrow()
+            .iter()
+            .map(|(key, stat)| ScopeStatSnapshot {
+                key: key.clone(),
+                hits: stat.hits,
+                runs: stat.runs,
+                last_reason: stat.last_reason.map(str::to_string),
+            })
+            .collect()
+    });
+    out.sort_by(|a, b| b.runs.cmp(&a.runs).then_with(|| a.key.cmp(&b.key)));
+    out
+}
+
+pub fn scope_totals() -> (u64, u64) {
+    SCOPES.with(|scopes| {
+        scopes
+            .stats
+            .borrow()
+            .values()
+            .fold((0u64, 0u64), |(hits, runs), stat| {
+                (hits + stat.hits, runs + stat.runs)
+            })
     })
+}
+
+pub fn reset_scope_stats() {
+    let _ = SCOPES.try_with(|scopes| {
+        if let Ok(mut stats) = scopes.stats.try_borrow_mut() {
+            stats.clear();
+        }
+    });
 }
 
 pub fn current_scope_key() -> Option<String> {

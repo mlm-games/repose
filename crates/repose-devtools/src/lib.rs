@@ -184,6 +184,18 @@ impl Hud {
             );
             text_y += 14.0;
 
+            let (scope_hits, scope_runs) = repose_core::scope_cache::scope_totals();
+            Self::push_text(
+                scene,
+                bar_x,
+                text_y,
+                200.0,
+                &format!("scopes: {scope_hits} hits / {scope_runs} runs"),
+                "#888888",
+                11.0,
+            );
+            text_y += 14.0;
+
             Self::push_text(
                 scene,
                 bar_x,

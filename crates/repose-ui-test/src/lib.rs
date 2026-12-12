@@ -203,6 +203,15 @@ impl UiTest {
         repose_core::runtime::reset_composition_count();
     }
 
+    /// Per-`scope!` hit/run counters for the current thread, busiest first.
+    pub fn scope_stats(&self) -> Vec<repose_core::scope_cache::ScopeStatSnapshot> {
+        repose_core::scope_cache::scope_stats()
+    }
+
+    pub fn reset_scope_stats(&self) {
+        repose_core::scope_cache::reset_scope_stats();
+    }
+
     /// Indented semantics tree of the latest frame, for failure messages and
     /// debugging. Capped at 500 lines.
     pub fn dump_semantics_tree(&self) -> String {
