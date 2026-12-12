@@ -147,18 +147,42 @@ impl Hud {
             );
             text_y += 16.0;
 
-            if let Some(min_fps) = self.fps_history.iter().copied().reduce(f32::min) {
+            if self.fps_history.len() > 0 {
+                let mut times = [0.0f32; FPS_HISTORY_LEN];
+                let mut stalls = 0usize;
+                for (i, fps) in self.fps_history.iter().copied().enumerate() {
+                    let ms = 1000.0 / fps.max(f32::EPSILON);
+                    times[i] = ms;
+                    if ms > 50.0 {
+                        stalls += 1;
+                    }
+                }
+                let n = self.fps_history.len();
+                times[..n].sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                let p95 = times[(n * 95 / 100).min(n - 1)];
+                let worst = times[n - 1];
                 Self::push_text(
                     scene,
                     bar_x,
                     text_y,
-                    160.0,
-                    &format!("worst: {:.1}ms", 1000.0 / min_fps.max(f32::EPSILON)),
+                    220.0,
+                    &format!("p95: {p95:.1}ms worst: {worst:.1}ms stalls: {stalls}"),
                     "#FF8888",
                     11.0,
                 );
                 text_y += 14.0;
             }
+
+            Self::push_text(
+                scene,
+                bar_x,
+                text_y,
+                200.0,
+                &format!("compositions: {}", m.compositions),
+                "#888888",
+                11.0,
+            );
+            text_y += 14.0;
 
             Self::push_text(
                 scene,
@@ -402,6 +426,7 @@ pub struct Metrics {
     pub render_ms: f32,
     pub uploaded_bytes: u64,
     pub retained: bool,
+    pub compositions: u64,
 }
 
 pub struct Inspector {

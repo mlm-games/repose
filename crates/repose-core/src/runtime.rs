@@ -278,6 +278,20 @@ pub fn unique_component_id() -> u64 {
     COMPONENT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
+static COMPOSITION_COUNT: AtomicU64 = AtomicU64::new(0);
+
+pub fn bump_composition_count() {
+    COMPOSITION_COUNT.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn composition_count() -> u64 {
+    COMPOSITION_COUNT.load(Ordering::Relaxed)
+}
+
+pub fn reset_composition_count() {
+    COMPOSITION_COUNT.store(0, Ordering::Relaxed);
+}
+
 pub fn take_focus_request() -> Option<u64> {
     FOCUS_REQUESTS.with(|r| r.borrow_mut().pop_front())
 }

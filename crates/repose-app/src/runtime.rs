@@ -3812,6 +3812,7 @@ pub fn compose_frame_inner_with_ancestors<F>(
 where
     F: FnMut(&mut Scheduler) -> View,
 {
+    repose_core::runtime::bump_composition_count();
     for requested_id in repose_core::runtime::drain_focus_requests() {
         if requested_id == repose_core::runtime::CLEAR_FOCUS_MARKER {
             sched.focused = None;

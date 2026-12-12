@@ -1534,6 +1534,7 @@ pub fn run_desktop_app_with_config(
                             render_ms: render_stats.map_or(0.0, |stats| stats.build_ms),
                             uploaded_bytes: render_stats.map_or(0, |stats| stats.uploaded_bytes),
                             retained: render_stats.is_some_and(|stats| stats.retained),
+                            compositions: repose_core::runtime::composition_count(),
                         });
                         if let Some(scene) = &mut overlay {
                             inspector.frame(scene);
