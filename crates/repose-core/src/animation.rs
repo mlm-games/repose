@@ -700,6 +700,50 @@ fn spring_analytical(zeta: f32, stiffness: f32, t: f32, x0: f32, v0: f32) -> (f3
     }
 }
 
+/// Analytic damped-oscillator step in displacement space: returns
+/// (displacement from target, velocity) at `t` for initial displacement
+/// `d0` and velocity `v0` (value units per second). Unlike
+/// [`spring_analytical`], nothing is normalized by the travel distance, so
+/// it stays finite when `d0` is near zero.
+fn spring_displacement_analytical(
+    zeta: f32,
+    stiffness: f32,
+    t: f32,
+    d0: f32,
+    v0: f32,
+) -> (f32, f32) {
+    if t <= 0.0 {
+        return (d0, v0);
+    }
+    let omega = if stiffness > 0.0 {
+        stiffness.sqrt()
+    } else {
+        return (d0 + v0 * t, v0);
+    };
+    let zeta = zeta.max(0.0);
+    let exp = (-zeta * omega * t).exp();
+    if (zeta - 1.0).abs() < 1e-6 {
+        let b = v0 + omega * d0;
+        let disp = (d0 + b * t) * exp;
+        let vel = (v0 - omega * b * t) * exp;
+        (disp, vel)
+    } else if zeta < 1.0 {
+        let wd = omega * (1.0 - zeta * zeta).sqrt();
+        let c = (v0 + zeta * omega * d0) / wd;
+        let (sin, cos) = (wd * t).sin_cos();
+        let disp = exp * (d0 * cos + c * sin);
+        let vel = exp * ((c * wd - zeta * omega * d0) * cos + (-zeta * omega * c - wd * d0) * sin);
+        (disp, vel)
+    } else {
+        let wd = omega * (zeta * zeta - 1.0).sqrt();
+        let d = (v0 + zeta * omega * d0) / wd;
+        let (sinh, cosh) = ((wd * t).sinh(), (wd * t).cosh());
+        let disp = exp * (d0 * cosh + d * sinh);
+        let vel = exp * ((d * wd - zeta * omega * d0) * cosh + (d0 * wd - zeta * omega * d) * sinh);
+        (disp, vel)
+    }
+}
+
 fn spring_underdamped_normalized(t: f32, zeta: f32, omega: f32) -> f32 {
     let tt = t.max(0.0);
     let z = zeta.clamp(0.0, 0.999);
@@ -1153,7 +1197,25 @@ impl AnimatedValue<f32> {
         self.velocity = self.spring_v0;
     }
 
+    /// Retarget with a physical velocity in value-units per second, evaluated
+    /// in displacement space so near-zero travel distances stay finite
+    /// (unlike [`set_target_with_velocity`](Self::set_target_with_velocity),
+    /// which normalizes by distance). Intended for gesture hand-off.
+    pub fn set_target_with_velocity_value(&mut self, target: f32, velocity: f32) {
+        let disp = self.current - target;
+        self.set_target(target);
+        self.spring_value_space = true;
+        self.spring_disp = disp;
+        self.spring_vel = if velocity.is_finite() { velocity } else { 0.0 };
+        self.spring_v0 = 0.0;
+        self.velocity = 0.0;
+        self.progress = 0.0;
+    }
+
     pub fn current_velocity(&self) -> f32 {
+        if self.spring_value_space {
+            return self.spring_vel;
+        }
         if self.start_time.is_none() {
             0.0
         } else {
@@ -1224,11 +1286,32 @@ impl AnimatedValue<f32> {
 
 pub trait Interpolate {
     fn interpolate(&self, other: &Self, t: f32) -> Self;
+
+    /// `self + offset` in value units; only meaningful for scalar types.
+    /// The default returns a clone, which is wrong for offset math but keeps
+    /// existing impls compiling — value-space springs only enable it for
+    /// types that override it.
+    fn add_offset(&self, _offset: f32) -> Self {
+        self.clone()
+    }
+
+    /// `self - other` when the type is scalar-valued.
+    fn sub_f32(&self, _other: &Self) -> Option<f32> {
+        None
+    }
 }
 
 impl Interpolate for f32 {
     fn interpolate(&self, other: &Self, t: f32) -> Self {
         self + (other - self) * t
+    }
+
+    fn add_offset(&self, offset: f32) -> Self {
+        self + offset
+    }
+
+    fn sub_f32(&self, other: &Self) -> Option<f32> {
+        Some(self - other)
     }
 }
 
@@ -1369,6 +1452,9 @@ pub struct AnimatedValue<T: Interpolate + Clone> {
     velocity: f32,
     /// Initial velocity for the current spring segment (carry-over from target changes).
     spring_v0: f32,
+    spring_value_space: bool,
+    spring_disp: f32,
+    spring_vel: f32,
     last_update: Option<Instant>,
     delay_until: Option<Instant>,
     delay_applied: bool,
@@ -1388,6 +1474,9 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
             progress: 1.0,
             velocity: 0.0,
             spring_v0: 0.0,
+            spring_value_space: false,
+            spring_disp: 0.0,
+            spring_vel: 0.0,
             last_update: None,
             delay_until: None,
             delay_applied: false,
@@ -1413,6 +1502,7 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
                 self.delay_applied = false;
                 self.progress = 0.0;
                 self.spring_v0 = self.velocity;
+                self.spring_value_space = false;
             }
         }
     }
@@ -1435,6 +1525,7 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
         self.delay_applied = false;
         self.iteration = 0;
         self.reverse = false;
+        self.spring_value_space = false;
     }
 
     pub fn set_target(&mut self, target: T) {
@@ -1451,6 +1542,7 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
         self.delay_applied = false;
         self.iteration = 0;
         self.reverse = false;
+        self.spring_value_space = false;
         if self.spec.spring.is_some() {
             // Spring mode: start progress at 0 (the current value), carry velocity forward
             self.progress = 0.0;
@@ -1468,6 +1560,7 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
         self.progress = 1.0;
         self.velocity = 0.0;
         self.spring_v0 = 0.0;
+        self.spring_value_space = false;
         self.last_update = None;
         self.delay_until = None;
         self.delay_applied = true;
@@ -1698,6 +1791,49 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
         self.delay_applied = true;
 
         let t = (elapsed - delay).as_secs_f32().max(0.0);
+        if self.spring_value_space {
+            let (disp, vel) = spring_displacement_analytical(
+                spring.damping_ratio,
+                spring.stiffness,
+                t,
+                self.spring_disp,
+                self.spring_vel,
+            );
+            if !disp.is_finite() || !vel.is_finite() {
+                self.progress = 1.0;
+                self.velocity = 0.0;
+                self.spring_v0 = 0.0;
+                self.spring_value_space = false;
+                self.current = self.target.clone();
+                self.start_time = None;
+                self.last_update = None;
+                return false;
+            }
+            let scale = self.spring_disp.abs().max(1.0);
+            if disp.abs() < spring.settle_progress * scale
+                && vel.abs() < spring.settle_velocity * scale
+            {
+                self.progress = 1.0;
+                self.velocity = 0.0;
+                self.spring_v0 = 0.0;
+                self.spring_value_space = false;
+                self.current = self.target.clone();
+                self.start_time = None;
+                self.last_update = None;
+                return false;
+            }
+            self.spring_vel = vel;
+            self.current = self.target.add_offset(disp);
+            if let Some(distance) = self.target.sub_f32(&self.start)
+                && distance.abs() > f32::EPSILON
+            {
+                self.velocity = vel / distance;
+                if let Some(offset) = self.current.sub_f32(&self.start) {
+                    self.progress = offset / distance;
+                }
+            }
+            return true;
+        }
         let (progress, velocity) = spring_analytical(
             spring.damping_ratio,
             spring.stiffness,
@@ -2020,6 +2156,39 @@ mod tests {
             "velocity at rest time should reach the threshold"
         );
         assert_eq!(spec.duration_to_rest(0.5), Duration::ZERO);
+    }
+
+    #[test]
+    fn spring_displacement_critical_matches_closed_form() {
+        let (disp, vel) = spring_displacement_analytical(1.0, 100.0, 0.1, 10.0, 0.0);
+        let e = (-1.0f32).exp();
+        assert!((disp - 20.0 * e).abs() < 1e-3, "disp={disp}");
+        assert!((vel - (-100.0 * e)).abs() < 1e-3, "vel={vel}");
+        let (disp0, vel0) = spring_displacement_analytical(0.5, 200.0, 0.0, 0.0, 500.0);
+        assert_eq!((disp0, vel0), (0.0, 500.0));
+    }
+
+    #[test]
+    fn spring_value_handoff_overshoots_from_target() {
+        let clock = repeat_clock();
+        let spec = AnimationSpec::spring(SpringSpec::crit());
+        let mut v = AnimatedValue::new(100.0f32, spec);
+        v.set_target_with_velocity_value(100.0, 500.0);
+        clock.advance(Duration::from_millis(16));
+        assert!(v.update());
+        assert!(
+            *v.get() > 101.0,
+            "value-space handoff should overshoot past target, got {}",
+            v.get()
+        );
+        assert!((v.current_velocity() - 500.0).abs() > 1.0);
+        for _ in 0..200 {
+            clock.advance(Duration::from_millis(16));
+            if !v.update() {
+                break;
+            }
+        }
+        assert!((*v.get() - 100.0).abs() < 1e-3, "settled value {}", v.get());
     }
 
     fn repeat_clock() -> ManualClock {
