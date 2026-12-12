@@ -1291,7 +1291,10 @@ pub trait Interpolate {
     /// The default returns a clone, which is wrong for offset math but keeps
     /// existing impls compiling — value-space springs only enable it for
     /// types that override it.
-    fn add_offset(&self, _offset: f32) -> Self {
+    fn add_offset(&self, _offset: f32) -> Self
+    where
+        Self: Sized,
+    {
         self.clone()
     }
 

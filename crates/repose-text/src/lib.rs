@@ -3641,6 +3641,7 @@ pub fn wrap_line_ranges_with_family(
     let mut truncated = false;
     let mut fitting_hold: Option<WidthRange> = None;
     let hard_line_list = hard_lines(text);
+    let single_hard_line = hard_line_list.len() == 1;
     let hard_line_count = hard_line_list.len();
     let mut eng = engine().lock().unwrap();
     for line in hard_line_list {
@@ -3662,7 +3663,7 @@ pub fn wrap_line_ranges_with_family(
         );
         let (ranges, segment_truncated) =
             wrap_one_hard_line_ranges(segment, max_width, remaining, &measurement);
-        if hard_line_list.len() == 1 && ranges.len() == 1 && !segment_truncated {
+        if single_hard_line && ranges.len() == 1 && !segment_truncated {
             fitting_hold = Some(WidthRange {
                 min: visual_width(&measurement, ranges[0].0, ranges[0].1),
                 max: f32::INFINITY,
