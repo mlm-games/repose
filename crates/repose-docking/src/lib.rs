@@ -1182,14 +1182,14 @@ fn render_split(
 
     match dir {
         SplitDir::Horizontal => Row(track.fill_max_size().key(node_id)).child((
-            Box(Modifier::new().weight(ratio).fill_max_height()).child(a_view),
+            Box(Modifier::new().weight(ratio)).child(a_view),
             divider,
-            Box(Modifier::new().weight(1.0 - ratio).fill_max_height()).child(b_view),
+            Box(Modifier::new().weight(1.0 - ratio)).child(b_view),
         )),
         SplitDir::Vertical => Column(track.fill_max_size().key(node_id)).child((
-            Box(Modifier::new().weight(ratio).fill_max_width()).child(a_view),
+            Box(Modifier::new().weight(ratio)).child(a_view),
             divider,
-            Box(Modifier::new().weight(1.0 - ratio).fill_max_width()).child(b_view),
+            Box(Modifier::new().weight(1.0 - ratio)).child(b_view),
         )),
     }
 }
