@@ -1185,8 +1185,32 @@ impl LayoutEngine {
             return NodeContext::ScrollContainer;
         }
         if let Some(ref ti) = m.text_input {
+            let (multiline, min_lines, max_lines) = match ti.line_limits {
+                Some(repose_core::TextFieldLineLimits::SingleLine) => (false, 1, Some(1)),
+                Some(repose_core::TextFieldLineLimits::MultiLine {
+                    min_height_in_lines,
+                    max_height_in_lines,
+                }) => (
+                    true,
+                    min_height_in_lines,
+                    Some(max_height_in_lines),
+                ),
+                None => (ti.multiline, ti.min_lines, ti.max_lines),
+            };
+            let style = ti.text_style.clone().unwrap_or_default();
             return NodeContext::TextInput {
-                multiline: ti.multiline,
+                multiline,
+                value: ti.value.clone(),
+                hint: ti.hint.clone(),
+                min_lines,
+                max_lines,
+                font_sp: style.font_size,
+                line_height: style.line_height,
+                font_family: style.font_family,
+                font_weight: style.font_weight,
+                font_style: style.font_style,
+                letter_spacing: style.letter_spacing,
+                font_variation_settings: style.font_variation_settings.clone(),
             };
         }
         Self::context_from_kind(kind)

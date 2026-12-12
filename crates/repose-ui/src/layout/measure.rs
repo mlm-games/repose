@@ -9,7 +9,9 @@ use taffy::TaffyTree;
 use taffy::prelude::*;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::textfield::{TextMeasureConfig, measure_text};
+use crate::textfield::{
+    TextFieldMetrics, TextMeasureConfig, layout_text_area_with_metrics, measure_text,
+};
 
 use super::*;
 
@@ -1251,23 +1253,100 @@ impl LayoutEngine {
                     height: total_h,
                 }
             }
-            Some(NodeContext::TextInput { multiline }) => {
-                let natural_w = px(Dp(160.0));
-                let width = match avail.width {
-                    AvailableSpace::Definite(w) if w > 0.5 => w,
-                    AvailableSpace::MinContent => px(Dp(48.0)).max(natural_w),
-                    _ => known.width.unwrap_or(natural_w),
-                };
-                let natural_h = if *multiline {
-                    px(Dp(140.0))
+            Some(NodeContext::TextInput {
+                multiline,
+                value,
+                hint,
+                min_lines,
+                max_lines,
+                font_sp,
+                line_height,
+                font_family,
+                font_weight,
+                font_style,
+                letter_spacing,
+                font_variation_settings,
+            }) => {
+                let font_px_value = if font_sp.0 > 0.0 {
+                    font_px(*font_sp)
                 } else {
-                    px(Dp(36.0))
+                    font_px(Sp(16.0))
                 };
-                let height = match avail.height {
-                    AvailableSpace::Definite(h) if h > 0.5 => h,
-                    AvailableSpace::MinContent => px(Dp(28.0)).max(natural_h),
-                    _ => known.height.unwrap_or(natural_h),
+                let metrics = TextFieldMetrics {
+                    font_px: font_px_value,
+                    font_family: *font_family,
+                    font_weight: font_weight.unwrap_or(400),
+                    font_style: font_style.unwrap_or(0),
+                    letter_spacing_px: font_px(*letter_spacing),
+                    font_variation_settings: font_variation_settings.clone(),
+                    line_height_px: if line_height.0 > 0.0 {
+                        font_px(*line_height)
+                    } else {
+                        font_px_value
+                    },
                 };
+                let transformed;
+                let display: &str = if !value.is_empty() {
+                    let vt = reverse_map
+                        .get(&taffy_node)
+                        .and_then(|nid| tree.get(*nid))
+                        .and_then(|n| n.modifier.text_input.as_ref())
+                        .and_then(|ti| ti.visual_transformation.clone());
+                    match vt {
+                        Some(vt) => {
+                            transformed = vt
+                                .filter(&repose_core::AnnotatedString::new(
+                                    value.clone(),
+                                    vec![],
+                                ))
+                                .text
+                                .text
+                                .clone();
+                            &transformed
+                        }
+                        None => value,
+                    }
+                } else {
+                    hint
+                };
+                let longest_w = display
+                    .split('\n')
+                    .map(|line| {
+                        measure_text(line, metrics.font_px, metrics.measure_config())
+                            .content_width()
+                    })
+                    .fold(0.0f32, f32::max);
+                let definite_w = known.width.or(match avail.width {
+                    AvailableSpace::Definite(w) if w > 0.5 => Some(w),
+                    _ => None,
+                });
+                let width = definite_w.unwrap_or_else(|| match avail.width {
+                    AvailableSpace::MinContent => px(Dp(48.0)).max(longest_w),
+                    _ => longest_w,
+                });
+                let lo = (*min_lines).max(1);
+                let hi = max_lines.map(|m| m.max(lo)).unwrap_or(usize::MAX);
+                let lines = if *multiline {
+                    if display.is_empty() {
+                        *min_lines
+                    } else {
+                        let wrap_w = definite_w.unwrap_or_else(|| longest_w.max(1.0));
+                        layout_text_area_with_metrics(display, wrap_w, &metrics)
+                            .ranges
+                            .len()
+                    }
+                } else {
+                    1
+                }
+                .clamp(lo, hi);
+                let line_h = if *multiline {
+                    metrics.line_height_px
+                } else {
+                    metrics.font_px
+                };
+                let height = known
+                    .height
+                    .unwrap_or_else(|| lines as f32 * line_h);
                 taffy::geometry::Size { width, height }
             }
             Some(NodeContext::Image {

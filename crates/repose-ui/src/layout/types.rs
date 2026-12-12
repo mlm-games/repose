@@ -261,6 +261,17 @@ pub(crate) enum NodeContext {
     ScrollContainer,
     TextInput {
         multiline: bool,
+        value: String,
+        hint: String,
+        min_lines: usize,
+        max_lines: Option<usize>,
+        font_sp: Sp,
+        line_height: Sp,
+        font_family: Option<&'static str>,
+        font_weight: Option<u16>,
+        font_style: Option<u8>,
+        letter_spacing: Sp,
+        font_variation_settings: Option<String>,
     },
     /// An image leaf, carrying its natural pixel size so an unsized view can
     /// report an intrinsic size. `w`/`h` are `0.0` while the size is unknown
@@ -318,8 +329,48 @@ pub(crate) fn context_layout_eq(a: &NodeContext, b: &NodeContext) -> bool {
                 && fvs1 == fvs2
                 && an1 == an2
         }
-        (NodeContext::TextInput { multiline: m1 }, NodeContext::TextInput { multiline: m2 }) => {
+        (
+            NodeContext::TextInput {
+                multiline: m1,
+                value: v1,
+                hint: h1,
+                min_lines: min1,
+                max_lines: max1,
+                font_sp: fs1,
+                line_height: lh1,
+                font_family: ff1,
+                font_weight: fw1,
+                font_style: fst1,
+                letter_spacing: ls1,
+                font_variation_settings: fvs1,
+            },
+            NodeContext::TextInput {
+                multiline: m2,
+                value: v2,
+                hint: h2,
+                min_lines: min2,
+                max_lines: max2,
+                font_sp: fs2,
+                line_height: lh2,
+                font_family: ff2,
+                font_weight: fw2,
+                font_style: fst2,
+                letter_spacing: ls2,
+                font_variation_settings: fvs2,
+            },
+        ) => {
             m1 == m2
+                && v1 == v2
+                && h1 == h2
+                && min1 == min2
+                && max1 == max2
+                && fs1 == fs2
+                && lh1 == lh2
+                && ff1 == ff2
+                && fw1 == fw2
+                && fst1 == fst2
+                && ls1 == ls2
+                && fvs1 == fvs2
         }
         (
             NodeContext::Image {
