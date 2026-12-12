@@ -797,6 +797,41 @@ mod tests {
     }
 
     #[test]
+    fn scope_stats_plateau_across_repeated_hits() {
+        clear_composer();
+        crate::scope_cache::reset_scope_stats();
+        let mut scheduler = crate::runtime::Scheduler::new();
+        for _ in 0..5 {
+            {
+                let _guard = ComposeGuard::begin();
+                let _ = crate::scope!("plateau_scope", &mut scheduler, [], {
+                    View::new(0, ViewKind::Box)
+                });
+            }
+            {
+                let _guard = ComposeGuard::begin();
+                let _ = crate::scope!("plateau_scope", &mut scheduler, [], {
+                    View::new(0, ViewKind::Box)
+                });
+            }
+        }
+        let stats = crate::scope_cache::scope_stats();
+        let stat = stats
+            .iter()
+            .find(|s| s.key == "plateau_scope")
+            .expect("scope stat recorded");
+        assert_eq!(stat.runs, 1, "{stat:?}");
+        assert_eq!(stat.hits, 5, "{stat:?}");
+        assert_eq!(stat.last_reason, None);
+        crate::scope_cache::reset_scope_stats();
+        assert!(
+            crate::scope_cache::scope_stats()
+                .iter()
+                .all(|s| s.key != "plateau_scope")
+        );
+    }
+
+    #[test]
     fn first_composition_signal_write_stays_dirty() {
         clear_composer();
         let signal = signal(0);
