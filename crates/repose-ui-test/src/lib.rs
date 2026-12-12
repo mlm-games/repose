@@ -19,6 +19,7 @@ const MAX_IDLE_FRAMES: usize = 600;
 struct UiTestInner {
     runtime: ReposeRuntime,
     size: (u32, u32),
+    scale: f32,
     pressed: HashSet<u64>,
     frame: Option<Rc<Frame>>,
 }
@@ -41,6 +42,15 @@ pub struct UiTest {
 impl UiTest {
     /// Compose `content` once at `size_px` with a fresh layout engine.
     pub fn new(size_px: (u32, u32), content: impl FnMut() -> View + 'static) -> Self {
+        Self::new_with_scale(size_px, 1.0, content)
+    }
+
+    /// Like [`new`](Self::new) at an explicit density scale.
+    pub fn new_with_scale(
+        size_px: (u32, u32),
+        scale: f32,
+        content: impl FnMut() -> View + 'static,
+    ) -> Self {
         repose_core::runtime::shutdown_composition();
         repose_ui::reset_layout_engine();
 
@@ -48,7 +58,7 @@ impl UiTest {
         set_clock(Box::new(clock.clone()));
 
         let mut runtime = ReposeRuntime::new();
-        runtime.set_viewport_and_scale(size_px.0, size_px.1, 1.0);
+        runtime.set_viewport_and_scale(size_px.0, size_px.1, scale);
         runtime.sched.size = size_px;
 
         let test = Self {
@@ -57,6 +67,7 @@ impl UiTest {
             inner: RefCell::new(UiTestInner {
                 runtime,
                 size: size_px,
+                scale,
                 pressed: HashSet::new(),
                 frame: None,
             }),
@@ -67,18 +78,24 @@ impl UiTest {
         test
     }
 
-    /// Viewport size in physical px (density scale is `1.0`).
+    /// Viewport size in physical px.
     pub fn size(&self) -> (u32, u32) {
         self.inner.borrow().size
+    }
+
+    /// Density scale the tree is composed at.
+    pub fn scale(&self) -> f32 {
+        self.inner.borrow().scale
     }
 
     /// Resize the viewport and compose immediately.
     pub fn set_viewport(&self, width_px: u32, height_px: u32) {
         let mut inner = self.inner.borrow_mut();
         inner.size = (width_px, height_px);
+        let scale = inner.scale;
         inner
             .runtime
-            .set_viewport_and_scale(width_px, height_px, 1.0);
+            .set_viewport_and_scale(width_px, height_px, scale);
         drop(inner);
         self.pump_now();
     }
@@ -152,6 +169,211 @@ impl UiTest {
         !animation_driver::is_active()
     }
 
+    /// Advance until the driver is idle and the scene stops changing between
+    /// frames (motion that starts new motion, such as focus scrolls, settles
+    /// too). Panics after roughly ten simulated seconds.
+    pub fn advance_until_settled(&self) {
+        self.pump_now();
+        let mut last = scene_fingerprint(&self.frame());
+        for _ in 0..MAX_IDLE_FRAMES {
+            self.clock.advance(FRAME_INTERVAL);
+            self.pump_now();
+            let fp = scene_fingerprint(&self.frame());
+            let stable = fp == last && !animation_driver::is_active();
+            last = fp;
+            if stable {
+                return;
+            }
+        }
+        panic!(
+            "advance_until_settled did not stabilize after {MAX_IDLE_FRAMES} frames \
+             (driver_active={})",
+            animation_driver::is_active()
+        );
+    }
+
+    /// Process-wide count of composed frames (see
+    /// [`repose_core::runtime::composition_count`]). Parallel tests share the
+    /// counter, so compare deltas rather than absolutes.
+    pub fn composition_count(&self) -> u64 {
+        repose_core::runtime::composition_count()
+    }
+
+    pub fn reset_composition_count(&self) {
+        repose_core::runtime::reset_composition_count();
+    }
+
+    /// Indented semantics tree of the latest frame, for failure messages and
+    /// debugging. Capped at 500 lines.
+    pub fn dump_semantics_tree(&self) -> String {
+        let frame = self.frame();
+        let nodes = &frame.semantics_nodes;
+        let mut children: std::collections::HashMap<u64, Vec<usize>> =
+            std::collections::HashMap::new();
+        let known: HashSet<u64> = nodes.iter().map(|n| n.id).collect();
+        let mut roots: Vec<usize> = Vec::new();
+        for (i, node) in nodes.iter().enumerate() {
+            match node.parent {
+                Some(p) if known.contains(&p) => children.entry(p).or_default().push(i),
+                _ => roots.push(i),
+            }
+        }
+        let mut out = String::from("semantics tree:\n");
+        let mut lines = 0usize;
+        let mut stack: Vec<(usize, usize)> = roots.iter().rev().map(|&i| (i, 0)).collect();
+        while let Some((i, depth)) = stack.pop() {
+            if lines >= 500 {
+                out.push_str("  ... truncated\n");
+                break;
+            }
+            let node = &nodes[i];
+            lines += 1;
+            out.push_str(&format!(
+                "{}[{}] {:?} label={:?} value={:?} tag={:?} rect=({:.0},{:.0} {:.0}x{:.0}) enabled={} hidden={}\n",
+                "  ".repeat(depth),
+                node.id,
+                node.role,
+                node.label,
+                node.value,
+                node.test_tag,
+                node.rect.x,
+                node.rect.y,
+                node.rect.w,
+                node.rect.h,
+                node.enabled,
+                node.hidden,
+            ));
+            if let Some(kids) = children.get(&node.id) {
+                for &kid in kids.iter().rev() {
+                    stack.push((kid, depth + 1));
+                }
+            }
+        }
+        out
+    }
+
+    /// Audit the latest frame's semantics for accessibility problems.
+    pub fn audit_accessibility(&self) -> Vec<AccessibilityIssue> {
+        let frame = self.frame();
+        let nodes = &frame.semantics_nodes;
+        let mut by_id: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+        for (i, n) in nodes.iter().enumerate() {
+            by_id.insert(n.id, i);
+        }
+        let mut clickable: HashSet<u64> = HashSet::new();
+        let mut hit_rects: std::collections::HashMap<u64, Rect> = std::collections::HashMap::new();
+        for hit in &frame.hit_regions {
+            hit_rects.entry(hit.id).or_insert(hit.rect);
+            if hit.on_click.is_some() {
+                clickable.insert(hit.id);
+            }
+        }
+        let interactive = |node: &SemNode| {
+            clickable.contains(&node.id)
+                || matches!(
+                    node.role,
+                    Role::Button
+                        | Role::Tab
+                        | Role::TextField
+                        | Role::Checkbox
+                        | Role::RadioButton
+                        | Role::Switch
+                        | Role::Slider
+                        | Role::DropdownList
+                        | Role::ValuePicker
+                        | Role::Carousel
+                )
+        };
+        let spoken = |idx: usize| spoken_name(nodes, &by_id, idx);
+        let mut issues = Vec::new();
+        let min_target = 24.0 * self.scale();
+        for (i, node) in nodes.iter().enumerate() {
+            if node.hidden || !interactive(node) {
+                continue;
+            }
+            if spoken(i).is_empty() {
+                issues.push(AccessibilityIssue {
+                    kind: AccessibilityIssueKind::NoName,
+                    node_id: node.id,
+                    detail: format!("{:?} control has no accessible name", node.role),
+                });
+            }
+            let rect = hit_rects.get(&node.id).copied().unwrap_or(node.rect);
+            if rect.w < min_target - 0.01 || rect.h < min_target - 0.01 {
+                issues.push(AccessibilityIssue {
+                    kind: AccessibilityIssueKind::SmallTarget,
+                    node_id: node.id,
+                    detail: format!(
+                        "touch target {:.0}x{:.0}px is below {:.0}px minimum",
+                        rect.w, rect.h, min_target
+                    ),
+                });
+            }
+        }
+        let mut sibling_groups: std::collections::HashMap<Option<u64>, Vec<usize>> =
+            std::collections::HashMap::new();
+        for (i, node) in nodes.iter().enumerate() {
+            sibling_groups.entry(node.parent).or_default().push(i);
+        }
+        for (_, group) in &sibling_groups {
+            let mut names: std::collections::HashMap<String, Vec<usize>> =
+                std::collections::HashMap::new();
+            for &i in group {
+                if !nodes[i].hidden && interactive(&nodes[i]) {
+                    let name = spoken(i);
+                    if !name.is_empty() {
+                        names.entry(name).or_default().push(i);
+                    }
+                }
+            }
+            for (name, members) in &names {
+                if members.len() > 1 {
+                    for &i in members {
+                        issues.push(AccessibilityIssue {
+                            kind: AccessibilityIssueKind::SameName,
+                            node_id: nodes[i].id,
+                            detail: format!("siblings share the name {name:?}"),
+                        });
+                    }
+                }
+            }
+            let indexed: Vec<(usize, f32)> = group
+                .iter()
+                .filter_map(|&i| nodes[i].traversal_index.map(|t| (i, t)))
+                .collect();
+            for pair in indexed.windows(2) {
+                if pair[1].1 <= pair[0].1 {
+                    issues.push(AccessibilityIssue {
+                        kind: AccessibilityIssueKind::OutOfOrder,
+                        node_id: nodes[pair[1].0].id,
+                        detail: format!(
+                            "traversal_index {} follows {} among siblings",
+                            pair[1].1, pair[0].1
+                        ),
+                    });
+                    break;
+                }
+            }
+        }
+        issues
+    }
+
+    /// Panic if [`audit_accessibility`](Self::audit_accessibility) finds issues.
+    pub fn assert_accessible(&self) -> &Self {
+        let issues = self.audit_accessibility();
+        assert!(
+            issues.is_empty(),
+            "accessibility issues found:\n{}\n{}",
+            issues
+                .iter()
+                .map(|i| format!("  [{:?}] node {}: {}", i.kind, i.node_id, i.detail))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            self.dump_semantics_tree()
+        );
+        self
+    }
+
     /// The most recently composed frame.
     pub fn frame(&self) -> Rc<Frame> {
         self.inner
@@ -172,6 +394,22 @@ impl UiTest {
         UiNode {
             test: self,
             matcher: NodeMatcher::Text(text.into()),
+        }
+    }
+
+    /// Nodes whose label or value contains `needle`.
+    pub fn on_node_with_text_contains(&self, needle: impl Into<String>) -> UiNode<'_> {
+        UiNode {
+            test: self,
+            matcher: NodeMatcher::TextContains(needle.into()),
+        }
+    }
+
+    /// Nodes whose label or value starts with `prefix`.
+    pub fn on_node_with_text_prefix(&self, prefix: impl Into<String>) -> UiNode<'_> {
+        UiNode {
+            test: self,
+            matcher: NodeMatcher::TextPrefix(prefix.into()),
         }
     }
 
@@ -257,21 +495,106 @@ impl Drop for UiTest {
     }
 }
 
+#[derive(Clone)]
 enum NodeMatcher {
     Tag(String),
     Text(String),
+    TextContains(String),
+    TextPrefix(String),
     Role(Role),
+    DescendantOf(Box<NodeMatcher>, Box<NodeMatcher>),
+    AncestorOf(Box<NodeMatcher>, Box<NodeMatcher>),
+    ClickableAncestorOf(Box<NodeMatcher>),
+}
+
+struct MatchCtx<'a> {
+    frame: &'a Frame,
+    by_id: std::collections::HashMap<u64, usize>,
+    clickable: HashSet<u64>,
+}
+
+impl MatchCtx<'_> {
+    fn has_ancestor_matching(&self, node: &SemNode, matcher: &NodeMatcher) -> bool {
+        let mut cur = node.parent;
+        while let Some(pid) = cur {
+            let Some(&idx) = self.by_id.get(&pid) else {
+                return false;
+            };
+            let parent = &self.frame.semantics_nodes[idx];
+            if matcher.matches(parent, self) {
+                return true;
+            }
+            cur = parent.parent;
+        }
+        false
+    }
+
+    fn is_ancestor_of_matching(
+        &self,
+        node: &SemNode,
+        matcher: &NodeMatcher,
+        include_self: bool,
+    ) -> bool {
+        self.frame.semantics_nodes.iter().any(|other| {
+            if !matcher.matches(other, self) {
+                return false;
+            }
+            let mut cur = if include_self {
+                Some(other.id)
+            } else {
+                other.parent
+            };
+            while let Some(id) = cur {
+                if id == node.id {
+                    return true;
+                }
+                cur = self
+                    .by_id
+                    .get(&id)
+                    .and_then(|&i| self.frame.semantics_nodes[i].parent);
+            }
+            false
+        })
+    }
 }
 
 impl NodeMatcher {
-    fn matches(&self, node: &SemNode) -> bool {
+    fn matches(&self, node: &SemNode, ctx: &MatchCtx<'_>) -> bool {
         match self {
             NodeMatcher::Tag(tag) => node.test_tag.as_deref() == Some(tag.as_str()),
             NodeMatcher::Text(text) => {
                 node.label.as_deref() == Some(text.as_str())
                     || node.value.as_deref() == Some(text.as_str())
             }
+            NodeMatcher::TextContains(needle) => {
+                node.label
+                    .as_deref()
+                    .is_some_and(|l| l.contains(needle.as_str()))
+                    || node
+                        .value
+                        .as_deref()
+                        .is_some_and(|v| v.contains(needle.as_str()))
+            }
+            NodeMatcher::TextPrefix(prefix) => {
+                node.label
+                    .as_deref()
+                    .is_some_and(|l| l.starts_with(prefix.as_str()))
+                    || node
+                        .value
+                        .as_deref()
+                        .is_some_and(|v| v.starts_with(prefix.as_str()))
+            }
             NodeMatcher::Role(role) => node.role == *role,
+            NodeMatcher::DescendantOf(inner, ancestor) => {
+                inner.matches(node, ctx) && ctx.has_ancestor_matching(node, ancestor)
+            }
+            NodeMatcher::AncestorOf(inner, descendant) => {
+                inner.matches(node, ctx) && ctx.is_ancestor_of_matching(node, descendant, false)
+            }
+            NodeMatcher::ClickableAncestorOf(descendant) => {
+                ctx.clickable.contains(&node.id)
+                    && ctx.is_ancestor_of_matching(node, descendant, true)
+            }
         }
     }
 
@@ -279,7 +602,18 @@ impl NodeMatcher {
         match self {
             NodeMatcher::Tag(tag) => format!("testTag={tag:?}"),
             NodeMatcher::Text(text) => format!("text={text:?}"),
+            NodeMatcher::TextContains(needle) => format!("textContains={needle:?}"),
+            NodeMatcher::TextPrefix(prefix) => format!("textPrefix={prefix:?}"),
             NodeMatcher::Role(role) => format!("role={role:?}"),
+            NodeMatcher::DescendantOf(inner, ancestor) => {
+                format!("{} descendantOf {}", inner.describe(), ancestor.describe())
+            }
+            NodeMatcher::AncestorOf(inner, descendant) => {
+                format!("{} ancestorOf {}", inner.describe(), descendant.describe())
+            }
+            NodeMatcher::ClickableAncestorOf(descendant) => {
+                format!("clickableAncestorOf {}", descendant.describe())
+            }
         }
     }
 }
@@ -293,13 +627,28 @@ pub struct UiNode<'a> {
     matcher: NodeMatcher,
 }
 
-impl UiNode<'_> {
+impl<'a> UiNode<'a> {
     fn all(&self) -> Vec<SemNode> {
-        self.test
-            .frame()
+        let frame = self.test.frame();
+        let mut by_id: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+        for (i, n) in frame.semantics_nodes.iter().enumerate() {
+            by_id.insert(n.id, i);
+        }
+        let clickable: HashSet<u64> = frame
+            .hit_regions
+            .iter()
+            .filter(|h| h.on_click.is_some())
+            .map(|h| h.id)
+            .collect();
+        let ctx = MatchCtx {
+            frame: &frame,
+            by_id,
+            clickable,
+        };
+        frame
             .semantics_nodes
             .iter()
-            .filter(|node| self.matcher.matches(node))
+            .filter(|node| self.matcher.matches(node, &ctx))
             .cloned()
             .collect()
     }
@@ -308,12 +657,92 @@ impl UiNode<'_> {
         let mut nodes = self.all();
         match nodes.len() {
             1 => nodes.remove(0),
-            0 => panic!("no node found for {}", self.matcher.describe()),
+            0 => panic!(
+                "no node found for {}\n{}",
+                self.matcher.describe(),
+                self.test.dump_semantics_tree()
+            ),
             count => panic!(
-                "expected one node for {} but found {count}",
-                self.matcher.describe()
+                "expected one node for {} but found {count}\n{}",
+                self.matcher.describe(),
+                self.test.dump_semantics_tree()
             ),
         }
+    }
+
+    /// All matching nodes in the latest frame (possibly empty).
+    pub fn fetch_all(&self) -> Vec<SemNode> {
+        self.all()
+    }
+
+    pub fn assert_count(&self, expected: usize) -> &Self {
+        let count = self.all().len();
+        assert_eq!(
+            count,
+            expected,
+            "expected {expected} nodes for {}\n{}",
+            self.matcher.describe(),
+            self.test.dump_semantics_tree()
+        );
+        self
+    }
+
+    /// Narrow to nodes matching this matcher that are descendants of a node
+    /// matching `ancestor`.
+    pub fn descendant_of(self, ancestor: &UiNode<'a>) -> UiNode<'a> {
+        UiNode {
+            test: self.test,
+            matcher: NodeMatcher::DescendantOf(
+                Box::new(self.matcher),
+                Box::new(ancestor.matcher.clone()),
+            ),
+        }
+    }
+
+    /// Narrow to nodes matching this matcher that are ancestors of a node
+    /// matching `descendant`.
+    pub fn ancestor_of(self, descendant: &UiNode<'a>) -> UiNode<'a> {
+        UiNode {
+            test: self.test,
+            matcher: NodeMatcher::AncestorOf(
+                Box::new(self.matcher),
+                Box::new(descendant.matcher.clone()),
+            ),
+        }
+    }
+
+    /// The nearest clickable ancestor-or-self of `descendant`'s node (for
+    /// example the button wrapping a text label). Resolves through
+    /// [`fetch_all`](Self::fetch_all) when several clickables nest.
+    pub fn clickable_ancestor_of(descendant: &UiNode<'a>) -> UiNode<'a> {
+        UiNode {
+            test: descendant.test,
+            matcher: NodeMatcher::ClickableAncestorOf(Box::new(descendant.matcher.clone())),
+        }
+    }
+
+    /// Press at this node's centre, swipe to a node-local point in ten
+    /// deterministic steps, release, and compose.
+    pub fn perform_swipe(&self, to_local: Vec2) -> &Self {
+        self.perform_touch_input(|touch| {
+            touch.down_center();
+            let delta = to_local - touch.center();
+            touch.move_by_steps(delta, 10);
+            touch.pump();
+            touch.up();
+        });
+        self
+    }
+
+    /// Press at this node's centre, hold for 500ms of simulated time,
+    /// release, and compose.
+    pub fn perform_long_press(&self) -> &Self {
+        self.perform_touch_input(|touch| {
+            touch.down_center();
+            touch.test().advance_time_by(Duration::from_millis(500));
+            touch.up();
+        });
+        self
     }
 
     /// Window-space rect. Uses the hit region when the tagged node creates
@@ -549,6 +978,58 @@ impl TouchInput<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessibilityIssueKind {
+    NoName,
+    SameName,
+    SmallTarget,
+    OutOfOrder,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccessibilityIssue {
+    pub kind: AccessibilityIssueKind,
+    pub node_id: u64,
+    pub detail: String,
+}
+
+fn spoken_name(
+    nodes: &[SemNode],
+    by_id: &std::collections::HashMap<u64, usize>,
+    idx: usize,
+) -> String {
+    let node = &nodes[idx];
+    for candidate in [&node.label, &node.value, &node.state_description] {
+        if let Some(text) = candidate {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for other in nodes.iter() {
+        let mut cur = other.parent;
+        let mut descends = false;
+        while let Some(pid) = cur {
+            if pid == node.id {
+                descends = true;
+                break;
+            }
+            cur = by_id.get(&pid).and_then(|&i| nodes[i].parent);
+        }
+        if descends {
+            if let Some(text) = other.label.as_deref().or(other.value.as_deref()) {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    parts.push(trimmed);
+                }
+            }
+        }
+    }
+    parts.join(" ")
+}
+
 /// Hash of a frame's scene graph, for comparing frames captured by
 /// [`UiTest::advance_frames`] without keeping every scene alive.
 pub fn scene_fingerprint(frame: &Frame) -> u64 {
@@ -556,6 +1037,114 @@ pub fn scene_fingerprint(frame: &Frame) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     format!("{:?}", frame.scene).hash(&mut hasher);
     hasher.finish()
+}
+
+/// Raw RGBA8 pixels captured from a renderer (the headless harness has no
+/// GPU readback, so hosts supply these). Helpers mirror the tolerance
+/// pattern the reference framework uses for golden comparisons.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Screenshot {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScreenshotDiff {
+    pub differing_bytes: usize,
+    pub total_bytes: usize,
+    pub max_delta: u8,
+    pub first: Option<(u32, u32)>,
+}
+
+impl Screenshot {
+    pub fn from_rgba(width: u32, height: u32, pixels: Vec<u8>) -> Option<Self> {
+        if pixels.len() == (width as usize) * (height as usize) * 4 {
+            Some(Self {
+                width,
+                height,
+                pixels,
+            })
+        } else {
+            None
+        }
+    }
+
+    pub fn pixel(&self, x: u32, y: u32) -> Option<[u8; 4]> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let i = ((y * self.width + x) * 4) as usize;
+        Some([
+            self.pixels[i],
+            self.pixels[i + 1],
+            self.pixels[i + 2],
+            self.pixels[i + 3],
+        ])
+    }
+
+    pub fn crop(&self, x: u32, y: u32, width: u32, height: u32) -> Option<Screenshot> {
+        if x.checked_add(width)? > self.width || y.checked_add(height)? > self.height {
+            return None;
+        }
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for row in y..y + height {
+            let start = ((row * self.width + x) * 4) as usize;
+            pixels.extend_from_slice(&self.pixels[start..start + (width * 4) as usize]);
+        }
+        Screenshot::from_rgba(width, height, pixels)
+    }
+
+    pub fn diff_stats(&self, other: &Screenshot) -> Option<ScreenshotDiff> {
+        if self.width != other.width || self.height != other.height {
+            return None;
+        }
+        let mut diff = ScreenshotDiff {
+            differing_bytes: 0,
+            total_bytes: self.pixels.len(),
+            max_delta: 0,
+            first: None,
+        };
+        for (i, (a, b)) in self.pixels.iter().zip(&other.pixels).enumerate() {
+            let delta = a.abs_diff(*b);
+            if delta > 0 {
+                diff.differing_bytes += 1;
+                diff.max_delta = diff.max_delta.max(delta);
+                if diff.first.is_none() {
+                    let px = (i / 4) as u32;
+                    diff.first = Some((px % self.width, px / self.width));
+                }
+            }
+        }
+        Some(diff)
+    }
+
+    pub fn changed_pixel_count(&self, other: &Screenshot) -> Option<usize> {
+        let diff = self.diff_stats(other)?;
+        if diff.max_delta == 0 {
+            return Some(0);
+        }
+        let mut count = 0usize;
+        for px in self
+            .pixels
+            .chunks_exact(4)
+            .zip(other.pixels.chunks_exact(4))
+        {
+            if px.0 != px.1 {
+                count += 1;
+            }
+        }
+        Some(count)
+    }
+
+    /// Golden comparison: passes when no byte differs by more than 2, or at
+    /// most 1% of bytes differ at all.
+    pub fn matches_golden(&self, golden: &Screenshot) -> bool {
+        let Some(diff) = self.diff_stats(golden) else {
+            return false;
+        };
+        diff.max_delta <= 2 || diff.differing_bytes * 100 <= diff.total_bytes
+    }
 }
 
 fn intersects(a: Rect, b: Rect) -> bool {
