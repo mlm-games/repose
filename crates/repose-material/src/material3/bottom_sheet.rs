@@ -178,6 +178,10 @@ impl SheetState {
         self.anchor.get() != SheetAnchor::Hidden
     }
 
+    pub fn current_anchor(&self) -> SheetAnchor {
+        self.anchor.get()
+    }
+
     /// Gate anchor transitions (show/expand/dismiss/drag settle) like
     /// Compose `confirmValueChange`: return false to veto a transition.
     pub fn set_confirm_value_change(&self, f: Rc<dyn Fn(SheetAnchor) -> bool>) {
