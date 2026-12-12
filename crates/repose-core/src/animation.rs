@@ -1293,7 +1293,7 @@ pub trait Interpolate {
     /// types that override it.
     fn add_offset(&self, _offset: f32) -> Self
     where
-        Self: Sized,
+        Self: Sized + Clone,
     {
         self.clone()
     }
