@@ -63,5 +63,18 @@ fn multiline_field_hugs_line_count() {
             three_lines < 100.0 * 2.75,
             "three-line field should not use the old fixed height, got {three_lines}px"
         );
+
+        state.borrow_mut().text =
+            "one two three four five six seven eight nine ten eleven twelve thirteen fourteen"
+                .to_string();
+        let wrapped = field_height(&mut engine, &build(state.clone()));
+        assert!(
+            wrapped > one_line + 10.0,
+            "long text should wrap and grow past the minimum, was {one_line}px got {wrapped}px"
+        );
+        assert!(
+            wrapped < 120.0 * 2.75,
+            "wrapped field should hug its lines, got {wrapped}px"
+        );
     });
 }

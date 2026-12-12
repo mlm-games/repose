@@ -1316,12 +1316,19 @@ impl LayoutEngine {
                             .content_width()
                     })
                     .fold(0.0f32, f32::max);
+                let longest_word_w = display
+                    .split_whitespace()
+                    .map(|word| {
+                        measure_text(word, metrics.font_px, metrics.measure_config())
+                            .content_width()
+                    })
+                    .fold(0.0f32, f32::max);
                 let definite_w = known.width.or(match avail.width {
                     AvailableSpace::Definite(w) if w > 0.5 => Some(w),
                     _ => None,
                 });
                 let width = definite_w.unwrap_or_else(|| match avail.width {
-                    AvailableSpace::MinContent => px(Dp(48.0)).max(longest_w),
+                    AvailableSpace::MinContent => px(Dp(48.0)).max(longest_word_w),
                     _ => longest_w,
                 });
                 let lo = (*min_lines).max(1);
