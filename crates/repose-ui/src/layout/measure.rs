@@ -1351,9 +1351,11 @@ impl LayoutEngine {
                 } else {
                     metrics.font_px
                 };
-                let height = known
-                    .height
-                    .unwrap_or_else(|| lines as f32 * line_h);
+                let computed_h = lines as f32 * line_h;
+                let height = known.height.unwrap_or_else(|| match avail.height {
+                    AvailableSpace::Definite(h) if h > 0.5 => computed_h.min(h),
+                    _ => computed_h,
+                });
                 taffy::geometry::Size { width, height }
             }
             Some(NodeContext::Image {

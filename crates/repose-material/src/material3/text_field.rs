@@ -378,6 +378,22 @@ impl TextFieldDefaults {
     }
 }
 
+fn text_field_line_limits(
+    single_line: bool,
+    min_lines: usize,
+    max_lines: usize,
+) -> TextFieldLineLimits {
+    if single_line {
+        TextFieldLineLimits::SingleLine
+    } else {
+        let min_lines = min_lines.max(1);
+        TextFieldLineLimits::MultiLine {
+            min_height_in_lines: min_lines,
+            max_height_in_lines: max_lines.max(min_lines),
+        }
+    }
+}
+
 /// Configuration for an `OutlinedTextField`.
 #[derive(Clone)]
 pub struct OutlinedTextFieldConfig {
@@ -396,6 +412,8 @@ pub struct OutlinedTextFieldConfig {
     pub trailing_icon: Option<View>,
     /// If true, Enter submits. If false, Enter inserts a newline.
     pub single_line: bool,
+    pub min_lines: usize,
+    pub max_lines: usize,
     /// If true, border and label color switch to error color.
     pub is_error: bool,
     /// If false, input is visually disabled and `on_value_change` won't fire.
@@ -436,6 +454,8 @@ impl Default for OutlinedTextFieldConfig {
             leading_icon: None,
             trailing_icon: None,
             single_line: true,
+            min_lines: 1,
+            max_lines: usize::MAX,
             is_error: false,
             enabled: true,
             read_only: false,
@@ -505,10 +525,21 @@ pub fn OutlinedTextField(
 
     let mut input_modifier = Modifier::new().flex_grow(1.0);
     input_modifier.focus_requester = modifier.focus_requester.take();
+    let limits = text_field_line_limits(config.single_line, config.min_lines, config.max_lines);
+    let (limits_min, limits_max) = match limits {
+        TextFieldLineLimits::SingleLine => (1, 1),
+        TextFieldLineLimits::MultiLine {
+            min_height_in_lines,
+            max_height_in_lines,
+        } => (min_height_in_lines, max_height_in_lines),
+    };
     let text_input = View::new(0, ViewKind::Box)
         .modifier(input_modifier.text_input(TextInputConfig {
             hint: tf_placeholder,
             multiline: !config.single_line,
+            line_limits: Some(limits),
+            min_lines: limits_min,
+            max_lines: Some(limits_max),
             on_change: Some(Rc::new(on_value_change) as _),
             on_submit: config.on_submit.clone().map(|f| {
                 let f = f.clone();
@@ -616,14 +647,11 @@ pub fn OutlinedTextFieldState(
                 config.is_error,
             ))),
             hint_alpha: placeholder_alpha(&anim_key, is_focused, text_value.is_empty(), has_label),
-            line_limits: if config.single_line {
-                TextFieldLineLimits::SingleLine
-            } else {
-                TextFieldLineLimits::MultiLine {
-                    min_height_in_lines: 1,
-                    max_height_in_lines: usize::MAX,
-                }
-            },
+            line_limits: text_field_line_limits(
+                config.single_line,
+                config.min_lines,
+                config.max_lines,
+            ),
             on_change: Some(Rc::new(on_value_change)),
             on_submit: config.on_submit.clone(),
             focus_tracker: Some(focus_tracker),
@@ -865,6 +893,16 @@ fn outlined_field_decoration(
         )
     });
 
+    let inner_max_height = modifier
+        .max_height
+        .map(|h| (h - if has_label { Dp(8.0) } else { Dp::ZERO }).max(Dp::ZERO));
+    let mut zstack_mod = Modifier::new()
+        .fill_max_width()
+        .min_width(TextFieldDefaults::MIN_WIDTH)
+        .min_height(OutlinedTextFieldDefaults::MIN_HEIGHT);
+    if let Some(max_height) = inner_max_height {
+        zstack_mod = zstack_mod.max_height(max_height);
+    }
     Column(
         modifier
             .min_width(OutlinedTextFieldDefaults::MIN_WIDTH)
@@ -874,12 +912,7 @@ fn outlined_field_decoration(
             }),
     )
     .child((
-        ZStack(
-            Modifier::new()
-                .fill_max_width()
-                .min_width(TextFieldDefaults::MIN_WIDTH)
-                .min_height(OutlinedTextFieldDefaults::MIN_HEIGHT),
-        )
+        ZStack(zstack_mod)
         .child((
             Box(Modifier::new()
                 .fill_max_size()
@@ -979,6 +1012,8 @@ pub struct TextFieldConfig {
     pub leading_icon: Option<View>,
     pub trailing_icon: Option<View>,
     pub single_line: bool,
+    pub min_lines: usize,
+    pub max_lines: usize,
     pub is_error: bool,
     pub enabled: bool,
     /// If true, the field can be focused and text selected/copied but not modified.
@@ -1006,6 +1041,8 @@ impl Default for TextFieldConfig {
             leading_icon: None,
             trailing_icon: None,
             single_line: true,
+            min_lines: 1,
+            max_lines: usize::MAX,
             is_error: false,
             enabled: true,
             read_only: false,
@@ -1221,10 +1258,21 @@ pub fn TextField(
             }))
     });
 
+    let limits = text_field_line_limits(config.single_line, config.min_lines, config.max_lines);
+    let (limits_min, limits_max) = match limits {
+        TextFieldLineLimits::SingleLine => (1, 1),
+        TextFieldLineLimits::MultiLine {
+            min_height_in_lines,
+            max_height_in_lines,
+        } => (min_height_in_lines, max_height_in_lines),
+    };
     let text_input = View::new(0, ViewKind::Box)
         .modifier(Modifier::new().flex_grow(1.0).text_input(TextInputConfig {
             hint: tf_placeholder,
             multiline: !config.single_line,
+            line_limits: Some(limits),
+            min_lines: limits_min,
+            max_lines: Some(limits_max),
             on_change: Some(Rc::new(on_value_change) as _),
             on_submit: config.on_submit.clone().map(|f| {
                 let f = f.clone();
@@ -1265,13 +1313,15 @@ pub fn TextField(
             ..Default::default()
         });
 
+    let mut zstack_mod = Modifier::new()
+        .fill_max_width()
+        .min_width(TextFieldDefaults::MIN_WIDTH)
+        .min_height(TextFieldDefaults::MIN_HEIGHT);
+    if let Some(max_height) = modifier.max_height {
+        zstack_mod = zstack_mod.max_height(max_height);
+    }
     Column(modifier.min_width(TextFieldDefaults::MIN_WIDTH)).child((
-        ZStack(
-            Modifier::new()
-                .fill_max_width()
-                .min_width(TextFieldDefaults::MIN_WIDTH)
-                .min_height(TextFieldDefaults::MIN_HEIGHT),
-        )
+        ZStack(zstack_mod)
         .child((
             // Container: top-rounded only (M3 filled shape)
             Box(Modifier::new()

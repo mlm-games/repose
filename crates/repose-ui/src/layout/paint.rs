@@ -1662,7 +1662,6 @@ impl LayoutEngine {
                 st.apply_controlled_value(&ti.value);
                 st.set_inner_width(content_rect.w);
                 st.set_inner_height(content_rect.h);
-                st.tick_scroll_animation();
                 if let Some(vt) = ti.visual_transformation.as_ref() {
                     let annotated = repose_core::AnnotatedString::new(st.text.clone(), vec![]);
                     let transformed = vt.filter(&annotated);
@@ -1671,6 +1670,18 @@ impl LayoutEngine {
                 } else {
                     st.offset_map = None;
                     st.visual_transformation = None;
+                }
+                let metrics = crate::textfield::TextFieldMetrics::from_config(ti);
+                crate::textfield::ensure_caret_visible_with_metrics(
+                    &mut st,
+                    ti.multiline,
+                    &metrics,
+                );
+                st.tick_scroll_animation();
+                if (st.scroll_offset - st.scroll_target).abs() > 0.5
+                    || (st.scroll_offset_y - st.scroll_target_y).abs() > 0.5
+                {
+                    request_frame();
                 }
                 text_content_rect =
                     crate::textfield::aligned_text_content_rect(content_rect, ti, &st.text);

@@ -78,3 +78,77 @@ fn multiline_field_hugs_line_count() {
         );
     });
 }
+
+#[test]
+fn caret_stays_inside_capped_multiline_field() {
+    with_density(Density { scale: 2.75 }, || {
+        let state = Rc::new(RefCell::new(TextFieldState::new()));
+        let text = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10".to_string();
+        state.borrow_mut().text = text.clone();
+        state.borrow_mut().selection = text.len()..text.len();
+        let build = |state: Rc<RefCell<TextFieldState>>| {
+            Row(Modifier::new().fill_max_width()).child(OutlinedTextFieldState(
+                Modifier::new().weight(1.0).max_height(Dp(80.0)),
+                state,
+                |_| {},
+                OutlinedTextFieldConfig {
+                    single_line: false,
+                    ..Default::default()
+                },
+            ))
+        };
+        let mut engine = LayoutEngine::new();
+        let root = build(state.clone());
+        let (_, hits, _) = engine.layout_frame(
+            &root,
+            (1080, 2400),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        let field_id = hits
+            .iter()
+            .find(|hit| hit.on_text_change.is_some())
+            .map(|hit| hit.id)
+            .expect("text field hit");
+        let mut states = HashMap::new();
+        states.insert(Rc::as_ptr(&state) as u64, state.clone());
+        states.insert(field_id, state.clone());
+        let mut scene = None;
+        for _ in 0..10 {
+            state.borrow_mut().reset_caret_blink();
+            let (s, _, _) = engine.layout_frame(
+                &build(state.clone()),
+                (1080, 2400),
+                &states,
+                &Interactions::default(),
+                Some(field_id),
+            );
+            scene = Some(s);
+        }
+        let scene = scene.expect("scene");
+        let field_h = scene
+            .nodes
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::Rect { rect, .. } if rect.w > 500.0 => Some(rect.h),
+                _ => None,
+            })
+            .fold(0.0f32, f32::max);
+        let caret = scene
+            .nodes
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::Rect { rect, .. } if rect.w < 5.0 && rect.h > 20.0 => Some(*rect),
+                _ => None,
+            })
+            .min_by(|a, b| a.y.partial_cmp(&b.y).unwrap());
+        let caret = caret.expect("caret rect");
+        assert!(
+            caret.y >= 0.0 && caret.y + caret.h <= field_h + 1.0,
+            "caret {}..{} should stay inside capped field height {field_h}",
+            caret.y,
+            caret.y + caret.h
+        );
+    });
+}
