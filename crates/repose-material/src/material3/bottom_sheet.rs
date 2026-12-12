@@ -439,12 +439,9 @@ pub fn ModalBottomSheet(
     let viewport_height_dp = remember_with_key(format!("mbs_viewport_{mbs_id}"), || Cell::new(0.0));
     viewport_height_dp.set(viewport_height);
     partial_offset_px.set(if state.partial_expansion {
-        Dp(modal_sheet_partial_offset(
-            measured_height,
-            Dp(viewport_height).to_px().0,
-        ))
-        .to_px()
-        .0
+        Dp(modal_sheet_partial_offset(measured_height, viewport_height))
+            .to_px()
+            .0
     } else {
         0.0
     });
@@ -611,9 +608,6 @@ pub fn ModalBottomSheet(
                         .clone()
                         .fill_max_width()
                         .max_width(config.max_width)
-                        .max_height(Dp((viewport_height
-                            - Px(repose_core::locals::window_insets().top).to_dp().0)
-                            .max(0.0)))
                         .align_self(AlignSelf::CENTER)
                         .translate(0.0, off)
                         .background(config.container_color)
@@ -653,7 +647,7 @@ pub fn ModalBottomSheet(
                                         if state.partial_expansion {
                                             let partial = modal_sheet_partial_offset(
                                                 height,
-                                                Dp(viewport_height_dp.get()).to_px().0,
+                                                viewport_height_dp.get(),
                                             );
                                             partial_offset_px.set(Dp(partial).to_px().0);
                                         }
