@@ -58,6 +58,11 @@ impl Default for BottomSheetConfig {
     }
 }
 
+fn sheet_bottom_inset_dp() -> Dp {
+    let insets = repose_core::locals::window_insets();
+    Px(insets.bottom.max(insets.ime_bottom)).to_dp()
+}
+
 pub fn BottomSheet(
     visible: bool,
     on_dismiss: impl Fn() + 'static,
@@ -97,7 +102,7 @@ pub fn BottomSheet(
         })
         .shadow(config.shadow_elevation, Dp::ZERO)
         .padding_values(PaddingValues {
-            bottom: Px(repose_core::locals::window_insets().bottom).to_dp(),
+            bottom: sheet_bottom_inset_dp(),
             ..PaddingValues::default()
         })
         .clip_rounded_radii([config.shape_radius, config.shape_radius, Dp::ZERO, Dp::ZERO]))
@@ -1019,14 +1024,10 @@ pub fn ModalBottomSheet(
                         sheet_mod = sheet_mod.scale2(1.0, scale_y).transform_origin(0.5, 0.0);
                     }
                     let mut content_column_mod =
-                        Modifier::new()
-                            .fill_max_width()
-                            .padding_values(PaddingValues {
-                                bottom: Px(repose_core::locals::window_insets().bottom
-                                    + repose_core::locals::window_insets().ime_bottom)
-                                .to_dp(),
-                                ..Default::default()
-                            });
+                        Modifier::new().fill_max_width().padding_values(PaddingValues {
+                            bottom: sheet_bottom_inset_dp(),
+                            ..Default::default()
+                        });
                     if scale_y != 1.0 {
                         content_column_mod = content_column_mod
                             .scale2(1.0, 1.0 / scale_y)
