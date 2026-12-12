@@ -124,6 +124,7 @@ where
         content_padding,
         reverse_layout,
         user_scroll_enabled,
+        show_scrollbar,
         spacing,
         sticky_keys,
         content_type: _,
@@ -756,7 +757,7 @@ where
         get_offset_main: Some(get_scroll),
         set_offset_main: Some(set_scroll),
         reversed: false,
-        show_scrollbar: user_scroll_enabled,
+        show_scrollbar,
         tick: tick_scroll,
         set_nested_scroll_parent: Some(set_nested_scroll_parent),
     };
@@ -1119,6 +1120,7 @@ where
         content_padding,
         reverse_layout,
         user_scroll_enabled,
+        show_scrollbar,
     } = config;
     state.core.set_scroll_axis(ScrollAxis::Vertical);
 
@@ -1335,7 +1337,7 @@ where
             get_offset_main: Some(get_scroll),
             set_offset_main: Some(set_scroll),
             reversed: false,
-            show_scrollbar: user_scroll_enabled,
+            show_scrollbar,
             tick: tick_scroll,
             set_nested_scroll_parent: Some(set_nested_scroll_parent),
         }))
@@ -1377,6 +1379,7 @@ where
         content_padding,
         reverse_layout,
         user_scroll_enabled,
+        show_scrollbar,
     } = config;
     state.core.set_scroll_axis(ScrollAxis::Horizontal);
 
@@ -1621,7 +1624,7 @@ where
             get_offset_main: Some(get_scroll),
             set_offset_main: Some(set_scroll),
             reversed: false,
-            show_scrollbar: user_scroll_enabled,
+            show_scrollbar,
             tick: tick_scroll,
             set_nested_scroll_parent: Some(set_nested_scroll_parent),
         }))
@@ -1663,6 +1666,7 @@ where
         content_padding,
         reverse_layout,
         user_scroll_enabled,
+        show_scrollbar,
         spacing,
         sticky_keys,
         content_type: _,
@@ -1974,7 +1978,7 @@ where
         get_offset_main: Some(get_scroll),
         set_offset_main: Some(set_scroll),
         reversed: false,
-        show_scrollbar: user_scroll_enabled,
+        show_scrollbar,
         tick: tick_scroll,
         set_nested_scroll_parent: Some(set_nested_scroll_parent),
     };
@@ -2095,6 +2099,7 @@ where
         content_padding,
         reverse_layout,
         user_scroll_enabled,
+        show_scrollbar,
     } = config;
     state.core.set_scroll_axis(ScrollAxis::Vertical);
 
@@ -2357,7 +2362,7 @@ where
             get_offset_main: Some(get_scroll),
             set_offset_main: Some(set_scroll),
             reversed: false,
-            show_scrollbar: user_scroll_enabled,
+            show_scrollbar,
             tick: tick_scroll,
             set_nested_scroll_parent: Some(set_nested_scroll_parent),
         }))

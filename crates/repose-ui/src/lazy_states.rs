@@ -191,6 +191,7 @@ pub struct LazyColumnConfig {
     pub content_padding: PaddingValues,
     pub reverse_layout: bool,
     pub user_scroll_enabled: bool,
+    pub show_scrollbar: bool,
     pub spacing: Dp,
     pub sticky_keys: HashSet<u64>,
     pub content_type: Option<Rc<dyn Fn(usize) -> u64>>,
@@ -209,6 +210,7 @@ impl Default for LazyColumnConfig {
             content_padding: PaddingValues::default(),
             reverse_layout: false,
             user_scroll_enabled: true,
+            show_scrollbar: false,
             spacing: Dp::ZERO,
             sticky_keys: HashSet::new(),
             content_type: None,
@@ -228,6 +230,7 @@ pub struct LazyRowConfig {
     pub content_padding: PaddingValues,
     pub reverse_layout: bool,
     pub user_scroll_enabled: bool,
+    pub show_scrollbar: bool,
     pub spacing: Dp,
     pub sticky_keys: HashSet<u64>,
     pub content_type: Option<Rc<dyn Fn(usize) -> u64>>,
@@ -242,6 +245,7 @@ impl Default for LazyRowConfig {
             content_padding: PaddingValues::default(),
             reverse_layout: false,
             user_scroll_enabled: true,
+            show_scrollbar: false,
             spacing: Dp::ZERO,
             sticky_keys: HashSet::new(),
             content_type: None,
@@ -257,6 +261,7 @@ pub struct LazyGridConfig {
     pub content_padding: PaddingValues,
     pub reverse_layout: bool,
     pub user_scroll_enabled: bool,
+    pub show_scrollbar: bool,
 }
 
 impl Default for LazyGridConfig {
@@ -267,6 +272,7 @@ impl Default for LazyGridConfig {
             content_padding: PaddingValues::default(),
             reverse_layout: false,
             user_scroll_enabled: true,
+            show_scrollbar: false,
         }
     }
 }
@@ -279,6 +285,7 @@ pub struct LazyVerticalStaggeredGridConfig {
     pub content_padding: PaddingValues,
     pub reverse_layout: bool,
     pub user_scroll_enabled: bool,
+    pub show_scrollbar: bool,
 }
 
 impl Default for LazyVerticalStaggeredGridConfig {
@@ -289,6 +296,7 @@ impl Default for LazyVerticalStaggeredGridConfig {
             content_padding: PaddingValues::default(),
             reverse_layout: false,
             user_scroll_enabled: true,
+            show_scrollbar: false,
         }
     }
 }
