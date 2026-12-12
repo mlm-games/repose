@@ -116,7 +116,13 @@ impl LayoutEngine {
             t
         };
 
-        Self::make_children_absolute_on(is_zstack, is_box, &child_tids, taffy);
+        Self::make_children_absolute_on(
+            is_zstack,
+            is_box,
+            Self::zstack_auto_size(&view.modifier),
+            &child_tids,
+            taffy,
+        );
         if let Some(axis) = scroll_axis {
             Self::apply_scroll_content_styles(
                 axis,
@@ -242,7 +248,16 @@ impl LayoutEngine {
             return t_id;
         }
 
-        let (style, ctx, children, is_zstack, is_box, scroll_axis, viewport_main_is_definite) = {
+        let (
+            style,
+            ctx,
+            children,
+            is_zstack,
+            is_box,
+            scroll_axis,
+            viewport_main_is_definite,
+            zstack_auto,
+        ) = {
             let node = self.tree.get(node_id).expect("Node missing in update");
             let children: Vec<NodeId> = node.children.to_vec();
             let overlay_box = overlay_box(&node.kind, &node.modifier, children.len());
@@ -258,6 +273,7 @@ impl LayoutEngine {
                     .as_ref()
                     .map(|s| Self::viewport_main_is_definite(&node.modifier, s.axis()))
                     .unwrap_or(false),
+                Self::zstack_auto_size(&node.modifier),
             )
         };
 
@@ -287,7 +303,7 @@ impl LayoutEngine {
                 }
             };
             let _ = self.taffy.set_node_context(t, Some(ctx));
-            self.make_children_absolute(is_zstack, is_box, &child_taffy_ids);
+            self.make_children_absolute(is_zstack, is_box, zstack_auto, &child_taffy_ids);
             if let Some(axis) = scroll_axis {
                 LayoutEngine::apply_scroll_content_styles(
                     axis,
@@ -323,6 +339,7 @@ impl LayoutEngine {
             is_box,
             scroll_axis,
             viewport_main_is_definite,
+            zstack_auto,
         ) = {
             let node = self.tree.get(node_id).unwrap();
             let children: Vec<NodeId> = node.children.to_vec();
@@ -339,6 +356,7 @@ impl LayoutEngine {
                     .as_ref()
                     .map(|s| Self::viewport_main_is_definite(&node.modifier, s.axis()))
                     .unwrap_or(false),
+                Self::zstack_auto_size(&node.modifier),
             )
         };
 
@@ -358,18 +376,19 @@ impl LayoutEngine {
             let _ = self.taffy.mark_dirty(taffy_id);
         }
 
-        // If this node's parent is a ZStack, style_from_node just set
-        // position back to Relative, clobbering the Absolute that the
-        // parent's is_zstack block originally applied.
-        // Re-apply Absolute here so the child stays in the overlap layer
+        // If this node's parent is a ZStack, style_from_node just reset
+        // the placement that the parent's is_zstack block originally
+        // applied. Re-apply it here so the child stays in the overlap layer
         // even when only the child is dirty (e.g. during a dialog's
         // fade/scale animation).
-        let (parent_is_zstack, parent_is_box) = {
+        let (parent_is_zstack, parent_is_box, parent_zstack_auto) = {
             let node = self.tree.get(node_id).unwrap();
             match node.parent.and_then(|pid| self.tree.get(pid)) {
-                Some(p) if matches!(p.kind, ViewKind::ZStack) => (true, false),
-                Some(p) if overlay_box(&p.kind, &p.modifier, p.children.len()) => (false, true),
-                _ => (false, false),
+                Some(p) if matches!(p.kind, ViewKind::ZStack) => {
+                    (true, false, Self::zstack_auto_size(&p.modifier))
+                }
+                Some(p) if overlay_box(&p.kind, &p.modifier, p.children.len()) => (false, true, false),
+                _ => (false, false, false),
             }
         };
         if parent_is_zstack
@@ -377,8 +396,14 @@ impl LayoutEngine {
             && cs.position != Position::Absolute
         {
             let mut new_cs = cs.clone();
-            new_cs.position = Position::Absolute;
-            let _ = self.taffy.set_style(taffy_id, new_cs);
+            if parent_zstack_auto {
+                overlay_placement(&mut new_cs);
+            } else {
+                new_cs.position = Position::Absolute;
+            }
+            if *cs != new_cs {
+                let _ = self.taffy.set_style(taffy_id, new_cs);
+            }
         }
         if parent_is_box
             && let Ok(cs) = self.taffy.style(taffy_id)
@@ -403,7 +428,7 @@ impl LayoutEngine {
             let _ = self.taffy.set_children(taffy_id, &child_taffy_ids);
         }
 
-        self.make_children_absolute(is_zstack, is_box, &child_taffy_ids);
+        self.make_children_absolute(is_zstack, is_box, zstack_auto, &child_taffy_ids);
         if let Some(axis) = scroll_axis {
             LayoutEngine::apply_scroll_content_styles(
                 axis,
@@ -416,9 +441,14 @@ impl LayoutEngine {
         self.stats.taffy_reused += 1;
     }
 
+    pub(crate) fn zstack_auto_size(m: &repose_core::Modifier) -> bool {
+        !Self::vertical_viewport_is_definite(m) || !Self::horizontal_viewport_is_definite(m)
+    }
+
     pub(crate) fn make_children_absolute_on(
         is_zstack: bool,
         is_box: bool,
+        zstack_auto: bool,
         child_taffy_ids: &[taffy::NodeId],
         taffy: &mut TaffyTree<NodeContext>,
     ) {
@@ -428,7 +458,9 @@ impl LayoutEngine {
         for &child_tid in child_taffy_ids {
             if let Ok(cs) = taffy.style(child_tid) {
                 let mut new_cs = cs.clone();
-                if is_zstack && new_cs.position != Position::Absolute {
+                if is_zstack && zstack_auto && new_cs.position != Position::Absolute {
+                    overlay_placement(&mut new_cs);
+                } else if is_zstack && new_cs.position != Position::Absolute {
                     new_cs.position = Position::Absolute;
                 }
                 if is_box && new_cs.position != Position::Absolute {
@@ -529,9 +561,16 @@ impl LayoutEngine {
         &mut self,
         is_zstack: bool,
         is_box: bool,
+        zstack_auto: bool,
         child_taffy_ids: &[taffy::NodeId],
     ) {
-        Self::make_children_absolute_on(is_zstack, is_box, child_taffy_ids, &mut self.taffy);
+        Self::make_children_absolute_on(
+            is_zstack,
+            is_box,
+            zstack_auto,
+            child_taffy_ids,
+            &mut self.taffy,
+        );
     }
 
     fn inside_scroll_main_axis(&self, node: &TreeNode, vertical: bool) -> bool {
@@ -716,8 +755,20 @@ impl LayoutEngine {
             }
             ViewKind::ZStack => {
                 s.display = Display::Grid;
-                s.grid_template_columns = vec![GridTemplateComponent::Single(flex(1.0_f32))];
-                s.grid_template_rows = vec![GridTemplateComponent::Single(flex(1.0_f32))];
+                s.grid_template_columns = vec![GridTemplateComponent::Single(
+                    if Self::horizontal_viewport_is_definite(m) {
+                        flex(1.0_f32)
+                    } else {
+                        auto()
+                    },
+                )];
+                s.grid_template_rows = vec![GridTemplateComponent::Single(
+                    if Self::vertical_viewport_is_definite(m) {
+                        flex(1.0_f32)
+                    } else {
+                        auto()
+                    },
+                )];
             }
             ViewKind::Box if overlay_box => {
                 s.display = Display::Grid;

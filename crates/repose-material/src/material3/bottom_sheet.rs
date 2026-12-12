@@ -1306,6 +1306,95 @@ mod tests {
         drop(guard);
         scope.dispose();
     }
+
+    #[test]
+    fn modal_sheet_shown_after_hidden_frames_rises_to_expanded() {
+        use repose_core::locals::{Density, get_window_container_height, with_density};
+        use repose_ui::scroll::{ScrollArea, ScrollState};
+        let overlay = OverlayHandle::new();
+        let state = Rc::new(SheetState::new(Dp(320.0)));
+        let config = BottomSheetConfig::default();
+        let container_color = config.container_color;
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        let mut eng = LayoutEngine::new();
+        scope.run(|| {
+            with_density(Density { scale: 2.75 }, || {
+                let make_root = |content: View| {
+                    let state = state.clone();
+                    let config = config.clone();
+                    with_ambient_overlay(overlay.clone(), || {
+                        let view =
+                            ModalBottomSheet(state.clone(), Modifier::new(), content, config);
+                        overlay.host(Modifier::new().fill_max_size(), view)
+                    })
+                };
+                let frame = |eng: &mut LayoutEngine, root: &View| {
+                    let (scene, _, _) = eng.layout_frame(
+                        root,
+                        (1080, 2400),
+                        &HashMap::new(),
+                        &repose_ui::Interactions::default(),
+                        None,
+                    );
+                    scene
+                        .nodes
+                        .iter()
+                        .find_map(|node| match node {
+                            SceneNode::Rect {
+                                rect,
+                                brush: Brush::Solid(color),
+                                ..
+                            } if *color == container_color => Some((*rect).clone()),
+                            _ => None,
+                        })
+                };
+                for _ in 0..3 {
+                    let root = make_root(repose_ui::Box(Modifier::new()));
+                    let _ = frame(&mut eng, &root);
+                }
+                state.show();
+                let viewport = get_window_container_height();
+                let rows: Vec<_> = (0..30).map(|_| Text("row")).collect();
+                let content = ScrollArea(
+                    Modifier::new()
+                        .fill_max_width()
+                        .max_height(Dp((viewport - 48.0).max(0.0))),
+                    Rc::new(ScrollState::new()),
+                    Column(Modifier::new()).with_children(rows),
+                );
+                let root = make_root(content);
+                let mut settled = frame(&mut eng, &root).expect("sheet after show");
+                for _ in 0..120 {
+                    repose_core::animation_driver::tick();
+                    let root = make_root(
+                        ScrollArea(
+                            Modifier::new()
+                                .fill_max_width()
+                                .max_height(Dp((viewport - 48.0).max(0.0))),
+                            Rc::new(ScrollState::new()),
+                            Column(Modifier::new())
+                                .with_children((0..30).map(|_| Text("row")).collect::<Vec<_>>()),
+                        ),
+                    );
+                    settled = frame(&mut eng, &root).expect("sheet while rising");
+                    if (settled.y + settled.h - 2400.0).abs() < 1.0 && settled.h > 200.0 {
+                        break;
+                    }
+                }
+                assert!(
+                    settled.h > 200.0,
+                    "sheet should measure content height, got {settled:?}"
+                );
+                assert!(
+                    (settled.y + settled.h - 2400.0).abs() < 1.0,
+                    "expanded sheet must sit flush with the bottom edge, got {settled:?}"
+                );
+            });
+        });
+        drop(guard);
+        scope.dispose();
+    }
 }
 
 pub fn DragHandle(modifier: Modifier, color: Option<Color>) -> View {

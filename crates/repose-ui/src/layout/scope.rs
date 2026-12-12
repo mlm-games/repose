@@ -169,6 +169,7 @@ impl LayoutEngine {
         let ctx = self.context_from_node(node);
         let children = node.children.clone();
         let is_zstack = matches!(node.kind, ViewKind::ZStack);
+        let zstack_auto = Self::zstack_auto_size(&node.modifier);
         let is_box =
             super::taffy_sync::overlay_box(&node.kind, &node.modifier, node.children.len());
         let scroll_axis = node.modifier.scroll.as_ref().map(|s| s.axis());
@@ -212,7 +213,13 @@ impl LayoutEngine {
             }
             let _ = st;
             let st = self.scope_trees.get_mut(scope_key).unwrap();
-            Self::make_children_absolute_on(is_zstack, is_box, &child_tids, &mut st.taffy);
+            Self::make_children_absolute_on(
+                is_zstack,
+                is_box,
+                zstack_auto,
+                &child_tids,
+                &mut st.taffy,
+            );
             if let Some(axis) = scroll_axis {
                 Self::apply_scroll_content_styles(
                     axis,
@@ -237,7 +244,13 @@ impl LayoutEngine {
             }
             let _ = st;
             let st = self.scope_trees.get_mut(scope_key).unwrap();
-            Self::make_children_absolute_on(is_zstack, is_box, &child_tids, &mut st.taffy);
+            Self::make_children_absolute_on(
+                is_zstack,
+                is_box,
+                zstack_auto,
+                &child_tids,
+                &mut st.taffy,
+            );
             if let Some(axis) = scroll_axis {
                 Self::apply_scroll_content_styles(
                     axis,
