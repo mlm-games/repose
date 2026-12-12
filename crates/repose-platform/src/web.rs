@@ -269,32 +269,33 @@ impl App {
             .then_some((rect.width() as f32, rect.height() as f32))
     }
 
-    /// Device pixels per CSS pixel for this canvas, measured from the
-    /// physical inner size over the canvas CSS box. `devicePixelRatio` and
-    /// the device-pixel content box behind `inner_size()` come from
-    /// different DOM queries and can disagree (headless DSF mismatches,
-    /// browser zoom, Android Gecko); `inner_size()` decides where the
-    /// framebuffer and therefore the scene lands, so the density is
-    /// measured from it and `devicePixelRatio` is only a fallback for when
-    /// no canvas box can be read.
     fn scale(&self, window: &Window) -> f32 {
-        let reported = window.scale_factor() as f32;
-        let size = window.inner_size();
-        match self.canvas_css_box(window) {
-            Some((css_width, _)) if size.width > 0 => size.width as f32 / css_width,
-            _ => reported,
-        }
+        window.scale_factor() as f32
     }
 
     /// Factor converting winit pointer coordinates into layout pixels.
     ///
-    /// winit scales DOM offsets by `devicePixelRatio`, which is not the
-    /// scale the viewport was laid out at, so the correction the density
-    /// already encodes is applied to every incoming position. Exactly 1.0
-    /// wherever the two sources agree.
+    /// winit scales DOM offsets by `devicePixelRatio`, but the canvas
+    /// backing store (and with it the viewport hit regions live in) can
+    /// sit at a different ratio to the CSS box: headless Chrome renders
+    /// at 1.25 while reporting `devicePixelRatio` 1.0, and Gecko on
+    /// Android disagrees the other way. Measured directly from the
+    /// canvas so pointer space and layout space always agree; exactly
+    /// 1.0 wherever the two sources already agree.
     fn input_scale(&self, window: &Window) -> f32 {
         let reported = window.scale_factor() as f32;
-        if reported > 0.0 && self.rt.scale > 0.0 && self.rt.sched.size.0 > 0 {
+        if reported <= 0.0 {
+            return 1.0;
+        }
+        if let Some((css_width, _)) = self.canvas_css_box(window)
+            && let Some(canvas) = window.canvas()
+        {
+            let backing = canvas.width() as f32;
+            if css_width > 0.0 && backing > 0.0 {
+                return (backing / css_width) / reported;
+            }
+        }
+        if self.rt.scale > 0.0 && self.rt.sched.size.0 > 0 {
             self.rt.scale / reported
         } else {
             1.0
