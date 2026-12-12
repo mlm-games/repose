@@ -496,7 +496,14 @@ impl UiTest {
 
     fn dispatch_key(&self, key: Key, modifiers: Modifiers, composed: Option<&str>) {
         let code_point = match &key {
-            Key::Character(c) => c.encode_utf16(&mut [0u16; 2]).next().unwrap_or(0),
+            Key::Character(c) => {
+                let cp = *c as u32;
+                if cp <= 0xFFFF {
+                    cp as u16
+                } else {
+                    (((cp - 0x10000) >> 10) as u16).wrapping_add(0xD800)
+                }
+            }
             _ => 0,
         };
         let mut inner = self.inner.borrow_mut();
@@ -547,7 +554,11 @@ impl UiTest {
         self.touch_press(pointer, from);
         for i in 1..=10u32 {
             self.clock.advance(EVENT_INTERVAL);
-            let p = from + (to - from) * (i as f32 / 10.0);
+            let t = i as f32 / 10.0;
+            let p = Vec2 {
+                x: from.x + (to.x - from.x) * t,
+                y: from.y + (to.y - from.y) * t,
+            };
             self.touch_move(pointer, p);
         }
         self.touch_release(pointer, to);
@@ -919,12 +930,12 @@ impl<'a> UiNode<'a> {
                     if rect.y + rect.h <= 0.0 {
                         vh as f32 * 0.8
                     } else if rect.y >= vh as f32 {
-                        -vh as f32 * 0.8
+                        -(vh as f32) * 0.8
                     } else {
                         return self;
                     }
                 }
-                _ => -vh as f32 * 0.8,
+                _ => -(vh as f32) * 0.8,
             };
             self.test.swipe_at(center, center + Vec2 { x: 0.0, y: dy });
         }
