@@ -1435,7 +1435,7 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
                 return false;
             }
         }
-        let iteration = t / cycle;
+        let iteration = (t.as_nanos() / cycle.as_nanos()) as u32;
         let local = t - cycle * iteration;
         self.iteration = iteration;
         self.delay_applied = true;
