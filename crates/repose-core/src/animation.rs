@@ -202,6 +202,13 @@ pub enum Easing {
     FastOutLinearIn,
     /// Custom cubic-bezier easing with control points (p1x, p1y), (p2x, p2y).
     Custom(CubicBezier),
+    /// Stepped easing: the value holds, then jumps at evenly spaced points.
+    /// With `jump_start` the first jump happens at t=0; otherwise at the end
+    /// of the first step.
+    Steps {
+        steps: u32,
+        jump_start: bool,
+    },
     // Godot-style transition families (TRANS_* × EASE_*), added for games
     CubicIn,
     CubicOut,
@@ -286,6 +293,17 @@ impl Easing {
             Easing::LinearOutSlowIn => eval_cubic_bezier(0.0, 0.0, 0.2, 1.0, t),
             Easing::FastOutLinearIn => eval_cubic_bezier(0.4, 0.0, 1.0, 1.0, t),
             Easing::Custom(cb) => eval_cubic_bezier(cb.p1x, cb.p1y, cb.p2x, cb.p2y, t),
+            Easing::Steps { steps, jump_start } => {
+                let n = (*steps).max(1) as f32;
+                let step = (t.clamp(0.0, 1.0) * n).floor();
+                if *jump_start {
+                    ((step + 1.0) / n).min(1.0)
+                } else if t >= 1.0 {
+                    1.0
+                } else {
+                    step / n
+                }
+            }
             Easing::CubicIn => t * t * t,
             Easing::CubicOut => {
                 let u = t - 1.0;
@@ -448,8 +466,9 @@ fn bounce_out(t: f32) -> f32 {
 }
 
 /// Evaluate a cubic bezier with control points P1=(p1x,p1y), P2=(p2x,p2y)
-/// (P0=(0,0) and P3=(1,1) are fixed). Uses Newton's method (5 iterations)
-/// to find `u` such that x(u) = t, then returns y(u).
+/// (P0=(0,0) and P3=(1,1) are fixed). Uses Newton's method to find `u` such
+/// that x(u) = t, falling back to bisection when Newton stalls or diverges,
+/// then returns y(u).
 fn eval_cubic_bezier(p1x: f32, p1y: f32, p2x: f32, p2y: f32, t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     if t <= 0.0 {
@@ -458,16 +477,39 @@ fn eval_cubic_bezier(p1x: f32, p1y: f32, p2x: f32, p2y: f32, t: f32) -> f32 {
     if t >= 1.0 {
         return 1.0;
     }
-    let mut u = t;
-    for _ in 0..6 {
+    let x_at = |u: f32| {
         let omu = 1.0 - u;
-        let x = 3.0 * omu * omu * u * p1x + 3.0 * omu * u * u * p2x + u * u * u;
+        3.0 * omu * omu * u * p1x + 3.0 * omu * u * u * p2x + u * u * u
+    };
+    let mut u = t;
+    let mut converged = false;
+    for _ in 0..8 {
+        let omu = 1.0 - u;
+        let x = x_at(u);
+        if (x - t).abs() < 1e-6 {
+            converged = true;
+            break;
+        }
         let dx = 3.0 * omu * omu * p1x + 6.0 * omu * u * (p2x - p1x) + 3.0 * u * u * (1.0 - p2x);
         if dx.abs() < 1e-10 {
             break;
         }
         u -= (x - t) / dx;
-        u = u.clamp(0.0, 1.0);
+        if !(0.0..=1.0).contains(&u) {
+            u = u.clamp(0.0, 1.0);
+            break;
+        }
+    }
+    if !converged && (x_at(u) - t).abs() > 1e-4 {
+        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+        for _ in 0..40 {
+            u = (lo + hi) * 0.5;
+            if x_at(u) < t {
+                lo = u;
+            } else {
+                hi = u;
+            }
+        }
     }
     let omu = 1.0 - u;
     3.0 * omu * omu * u * p1y + 3.0 * omu * u * u * p2y + u * u * u
@@ -871,6 +913,16 @@ impl SplineKeyframes {
     }
 }
 
+/// Where a repeating animation starts within its first cycle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StartOffset {
+    /// Hold the start value for the duration, then begin iteration zero.
+    Delay(Duration),
+    /// Begin part-way through the first cycle, as if `duration` had elapsed.
+    #[default]
+    FastForward(Duration),
+}
+
 /// A repeatable animation specification.
 ///
 /// Wraps another animation spec and causes it to repeat.
@@ -883,6 +935,8 @@ pub struct RepeatableSpec {
     pub reverse: bool,
     /// Delay between each iteration.
     pub delay_between: Duration,
+    /// Phase offset applied before cycle math in every iteration lookup.
+    pub start_offset: StartOffset,
 }
 
 impl Default for RepeatableSpec {
@@ -891,6 +945,7 @@ impl Default for RepeatableSpec {
             iterations: None,
             reverse: false,
             delay_between: Duration::ZERO,
+            start_offset: StartOffset::FastForward(Duration::ZERO),
         }
     }
 }
@@ -901,6 +956,7 @@ impl RepeatableSpec {
             iterations: Some(iterations),
             reverse: false,
             delay_between: Duration::ZERO,
+            start_offset: StartOffset::FastForward(Duration::ZERO),
         }
     }
 
@@ -909,6 +965,7 @@ impl RepeatableSpec {
             iterations: None,
             reverse: false,
             delay_between: Duration::ZERO,
+            start_offset: StartOffset::FastForward(Duration::ZERO),
         }
     }
 
@@ -919,6 +976,11 @@ impl RepeatableSpec {
 
     pub fn delay_between(mut self, d: Duration) -> Self {
         self.delay_between = d;
+        self
+    }
+
+    pub fn start_offset(mut self, offset: StartOffset) -> Self {
+        self.start_offset = offset;
         self
     }
 }
@@ -934,6 +996,16 @@ fn same_easing(a: Easing, b: Easing) -> bool {
                 && a.p2x.to_bits() == b.p2x.to_bits()
                 && a.p2y.to_bits() == b.p2y.to_bits()
         }
+        (
+            Easing::Steps {
+                steps: a_steps,
+                jump_start: a_jump,
+            },
+            Easing::Steps {
+                steps: b_steps,
+                jump_start: b_jump,
+            },
+        ) => a_steps == b_steps && a_jump == b_jump,
         (a, b) => std::mem::discriminant(&a) == std::mem::discriminant(&b),
     }
 }
@@ -952,6 +1024,7 @@ fn same_repeat(a: Option<RepeatableSpec>, b: Option<RepeatableSpec>) -> bool {
             a.iterations == b.iterations
                 && a.reverse == b.reverse
                 && a.delay_between == b.delay_between
+                && a.start_offset == b.start_offset
         }
         _ => false,
     }
@@ -994,6 +1067,66 @@ impl DecayAnimationSpec {
         Self {
             friction: friction.clamp(0.01, 1.0),
             stop_threshold: 1.0,
+        }
+    }
+
+    fn decay_rate(&self) -> Option<f32> {
+        if self.friction > 0.0 && self.friction < 1.0 {
+            Some(-60.0 * self.friction.ln())
+        } else {
+            None
+        }
+    }
+
+    /// Velocity `elapsed` after starting at `velocity` (units per second).
+    pub fn velocity_at(&self, velocity: f32, elapsed: Duration) -> f32 {
+        match self.decay_rate() {
+            Some(rate) => velocity * (-rate * elapsed.as_secs_f32()).exp(),
+            None if self.friction <= 0.0 => {
+                if elapsed.is_zero() {
+                    velocity
+                } else {
+                    0.0
+                }
+            }
+            None => velocity,
+        }
+    }
+
+    /// Signed distance travelled `elapsed` after starting at `velocity`.
+    pub fn displacement_at(&self, velocity: f32, elapsed: Duration) -> f32 {
+        match self.decay_rate() {
+            Some(rate) => velocity / rate * (1.0 - (-rate * elapsed.as_secs_f32()).exp()),
+            None if self.friction <= 0.0 => 0.0,
+            None => velocity * elapsed.as_secs_f32(),
+        }
+    }
+
+    /// Total signed distance travelled before coming to rest.
+    pub fn predicted_displacement(&self, velocity: f32) -> f32 {
+        match self.decay_rate() {
+            Some(rate) => velocity / rate,
+            None if self.friction <= 0.0 => 0.0,
+            None => {
+                if velocity == 0.0 {
+                    0.0
+                } else {
+                    f32::INFINITY.copysign(velocity)
+                }
+            }
+        }
+    }
+
+    /// Time until the decayed velocity magnitude reaches `stop_threshold`.
+    pub fn duration_to_rest(&self, velocity: f32) -> Duration {
+        let speed = velocity.abs();
+        if speed <= self.stop_threshold {
+            return Duration::ZERO;
+        }
+        match self.decay_rate() {
+            Some(rate) => Duration::from_secs_f32((speed / self.stop_threshold).ln() / rate),
+            None if self.friction <= 0.0 => Duration::ZERO,
+            None => Duration::MAX,
         }
     }
 }
@@ -1416,6 +1549,20 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
             return true;
         }
         let t = elapsed - self.spec.delay;
+        let t = match repeat.start_offset {
+            StartOffset::FastForward(d) => t + d,
+            StartOffset::Delay(d) => match t.checked_sub(d) {
+                Some(v) => v,
+                None => {
+                    self.current = if let Some(kf) = &self.keyframes {
+                        kf.evaluate(0.0)
+                    } else {
+                        self.start.clone()
+                    };
+                    return true;
+                }
+            },
+        };
         let duration = self.spec.effective_duration();
         let iterations = repeat.iterations.map(|max| max.max(1));
         if duration.is_zero() {
@@ -1822,6 +1969,54 @@ mod tests {
         );
     }
 
+    #[test]
+    fn steps_easing_jumps_at_step_boundaries() {
+        let end = Easing::Steps {
+            steps: 4,
+            jump_start: false,
+        };
+        assert_eq!(end.interpolate(0.0), 0.0);
+        assert_eq!(end.interpolate(0.24), 0.0);
+        assert_eq!(end.interpolate(0.25), 0.25);
+        assert_eq!(end.interpolate(0.99), 0.75);
+        assert_eq!(end.interpolate(1.0), 1.0);
+        let start = Easing::Steps {
+            steps: 4,
+            jump_start: true,
+        };
+        assert_eq!(start.interpolate(0.0), 0.25);
+        assert_eq!(start.interpolate(0.25), 0.5);
+        assert_eq!(start.interpolate(1.0), 1.0);
+    }
+
+    #[test]
+    fn cubic_bezier_falls_back_when_newton_stalls() {
+        let y = eval_cubic_bezier(0.0, 0.0, 0.0, 1.0, 0.125);
+        assert!((y - 0.5).abs() < 0.002, "bezier y={y}");
+        let y = eval_cubic_bezier(1.0, 0.0, 1.0, 1.0, 0.875);
+        assert!((y - 0.5).abs() < 0.002, "bezier y={y}");
+    }
+
+    #[test]
+    fn decay_closed_form_matches_per_frame_friction() {
+        let spec = DecayAnimationSpec::new(0.5);
+        assert!(
+            spec.velocity_at(1000.0, Duration::from_secs(1)).abs() < 1e-6,
+            "half-life per frame must compound 60x per second"
+        );
+        let predicted = spec.predicted_displacement(4159.0);
+        assert!(
+            (predicted - 100.0).abs() < 1.0,
+            "predicted displacement {predicted}"
+        );
+        let rest = spec.duration_to_rest(4159.0);
+        assert!(
+            spec.velocity_at(4159.0, rest).abs() <= spec.stop_threshold * 1.01,
+            "velocity at rest time should reach the threshold"
+        );
+        assert_eq!(spec.duration_to_rest(0.5), Duration::ZERO);
+    }
+
     fn repeat_clock() -> ManualClock {
         let clock = ManualClock::new(now());
         set_clock(Box::new(clock.clone()));
@@ -1872,6 +2067,26 @@ mod tests {
                 "reverse repeat value {value} != {expected}"
             );
         }
+    }
+
+    #[test]
+    fn repeat_start_offset_shifts_phase() {
+        let clock = repeat_clock();
+        let ff = AnimationSpec::tween(Duration::from_millis(100), Easing::Linear).repeated(
+            RepeatableSpec::infinite()
+                .start_offset(StartOffset::FastForward(Duration::from_millis(50))),
+        );
+        let values = repeat_values(ff, 100.0, &clock, &[0, 50]);
+        assert!((*values.first().unwrap() - 50.0).abs() < 0.01, "{values:?}");
+        assert!((*values.last().unwrap()).abs() < 0.01, "{values:?}");
+
+        let clock = repeat_clock();
+        let delay = AnimationSpec::tween(Duration::from_millis(100), Easing::Linear).repeated(
+            RepeatableSpec::infinite().start_offset(StartOffset::Delay(Duration::from_millis(50))),
+        );
+        let values = repeat_values(delay, 100.0, &clock, &[25, 50]);
+        assert!((*values.first().unwrap()).abs() < 0.01, "{values:?}");
+        assert!((*values.last().unwrap() - 25.0).abs() < 0.01, "{values:?}");
     }
 
     #[test]
