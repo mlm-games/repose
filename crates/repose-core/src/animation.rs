@@ -914,13 +914,18 @@ impl SplineKeyframes {
 }
 
 /// Where a repeating animation starts within its first cycle.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartOffset {
     /// Hold the start value for the duration, then begin iteration zero.
     Delay(Duration),
     /// Begin part-way through the first cycle, as if `duration` had elapsed.
-    #[default]
     FastForward(Duration),
+}
+
+impl Default for StartOffset {
+    fn default() -> Self {
+        Self::FastForward(Duration::ZERO)
+    }
 }
 
 /// A repeatable animation specification.
