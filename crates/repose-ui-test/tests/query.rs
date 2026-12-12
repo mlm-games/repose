@@ -199,3 +199,73 @@ fn scale_and_settled_and_gestures() {
         rect.w
     );
 }
+
+#[test]
+fn keyboard_dispatch_reaches_focused_handler() {
+    use repose_core::input::{Key, KeyEventType};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let seen2 = seen.clone();
+    let ui = UiTest::new((400, 300), move || {
+        let seen3 = seen2.clone();
+        RBox(
+            Modifier::new()
+                .size(Dp(200.0), Dp(80.0))
+                .test_tag("keys")
+                .focusable(true)
+                .clickable()
+                .on_key_event(move |ev| {
+                    if ev.event_type == KeyEventType::Down {
+                        seen3.borrow_mut().push(ev.key.clone());
+                    }
+                    true
+                }),
+        )
+    });
+    ui.on_node_with_tag("keys").perform_click();
+    ui.press_key(Key::Character('a'));
+    ui.type_text("bc");
+    ui.press_key(Key::Enter);
+    assert_eq!(
+        *seen.borrow(),
+        vec![
+            Key::Character('a'),
+            Key::Character('b'),
+            Key::Character('c'),
+            Key::Enter
+        ]
+    );
+}
+
+#[test]
+fn scroll_into_view_reveals_offscreen_node() {
+    use repose_ui::scroll::{ScrollArea, remember_scroll_state};
+
+    let ui = UiTest::new((400, 300), || {
+        ScrollArea(
+            Modifier::new().fill_max_size(),
+            remember_scroll_state("q-scroll"),
+            Column(Modifier::new().fill_max_width()).child(
+                (0..20)
+                    .map(|i| {
+                        RBox(
+                            Modifier::new()
+                                .fill_max_width()
+                                .height(Dp(50.0))
+                                .test_tag(format!("item{i}"))
+                                .background(if i == 19 {
+                                    Color::from_rgb(255, 0, 0)
+                                } else {
+                                    Color::from_rgb(30, 30, 30)
+                                }),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+        )
+    });
+    ui.on_node_with_tag("item19").scroll_into_view();
+    ui.on_node_with_tag("item19").assert_is_displayed();
+}

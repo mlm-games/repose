@@ -6,7 +6,7 @@ use std::time::Duration;
 use repose_app::{ReposeRuntime, compose_frame_inner_with_ancestors};
 use repose_core::animation::{ManualClock, SystemClock, set_clock};
 use repose_core::animation_driver;
-use repose_core::input::PointerButton;
+use repose_core::input::{Key, KeyEvent, KeyEventType, Modifiers, PointerButton};
 use repose_core::runtime::{Frame, Scheduler, SemNode};
 use repose_core::semantics::Role;
 use repose_core::{Rect, Vec2, View};
@@ -493,6 +493,66 @@ impl UiTest {
         inner.runtime.handle_touch_cancel(Some(pointer));
         inner.pressed.clear();
     }
+
+    fn dispatch_key(&self, key: Key, modifiers: Modifiers, composed: Option<&str>) {
+        let code_point = match &key {
+            Key::Character(c) => c.encode_utf16(&mut [0u16; 2]).next().unwrap_or(0),
+            _ => 0,
+        };
+        let mut inner = self.inner.borrow_mut();
+        let down = KeyEvent {
+            key: key.clone(),
+            modifiers,
+            is_repeat: false,
+            event_type: KeyEventType::Down,
+            utf16_code_point: code_point,
+            physical: None,
+        };
+        inner.runtime.handle_key_with_text(&down, composed);
+        let up = KeyEvent {
+            event_type: KeyEventType::Up,
+            ..down
+        };
+        inner.runtime.handle_key(&up);
+    }
+
+    /// Dispatch a key press (down + up) to the focused node and compose.
+    pub fn press_key(&self, key: Key) -> &Self {
+        self.dispatch_key(key, Modifiers::default(), None);
+        self.pump_now();
+        self
+    }
+
+    /// Dispatch a press with modifiers (down + up) to the focused node.
+    pub fn press_key_with_modifiers(&self, key: Key, modifiers: Modifiers) -> &Self {
+        self.dispatch_key(key, modifiers, None);
+        self.pump_now();
+        self
+    }
+
+    /// Type text as per-character key events with composed text, composing
+    /// after each character.
+    pub fn type_text(&self, text: &str) -> &Self {
+        for c in text.chars() {
+            let composed = c.to_string();
+            self.dispatch_key(Key::Character(c), Modifiers::default(), Some(&composed));
+            self.pump_now();
+        }
+        self
+    }
+
+    /// Deterministic swipe between two window-space points in ten steps.
+    pub fn swipe_at(&self, from: Vec2, to: Vec2) {
+        let pointer = self.next_pointer();
+        self.touch_press(pointer, from);
+        for i in 1..=10u32 {
+            self.clock.advance(EVENT_INTERVAL);
+            let p = from + (to - from) * (i as f32 / 10.0);
+            self.touch_move(pointer, p);
+        }
+        self.touch_release(pointer, to);
+        self.pump_now();
+    }
 }
 
 impl Drop for UiTest {
@@ -811,7 +871,7 @@ impl<'a> UiNode<'a> {
         self
     }
 
-    pub fn assert_is_displayed(&self) -> &Self {
+    fn is_displayed(&self) -> bool {
         let node = self.one();
         let (width, height) = self.test.size();
         let viewport = Rect {
@@ -821,12 +881,54 @@ impl<'a> UiNode<'a> {
             h: height as f32,
         };
         let rect = self.bounds_in_window();
+        !node.hidden && rect.w > 0.0 && rect.h > 0.0 && intersects(rect, viewport)
+    }
+
+    pub fn assert_is_displayed(&self) -> &Self {
         assert!(
-            !node.hidden && rect.w > 0.0 && rect.h > 0.0 && intersects(rect, viewport),
-            "node {} is not displayed: hidden={} rect={rect:?}",
+            self.is_displayed(),
+            "node {} is not displayed\n{}",
             self.matcher.describe(),
-            node.hidden
+            self.test.dump_semantics_tree()
         );
+        self
+    }
+
+    /// Swipe the viewport until this node intersects it (bounded), then
+    /// assert it is displayed.
+    pub fn scroll_into_view(&self) -> &Self {
+        let (vw, vh) = self.test.size();
+        let viewport = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: vw as f32,
+            h: vh as f32,
+        };
+        let center = Vec2 {
+            x: vw as f32 / 2.0,
+            y: vh as f32 / 2.0,
+        };
+        for _ in 0..80 {
+            let nodes = self.fetch_all();
+            let dy = match nodes.first() {
+                Some(node) if nodes.len() == 1 => {
+                    let rect = self.bounds_in_window();
+                    if !node.hidden && intersects(rect, viewport) {
+                        return self;
+                    }
+                    if rect.y + rect.h <= 0.0 {
+                        vh as f32 * 0.8
+                    } else if rect.y >= vh as f32 {
+                        -vh as f32 * 0.8
+                    } else {
+                        return self;
+                    }
+                }
+                _ => -vh as f32 * 0.8,
+            };
+            self.test.swipe_at(center, center + Vec2 { x: 0.0, y: dy });
+        }
+        self.assert_is_displayed();
         self
     }
 
