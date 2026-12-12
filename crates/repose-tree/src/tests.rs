@@ -165,4 +165,113 @@ mod tests {
         // Cache should be invalidated
         assert!(!tree.get(root_id).unwrap().has_valid_layout());
     }
+
+    struct SimpleRng(u64);
+
+    impl SimpleRng {
+        fn next_u64(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            self.0 = x;
+            x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next_u64() % n as u64) as usize
+        }
+    }
+
+    #[test]
+    fn keyed_reconcile_matches_naive_model_under_random_ops() {
+        use std::collections::{HashMap, HashSet};
+
+        let mut tree = ViewTree::new();
+        let mut rng = SimpleRng(0x9E37_79B9_7F4A_7C15);
+        let mut model: Vec<(u64, String)> = (1..=8u64).map(|k| (k, format!("Item {k}"))).collect();
+        let mut next_key = 9u64;
+        let mut ids_by_key: HashMap<u64, crate::NodeId> = HashMap::new();
+
+        for step in 0..200 {
+            match rng.below(6) {
+                0 => {
+                    for i in (1..model.len()).rev() {
+                        let j = rng.below(i + 1);
+                        model.swap(i, j);
+                    }
+                }
+                1 => model.reverse(),
+                2 => {
+                    let at = rng.below(model.len() + 1);
+                    model.insert(at, (next_key, format!("Item {next_key}")));
+                    next_key += 1;
+                }
+                3 => {
+                    if model.len() > 1 {
+                        let at = rng.below(model.len());
+                        model.remove(at);
+                    }
+                }
+                4 => {
+                    if model.len() > 1 {
+                        let a = rng.below(model.len());
+                        let b = rng.below(model.len());
+                        model.swap(a, b);
+                    }
+                }
+                _ => {
+                    if !model.is_empty() {
+                        let at = rng.below(model.len());
+                        model[at].1 = format!("Item {} v{step}", model[at].0);
+                    }
+                }
+            }
+
+            let root = make_column().with_children(
+                model
+                    .iter()
+                    .map(|(key, text)| make_text(text).modifier(Modifier::new().key(*key)))
+                    .collect(),
+            );
+            let root_id = tree.update(&root);
+            assert_eq!(tree.len(), model.len() + 1, "step {step} tree size");
+
+            let root_node = tree.get(root_id).expect("root node");
+            assert_eq!(
+                root_node.children.len(),
+                model.len(),
+                "step {step} child count"
+            );
+            let mut seen_ids = HashSet::new();
+            for (child_id, (key, text)) in root_node.children.iter().zip(&model) {
+                assert!(seen_ids.insert(*child_id), "step {step} duplicate child id");
+                let child = tree.get(*child_id).expect("child node");
+                assert_eq!(
+                    child.parent,
+                    Some(root_id),
+                    "step {step} parent of key {key}"
+                );
+                assert_eq!(child.modifier.key, Some(*key), "step {step} child key");
+                match &child.kind {
+                    ViewKind::Text { text: actual, .. } => {
+                        assert_eq!(actual, text, "step {step} text for key {key}");
+                    }
+                    other => panic!("step {step} key {key} has non-text kind {other:?}"),
+                }
+                if let Some(prev_id) = ids_by_key.get(key) {
+                    assert_eq!(
+                        child_id, prev_id,
+                        "step {step} key {key} node identity changed across a surviving frame"
+                    );
+                }
+            }
+            ids_by_key = root_node
+                .children
+                .iter()
+                .zip(&model)
+                .map(|(id, (key, _))| (*key, *id))
+                .collect();
+        }
+    }
 }
