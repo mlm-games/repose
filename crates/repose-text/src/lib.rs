@@ -101,6 +101,32 @@ struct WrapCacheKey {
     generation: u64,
 }
 
+/// Range of max widths over which a wrapped result stays identical.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WidthRange {
+    pub min: f32,
+    pub max: f32,
+}
+
+impl WidthRange {
+    pub fn contains(&self, width: f32) -> bool {
+        width >= self.min && width <= self.max
+    }
+}
+
+fn same_wrap_key(a: &WrapCacheKey, b: &WrapCacheKey) -> bool {
+    a.text == b.text
+        && a.px_bits == b.px_bits
+        && a.max_lines == b.max_lines
+        && a.family == b.family
+        && a.soft_wrap == b.soft_wrap
+        && a.font_weight == b.font_weight
+        && a.font_style == b.font_style
+        && a.letter_spacing_bits == b.letter_spacing_bits
+        && a.variation == b.variation
+        && a.generation == b.generation
+}
+
 #[derive(Hash, Eq, PartialEq)]
 struct EllipCacheKey {
     text: Arc<str>,
@@ -212,6 +238,18 @@ impl<K: std::hash::Hash + Eq, V> Lru<K, V> {
         self.node(index).map(|node| &node.value)
     }
 
+    fn get_if(&mut self, mut pred: impl FnMut(&K, &V) -> bool) -> Option<V>
+    where
+        V: Clone,
+    {
+        let index = self
+            .nodes
+            .iter()
+            .position(|n| n.as_ref().is_some_and(|node| pred(&node.key, &node.value)))?;
+        self.touch(index);
+        self.node(index).map(|node| node.value.clone())
+    }
+
     fn get_mut(&mut self, key: &K) -> Option<&mut V> {
         let index = *self.map.get(key)?;
         self.touch(index);
@@ -280,18 +318,21 @@ impl<K: std::hash::Hash + Eq, V> Lru<K, V> {
     }
 }
 
-static WRAP_LRU: OnceLock<Mutex<Lru<WrapCacheKey, Arc<(Vec<String>, bool)>>>> = OnceLock::new();
-
-static WRAP_RANGES_LRU: OnceLock<Mutex<Lru<WrapCacheKey, Arc<(Vec<(usize, usize)>, bool)>>>> =
+static WRAP_LRU: OnceLock<Mutex<Lru<WrapCacheKey, Arc<(Vec<String>, bool, Option<WidthRange>)>>>> =
     OnceLock::new();
+
+static WRAP_RANGES_LRU: OnceLock<
+    Mutex<Lru<WrapCacheKey, Arc<(Vec<(usize, usize)>, bool, Option<WidthRange>)>>>,
+> = OnceLock::new();
 
 static ELLIP_LRU: OnceLock<Mutex<Lru<EllipCacheKey, Arc<String>>>> = OnceLock::new();
 
-fn wrap_cache() -> &'static Mutex<Lru<WrapCacheKey, Arc<(Vec<String>, bool)>>> {
+fn wrap_cache() -> &'static Mutex<Lru<WrapCacheKey, Arc<(Vec<String>, bool, Option<WidthRange>)>>> {
     WRAP_LRU.get_or_init(|| Mutex::new(Lru::new(WRAP_CACHE_CAP)))
 }
 
-fn wrap_ranges_cache() -> &'static Mutex<Lru<WrapCacheKey, Arc<(Vec<(usize, usize)>, bool)>>> {
+fn wrap_ranges_cache()
+-> &'static Mutex<Lru<WrapCacheKey, Arc<(Vec<(usize, usize)>, bool, Option<WidthRange>)>>> {
     WRAP_RANGES_LRU.get_or_init(|| Mutex::new(Lru::new(WRAP_CACHE_CAP)))
 }
 
@@ -3419,7 +3460,15 @@ pub fn wrap_lines_with_family(
         font_variation_settings,
     );
     if let Some(cached) = wrap_cache().lock().unwrap().get(&key).cloned() {
-        return (*cached).clone();
+        let (lines, truncated, _) = (*cached).clone();
+        return (lines, truncated);
+    }
+    if let Some(cached) = wrap_cache()
+        .lock()
+        .unwrap()
+        .get_if(|k, v| same_wrap_key(k, &key) && v.2.is_some_and(|hold| hold.contains(max_width)))
+    {
+        return (cached.0.clone(), cached.1);
     }
     let (ranges, truncated) = wrap_line_ranges_with_family(
         text,
@@ -3437,7 +3486,31 @@ pub fn wrap_lines_with_family(
         .iter()
         .map(|(start, end)| text.get(*start..*end).unwrap_or_default().to_string())
         .collect::<Vec<_>>();
-    let result = Arc::new((lines, truncated));
+    let hold = if !soft_wrap {
+        Some(WidthRange {
+            min: 0.0,
+            max: f32::INFINITY,
+        })
+    } else if lines.len() == 1 && !truncated {
+        let mut eng = engine().lock().unwrap();
+        let measurement = measure_line_with_engine(
+            &mut eng,
+            &lines[0],
+            px,
+            font_family,
+            font_weight,
+            font_style,
+            letter_spacing,
+            font_variation_settings,
+        );
+        Some(WidthRange {
+            min: visual_width(&measurement, 0, lines[0].len()),
+            max: f32::INFINITY,
+        })
+    } else {
+        None
+    };
+    let result = Arc::new((lines, truncated, hold));
     wrap_cache().lock().unwrap().put(key, result.clone());
     (result.0.clone(), result.1)
 }
@@ -3532,7 +3605,15 @@ pub fn wrap_line_ranges_with_family(
         font_variation_settings,
     );
     if let Some(cached) = wrap_ranges_cache().lock().unwrap().get(&key).cloned() {
-        return (*cached).clone();
+        let (ranges, truncated, _) = (*cached).clone();
+        return (ranges, truncated);
+    }
+    if let Some(cached) = wrap_ranges_cache()
+        .lock()
+        .unwrap()
+        .get_if(|k, v| same_wrap_key(k, &key) && v.2.is_some_and(|hold| hold.contains(max_width)))
+    {
+        return (cached.0.clone(), cached.1);
     }
 
     if !soft_wrap {
@@ -3546,6 +3627,10 @@ pub fn wrap_line_ranges_with_family(
                 .map(|line| (line.start, line.end))
                 .collect(),
             truncated,
+            Some(WidthRange {
+                min: 0.0,
+                max: f32::INFINITY,
+            }),
         );
         let result = Arc::new(result);
         wrap_ranges_cache().lock().unwrap().put(key, result.clone());
@@ -3554,6 +3639,7 @@ pub fn wrap_line_ranges_with_family(
 
     let mut output = Vec::new();
     let mut truncated = false;
+    let mut fitting_hold: Option<WidthRange> = None;
     let hard_line_list = hard_lines(text);
     let hard_line_count = hard_line_list.len();
     let mut eng = engine().lock().unwrap();
@@ -3576,6 +3662,12 @@ pub fn wrap_line_ranges_with_family(
         );
         let (ranges, segment_truncated) =
             wrap_one_hard_line_ranges(segment, max_width, remaining, &measurement);
+        if hard_line_list.len() == 1 && ranges.len() == 1 && !segment_truncated {
+            fitting_hold = Some(WidthRange {
+                min: visual_width(&measurement, ranges[0].0, ranges[0].1),
+                max: f32::INFINITY,
+            });
+        }
         output.extend(
             ranges
                 .into_iter()
@@ -3591,7 +3683,12 @@ pub fn wrap_line_ranges_with_family(
         }
     }
     drop(eng);
-    let result = Arc::new((output, truncated));
+    let hold = if !truncated && output.len() == 1 {
+        fitting_hold
+    } else {
+        None
+    };
+    let result = Arc::new((output, truncated, hold));
     wrap_ranges_cache().lock().unwrap().put(key, result.clone());
     (result.0.clone(), result.1)
 }
@@ -3842,6 +3939,78 @@ mod tests {
             .iter()
             .any(|font| font_source_bytes(font) == Some(replacement.as_slice()));
         assert!(replaced, "the second registration must win the alias");
+    }
+
+    #[test]
+    fn single_line_wrap_hold_matches_at_wider_widths() {
+        let (lines_wide, trunc_wide) = wrap_lines_with_family(
+            "Hold range text",
+            16.0,
+            1000.0,
+            None,
+            true,
+            None,
+            400,
+            0,
+            0.0,
+            None,
+        );
+        assert_eq!(lines_wide.len(), 1);
+        assert!(!trunc_wide);
+        let (lines_wider, _) = wrap_lines_with_family(
+            "Hold range text",
+            16.0,
+            2000.0,
+            None,
+            true,
+            None,
+            400,
+            0,
+            0.0,
+            None,
+        );
+        assert_eq!(lines_wider, lines_wide);
+        let (lines_narrow, _) = wrap_lines_with_family(
+            "Hold range text",
+            16.0,
+            30.0,
+            None,
+            true,
+            None,
+            400,
+            0,
+            0.0,
+            None,
+        );
+        assert!(
+            lines_narrow.len() > 1,
+            "narrow width must still wrap: {lines_narrow:?}"
+        );
+        let (a, _) = wrap_lines_with_family(
+            "Hold range text",
+            16.0,
+            10.0,
+            None,
+            false,
+            None,
+            400,
+            0,
+            0.0,
+            None,
+        );
+        let (b, _) = wrap_lines_with_family(
+            "Hold range text",
+            16.0,
+            5000.0,
+            None,
+            false,
+            None,
+            400,
+            0,
+            0.0,
+            None,
+        );
+        assert_eq!(a, b, "no-wrap result must not depend on width");
     }
 
     #[test]
