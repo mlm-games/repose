@@ -262,8 +262,43 @@ impl App {
         }
     }
 
+    /// Canvas box in CSS pixels — the space DOM `offsetX`/`clientX` report.
+    fn canvas_css_box(&self, window: &Window) -> Option<(f32, f32)> {
+        let rect = window.canvas()?.get_bounding_client_rect();
+        (rect.width() > 0.0 && rect.height() > 0.0)
+            .then_some((rect.width() as f32, rect.height() as f32))
+    }
+
+    /// Device pixels per CSS pixel for this canvas, measured from the
+    /// physical inner size over the canvas CSS box. `devicePixelRatio` and
+    /// the device-pixel content box behind `inner_size()` come from
+    /// different DOM queries and can disagree (headless DSF mismatches,
+    /// browser zoom, Android Gecko); `inner_size()` decides where the
+    /// framebuffer and therefore the scene lands, so the density is
+    /// measured from it and `devicePixelRatio` is only a fallback for when
+    /// no canvas box can be read.
     fn scale(&self, window: &Window) -> f32 {
-        window.scale_factor() as f32
+        let reported = window.scale_factor() as f32;
+        let size = window.inner_size();
+        match self.canvas_css_box(window) {
+            Some((css_width, _)) if size.width > 0 => size.width as f32 / css_width,
+            _ => reported,
+        }
+    }
+
+    /// Factor converting winit pointer coordinates into layout pixels.
+    ///
+    /// winit scales DOM offsets by `devicePixelRatio`, which is not the
+    /// scale the viewport was laid out at, so the correction the density
+    /// already encodes is applied to every incoming position. Exactly 1.0
+    /// wherever the two sources agree.
+    fn input_scale(&self, window: &Window) -> f32 {
+        let reported = window.scale_factor() as f32;
+        if reported > 0.0 && self.rt.scale > 0.0 && self.rt.sched.size.0 > 0 {
+            self.rt.scale / reported
+        } else {
+            1.0
+        }
     }
 
     /// Mirror the desktop runner's cursor handling onto the web canvas:
@@ -841,9 +876,10 @@ impl ApplicationHandler<()> for App {
 
             WindowEvent::CursorMoved { position, .. } => {
                 self.rt.pointer_inside = true;
+                let k = self.input_scale(&window);
                 let pos = Vec2 {
-                    x: position.x as f32,
-                    y: position.y as f32,
+                    x: position.x as f32 * k,
+                    y: position.y as f32 * k,
                 };
                 crate::runner_common::on_cursor_moved(&mut self.rt, pos, &mut self.inspector);
                 self.request_redraw();
@@ -856,7 +892,14 @@ impl ApplicationHandler<()> for App {
             }
 
             WindowEvent::MouseWheel { delta, .. } => {
-                let scale = self.scale(&window);
+                let k = self.input_scale(&window);
+                let delta = match delta {
+                    MouseScrollDelta::PixelDelta(p) => MouseScrollDelta::PixelDelta(
+                        winit::dpi::PhysicalPosition::new(p.x * k as f64, p.y * k as f64),
+                    ),
+                    other => other,
+                };
+                let scale = self.rt.scale;
                 if crate::runner_common::on_mouse_wheel(&mut self.rt, delta, scale) {
                     self.request_redraw();
                 }
@@ -935,8 +978,11 @@ impl ApplicationHandler<()> for App {
                 }
             }
 
-            WindowEvent::Touch(t) => {
-                let scale = self.scale(&window);
+            WindowEvent::Touch(mut t) => {
+                let scale = self.rt.scale;
+                let k = self.input_scale(&window) as f64;
+                t.location.x *= k;
+                t.location.y *= k;
                 if t.phase == winit::event::TouchPhase::Started {
                     let pos_px = (t.location.x as f32, t.location.y as f32);
                     self.touch_gestures.contact_down(t.id, pos_px);
