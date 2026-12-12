@@ -629,7 +629,60 @@ impl LayoutEngine {
                 _ => {}
             }
         }
+        if node.children.len() == 1 && node.modifier.scroll.is_none() {
+            let child = node.children[0];
+            if s.size.height.is_auto()
+                && !(m.offset_top.is_some() && m.offset_bottom.is_some())
+                && let Some(f) = self.fill_fraction_below(child, true)
+            {
+                s.size.height = percent(f);
+            }
+            if s.size.width.is_auto()
+                && !(m.offset_left.is_some() && m.offset_right.is_some())
+                && let Some(f) = self.fill_fraction_below(child, false)
+            {
+                s.size.width = percent(f);
+            }
+        }
         s
+    }
+
+    fn fill_fraction_below(&self, mut cur_id: NodeId, vertical: bool) -> Option<f32> {
+        loop {
+            let cur = self.tree.get(cur_id)?;
+            let m = &cur.modifier;
+            let required = m
+                .required_size
+                .is_some_and(|s| s.width.0.is_finite() && s.height.0.is_finite());
+            let explicit = if vertical {
+                m.height.is_some_and(|v| v.0.is_finite())
+                    || m.size.is_some_and(|s| s.height.is_finite())
+                    || m.intrinsic_height.is_some()
+                    || m.fit_content_height.is_some()
+                    || required
+            } else {
+                m.width.is_some_and(|v| v.0.is_finite())
+                    || m.size.is_some_and(|s| s.width.is_finite())
+                    || m.intrinsic_width.is_some()
+                    || m.fit_content_width.is_some()
+                    || required
+            };
+            if explicit {
+                return None;
+            }
+            let fill = if vertical {
+                m.fill_max_h.or(m.fill_max)
+            } else {
+                m.fill_max_w.or(m.fill_max)
+            };
+            if let Some(f) = fill {
+                return Some(f.clamp(0.0, 1.0));
+            }
+            if m.scroll.is_some() || cur.children.len() != 1 {
+                return None;
+            }
+            cur_id = cur.children[0];
+        }
     }
 
     pub(crate) fn style_from_kind(

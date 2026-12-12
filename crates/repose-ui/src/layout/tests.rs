@@ -3576,3 +3576,47 @@ fn pager_height_inside_scroll_area() {
         face_rect.y + face_rect.h
     );
 }
+
+#[test]
+fn fill_content_inside_weighted_wrapper_fills_definite_cross_axis() {
+    let red = Color::from_rgb(255, 0, 0);
+    let blue = Color::from_rgb(0, 0, 255);
+    let root = Column(Modifier::new().fill_max_size()).child(
+        Row(Modifier::new().height(Dp(100.0)).fill_max_width()).child((
+            RBox(Modifier::new().weight(0.5))
+                .child(RBox(Modifier::new().fill_max_size().background(red))),
+            RBox(Modifier::new().weight(0.5))
+                .child(RBox(Modifier::new().fill_max_size().background(blue))),
+        )),
+    );
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (400, 400),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let find = |color: Color| {
+        scene.nodes.iter().find_map(|node| match node {
+            SceneNode::Rect {
+                rect,
+                brush: Brush::Solid(c),
+                ..
+            } if *c == color => Some(*rect),
+            _ => None,
+        })
+    };
+    for (name, color) in [("red", red), ("blue", blue)] {
+        let rect = find(color).unwrap_or_else(|| panic!("{name} pane not painted"));
+        assert!(
+            (rect.h - 100.0).abs() < 1.0,
+            "{name} pane height {} should fill the 100dp row",
+            rect.h
+        );
+        assert!(
+            (rect.w - 200.0).abs() < 1.0,
+            "{name} pane width {} should be half of 400",
+            rect.w
+        );
+    }
+}
