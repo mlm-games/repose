@@ -1668,7 +1668,7 @@ mod tests {
             .map(|(i, _)| i)
             .collect();
         assert!(
-            stuck.iter().all(|&i| i == 40),
+            stuck.is_empty(),
             "wave did not move between frames: {stuck:?}"
         );
         assert!(

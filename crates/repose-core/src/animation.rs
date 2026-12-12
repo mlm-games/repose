@@ -1335,6 +1335,9 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
     }
 
     pub fn update(&mut self) -> bool {
+        if self.spec.spring.is_none() && self.spec.repeat.is_some() {
+            return self.update_repeating();
+        }
         if self.waiting_for_repeat() {
             return true;
         }
@@ -1374,6 +1377,83 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
         }
 
         still
+    }
+
+    fn iteration_end_value(&self, iteration: u32, repeat: &RepeatableSpec) -> T {
+        let reversed = self.reverse ^ (repeat.reverse && iteration % 2 == 1);
+        if let Some(kf) = &self.keyframes {
+            kf.evaluate(if reversed { 0.0 } else { 1.0 })
+        } else if reversed {
+            self.start.clone()
+        } else {
+            self.target.clone()
+        }
+    }
+
+    fn update_repeating(&mut self) -> bool {
+        let repeat = self.spec.repeat.expect("repeat checked by caller");
+        if self.start_time.is_none() {
+            if repeat
+                .iterations
+                .is_some_and(|max| self.iteration >= max.max(1))
+            {
+                return false;
+            }
+            self.start_time = Some(now());
+            self.iteration = 0;
+            self.delay_applied = false;
+            self.reverse = false;
+        }
+        let epoch = self.start_time.expect("initialized above");
+        let Some(elapsed) = scaled_elapsed(now().saturating_duration_since(epoch)) else {
+            self.current = self.iteration_end_value(0, &repeat);
+            return true;
+        };
+        if elapsed < self.spec.delay {
+            return true;
+        }
+        let t = elapsed - self.spec.delay;
+        let duration = self.spec.effective_duration();
+        let iterations = repeat.iterations.map(|max| max.max(1));
+        if duration.is_zero() {
+            if let Some(max) = iterations {
+                self.iteration = max;
+                self.start_time = None;
+                self.current = self.iteration_end_value(max - 1, &repeat);
+                return false;
+            }
+            self.current = self.iteration_end_value(0, &repeat);
+            return true;
+        }
+        let cycle = duration + repeat.delay_between;
+        if let Some(max) = iterations {
+            let total = cycle * max - repeat.delay_between;
+            if t >= total {
+                self.iteration = max;
+                self.start_time = None;
+                self.current = self.iteration_end_value(max - 1, &repeat);
+                return false;
+            }
+        }
+        let iteration = t / cycle;
+        let local = t - cycle * iteration;
+        self.iteration = iteration;
+        self.delay_applied = true;
+        if local >= duration {
+            self.current = self.iteration_end_value(iteration, &repeat);
+            return true;
+        }
+        let reversed = self.reverse ^ (repeat.reverse && iteration % 2 == 1);
+        let frac = (local.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0);
+        let eased = self.spec.easing.interpolate(frac);
+        if let Some(kf) = &self.keyframes {
+            self.current = kf.evaluate(if reversed { 1.0 - eased } else { eased });
+        } else if reversed {
+            self.current = self.target.interpolate(&self.start, eased);
+        } else {
+            self.current = self.start.interpolate(&self.target, eased);
+        }
+        true
     }
 
     fn waiting_for_repeat(&mut self) -> bool {
@@ -1737,6 +1817,101 @@ mod tests {
             spring(&expressive.slow_spatial),
             SpringSpec::new(0.8, 200.0)
         );
+    }
+
+    fn repeat_clock() -> ManualClock {
+        let clock = ManualClock::new(now());
+        set_clock(Box::new(clock.clone()));
+        clock
+    }
+
+    fn repeat_values(
+        spec: AnimationSpec,
+        target: f32,
+        clock: &ManualClock,
+        steps_ms: &[u64],
+    ) -> Vec<f32> {
+        let mut v = AnimatedValue::new(0.0f32, spec);
+        v.set_target(target);
+        steps_ms
+            .iter()
+            .map(|ms| {
+                clock.advance(Duration::from_millis(*ms));
+                v.update();
+                *v.get()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn repeat_wraps_without_duplicate_or_drift() {
+        let clock = repeat_clock();
+        let spec = AnimationSpec::tween(Duration::from_millis(640), Easing::Linear)
+            .repeated(RepeatableSpec::infinite());
+        let values = repeat_values(spec, 1.0, &clock, &[624, 16, 16, 624, 100]);
+        for (value, expected) in values.iter().zip([0.975, 0.0, 0.025, 0.0, 0.15625]) {
+            assert!(
+                (value - expected).abs() < 0.002,
+                "repeat value {value} != {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeat_reverse_alternates_direction() {
+        let clock = repeat_clock();
+        let spec = AnimationSpec::tween(Duration::from_millis(100), Easing::Linear)
+            .repeated(RepeatableSpec::infinite().reverse());
+        let values = repeat_values(spec, 100.0, &clock, &[50, 50, 50, 50]);
+        for (value, expected) in values.iter().zip([50.0, 100.0, 50.0, 0.0]) {
+            assert!(
+                (value - expected).abs() < 0.01,
+                "reverse repeat value {value} != {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeat_finite_iterations_finish_at_end_value() {
+        let clock = repeat_clock();
+        let spec = AnimationSpec::tween(Duration::from_millis(100), Easing::Linear)
+            .repeated(RepeatableSpec::new(2));
+        let mut v = AnimatedValue::new(0.0f32, spec);
+        v.set_target(100.0);
+        clock.advance(Duration::from_millis(250));
+        assert!(!v.update());
+        assert!((*v.get() - 100.0).abs() < 0.01);
+        clock.advance(Duration::from_millis(100));
+        assert!(!v.update());
+        assert!((*v.get() - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn repeat_delay_between_holds_end_value() {
+        let clock = repeat_clock();
+        let spec = AnimationSpec::tween(Duration::from_millis(100), Easing::Linear)
+            .repeated(RepeatableSpec::infinite().delay_between(Duration::from_millis(50)));
+        let values = repeat_values(spec, 100.0, &clock, &[120, 40]);
+        assert!(
+            (*values.first().unwrap() - 100.0).abs() < 0.01,
+            "{values:?}"
+        );
+        assert!((*values.last().unwrap() - 10.0).abs() < 0.01, "{values:?}");
+    }
+
+    #[test]
+    fn repeat_keyframes_wrap_by_elapsed() {
+        let clock = repeat_clock();
+        let spec = AnimationSpec::tween(Duration::from_millis(100), Easing::Linear)
+            .repeated(RepeatableSpec::infinite());
+        let mut v = AnimatedValue::new(0.0f32, spec);
+        v.set_keyframes(KeyframesSpec::new(vec![(0.0, 0.0), (1.0, 10.0)]));
+        clock.advance(Duration::from_millis(150));
+        assert!(v.update());
+        assert!((*v.get() - 5.0).abs() < 0.01, "{}", v.get());
+        clock.advance(Duration::from_millis(100));
+        assert!(v.update());
+        assert!((*v.get() - 5.0).abs() < 0.01, "{}", v.get());
     }
 
     #[test]
