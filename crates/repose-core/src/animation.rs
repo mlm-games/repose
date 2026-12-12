@@ -66,6 +66,9 @@ fn scaled_elapsed(elapsed: Duration) -> Option<Duration> {
     if scale <= 0.0 {
         return None;
     }
+    if scale == 1.0 {
+        return Some(elapsed);
+    }
     Some(Duration::from_secs_f32(elapsed.as_secs_f32() / scale))
 }
 
