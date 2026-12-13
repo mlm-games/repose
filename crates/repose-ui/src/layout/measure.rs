@@ -659,7 +659,12 @@ impl LayoutEngine {
                 let regular_line_h = if line_height.0 > 0.0 {
                     line_h_px_val
                 } else {
-                    line_h_px_val + TEXT_LINE_LEADING_PX
+                    let (ascent, descent) = repose_text::primary_font_vertical_metrics(
+                        *font_family,
+                        font_weight.0,
+                        size_px_val,
+                    );
+                    (line_h_px_val + TEXT_LINE_LEADING_PX).max(ascent + descent)
                 };
                 if wrap_candidate.is_none()
                     && let Some(node_id) = reverse_map.get(&taffy_node)
@@ -1295,7 +1300,10 @@ impl LayoutEngine {
                     match vt {
                         Some(vt) => {
                             transformed = vt
-                                .filter(&repose_core::AnnotatedString::new(value.clone(), vec![]))
+                                .filter(&repose_core::AnnotatedString::new(
+                                    value.clone(),
+                                    vec![],
+                                ))
                                 .text
                                 .text
                                 .clone();

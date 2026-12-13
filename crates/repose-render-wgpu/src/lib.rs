@@ -7324,7 +7324,9 @@ impl WgpuSceneRenderer {
             entry.last_touch = touch;
             return entry.commands.clone();
         }
-        let commands = repose_text::extract_outline_commands(cache_key).map(Arc::from);
+        let commands = repose_text::extract_outline_commands(cache_key)
+            .map(Arc::from)
+            .filter(|commands: &Arc<[repose_text::Command]>| !commands.is_empty());
         if self.glyph_outline_cache.len() >= MAX_GLYPH_OUTLINE_CACHE_ENTRIES {
             self.trim_glyph_outline_cache();
         }

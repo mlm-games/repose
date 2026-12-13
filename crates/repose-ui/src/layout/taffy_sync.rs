@@ -387,9 +387,7 @@ impl LayoutEngine {
                 Some(p) if matches!(p.kind, ViewKind::ZStack) => {
                     (true, false, Self::zstack_auto_size(&p.modifier))
                 }
-                Some(p) if overlay_box(&p.kind, &p.modifier, p.children.len()) => {
-                    (false, true, false)
-                }
+                Some(p) if overlay_box(&p.kind, &p.modifier, p.children.len()) => (false, true, false),
                 _ => (false, false, false),
             }
         };
@@ -1192,7 +1190,11 @@ impl LayoutEngine {
                 Some(repose_core::TextFieldLineLimits::MultiLine {
                     min_height_in_lines,
                     max_height_in_lines,
-                }) => (true, min_height_in_lines, Some(max_height_in_lines)),
+                }) => (
+                    true,
+                    min_height_in_lines,
+                    Some(max_height_in_lines),
+                ),
                 None => (ti.multiline, ti.min_lines, ti.max_lines),
             };
             let style = ti.text_style.clone().unwrap_or_default();

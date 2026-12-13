@@ -2024,7 +2024,8 @@ impl TextFieldState {
         let inset_px = inset_px.max(0.0);
         let bot_px = self.scroll_offset_y + inner_h_px - inset_px;
         if caret_y_px + caret_h_px > bot_px {
-            self.scroll_target_y = (caret_y_px + caret_h_px - inner_h_px + inset_px).max(0.0);
+            self.scroll_target_y =
+                (caret_y_px + caret_h_px - inner_h_px + inset_px).max(0.0);
         }
     }
 
