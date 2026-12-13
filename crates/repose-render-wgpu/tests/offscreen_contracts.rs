@@ -1111,6 +1111,7 @@ fn offscreen_rejects_a_foreign_output_format() {
                 required_limits: wgpu::Limits::default(),
                 memory_hints: wgpu::MemoryHints::Performance,
                 experimental_features: wgpu::ExperimentalFeatures::default(),
+                default_queue: wgpu::QueueDescriptor { label: None },
                 trace: wgpu::Trace::Off,
             })
             .await
