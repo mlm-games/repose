@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use repose_core::animation::AnimationSpec;
 use repose_core::*;
 use repose_ui::{
-    Box, Column, Row, Text, TextStyle, ViewExt,
+    Box, Column, Row, Text, TextStyle, ViewExt, tint_content,
     anim::{animate_color, animate_f32, animate_f32_from},
 };
 
@@ -264,7 +264,7 @@ pub fn NavigationBar(
                             )
                             .child((
                                 Box(bg_m),
-                                with_content_color(fg_icon, move || item.icon),
+                                tint_content(item.icon, fg_icon),
                                 Box(pill_m),
                             )),
                             Box(Modifier::new()

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use repose_core::NestedScrollConnection;
 use repose_core::*;
-use repose_ui::{Box, Column, Row, Text, TextStyle, ViewExt, ZStack};
+use repose_ui::{Box, Column, Row, Text, TextStyle, ViewExt, ZStack, tint_content};
 
 use super::*;
 
@@ -476,7 +476,7 @@ fn top_app_bar_layout(
         .semantics(Semantics::new(Role::Container));
 
     let nav = navigation_icon
-        .map(|icon| with_content_color(colors.navigation_icon_content_color, move || icon))
+        .map(|icon| tint_content(icon, colors.navigation_icon_content_color))
         .unwrap_or(Box(Modifier::new().width(Dp(8.0))));
 
     let actions_row = Row(Modifier::new()
@@ -485,7 +485,7 @@ fn top_app_bar_layout(
     .child(
         actions
             .into_iter()
-            .map(|a| with_content_color(colors.action_icon_content_color, move || a.clone()))
+            .map(|a| tint_content(a.clone(), colors.action_icon_content_color))
             .collect::<Vec<_>>(),
     );
 

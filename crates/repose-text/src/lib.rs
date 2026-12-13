@@ -3976,6 +3976,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn emoji_glyph_rasterizes_as_color() {
+        let glyphs =
+            shape_line_with_options("\u{1FAE0}", 20.0, 1.0, ShapeOptions::default()).expect("shape");
+        assert_eq!(glyphs.len(), 1);
+        let bmp = rasterize_cache_key(&glyphs[0].cache_key).expect("emoji rasterizes");
+        assert_eq!(bmp.content, SwashContent::Color);
+        assert!(bmp.w > 0 && bmp.h > 0 && !bmp.data.is_empty());
+        let col = crate::mask::rasterize_color(&glyphs[0].cache_key).expect("color rasterizes");
+        assert!(col.placement.width > 0 && !col.data.is_empty());
+    }
+
+    #[test]
     fn font_alias_override_replaces_the_existing_faces() {
         let system = include_bytes!("assets/OpenSans-Regular.ttf");
         let replacement = include_bytes!("assets/MaterialSymbolsOutlined.ttf");

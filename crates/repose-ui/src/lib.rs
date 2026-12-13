@@ -669,6 +669,24 @@ pub fn reset_layout_engine() {
 
 pub use layout::LayoutStats;
 
+/// Recolor every text glyph and image in a pre-built subtree. This is the
+/// `LocalContentColor` mechanism for views constructed outside a
+/// `with_content_color` scope (their text color was already baked in).
+pub fn tint_content(mut view: View, color: Color) -> View {
+    fn walk(view: &mut View, color: Color) {
+        match &mut view.kind {
+            ViewKind::Text { color: c, .. } => *c = color,
+            ViewKind::Image { tint, .. } => *tint = color,
+            _ => {}
+        }
+        for child in &mut view.children {
+            walk(child, color);
+        }
+    }
+    walk(&mut view, color);
+    view
+}
+
 /// Method styling (text sizes are [`Sp`]).
 pub trait TextStyle {
     fn color(self, c: Color) -> View;

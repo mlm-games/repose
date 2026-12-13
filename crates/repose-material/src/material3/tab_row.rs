@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use repose_core::*;
 use repose_ui::{
-    Box, Column, Row, Text, TextStyle, ViewExt,
+    Box, Column, Row, Text, TextStyle, ViewExt, tint_content,
     anim::{animate_color_directional, animate_f32_from},
     textfield::{TextMeasureConfig, measure_text},
 };
@@ -126,7 +126,7 @@ fn tab_cell(
 
     Column(tab_m.gap(Dp(4.0))).child((
         tab.icon
-            .map(|icon| with_content_color(color, move || icon))
+            .map(|icon| tint_content(icon, color))
             .unwrap_or(Box(Modifier::new())),
         Text(tab.label)
             .color(color)
@@ -171,7 +171,10 @@ fn indicator_geometry(
 }
 
 /// M3 Tab Row. A single indicator slides and resizes between tabs, matching Compose.
-pub fn TabRow(selected_index: usize, tabs: Vec<Tab>, config: TabRowConfig) -> View {
+pub fn TabRow(selected_index: usize, tabs: Vec<Tab>, mut config: TabRowConfig) -> View {
+    if config.unselected_content_color == TabDefaults::unselected_content_color() {
+        config.unselected_content_color = config.selected_content_color;
+    }
     fixed_tab_row(selected_index, tabs, config, IndicatorWidth::Content, false)
 }
 
@@ -252,7 +255,10 @@ fn fixed_tab_row(
     ))
 }
 
-pub fn PrimaryTabRow(selected_index: usize, tabs: Vec<Tab>, config: TabRowConfig) -> View {
+pub fn PrimaryTabRow(selected_index: usize, tabs: Vec<Tab>, mut config: TabRowConfig) -> View {
+    if config.unselected_content_color == TabDefaults::unselected_content_color() {
+        config.unselected_content_color = config.selected_content_color;
+    }
     fixed_tab_row(selected_index, tabs, config, IndicatorWidth::Content, false)
 }
 
@@ -296,8 +302,11 @@ impl Default for ScrollableTabRowConfig {
 pub fn ScrollableTabRow(
     selected_index: usize,
     tabs: Vec<Tab>,
-    config: ScrollableTabRowConfig,
+    mut config: ScrollableTabRowConfig,
 ) -> View {
+    if config.unselected_content_color == TabDefaults::unselected_content_color() {
+        config.unselected_content_color = config.selected_content_color;
+    }
     let th = theme();
     let id = remember(|| TABROW_COUNTER.fetch_add(1, Ordering::Relaxed));
     let scroll: Rc<HorizontalScrollState> =

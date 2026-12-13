@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use repose_core::animation::AnimationSpec;
 use repose_core::*;
 use repose_ui::{
-    Box, Column, Row, Text, TextStyle, ViewExt,
+    Box, Column, Row, Text, TextStyle, ViewExt, tint_content,
     anim::{animate_color, animate_f32, animate_f32_from},
 };
 
@@ -265,7 +265,7 @@ pub fn NavigationRail(
                 Column(Modifier::new()).child((
                     Box(Modifier::new().size(Dp(24.0), Dp(24.0))).child((
                         Box(bg_m),
-                        with_content_color(fg, move || item.icon),
+                        tint_content(item.icon, fg),
                         Box(pill_m),
                     )),
                     item.badge
@@ -380,7 +380,7 @@ fn wide_expanded_rail(
             Box(Modifier::new()
                 .size(Dp(56.0), Dp(56.0))
                 .content_alignment(Alignment::Center))
-            .child(with_content_color(fg_icon, move || item.icon)),
+            .child(tint_content(item.icon, fg_icon)),
             Box(Modifier::new().width(Dp(8.0))),
             Text(label)
                 .color(fg_label)

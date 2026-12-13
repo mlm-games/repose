@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use repose_core::*;
-use repose_ui::{Box, Column, Row, Text, TextStyle, ViewExt, anim::animate_color};
+use repose_ui::{Box, Column, Row, Text, TextStyle, ViewExt, anim::animate_color, tint_content};
 
 use super::util::apply_enabled_click;
 use super::*;
@@ -349,7 +349,7 @@ pub fn ListItem(
         }
     }
 
-    let wrap_icon = |color: Color, v: View| -> View { with_content_color(color, move || v) };
+    let wrap_icon = |color: Color, v: View| -> View { tint_content(v, color) };
 
     let between_padding = if on_click.is_some() || on_long_click.is_some() {
         Dp(12.0)
