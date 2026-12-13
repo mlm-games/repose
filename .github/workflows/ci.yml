@@ -27,7 +27,7 @@ jobs:
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --locked
       - name: Run workspace tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
 
   all-features:
     runs-on: ubuntu-latest
