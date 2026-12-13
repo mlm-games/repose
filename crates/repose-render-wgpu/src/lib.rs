@@ -1317,7 +1317,7 @@ impl Pipelines {
             "fs_main",
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
         );
-        let text_lcd = (format.is_srgb()
+        let text_lcd = (format.has_srgb_suffix()
             && device
                 .features()
                 .contains(wgpu::Features::DUAL_SOURCE_BLENDING)
@@ -3627,6 +3627,7 @@ impl WgpuSceneRenderer {
             format: wgpu::TextureFormat::Rgba32Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let shape_stops_view = shape_stops_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let shape_stops_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -4136,6 +4137,7 @@ impl WgpuSceneRenderer {
             format: wgpu::TextureFormat::Depth24PlusStencil8,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let depth_stencil_view =
             depth_stencil_tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -4422,12 +4424,7 @@ impl WgpuSurfaceBackend {
             }
             #[cfg(target_os = "linux")]
             {
-                if available.contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_FD) {
-                    features |= wgpu::Features::VULKAN_EXTERNAL_MEMORY_FD;
-                }
-                if available.contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF) {
-                    features |= wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;
-                }
+                features |= available & wgpu::Features::all_native_mask();
             }
             features
         };
@@ -4437,6 +4434,7 @@ impl WgpuSurfaceBackend {
                 label: Some("repose-rs device"),
                 required_features: features,
                 required_limits: limits,
+                default_queue: wgpu::QueueDescriptor { label: None },
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 memory_hints: wgpu::MemoryHints::default(),
                 trace: wgpu::Trace::Off,
@@ -4476,7 +4474,7 @@ impl WgpuSurfaceBackend {
                 .formats
                 .iter()
                 .copied()
-                .find(|f| !f.is_srgb())
+                .find(|f| !f.has_srgb_suffix())
                 .unwrap_or(format);
             (non_srgb, Some(non_srgb.add_srgb_suffix()))
         } else if cfg!(target_arch = "wasm32") {
@@ -4484,7 +4482,7 @@ impl WgpuSurfaceBackend {
                 .formats
                 .iter()
                 .copied()
-                .find(|f| f.is_srgb())
+                .find(|f| f.has_srgb_suffix())
                 .unwrap_or(format);
             (fmt, None)
         } else {
@@ -4492,7 +4490,7 @@ impl WgpuSurfaceBackend {
                 .formats
                 .iter()
                 .copied()
-                .find(|f| f.is_srgb())
+                .find(|f| f.has_srgb_suffix())
                 .unwrap_or(format);
             (fmt, None)
         };
@@ -5005,6 +5003,7 @@ impl WgpuSceneRenderer {
             format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
         let binds = self.create_image_binds(&view, "image bind rgba", None);
@@ -5225,6 +5224,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::R8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view_y = tex_y.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -5241,6 +5241,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::Rg8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view_uv = tex_uv.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -5467,6 +5468,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::R16Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view_y = tex_y.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -5483,6 +5485,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::Rg16Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view_uv = tex_uv.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -5660,9 +5663,9 @@ impl WgpuSceneRenderer {
         if !self
             .device
             .features()
-            .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF)
+            .intersects(wgpu::Features::all_native_mask())
         {
-            anyhow::bail!("DMA-BUF import requires VULKAN_EXTERNAL_MEMORY_DMA_BUF");
+            anyhow::bail!("DMA-BUF import requires native Vulkan external-memory support");
         }
         if pixel_format == PixelFormat::P010
             && !self
@@ -5712,6 +5715,7 @@ impl WgpuSceneRenderer {
             usage: wgpu::wgt::TextureUses::RESOURCE,
             memory_flags: wgpu::hal::MemoryFlags::empty(),
             view_formats: vec![],
+            texture_binding_view_dimension: None,
         };
         let hal_uv_desc = wgpu::hal::TextureDescriptor {
             label: Some("dmabuf uv"),
@@ -5727,6 +5731,7 @@ impl WgpuSceneRenderer {
             usage: wgpu::wgt::TextureUses::RESOURCE,
             memory_flags: wgpu::hal::MemoryFlags::empty(),
             view_formats: vec![],
+            texture_binding_view_dimension: None,
         };
         let wgpu_y_desc = wgpu::TextureDescriptor {
             label: Some("dmabuf y"),
@@ -5737,6 +5742,7 @@ impl WgpuSceneRenderer {
             format: y_format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         };
         let wgpu_uv_desc = wgpu::TextureDescriptor {
             label: Some("dmabuf uv"),
@@ -5747,6 +5753,7 @@ impl WgpuSceneRenderer {
             format: uv_format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         };
 
         let (tex_y, view_y, tex_uv, view_uv) = unsafe {
@@ -5782,6 +5789,7 @@ impl WgpuSceneRenderer {
                     y_texture,
                     &wgpu_y_desc,
                     wgpu::wgt::TextureUses::UNINITIALIZED,
+                    false,
                 );
             let tex_uv = self
                 .device
@@ -5789,6 +5797,7 @@ impl WgpuSceneRenderer {
                     uv_texture,
                     &wgpu_uv_desc,
                     wgpu::wgt::TextureUses::UNINITIALIZED,
+                    false,
                 );
             let view_y = tex_y.create_view(&wgpu::TextureViewDescriptor::default());
             let view_uv = tex_uv.create_view(&wgpu::TextureViewDescriptor::default());
@@ -6055,6 +6064,7 @@ impl WgpuSceneRenderer {
             format: wgpu::TextureFormat::R8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -6370,7 +6380,7 @@ impl WgpuSceneRenderer {
             });
         self.display_layout = Some(layout);
 
-        let display_source: Cow<'static, str> = if self.output_format.is_srgb() {
+        let display_source: Cow<'static, str> = if self.output_format.has_srgb_suffix() {
             Cow::Borrowed(include_str!("shaders/display_transform_passthrough.wgsl"))
         } else {
             Cow::Borrowed(include_str!("shaders/display_transform.wgsl"))
@@ -6483,6 +6493,7 @@ impl WgpuSceneRenderer {
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -6554,6 +6565,7 @@ impl WgpuSceneRenderer {
                 format: self.surface_format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: surface_view_formats,
+                texture_binding_view_dimension: None,
             });
             let view = tex.create_view(&surface_view);
             self.msaa_bytes = texture_storage_bytes_with_samples(
@@ -6583,6 +6595,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::Rgba16Float,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
             self.ws_msaa_bytes = texture_storage_bytes_with_samples(
@@ -6619,6 +6632,7 @@ impl WgpuSceneRenderer {
                     | wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::COPY_SRC,
                 view_formats: surface_view_formats,
+                texture_binding_view_dimension: None,
             });
             let view = tex.create_view(&surface_view);
             self.surface_resolve_bytes =
@@ -6647,6 +6661,7 @@ impl WgpuSceneRenderer {
             format: wgpu::TextureFormat::Depth24PlusStencil8,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         self.depth_stencil_view = self
             .depth_stencil_tex
@@ -6767,6 +6782,7 @@ impl WgpuSceneRenderer {
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -7021,6 +7037,7 @@ impl WgpuSceneRenderer {
             format: wgpu::TextureFormat::Depth24PlusStencil8,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         tex.create_view(&wgpu::TextureViewDescriptor::default())
     }
@@ -8248,6 +8265,7 @@ fn glyph_atlas_texture(
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 
@@ -8426,7 +8444,7 @@ impl RenderBackend for WgpuSurfaceBackend {
         let swap_view = if let Some(view_format) = self
             .surface_config
             .as_ref()
-            .and_then(|c| c.view_formats.iter().find(|f| f.is_srgb()).copied())
+            .and_then(|c| c.view_formats.iter().find(|f| f.has_srgb_suffix()).copied())
         {
             frame.texture.create_view(&wgpu::TextureViewDescriptor {
                 format: Some(view_format),
@@ -9636,6 +9654,7 @@ impl WgpuSceneRenderer {
             format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
