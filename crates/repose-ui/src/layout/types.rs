@@ -143,6 +143,10 @@ pub struct LayoutEngine {
 
     pub(crate) paint_generation: u64,
 
+    /// Whether the viewport size changed on the current frame (forces
+    /// repaint-boundary misses regardless of paint-dirty propagation).
+    pub(crate) size_changed_this_frame: bool,
+
     pub(crate) scene_generation: u64,
     pub(crate) last_interactions_hash: u64,
     pub(crate) last_external_paint_hash: u64,

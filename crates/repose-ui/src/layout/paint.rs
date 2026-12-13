@@ -1153,7 +1153,9 @@ impl LayoutEngine {
                 && entry.sem_parent == sem_parent
                 && entry.alpha_q == alpha_q
                 && entry.hit_context_key == hit_context_key
-                && entry.paint_generation == self.paint_generation
+                && (entry.paint_generation == self.paint_generation
+                    || (!self.size_changed_this_frame
+                        && !self.tree.paint_dirty_nodes().contains(&node_id)))
         });
         let boundary_cacheable = allow_cache
             && modifier.repaint_boundary

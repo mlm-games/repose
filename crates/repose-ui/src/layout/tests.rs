@@ -3619,6 +3619,69 @@ fn fill_content_inside_weighted_column_wrapper_fills_definite_cross_axis() {
 }
 
 #[test]
+fn paint_boundary_sibling_hits_after_unrelated_mutation() {
+    let red = Color::from_rgb(255, 0, 0);
+    let blue = Color::from_rgb(0, 0, 255);
+    let make = |a: &str| {
+        Column(Modifier::new().fill_max_size()).child((
+            RBox(
+                Modifier::new()
+                    .size(Dp(100.0), Dp(20.0))
+                    .background(red)
+                    .repaint_boundary(),
+            )
+            .child(Text(a.to_string())),
+            RBox(
+                Modifier::new()
+                    .size(Dp(100.0), Dp(20.0))
+                    .background(blue)
+                    .repaint_boundary(),
+            )
+            .child(Text("B".to_string())),
+        ))
+    };
+    let mut engine = LayoutEngine::new();
+    let _ = engine.layout_frame(
+        &make("A"),
+        (400, 400),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    assert_eq!(engine.stats.paint_cache_hits, 0);
+
+    let (scene, _, _) = engine.layout_frame(
+        &make("A2"),
+        (400, 400),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let has_text = |scene: &Scene, text: &str| {
+        scene
+            .nodes
+            .iter()
+            .any(|node| matches!(node, SceneNode::Text { text: t, .. } if t.as_ref() == text))
+    };
+    let has_color = |scene: &Scene, color: Color| {
+        scene.nodes.iter().any(
+            |node| matches!(node, SceneNode::Rect { brush: Brush::Solid(c), .. } if *c == color),
+        )
+    };
+    assert!(has_text(&scene, "A2"), "mutated sibling must repaint");
+    assert!(
+        has_color(&scene, blue),
+        "untouched sibling must still paint"
+    );
+    assert!(
+        engine.stats.paint_cache_hits >= 1,
+        "untouched sibling should hit boundary cache, hits={} misses={}",
+        engine.stats.paint_cache_hits,
+        engine.stats.paint_cache_misses
+    );
+}
+
+#[test]
 fn fill_content_inside_weighted_wrapper_fills_definite_cross_axis() {
     let red = Color::from_rgb(255, 0, 0);
     let blue = Color::from_rgb(0, 0, 255);

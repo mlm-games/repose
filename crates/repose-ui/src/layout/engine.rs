@@ -112,6 +112,7 @@ impl LayoutEngine {
         self.stats.tree = self.tree.stats.clone();
         let has_paint_mutation = !self.tree.paint_dirty_nodes().is_empty();
         let size_changed = self.last_size_px != Some(size_px);
+        self.size_changed_this_frame = size_changed;
         if has_paint_mutation || size_changed {
             self.paint_generation = self.paint_generation.wrapping_add(1);
             self.scene_generation = self.scene_generation.wrapping_add(1);
@@ -809,6 +810,7 @@ impl LayoutEngine {
             next_view_id: 1,
             layer_id_counter: 0,
             paint_generation: 0,
+            size_changed_this_frame: false,
             scene_generation: 0,
             last_interactions_hash: 0,
             last_external_paint_hash: 0,
