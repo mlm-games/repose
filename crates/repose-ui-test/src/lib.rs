@@ -543,10 +543,29 @@ impl UiTest {
     /// the `screenshot` feature.
     #[cfg(feature = "screenshot")]
     pub fn try_render_rgba(&self) -> Option<Screenshot> {
+        use repose_render_wgpu::offscreen::OffscreenRenderer;
         let frame = self.frame();
         let (w, h) = self.size();
-        let mut renderer =
-            repose_render_wgpu::offscreen::OffscreenRenderer::new_blocking(w, h, 1).ok()?;
+        let mut renderer = match OffscreenRenderer::new_blocking(w, h, 1) {
+            Ok(renderer) => renderer,
+            Err(_) => {
+                let instance =
+                    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+                let adapter =
+                    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                        power_preference: wgpu::PowerPreference::LowPower,
+                        force_fallback_adapter: true,
+                        compatible_surface: None,
+                        ..Default::default()
+                    }))
+                    .ok()?;
+                let (device, queue) =
+                    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                        .ok()?;
+                OffscreenRenderer::from_device_with_adapter(device, queue, &adapter, w, h, 1)
+                    .ok()?
+            }
+        };
         let pixels = renderer.render_rgba(&frame.scene, None).ok()?;
         Screenshot::from_rgba(w, h, pixels)
     }
