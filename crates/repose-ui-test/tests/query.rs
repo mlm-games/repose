@@ -267,8 +267,10 @@ fn json_dump_and_script_replay() {
 
     let count = Rc::new(Cell::new(0));
     let count2 = count.clone();
+    let count3 = count.clone();
     let ui = UiTest::new((400, 300), move || {
         let c = count2.clone();
+        let value = count3.clone();
         Column(Modifier::new().fill_max_size()).child((
             RBox(
                 Modifier::new()
@@ -276,7 +278,7 @@ fn json_dump_and_script_replay() {
                     .clickable()
                     .on_click(move || c.set(c.get() + 1)),
             ),
-            Text(format!("Count {}", count.get())).size(Sp(14.0)),
+            Text(format!("Count {}", value.get())).size(Sp(14.0)),
         ))
     });
 
