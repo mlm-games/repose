@@ -129,6 +129,51 @@ impl SpringSpec {
         Self::new(0.8, 600.0)
     }
 
+    /// Perceptual duration/bounce parameterization (SwiftUI
+    /// `Spring(duration:bounce:)`): `duration` is the undamped period in
+    /// seconds, `bounce` in (-1, 1) with 0 critically damped, positive
+    /// overshooting, negative overdamped. Maps to stiffness `(2π/duration)²`
+    /// and damping ratio `1 - bounce` (or `1 / (1 + bounce)` when negative).
+    pub fn try_from_duration_bounce(duration: f32, bounce: f32) -> Option<Self> {
+        if !(duration >= 1e-6 && duration < 1e4 && bounce > -1.0 && bounce < 1.0) {
+            return None;
+        }
+        let omega = std::f32::consts::TAU / duration;
+        let zeta = if bounce >= 0.0 {
+            1.0 - bounce
+        } else {
+            1.0 / (1.0 + bounce)
+        };
+        Some(Self::new(zeta, omega * omega))
+    }
+
+    /// [`try_from_duration_bounce`](Self::try_from_duration_bounce), panicking
+    /// on out-of-range duration or bounce.
+    pub fn from_duration_bounce(duration: f32, bounce: f32) -> Self {
+        Self::try_from_duration_bounce(duration, bounce)
+            .expect("spring duration must be in [1e-6, 1e4) seconds and bounce in (-1, 1)")
+    }
+
+    /// Undamped period in seconds implied by `stiffness`.
+    pub fn duration(&self) -> f32 {
+        let omega = self.stiffness.max(0.0).sqrt();
+        if omega > 0.0 {
+            std::f32::consts::TAU / omega
+        } else {
+            f32::INFINITY
+        }
+    }
+
+    /// Bounce implied by `damping_ratio` (inverse of the mapping in
+    /// [`from_duration_bounce`](Self::from_duration_bounce)).
+    pub fn bounce(&self) -> f32 {
+        if self.damping_ratio <= 1.0 {
+            1.0 - self.damping_ratio
+        } else {
+            1.0 / self.damping_ratio - 1.0
+        }
+    }
+
     /// Set the settling threshold in progress units. Lower values = more precise settling.
     /// For example, 0.001 means the spring stops when within 0.1% of the target.
     pub const fn with_settle_progress(mut self, threshold: f32) -> Self {
@@ -2192,6 +2237,33 @@ mod tests {
             }
         }
         assert!((*v.get() - 100.0).abs() < 1e-3, "settled value {}", v.get());
+    }
+
+    #[test]
+    fn spring_duration_bounce_mapping_roundtrips() {
+        let crit = SpringSpec::from_duration_bounce(0.5, 0.0);
+        assert_eq!(crit.damping_ratio, 1.0);
+        let expected_k = (std::f32::consts::TAU / 0.5).powi(2);
+        assert!(
+            (crit.stiffness - expected_k).abs() < 0.01,
+            "{}",
+            crit.stiffness
+        );
+        assert!((crit.duration() - 0.5).abs() < 1e-4, "{}", crit.duration());
+        assert!(crit.bounce().abs() < 1e-6, "{}", crit.bounce());
+
+        let bouncy = SpringSpec::from_duration_bounce(0.4, 0.5);
+        assert_eq!(bouncy.damping_ratio, 0.5);
+        assert!((bouncy.bounce() - 0.5).abs() < 1e-6);
+
+        let heavy = SpringSpec::from_duration_bounce(0.4, -0.5);
+        assert_eq!(heavy.damping_ratio, 2.0);
+        assert!((heavy.bounce() + 0.5).abs() < 1e-6);
+
+        assert!(SpringSpec::try_from_duration_bounce(0.0, 0.0).is_none());
+        assert!(SpringSpec::try_from_duration_bounce(0.5, 1.0).is_none());
+        assert!(SpringSpec::try_from_duration_bounce(0.5, -1.0).is_none());
+        assert!(SpringSpec::try_from_duration_bounce(f32::NAN, 0.0).is_none());
     }
 
     fn repeat_clock() -> ManualClock {
