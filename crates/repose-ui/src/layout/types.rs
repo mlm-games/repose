@@ -148,6 +148,12 @@ pub struct LayoutEngine {
     pub(crate) size_changed_this_frame: bool,
 
     pub(crate) scene_generation: u64,
+
+    pub(crate) gen_bumps_paint: u64,
+    pub(crate) gen_bumps_interactions: u64,
+    pub(crate) gen_bumps_scroll: u64,
+    pub(crate) gen_bumps_layout: u64,
+    pub(crate) gen_bumps_external: u64,
     pub(crate) last_interactions_hash: u64,
     pub(crate) last_external_paint_hash: u64,
 
@@ -203,6 +209,13 @@ pub struct LayoutStats {
     /// an animated scroll binding. Equal generations may retain the
     /// previously translated frame.
     pub scene_generation: u64,
+
+    /// Cumulative `scene_generation` bumps by cause since engine creation.
+    pub gen_bumps_paint: u64,
+    pub gen_bumps_interactions: u64,
+    pub gen_bumps_scroll: u64,
+    pub gen_bumps_layout: u64,
+    pub gen_bumps_external: u64,
 }
 
 pub(crate) struct SharedElementBundle {

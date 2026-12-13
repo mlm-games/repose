@@ -75,6 +75,7 @@ impl LayoutEngine {
         if interactions_hash != self.last_interactions_hash {
             self.last_interactions_hash = interactions_hash;
             self.scene_generation = self.scene_generation.wrapping_add(1);
+            self.gen_bumps_interactions += 1;
         }
 
         // 0a. Reset per-frame state
@@ -116,6 +117,7 @@ impl LayoutEngine {
         if has_paint_mutation || size_changed {
             self.paint_generation = self.paint_generation.wrapping_add(1);
             self.scene_generation = self.scene_generation.wrapping_add(1);
+            self.gen_bumps_paint += 1;
         }
         let has_tree_mutation =
             !self.tree.dirty_nodes().is_empty() || !self.tree.removed_ids.is_empty();
@@ -304,6 +306,7 @@ impl LayoutEngine {
                 self.last_size_px = Some(size_px);
                 self.stats.layout_misses += 1;
                 self.scene_generation = self.scene_generation.wrapping_add(1);
+                self.gen_bumps_layout += 1;
             } else {
                 self.stats.layout_hits += 1;
             }
@@ -338,13 +341,20 @@ impl LayoutEngine {
         if has_scroll_tick {
             self.scene_generation = self.scene_generation.wrapping_add(1);
             self.stats.scene_generation = self.scene_generation;
+            self.gen_bumps_scroll += 1;
         }
         let external_hash = self.external_paint_hash(root_node_id, textfield_states);
         if external_hash != self.last_external_paint_hash {
             self.last_external_paint_hash = external_hash;
             self.scene_generation = self.scene_generation.wrapping_add(1);
             self.stats.scene_generation = self.scene_generation;
+            self.gen_bumps_external += 1;
         }
+        self.stats.gen_bumps_paint = self.gen_bumps_paint;
+        self.stats.gen_bumps_interactions = self.gen_bumps_interactions;
+        self.stats.gen_bumps_scroll = self.gen_bumps_scroll;
+        self.stats.gen_bumps_layout = self.gen_bumps_layout;
+        self.stats.gen_bumps_external = self.gen_bumps_external;
 
         // 5. Paint
         let t_paint = web_time::Instant::now();
@@ -812,6 +822,11 @@ impl LayoutEngine {
             paint_generation: 0,
             size_changed_this_frame: false,
             scene_generation: 0,
+            gen_bumps_paint: 0,
+            gen_bumps_interactions: 0,
+            gen_bumps_scroll: 0,
+            gen_bumps_layout: 0,
+            gen_bumps_external: 0,
             last_interactions_hash: 0,
             last_external_paint_hash: 0,
             graphics_scope_epoch: 0,
