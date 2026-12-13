@@ -43,6 +43,68 @@ pub fn remember_updated_state<T: Clone + PartialEq + 'static>(value: T) -> Rc<Si
     slot
 }
 
+/// Stable-identity forwarder to the most recently composed callback.
+///
+/// The holder itself keeps one identity for its composition slot's lifetime,
+/// so it is safe to capture in cached subtrees, hit regions, and paint
+/// closures: invoking it always runs the closure from the latest
+/// composition, never a stale capture. Exclude the holder (or its
+/// [`as_fn`](UpdatedCallback::as_fn) forwarder) from `scope!` inputs to let
+/// cached bodies stay fresh without re-running.
+pub struct UpdatedCallback<A: 'static> {
+    slot: Rc<RefCell<Box<dyn FnMut(A) + 'static>>>,
+    forwarder: Rc<dyn Fn(A)>,
+}
+
+impl<A: 'static> UpdatedCallback<A> {
+    fn new_empty() -> Self {
+        let slot: Rc<RefCell<Box<dyn FnMut(A) + 'static>>> =
+            Rc::new(RefCell::new(Box::new(|_| {})));
+        let forwarder_slot = slot.clone();
+        let forwarder: Rc<dyn Fn(A)> = Rc::new(move |arg: A| {
+            forwarder_slot.borrow_mut()(arg);
+        });
+        Self { slot, forwarder }
+    }
+
+    fn set<F: FnMut(A) + 'static>(&self, f: F) {
+        *self.slot.borrow_mut() = Box::new(f);
+    }
+
+    /// Invoke the most recently stored callback.
+    pub fn call(&self, arg: A) {
+        (self.slot.borrow_mut())(arg);
+    }
+
+    /// Stable-identity callable suitable for APIs taking `impl Fn(A)`.
+    /// The returned `Rc` is the same allocation for the holder's lifetime.
+    pub fn as_fn(&self) -> &Rc<dyn Fn(A)> {
+        &self.forwarder
+    }
+}
+
+/// Stores `f` in the slot's [`UpdatedCallback`] holder (replacing the
+/// previous closure) and returns the stable holder. Call on every
+/// composition with the current closure, exactly like
+/// [`remember_updated_state`].
+pub fn remember_updated_callback<A: 'static, F: FnMut(A) + 'static>(
+    f: F,
+) -> Rc<UpdatedCallback<A>> {
+    let holder = remember(UpdatedCallback::new_empty);
+    holder.set(f);
+    holder
+}
+
+/// Keyed variant of [`remember_updated_callback`].
+pub fn remember_updated_callback_with_key<A: 'static, F: FnMut(A) + 'static>(
+    key: impl Into<String>,
+    f: F,
+) -> Rc<UpdatedCallback<A>> {
+    let holder = crate::remember_with_key(key, UpdatedCallback::new_empty);
+    holder.set(f);
+    holder
+}
+
 /// Lazily produces a Signal<T> (remembered by key) and keeps it up to date
 /// by re-running `producer` under the reactive graph whenever its dependencies change.
 ///

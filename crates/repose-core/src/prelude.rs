@@ -52,8 +52,9 @@ pub use crate::shared::{MovableContent, SharedElementState};
 pub use crate::shortcuts;
 pub use crate::signal::{Signal, signal};
 pub use crate::state::{
-    Mutable, produce_state, produce_state_eq, remember_mutable, remember_mutable_with_key,
-    remember_reducer, remember_reducer_with_key, remember_updated_state,
+    Mutable, UpdatedCallback, produce_state, produce_state_eq, remember_mutable,
+    remember_mutable_with_key, remember_reducer, remember_reducer_with_key,
+    remember_updated_callback, remember_updated_callback_with_key, remember_updated_state,
 };
 pub use crate::text::{
     AnnotatedString, AnnotatedStringBuilder, BaselineShift, SpanStyle, TextSpan,
