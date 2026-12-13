@@ -1024,10 +1024,12 @@ pub fn ModalBottomSheet(
                         sheet_mod = sheet_mod.scale2(1.0, scale_y).transform_origin(0.5, 0.0);
                     }
                     let mut content_column_mod =
-                        Modifier::new().fill_max_width().padding_values(PaddingValues {
-                            bottom: sheet_bottom_inset_dp(),
-                            ..Default::default()
-                        });
+                        Modifier::new()
+                            .fill_max_width()
+                            .padding_values(PaddingValues {
+                                bottom: sheet_bottom_inset_dp(),
+                                ..Default::default()
+                            });
                     if scale_y != 1.0 {
                         content_column_mod = content_column_mod
                             .scale2(1.0, 1.0 / scale_y)
@@ -1336,17 +1338,14 @@ mod tests {
                         &repose_ui::Interactions::default(),
                         None,
                     );
-                    scene
-                        .nodes
-                        .iter()
-                        .find_map(|node| match node {
-                            SceneNode::Rect {
-                                rect,
-                                brush: Brush::Solid(color),
-                                ..
-                            } if *color == container_color => Some((*rect).clone()),
-                            _ => None,
-                        })
+                    scene.nodes.iter().find_map(|node| match node {
+                        SceneNode::Rect {
+                            rect,
+                            brush: Brush::Solid(color),
+                            ..
+                        } if *color == container_color => Some((*rect).clone()),
+                        _ => None,
+                    })
                 };
                 for _ in 0..3 {
                     let root = make_root(repose_ui::Box(Modifier::new()));
@@ -1366,16 +1365,14 @@ mod tests {
                 let mut settled = frame(&mut eng, &root).expect("sheet after show");
                 for _ in 0..120 {
                     repose_core::animation_driver::tick();
-                    let root = make_root(
-                        ScrollArea(
-                            Modifier::new()
-                                .fill_max_width()
-                                .max_height(Dp((viewport - 48.0).max(0.0))),
-                            Rc::new(ScrollState::new()),
-                            Column(Modifier::new())
-                                .with_children((0..30).map(|_| Text("row")).collect::<Vec<_>>()),
-                        ),
-                    );
+                    let root = make_root(ScrollArea(
+                        Modifier::new()
+                            .fill_max_width()
+                            .max_height(Dp((viewport - 48.0).max(0.0))),
+                        Rc::new(ScrollState::new()),
+                        Column(Modifier::new())
+                            .with_children((0..30).map(|_| Text("row")).collect::<Vec<_>>()),
+                    ));
                     settled = frame(&mut eng, &root).expect("sheet while rising");
                     if (settled.y + settled.h - 2400.0).abs() < 1.0 && settled.h > 200.0 {
                         break;

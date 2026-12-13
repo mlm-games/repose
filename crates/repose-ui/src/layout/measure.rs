@@ -1295,10 +1295,7 @@ impl LayoutEngine {
                     match vt {
                         Some(vt) => {
                             transformed = vt
-                                .filter(&repose_core::AnnotatedString::new(
-                                    value.clone(),
-                                    vec![],
-                                ))
+                                .filter(&repose_core::AnnotatedString::new(value.clone(), vec![]))
                                 .text
                                 .text
                                 .clone();

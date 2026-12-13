@@ -33,7 +33,11 @@ fn list_item_keeps_min_height_after_view_modifier_alpha() {
         };
         for modify in [false, true] {
             let body = Column(Modifier::new().fill_max_width()).child((
-                mk("Verify User", Some("Start verification".to_string()), modify),
+                mk(
+                    "Verify User",
+                    Some("Start verification".to_string()),
+                    modify,
+                ),
                 mk(
                     "Share profile",
                     Some("https://matrix.to/#/@x:m".to_string()),
@@ -58,9 +62,7 @@ fn list_item_keeps_min_height_after_view_modifier_alpha() {
                 .nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::Text { rect, text, .. } => {
-                        Some((text.to_string(), rect.x, rect.y))
-                    }
+                    SceneNode::Text { rect, text, .. } => Some((text.to_string(), rect.x, rect.y)),
                     _ => None,
                 })
                 .collect();

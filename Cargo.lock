@@ -3532,7 +3532,9 @@ dependencies = [
  "repose-app",
  "repose-core",
  "repose-navigation",
+ "repose-render-wgpu",
  "repose-ui",
+ "repose-ui-test",
  "web-time",
 ]
 

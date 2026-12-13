@@ -912,8 +912,7 @@ fn outlined_field_decoration(
             }),
     )
     .child((
-        ZStack(zstack_mod)
-        .child((
+        ZStack(zstack_mod).child((
             Box(Modifier::new()
                 .fill_max_size()
                 .clip_rounded(radius)
@@ -1321,8 +1320,7 @@ pub fn TextField(
         zstack_mod = zstack_mod.max_height(max_height);
     }
     Column(modifier.min_width(TextFieldDefaults::MIN_WIDTH)).child((
-        ZStack(zstack_mod)
-        .child((
+        ZStack(zstack_mod).child((
             // Container: top-rounded only (M3 filled shape)
             Box(Modifier::new()
                 .fill_max_size()
