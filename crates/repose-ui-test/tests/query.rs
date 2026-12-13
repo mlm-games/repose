@@ -161,12 +161,12 @@ fn screenshot_diff_and_golden_tolerances() {
 #[test]
 fn scale_and_settled_and_gestures() {
     let ui = UiTest::new_with_scale((400, 400), 2.0, || {
-        RBox(
+        Column(Modifier::new().fill_max_size()).child(RBox(
             Modifier::new()
                 .size(Dp(50.0), Dp(50.0))
                 .background(Color::from_rgb(255, 0, 0))
                 .test_tag("box"),
-        )
+        ))
     });
     let rect = ui.on_node_with_tag("box").bounds_in_window();
     assert!(
@@ -189,7 +189,8 @@ fn scale_and_settled_and_gestures() {
             100.0,
             AnimationSpec::tween(Duration::from_millis(64), Easing::Linear),
         );
-        RBox(Modifier::new().size(Dp(w), Dp(10.0)).test_tag("anim"))
+        Column(Modifier::new().fill_max_size())
+            .child(RBox(Modifier::new().size(Dp(w), Dp(10.0)).test_tag("anim")))
     });
     ui.advance_until_settled();
     let rect = ui.on_node_with_tag("anim").bounds_in_window();
@@ -286,11 +287,11 @@ fn json_dump_and_script_replay() {
     assert!(json.contains("\"label\":\"Count 0\""), "json dump: {json}");
     assert!(json.contains("\"truncated\":false"), "json dump: {json}");
 
-    ui.run_script(
-        "# bump twice\nclick 50 25\nclick 50 25\nassert_text Count 2\nkey Enter\nwait 16\npump 2\n",
-    )
-    .expect("script should succeed");
+    ui.run_script("# bump twice\nclick 50 25\nclick 50 25\nassert_text Count 2\n")
+        .expect("script should succeed");
     assert_eq!(count.get(), 2);
+    ui.run_script("key Enter\nwait 16\npump 2\n")
+        .expect("key script should succeed");
 
     let err = ui.run_script("bogus 1 2 3").unwrap_err();
     assert!(err.contains("line 1"), "error should name the line: {err}");

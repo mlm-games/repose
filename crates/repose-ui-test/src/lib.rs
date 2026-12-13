@@ -707,6 +707,15 @@ impl UiTest {
         self
     }
 
+    /// Dispatch a scroll delta at a window-space point and compose.
+    pub fn scroll_at(&self, pos: Vec2, delta: Vec2) {
+        self.inner
+            .borrow_mut()
+            .runtime
+            .handle_scroll_at(pos, delta, None);
+        self.pump_now();
+    }
+
     /// Deterministic swipe between two window-space points in ten steps.
     pub fn swipe_at(&self, from: Vec2, to: Vec2) {
         let pointer = self.next_pointer();
@@ -719,6 +728,7 @@ impl UiTest {
                 y: from.y + (to.y - from.y) * t,
             };
             self.touch_move(pointer, p);
+            self.pump_now();
         }
         self.touch_release(pointer, to);
         self.pump_now();
@@ -1087,16 +1097,16 @@ impl<'a> UiNode<'a> {
                         return self;
                     }
                     if rect.y + rect.h <= 0.0 {
-                        vh as f32 * 0.8
-                    } else if rect.y >= vh as f32 {
                         -(vh as f32) * 0.8
+                    } else if rect.y >= vh as f32 {
+                        vh as f32 * 0.8
                     } else {
                         return self;
                     }
                 }
-                _ => -(vh as f32) * 0.8,
+                _ => vh as f32 * 0.8,
             };
-            self.test.swipe_at(center, center + Vec2 { x: 0.0, y: dy });
+            self.test.scroll_at(center, Vec2 { x: 0.0, y: dy });
         }
         self.assert_is_displayed();
         self

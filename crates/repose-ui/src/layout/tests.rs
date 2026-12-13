@@ -3580,11 +3580,13 @@ fn pager_height_inside_scroll_area() {
 #[test]
 fn fill_content_inside_weighted_column_wrapper_fills_definite_cross_axis() {
     let red = Color::from_rgb(255, 0, 0);
-    let root = Column(Modifier::new().size(Dp(400.0), Dp(300.0))).child((
-        RBox(Modifier::new().weight(0.5))
-            .child(RBox(Modifier::new().fill_max_size().background(red))),
-        RBox(Modifier::new().height(Dp(50.0))),
-    ));
+    let root = Column(Modifier::new().fill_max_size()).child(
+        Column(Modifier::new().size(Dp(400.0), Dp(300.0))).child((
+            RBox(Modifier::new().weight(1.0))
+                .child(RBox(Modifier::new().fill_max_size().background(red))),
+            RBox(Modifier::new().height(Dp(50.0))),
+        )),
+    );
     let (scene, _, _) = LayoutEngine::new().layout_frame(
         &root,
         (400, 400),
