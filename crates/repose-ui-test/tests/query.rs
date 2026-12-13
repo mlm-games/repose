@@ -327,3 +327,41 @@ fn scroll_into_view_reveals_offscreen_node() {
     ui.on_node_with_tag("item19").scroll_into_view();
     ui.on_node_with_tag("item19").assert_is_displayed();
 }
+
+#[test]
+fn updated_callback_calls_latest_closure() {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    let source = Rc::new(Cell::new(1));
+    let source2 = source.clone();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let log2 = log.clone();
+    let slot: Rc<RefCell<Option<Rc<UpdatedCallback<()>>>>> = Rc::new(RefCell::new(None));
+    let slot2 = slot.clone();
+    let ui = UiTest::new((200, 100), move || {
+        let captured = source2.get();
+        let lg = log2.clone();
+        let holder = remember_updated_callback(move |_: ()| lg.borrow_mut().push(captured));
+        *slot2.borrow_mut() = Some(holder);
+        RBox(Modifier::new().size(Dp(50.0), Dp(50.0)))
+    });
+
+    let first = slot.borrow().clone().expect("holder stored");
+    first.call(());
+    assert_eq!(*log.borrow(), vec![1]);
+
+    source.set(2);
+    ui.pump();
+    let second = slot.borrow().clone().expect("holder stored");
+    assert!(
+        Rc::ptr_eq(&first, &second),
+        "holder identity must be stable"
+    );
+    assert!(
+        Rc::ptr_eq(first.as_fn(), second.as_fn()),
+        "forwarder identity must be stable"
+    );
+    second.call(());
+    assert_eq!(*log.borrow(), vec![1, 2], "latest closure must win");
+}
