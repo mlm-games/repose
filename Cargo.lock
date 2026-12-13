@@ -3603,6 +3603,7 @@ dependencies = [
 name = "repose-ui-test"
 version = "0.39.52"
 dependencies = [
+ "pollster 1.0.1",
  "repose-app",
  "repose-core",
  "repose-navigation",
@@ -3610,6 +3611,7 @@ dependencies = [
  "repose-ui",
  "repose-ui-test",
  "web-time",
+ "wgpu",
 ]
 
 [[package]]
