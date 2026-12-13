@@ -212,9 +212,13 @@ impl UiTest {
         repose_core::scope_cache::reset_scope_stats();
     }
 
-    /// Indented semantics tree of the latest frame, for failure messages and
-    /// debugging. Capped at 500 lines.
-    pub fn dump_semantics_tree(&self) -> String {
+    fn semantics_forest(
+        &self,
+    ) -> (
+        Rc<Frame>,
+        Vec<usize>,
+        std::collections::HashMap<u64, Vec<usize>>,
+    ) {
         let frame = self.frame();
         let nodes = &frame.semantics_nodes;
         let mut children: std::collections::HashMap<u64, Vec<usize>> =
@@ -227,6 +231,14 @@ impl UiTest {
                 _ => roots.push(i),
             }
         }
+        (frame, roots, children)
+    }
+
+    /// Indented semantics tree of the latest frame, for failure messages and
+    /// debugging. Capped at 500 lines.
+    pub fn dump_semantics_tree(&self) -> String {
+        let (frame, roots, children) = self.semantics_forest();
+        let nodes = &frame.semantics_nodes;
         let mut out = String::from("semantics tree:\n");
         let mut lines = 0usize;
         let mut stack: Vec<(usize, usize)> = roots.iter().rev().map(|&i| (i, 0)).collect();
@@ -259,6 +271,139 @@ impl UiTest {
             }
         }
         out
+    }
+
+    /// Structured semantics dump (JSON object with a flat `nodes` array in
+    /// tree order), for machine consumption by agents and tooling. Capped at
+    /// 500 nodes (`truncated` flags the cap).
+    pub fn dump_semantics_tree_json(&self) -> String {
+        let (frame, roots, children) = self.semantics_forest();
+        let nodes = &frame.semantics_nodes;
+        let opt_str = |v: &Option<String>| match v {
+            Some(s) => format!("\"{}\"", json_escape(s)),
+            None => "null".to_string(),
+        };
+        let mut parts: Vec<String> = Vec::new();
+        let mut truncated = false;
+        let mut stack: Vec<(usize, usize)> = roots.iter().rev().map(|&i| (i, 0)).collect();
+        while let Some((i, depth)) = stack.pop() {
+            if parts.len() >= 500 {
+                truncated = true;
+                break;
+            }
+            let node = &nodes[i];
+            parts.push(format!(
+                "{{\"id\":{},\"parent\":{},\"depth\":{},\"role\":{:?},\"label\":{},\"value\":{},\"tag\":{},\"rect\":[{:.1},{:.1},{:.1},{:.1}],\"enabled\":{},\"hidden\":{}}}",
+                node.id,
+                node.parent.map_or_else(|| "null".to_string(), |p| p.to_string()),
+                depth,
+                format!("{:?}", node.role),
+                opt_str(&node.label),
+                opt_str(&node.value),
+                opt_str(&node.test_tag),
+                node.rect.x,
+                node.rect.y,
+                node.rect.w,
+                node.rect.h,
+                node.enabled,
+                node.hidden,
+            ));
+            if let Some(kids) = children.get(&node.id) {
+                for &kid in kids.iter().rev() {
+                    stack.push((kid, depth + 1));
+                }
+            }
+        }
+        format!(
+            "{{\"nodes\":[{}],\"truncated\":{}}}",
+            parts.join(","),
+            truncated
+        )
+    }
+
+    /// Replay a line-based interaction script against the virtual clock.
+    /// One directive per line (`#` comments and blank lines ignored):
+    /// `wait <ms>`, `pump [n]`, `click <x> <y>`, `swipe <x1> <y1> <x2> <y2>`,
+    /// `key <name|char:c>`, `type <text>`, `assert_text <text>`,
+    /// `assert_tag <tag>`, `assert_absent_tag <tag>`.
+    /// Coordinates are window-space px. Returns the first error with its
+    /// 1-based line number instead of panicking.
+    pub fn run_script(&self, script: &str) -> Result<(), String> {
+        for (idx, raw) in script.lines().enumerate() {
+            let line_no = idx + 1;
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let err = |msg: String| Err(format!("script line {line_no}: {msg}"));
+            let mut words = line.splitn(2, char::is_whitespace);
+            let cmd = words.next().unwrap_or_default();
+            let rest = words.next().unwrap_or("").trim();
+            let nums = |n: usize, err_line: &str| -> Result<Vec<f32>, String> {
+                let vals: Vec<f32> = rest
+                    .split_whitespace()
+                    .map(|w| w.parse::<f32>())
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| format!("script line {line_no}: {err_line}"))?;
+                if vals.len() != n {
+                    return Err(format!("script line {line_no}: {err_line}"));
+                }
+                Ok(vals)
+            };
+            match cmd {
+                "wait" => {
+                    let v = nums(1, "wait expects <ms>")?;
+                    self.advance_time_by(Duration::from_millis(v[0] as u64));
+                }
+                "pump" => {
+                    let n: u32 = if rest.is_empty() {
+                        1
+                    } else {
+                        rest.parse()
+                            .map_err(|_| format!("script line {line_no}: pump expects [count]"))?
+                    };
+                    self.advance_frames(n);
+                }
+                "click" => {
+                    let v = nums(2, "click expects <x> <y>")?;
+                    let pointer = self.next_pointer();
+                    let pos = Vec2 { x: v[0], y: v[1] };
+                    self.touch_press(pointer, pos);
+                    self.touch_release(pointer, pos);
+                    self.pump_now();
+                }
+                "swipe" => {
+                    let v = nums(4, "swipe expects <x1> <y1> <x2> <y2>")?;
+                    self.swipe_at(Vec2 { x: v[0], y: v[1] }, Vec2 { x: v[2], y: v[3] });
+                }
+                "key" => {
+                    let Some(key) = parse_script_key(rest) else {
+                        return err(format!("unknown key {rest:?}"));
+                    };
+                    self.press_key(key);
+                }
+                "type" => {
+                    self.type_text(rest);
+                }
+                "assert_text" => {
+                    if self.on_node_with_text(rest).fetch_all().is_empty() {
+                        return err(format!("no node with text {rest:?}"));
+                    }
+                }
+                "assert_tag" => {
+                    if self.on_node_with_tag(rest).fetch_all().is_empty() {
+                        return err(format!("no node with tag {rest:?}"));
+                    }
+                }
+                "assert_absent_tag" => {
+                    if !self.on_node_with_tag(rest).fetch_all().is_empty() {
+                        return err(format!("node with tag {rest:?} still present"));
+                    }
+                }
+                other => return err(format!("unknown directive {other:?}")),
+            }
+        }
+        Ok(())
     }
 
     /// Audit the latest frame's semantics for accessibility problems.
@@ -390,6 +535,20 @@ impl UiTest {
             .frame
             .clone()
             .expect("UiTest composes a frame on creation")
+    }
+
+    /// Render the latest frame offscreen and read back RGBA pixels.
+    /// Returns `None` when no GPU adapter is available (headless CI without
+    /// a driver) or on wasm, where blocking readback cannot run. Requires
+    /// the `screenshot` feature.
+    #[cfg(feature = "screenshot")]
+    pub fn try_render_rgba(&self) -> Option<Screenshot> {
+        let frame = self.frame();
+        let (w, h) = self.size();
+        let mut renderer =
+            repose_render_wgpu::offscreen::OffscreenRenderer::new_blocking(w, h, 1).ok()?;
+        let pixels = renderer.render_rgba(&frame.scene, None).ok()?;
+        Screenshot::from_rgba(w, h, pixels)
     }
 
     pub fn on_node_with_tag(&self, tag: impl Into<String>) -> UiNode<'_> {
@@ -1267,6 +1426,51 @@ impl Screenshot {
         };
         diff.max_delta <= 2 || diff.differing_bytes * 100 <= diff.total_bytes
     }
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn parse_script_key(name: &str) -> Option<Key> {
+    if let Some(rest) = name.strip_prefix("char:") {
+        let mut chars = rest.chars();
+        return match (chars.next(), chars.next()) {
+            (Some(c), None) => Some(Key::Character(c)),
+            _ => None,
+        };
+    }
+    Some(match name {
+        "Enter" => Key::Enter,
+        "Escape" => Key::Escape,
+        "Tab" => Key::Tab,
+        "Backspace" => Key::Backspace,
+        "Delete" => Key::Delete,
+        "Insert" => Key::Insert,
+        "Home" => Key::Home,
+        "End" => Key::End,
+        "PageUp" => Key::PageUp,
+        "PageDown" => Key::PageDown,
+        "ArrowLeft" => Key::ArrowLeft,
+        "ArrowRight" => Key::ArrowRight,
+        "ArrowUp" => Key::ArrowUp,
+        "ArrowDown" => Key::ArrowDown,
+        "Space" => Key::Character(' '),
+        single if single.chars().count() == 1 => Key::Character(single.chars().next().unwrap()),
+        _ => return None,
+    })
 }
 
 fn intersects(a: Rect, b: Rect) -> bool {

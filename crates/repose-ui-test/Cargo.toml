@@ -7,11 +7,17 @@ license.workspace = true
 repository.workspace = true
 description = "Deterministic UI testing harness for Repose"
 
+[features]
+default = []
+screenshot = ["dep:repose-render-wgpu"]
+
 [dependencies]
 repose-app.workspace = true
 repose-core.workspace = true
 repose-ui.workspace = true
 web-time.workspace = true
+repose-render-wgpu = { workspace = true, optional = true }
 
 [dev-dependencies]
 repose-navigation.workspace = true
+repose-ui-test = { path = ".", features = ["screenshot"] }

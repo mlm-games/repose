@@ -239,6 +239,61 @@ fn keyboard_dispatch_reaches_focused_handler() {
     );
 }
 
+#[cfg(feature = "screenshot")]
+#[test]
+fn offscreen_render_returns_frame_pixels_when_gpu_available() {
+    let ui = UiTest::new((120, 80), || {
+        RBox(
+            Modifier::new()
+                .size(Dp(120.0), Dp(80.0))
+                .background(Color::from_rgb(200, 30, 30))
+                .test_tag("box"),
+        )
+    });
+    if let Some(shot) = ui.try_render_rgba() {
+        assert_eq!((shot.width, shot.height), (120, 80));
+        let center = shot.pixel(60, 40).expect("center pixel");
+        assert!(
+            center[0] > 150 && center[1] < 100,
+            "center pixel should be the red box, got {center:?}"
+        );
+    }
+}
+
+#[test]
+fn json_dump_and_script_replay() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let count = Rc::new(Cell::new(0));
+    let count2 = count.clone();
+    let ui = UiTest::new((400, 300), move || {
+        let c = count2.clone();
+        Column(Modifier::new().fill_max_size()).child((
+            RBox(
+                Modifier::new()
+                    .size(Dp(100.0), Dp(50.0))
+                    .clickable()
+                    .on_click(move || c.set(c.get() + 1)),
+            ),
+            Text(format!("Count {}", count.get())).size(Sp(14.0)),
+        ))
+    });
+
+    let json = ui.dump_semantics_tree_json();
+    assert!(json.contains("\"label\":\"Count 0\""), "json dump: {json}");
+    assert!(json.contains("\"truncated\":false"), "json dump: {json}");
+
+    ui.run_script(
+        "# bump twice\nclick 50 25\nclick 50 25\nassert_text Count 2\nkey Enter\nwait 16\npump 2\n",
+    )
+    .expect("script should succeed");
+    assert_eq!(count.get(), 2);
+
+    let err = ui.run_script("bogus 1 2 3").unwrap_err();
+    assert!(err.contains("line 1"), "error should name the line: {err}");
+}
+
 #[test]
 fn scroll_into_view_reveals_offscreen_node() {
     use repose_ui::scroll::{ScrollArea, remember_scroll_state};
