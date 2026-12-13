@@ -11373,7 +11373,7 @@ impl WgpuSceneRenderer {
                             } else {
                                 (x, y, 0)
                             };
-                            let instance = |x: f32, y: f32, info: GlyphInfo| {
+                            let instance = |x: f32, y: f32, info: GlyphInfo, tint: [f32; 4]| {
                                 let (ndc, fwd_mat) = make_glyph_instance(
                                     x + info.left as f32,
                                     y - info.top as f32,
@@ -11383,7 +11383,7 @@ impl WgpuSceneRenderer {
                                 GlyphInstance {
                                     xywh: ndc,
                                     uv: [info.u0, info.v1, info.u1, info.v0],
-                                    color: color.to_linear(),
+                                    color: tint,
                                     fwd_mat,
                                 }
                             };
@@ -11393,14 +11393,18 @@ impl WgpuSceneRenderer {
                                 } else {
                                     x
                                 };
-                                batch.colors.push(instance(color_x, mask_y, info));
+                                let tint =
+                                    repose_core::Color::WHITE.with_alpha(color.3).to_linear();
+                                batch.colors.push(instance(color_x, mask_y, info, tint));
                             } else if let Some(info) = self.upload_glyph_mask(MaskKey {
                                 glyph: sg.cache_key.clone(),
                                 bin_x,
                                 hinted,
                                 lcd,
                             }) {
-                                batch.masks.push(instance(mask_x, mask_y, info));
+                                batch
+                                    .masks
+                                    .push(instance(mask_x, mask_y, info, color.to_linear()));
                             }
                         }
 
