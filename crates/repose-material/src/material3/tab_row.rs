@@ -5,9 +5,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use repose_core::*;
 use repose_ui::{
-    Box, Column, Row, Text, TextStyle, ViewExt, tint_content,
+    Box, Column, Row, Text, TextStyle, ViewExt,
     anim::{animate_color_directional, animate_f32_from},
     textfield::{TextMeasureConfig, measure_text},
+    tint_content,
 };
 
 use super::util::apply_m3_clickable;

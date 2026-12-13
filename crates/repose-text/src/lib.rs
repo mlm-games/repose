@@ -3977,8 +3977,8 @@ mod tests {
 
     #[test]
     fn emoji_glyph_rasterizes_as_color() {
-        let glyphs =
-            shape_line_with_options("\u{1FAE0}", 20.0, 1.0, ShapeOptions::default()).expect("shape");
+        let glyphs = shape_line_with_options("\u{1FAE0}", 20.0, 1.0, ShapeOptions::default())
+            .expect("shape");
         assert_eq!(glyphs.len(), 1);
         let bmp = rasterize_cache_key(&glyphs[0].cache_key).expect("emoji rasterizes");
         assert_eq!(bmp.content, SwashContent::Color);

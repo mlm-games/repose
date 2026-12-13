@@ -37,10 +37,12 @@ fn sender_row_tap_wins_over_row_and_bubble_in_lazy_column() {
                 })
                 .align_items(AlignItems::CENTER))
             .with_children(vec![
-                RBox(Modifier::new()
-                    .clickable()
-                    .clip_rounded(Dp(18.0))
-                    .on_click(avatar_sender))
+                RBox(
+                    Modifier::new()
+                        .clickable()
+                        .clip_rounded(Dp(18.0))
+                        .on_click(avatar_sender),
+                )
                 .child(RBox(Modifier::new().size(Dp(36.0), Dp(36.0)))),
                 RBox(Modifier::new().width(Dp(8.0)).height(Dp(1.0))),
                 Row(Modifier::new()
@@ -49,32 +51,39 @@ fn sender_row_tap_wins_over_row_and_bubble_in_lazy_column() {
                     .align_items(AlignItems::CENTER))
                 .child(Text("Ragebreaker").size(Sp(11.0))),
             ]);
-            let bubble = RBox(Modifier::new()
-                .padding(Dp(16.0))
-                .clickable()
-                .on_long_click(bubble_long))
+            let bubble = RBox(
+                Modifier::new()
+                    .padding(Dp(16.0))
+                    .clickable()
+                    .on_long_click(bubble_long),
+            )
             .child(Text("hello world").size(Sp(14.0)));
             let bubble_row = Row(Modifier::new()
                 .max_width_frac(0.9)
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::START))
             .child(bubble);
-            let column = Column(Modifier::new()
-                .fill_max_width()
-                .align_items(AlignItems::START)
-                .padding_values(PaddingValues {
-                    left: Dp(16.0),
-                    right: Dp(72.0),
-                    top: Dp(8.0),
-                    bottom: Dp(2.0),
-                }))
+            let column = Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .align_items(AlignItems::START)
+                    .padding_values(PaddingValues {
+                        left: Dp(16.0),
+                        right: Dp(72.0),
+                        top: Dp(8.0),
+                        bottom: Dp(2.0),
+                    }),
+            )
             .with_children(vec![sender_row, bubble_row]);
             let highlight = RBox(Modifier::new().fill_max_width()).child(column);
             let foreground =
                 RBox(Modifier::new().fill_max_width().translate(0.0, 0.0)).child(highlight);
-            let behind = RBox(Modifier::new()
-                .absolute()
-                .inset(Some(Dp::ZERO), Some(Dp::ZERO), Some(Dp::ZERO), Some(Dp::ZERO)))
+            let behind = RBox(Modifier::new().absolute().inset(
+                Some(Dp::ZERO),
+                Some(Dp::ZERO),
+                Some(Dp::ZERO),
+                Some(Dp::ZERO),
+            ))
             .child(RBox(Modifier::new().fill_max_size()));
             let row_modifier = Modifier::new()
                 .clickable()
@@ -82,12 +91,7 @@ fn sender_row_tap_wins_over_row_and_bubble_in_lazy_column() {
                 .on_long_click(row_long)
                 .on_pointer_down(|_| {})
                 .clip_to_bounds()
-                .draggable_with_config(
-                    DragOrientation::horizontal(),
-                    || {},
-                    |_| {},
-                    |_| {},
-                );
+                .draggable_with_config(DragOrientation::horizontal(), || {}, |_| {}, |_| {});
             RBox(row_modifier).child((behind, foreground))
         },
         LazyColumnConfig {
@@ -156,7 +160,8 @@ fn sender_row_tap_wins_over_row_and_bubble_in_lazy_column() {
         }
         let got = fired.borrow().clone();
         assert_eq!(
-            got, expected,
+            got,
+            expected,
             "tap at {center:?} on sender hit id={} rect={:?} path={path:?} containing={:?}",
             hit.id,
             hit.rect,
@@ -164,7 +169,12 @@ fn sender_row_tap_wins_over_row_and_bubble_in_lazy_column() {
                 .hit_regions
                 .iter()
                 .filter(|h| h.rect.contains(center))
-                .map(|h| (h.id, h.rect, h.on_click.is_some(), h.on_long_click.is_some()))
+                .map(|h| (
+                    h.id,
+                    h.rect,
+                    h.on_click.is_some(),
+                    h.on_long_click.is_some()
+                ))
                 .collect::<Vec<_>>()
         );
     }
@@ -200,9 +210,7 @@ fn zstack_inside_scrollarea_measures_content_height() {
             .nodes
             .iter()
             .filter_map(|node| match node {
-                SceneNode::Text { rect, text, .. } if text.starts_with("first") => {
-                    Some(rect.y)
-                }
+                SceneNode::Text { rect, text, .. } if text.starts_with("first") => Some(rect.y),
                 _ => None,
             })
             .collect();
@@ -211,9 +219,7 @@ fn zstack_inside_scrollarea_measures_content_height() {
             .nodes
             .iter()
             .find_map(|node| match node {
-                SceneNode::Text { rect, text, .. } if text.starts_with("third") => {
-                    Some(rect.y)
-                }
+                SceneNode::Text { rect, text, .. } if text.starts_with("third") => Some(rect.y),
                 _ => None,
             })
             .unwrap_or(-1.0);
@@ -233,10 +239,12 @@ fn sender_hit_ids_stable_across_frames() {
         |i| u64::from(*i),
         move |i, _| {
             let alpha = (16 + i as u8 * 8, 47, 83, 255);
-            let column = Column(Modifier::new()
-                .fill_max_width()
-                .background(Color(alpha.0, alpha.1, alpha.2, alpha.3))
-                .padding(Dp(8.0)))
+            let column = Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .background(Color(alpha.0, alpha.1, alpha.2, alpha.3))
+                    .padding(Dp(8.0)),
+            )
             .with_children(vec![
                 Row(Modifier::new().clickable().on_click(|| {})).child(Text("Ragebreaker")),
                 Text("hello world"),
@@ -274,5 +282,8 @@ fn sender_hit_ids_stable_across_frames() {
     let _ = frame_ids(&mut engine);
     let third = frame_ids(&mut engine);
     assert!(!first.is_empty());
-    assert_eq!(first, third, "click hit ids/rects must be stable across frames");
+    assert_eq!(
+        first, third,
+        "click hit ids/rects must be stable across frames"
+    );
 }

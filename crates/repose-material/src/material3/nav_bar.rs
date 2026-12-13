@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use repose_core::animation::AnimationSpec;
 use repose_core::*;
 use repose_ui::{
-    Box, Column, Row, Text, TextStyle, ViewExt, tint_content,
+    Box, Column, Row, Text, TextStyle, ViewExt,
     anim::{animate_color, animate_f32, animate_f32_from},
+    tint_content,
 };
 
 use crate::ripple::{RippleConfig, ripple};
