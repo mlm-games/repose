@@ -3286,22 +3286,40 @@ fn wrap_one_hard_line_ranges(
     max_width: f32,
     max_lines: Option<usize>,
     measurement: &LineMeasurement,
-) -> (Vec<(usize, usize)>, bool) {
+) -> (Vec<(usize, usize)>, bool, Option<WidthRange>) {
     if text.is_empty() {
-        return (vec![(0, 0)], false);
+        return (
+            vec![(0, 0)],
+            false,
+            Some(WidthRange {
+                min: 0.0,
+                max: f32::INFINITY,
+            }),
+        );
     }
     if max_lines == Some(0) {
-        return (Vec::new(), true);
+        return (Vec::new(), true, None);
     }
     let atomic_ranges = &measurement.atomic_ranges;
     if visual_width(measurement, 0, text.len()) <= max_width + 0.5 {
         let mut out = Vec::new();
         push_trimmed_range_atomic(text, 0, text.len(), atomic_ranges, &mut out);
-        return (out, false);
+        let hold = if out.len() == 1 {
+            Some(WidthRange {
+                min: visual_width(measurement, out[0].0, out[0].1),
+                max: f32::INFINITY,
+            })
+        } else {
+            None
+        };
+        return (out, false, hold);
     }
 
     let mut out = Vec::new();
     let mut truncated = false;
+    let mut hold_min_w = 0.0f32;
+    let mut hold_max_t = f32::INFINITY;
+    let mut hold_bail = false;
     let mut line_start = trim_start_byte(text, 0);
     line_start = snap_start_to_atomic(atomic_ranges, line_start);
     let mut last_fit = Some(line_start);
@@ -3317,6 +3335,9 @@ fn wrap_one_hard_line_ranges(
 
         let mut content_end = trim_end_byte(text, token_end);
         content_end = snap_end_to_atomic(atomic_ranges, content_end);
+        if token_start != raw_token_start || token_end != raw_token_end {
+            hold_bail = true;
+        }
         if content_end <= line_start {
             last_fit = Some(token_end);
             continue;
@@ -3329,9 +3350,17 @@ fn wrap_one_hard_line_ranges(
 
         if let Some(fit) = last_fit.filter(|fit| *fit > line_start) {
             push_trimmed_range_atomic(text, line_start, fit, atomic_ranges, &mut out);
+            if let Some(&range) = out.last() {
+                let line_w = visual_width(measurement, range.0, range.1);
+                hold_min_w = hold_min_w.max(line_w);
+                let token_content_start = trim_start_byte(text, token_start);
+                let gap_w = visual_width(measurement, range.1, token_content_start);
+                let token_w = visual_width(measurement, token_content_start, content_end);
+                hold_max_t = hold_max_t.min(line_w + gap_w + token_w);
+            }
             if max_lines.is_some_and(|limit| out.len() >= limit) {
                 truncated = fit < text.len();
-                return (out, truncated);
+                return (out, truncated, None);
             }
             line_start = trim_start_byte(text, fit);
             line_start = snap_start_to_atomic(atomic_ranges, line_start);
@@ -3345,6 +3374,7 @@ fn wrap_one_hard_line_ranges(
             }
         }
 
+        hold_bail = true;
         let mut remaining_start = line_start.max(token_start);
         while remaining_start < token_end {
             remaining_start = trim_start_byte(text, remaining_start);
@@ -3376,7 +3406,7 @@ fn wrap_one_hard_line_ranges(
             line_start = cut;
             if max_lines.is_some_and(|limit| out.len() >= limit) {
                 truncated = line_start < text.len();
-                return (out, truncated);
+                return (out, truncated, None);
             }
             line_start = trim_start_byte(text, line_start);
             line_start = snap_start_to_atomic(atomic_ranges, line_start);
@@ -3391,7 +3421,22 @@ fn wrap_one_hard_line_ranges(
     if out.is_empty() {
         out.push((text.len(), text.len()));
     }
-    (out, truncated)
+    if let Some(&range) = out.last() {
+        hold_min_w = hold_min_w.max(visual_width(measurement, range.0, range.1));
+    }
+    let hold = if hold_bail {
+        None
+    } else {
+        Some(WidthRange {
+            min: (hold_min_w - 0.5).max(0.0),
+            max: if hold_max_t.is_infinite() {
+                f32::INFINITY
+            } else {
+                hold_max_t - 0.5 - 0.001
+            },
+        })
+    };
+    (out, truncated, hold)
 }
 
 fn wrap_cache_key(
@@ -3470,7 +3515,7 @@ pub fn wrap_lines_with_family(
     {
         return (cached.0.clone(), cached.1);
     }
-    let (ranges, truncated) = wrap_line_ranges_with_family(
+    let (ranges, truncated, ranges_hold) = wrap_line_ranges_with_family_hold(
         text,
         px,
         max_width,
@@ -3486,29 +3531,10 @@ pub fn wrap_lines_with_family(
         .iter()
         .map(|(start, end)| text.get(*start..*end).unwrap_or_default().to_string())
         .collect::<Vec<_>>();
-    let hold = if !soft_wrap {
-        Some(WidthRange {
-            min: 0.0,
-            max: f32::INFINITY,
-        })
-    } else if lines.len() == 1 && !truncated {
-        let mut eng = engine().lock().unwrap();
-        let measurement = measure_line_with_engine(
-            &mut eng,
-            &lines[0],
-            px,
-            font_family,
-            font_weight,
-            font_style,
-            letter_spacing,
-            font_variation_settings,
-        );
-        Some(WidthRange {
-            min: visual_width(&measurement, 0, lines[0].len()),
-            max: f32::INFINITY,
-        })
-    } else {
+    let hold = if soft_wrap && truncated {
         None
+    } else {
+        ranges_hold
     };
     let result = Arc::new((lines, truncated, hold));
     wrap_cache().lock().unwrap().put(key, result.clone());
@@ -3578,18 +3604,52 @@ pub fn wrap_line_ranges_with_family(
     letter_spacing: f32,
     font_variation_settings: Option<&str>,
 ) -> (Vec<(usize, usize)>, bool) {
+    let (ranges, truncated, _) = wrap_line_ranges_with_family_hold(
+        text,
+        px,
+        max_width,
+        max_lines,
+        soft_wrap,
+        font_family,
+        font_weight,
+        font_style,
+        letter_spacing,
+        font_variation_settings,
+    );
+    (ranges, truncated)
+}
+
+fn wrap_line_ranges_with_family_hold(
+    text: &str,
+    px: f32,
+    max_width: f32,
+    max_lines: Option<usize>,
+    soft_wrap: bool,
+    font_family: Option<&str>,
+    font_weight: u16,
+    font_style: u8,
+    letter_spacing: f32,
+    font_variation_settings: Option<&str>,
+) -> (Vec<(usize, usize)>, bool, Option<WidthRange>) {
     if text.is_empty() {
         return if max_lines == Some(0) {
-            (Vec::new(), true)
+            (Vec::new(), true, None)
         } else {
-            (vec![(0, 0)], false)
+            (
+                vec![(0, 0)],
+                false,
+                Some(WidthRange {
+                    min: 0.0,
+                    max: f32::INFINITY,
+                }),
+            )
         };
     }
     if max_width <= 0.0 && soft_wrap {
         return if max_lines == Some(0) {
-            (Vec::new(), true)
+            (Vec::new(), true, None)
         } else {
-            (vec![(0, 0)], false)
+            (vec![(0, 0)], false, None)
         };
     }
     let key = wrap_cache_key(
@@ -3605,15 +3665,14 @@ pub fn wrap_line_ranges_with_family(
         font_variation_settings,
     );
     if let Some(cached) = wrap_ranges_cache().lock().unwrap().get(&key).cloned() {
-        let (ranges, truncated, _) = (*cached).clone();
-        return (ranges, truncated);
+        return (cached.0.clone(), cached.1, cached.2);
     }
     if let Some(cached) = wrap_ranges_cache()
         .lock()
         .unwrap()
         .get_if(|k, v| same_wrap_key(k, &key) && v.2.is_some_and(|hold| hold.contains(max_width)))
     {
-        return (cached.0.clone(), cached.1);
+        return (cached.0.clone(), cached.1, cached.2);
     }
 
     if !soft_wrap {
@@ -3634,7 +3693,7 @@ pub fn wrap_line_ranges_with_family(
         );
         let result = Arc::new(result);
         wrap_ranges_cache().lock().unwrap().put(key, result.clone());
-        return (result.0.clone(), result.1);
+        return (result.0.clone(), result.1, result.2);
     }
 
     let mut output = Vec::new();
@@ -3661,13 +3720,10 @@ pub fn wrap_line_ranges_with_family(
             letter_spacing,
             font_variation_settings,
         );
-        let (ranges, segment_truncated) =
+        let (ranges, segment_truncated, segment_hold) =
             wrap_one_hard_line_ranges(segment, max_width, remaining, &measurement);
-        if single_hard_line && ranges.len() == 1 && !segment_truncated {
-            fitting_hold = Some(WidthRange {
-                min: visual_width(&measurement, ranges[0].0, ranges[0].1),
-                max: f32::INFINITY,
-            });
+        if single_hard_line && !segment_truncated {
+            fitting_hold = segment_hold;
         }
         output.extend(
             ranges
@@ -3684,14 +3740,10 @@ pub fn wrap_line_ranges_with_family(
         }
     }
     drop(eng);
-    let hold = if !truncated && output.len() == 1 {
-        fitting_hold
-    } else {
-        None
-    };
+    let hold = if !truncated { fitting_hold } else { None };
     let result = Arc::new((output, truncated, hold));
     wrap_ranges_cache().lock().unwrap().put(key, result.clone());
-    (result.0.clone(), result.1)
+    (result.0.clone(), result.1, result.2)
 }
 
 pub fn wrap_line_ranges(
@@ -4012,6 +4064,35 @@ mod tests {
             None,
         );
         assert_eq!(a, b, "no-wrap result must not depend on width");
+    }
+
+    #[test]
+    fn multi_line_wrap_hold_matches_inside_range() {
+        let text = "alpha beta gamma delta epsilon zeta";
+        let (ranges, truncated, hold) = wrap_line_ranges_with_family_hold(
+            text, 16.0, 90.0, None, true, None, 400, 0, 0.0, None,
+        );
+        assert!(ranges.len() >= 2 && !truncated, "{ranges:?}");
+        let hold = hold.expect("clean word wrap should produce a hold");
+        assert!(hold.contains(90.0), "hold {hold:?} should contain 90");
+        let mut eng = engine().lock().unwrap();
+        for w in [
+            hold.min,
+            hold.min + 3.0,
+            (hold.min + hold.max) / 2.0,
+            hold.max,
+        ] {
+            if w > hold.max {
+                continue;
+            }
+            let measurement =
+                measure_line_with_engine(&mut eng, text, 16.0, None, 400, 0, 0.0, None);
+            let (fresh, fresh_trunc, _) = wrap_one_hard_line_ranges(text, w, None, &measurement);
+            let (cached, cached_trunc) =
+                wrap_line_ranges_with_family(text, 16.0, w, None, true, None, 400, 0, 0.0, None);
+            assert_eq!(cached, fresh, "width {w} inside hold {hold:?}");
+            assert_eq!(cached_trunc, fresh_trunc, "width {w}");
+        }
     }
 
     #[test]
