@@ -9,13 +9,24 @@ use repose_ui::anim_ext::{
     shrinkVertically,
 };
 use repose_ui::{
-    Box, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack,
+    Box, BoxWithConstraints, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack,
     anim::{animate_color, animate_f32_from},
 };
 
 use super::l10n::{self, MaterialString};
 use super::*;
 use crate::{Icon, Symbol};
+
+fn calendar_slot(avail_w: f32) -> Dp {
+    if !avail_w.is_finite() || avail_w <= 0.0 {
+        return Dp(48.0);
+    }
+    Dp((avail_w / 7.0).clamp(28.0, 48.0))
+}
+
+fn calendar_cell(slot: Dp) -> Dp {
+    slot.min(DatePickerDefaults::DATE_CELL_SIZE)
+}
 
 struct DateParts {
     year: Signal<i32>,
@@ -409,7 +420,7 @@ pub fn DatePicker(
             } else {
                 0.0
             };
-            let threshold = 336.0f32 * 0.5;
+            let threshold = calendar_slot(get_window_container_width()).0 * 7.0 * 0.5;
             let vel_threshold = 125.0f32;
             let (y, m, d) = st.selected_date();
             let next_available = y <= YEAR_RANGE_LAST && !(y == YEAR_RANGE_LAST && m == 12);
@@ -818,6 +829,7 @@ pub fn DatePicker(
                 .child(rows),
             )
         };
+        let grid_state = state.clone();
         let calendar: View = {
             Column(
                 Modifier::new()
@@ -863,7 +875,9 @@ pub fn DatePicker(
                                 return;
                             }
                             let start = *drag_start.get();
-                            let page_w_px = Dp(336.0).to_px().0;
+                            let page_w_px = Dp(calendar_slot(get_window_container_width()).0 * 7.0)
+                                .to_px()
+                                .0;
                             drag_x.set((e.position.x - start).clamp(-page_w_px, page_w_px));
                             drag_last.set((e.position.x, web_time::Instant::now()));
                         }
@@ -883,139 +897,141 @@ pub fn DatePicker(
                         }
                     }),
             )
-            .child({
-                let slot = Dp(48.0);
-                let mut rows: Vec<View> = Vec::new();
-                let dow_headers: Vec<View> = l10n::weekday_headers(true)
-                    .into_iter()
-                    .map(|d| {
-                        Box(Modifier::new()
-                            .size(slot, slot)
-                            .align_items(AlignItems::CENTER)
-                            .justify_content(JustifyContent::CENTER))
-                        .child(
-                            Text(d.to_string())
-                                .size(th.typography.body_large)
-                                .color(config.colors.weekday_color),
-                        )
-                    })
-                    .collect();
-                rows.push(
-                    Row(Modifier::new()
-                        .fill_max_width()
-                        .height(slot)
-                        .justify_content(JustifyContent::SPACE_EVENLY))
-                    .with_children(dow_headers),
-                );
-
-                for w in 0..6u32 {
-                    let mut week: Vec<View> = Vec::new();
-                    for d in 0..7u32 {
-                        let cell_idx = w * 7 + d;
-                        if cell_idx < start_dow {
-                            week.push(Box(Modifier::new().size(slot, slot)));
-                        } else {
-                            let day_num = (cell_idx - start_dow + 1) as i32;
-                            if day_num <= dim as i32 {
-                                let is_selected = day_num == day as i32;
-                                let is_today = today.0 == year
-                                    && today.1 == month
-                                    && today.2 == day_num as u32;
-                                let s = state.clone();
-                                let day_value = format!("{year:04}-{month:02}-{day_num:02}");
-                                let day_label = if is_today {
-                                    format!(
-                                        "{day_num}, {}",
-                                        l10n::get(MaterialString::DatePickerTodayDescription)
-                                    )
-                                } else {
-                                    format!("{day_num}")
-                                };
-                                let day_color = if is_selected {
-                                    config.colors.selected_day_color
-                                } else if is_today {
-                                    config.colors.today_content_color
-                                } else {
-                                    config.colors.day_color
-                                };
-                                let cell_bg = animate_color(
-                                    s.key(&format!("bg-{}-{}-{}", year, month, day_num)),
-                                    if is_selected {
-                                        config.colors.selected_day_container_color
-                                    } else {
-                                        Color::TRANSPARENT
-                                    },
-                                    th.motion.color,
-                                );
-                                let cell_fg = animate_color(
-                                    s.key(&format!("fg-{}-{}-{}", year, month, day_num)),
-                                    day_color,
-                                    th.motion.color,
-                                );
-                                let mut cell_mod = Modifier::new()
-                                    .size(
-                                        DatePickerDefaults::DATE_CELL_SIZE,
-                                        DatePickerDefaults::DATE_CELL_SIZE,
-                                    )
-                                    .background(cell_bg)
-                                    .clip_rounded(DatePickerDefaults::DATE_CELL_SIZE * 0.5)
-                                    .indication(crate::ripple::ripple(
-                                        crate::ripple::RippleConfig {
-                                            color: Some(theme().on_surface),
-                                            bounded: true,
-                                            ..Default::default()
-                                        },
-                                    ))
-                                    .align_items(AlignItems::CENTER)
-                                    .justify_content(JustifyContent::CENTER)
-                                    .clickable()
-                                    .on_click(move || {
-                                        let (y, m, _) = s.selected_date();
-                                        s.set_date(y, m, day_num as u32);
-                                    })
-                                    .semantics(Semantics {
-                                        role: Role::Button,
-                                        label: Some(day_label),
-                                        enabled: true,
-                                        selected: Some(is_selected),
-                                        value: Some(day_value),
-                                        ..Default::default()
-                                    });
-                                if is_today && !is_selected {
-                                    cell_mod = cell_mod.border(
-                                        DatePickerDefaults::TODAY_BORDER_WIDTH,
-                                        config.colors.today_border_color,
-                                        DatePickerDefaults::DATE_CELL_SIZE * 0.5,
-                                    );
-                                }
-                                week.push(
-                                    Box(Modifier::new()
-                                        .size(slot, slot)
-                                        .align_items(AlignItems::CENTER)
-                                        .justify_content(JustifyContent::CENTER))
-                                    .child(
-                                        Box(cell_mod).child(
-                                            Text(day_num.to_string())
-                                                .size(th.typography.body_large)
-                                                .color(cell_fg),
-                                        ),
-                                    ),
-                                );
-                            } else {
-                                week.push(Box(Modifier::new().size(slot, slot)));
-                            }
-                        }
-                    }
+            .child(BoxWithConstraints(
+                Modifier::new().fill_max_width(),
+                move |bounds| {
+                    let state = grid_state.clone();
+                    let slot = calendar_slot(bounds.max_width.0);
+                    let cell = calendar_cell(slot);
+                    let mut rows: Vec<View> = Vec::new();
+                    let dow_headers: Vec<View> = l10n::weekday_headers(true)
+                        .into_iter()
+                        .map(|d| {
+                            Box(Modifier::new()
+                                .size(slot, slot)
+                                .align_items(AlignItems::CENTER)
+                                .justify_content(JustifyContent::CENTER))
+                            .child(
+                                Text(d.to_string())
+                                    .size(th.typography.body_large)
+                                    .color(config.colors.weekday_color),
+                            )
+                        })
+                        .collect();
                     rows.push(
                         Row(Modifier::new()
                             .fill_max_width()
                             .height(slot)
                             .justify_content(JustifyContent::SPACE_EVENLY))
-                        .with_children(week),
+                        .with_children(dow_headers),
                     );
-                }
-                rows
-            })
+
+                    for w in 0..6u32 {
+                        let mut week: Vec<View> = Vec::new();
+                        for d in 0..7u32 {
+                            let cell_idx = w * 7 + d;
+                            if cell_idx < start_dow {
+                                week.push(Box(Modifier::new().size(slot, slot)));
+                            } else {
+                                let day_num = (cell_idx - start_dow + 1) as i32;
+                                if day_num <= dim as i32 {
+                                    let is_selected = day_num == day as i32;
+                                    let is_today = today.0 == year
+                                        && today.1 == month
+                                        && today.2 == day_num as u32;
+                                    let s = state.clone();
+                                    let day_value = format!("{year:04}-{month:02}-{day_num:02}");
+                                    let day_label = if is_today {
+                                        format!(
+                                            "{day_num}, {}",
+                                            l10n::get(MaterialString::DatePickerTodayDescription)
+                                        )
+                                    } else {
+                                        format!("{day_num}")
+                                    };
+                                    let day_color = if is_selected {
+                                        config.colors.selected_day_color
+                                    } else if is_today {
+                                        config.colors.today_content_color
+                                    } else {
+                                        config.colors.day_color
+                                    };
+                                    let cell_bg = animate_color(
+                                        s.key(&format!("bg-{}-{}-{}", year, month, day_num)),
+                                        if is_selected {
+                                            config.colors.selected_day_container_color
+                                        } else {
+                                            Color::TRANSPARENT
+                                        },
+                                        th.motion.color,
+                                    );
+                                    let cell_fg = animate_color(
+                                        s.key(&format!("fg-{}-{}-{}", year, month, day_num)),
+                                        day_color,
+                                        th.motion.color,
+                                    );
+                                    let mut cell_mod = Modifier::new()
+                                        .size(cell, cell)
+                                        .background(cell_bg)
+                                        .clip_rounded(cell * 0.5)
+                                        .indication(crate::ripple::ripple(
+                                            crate::ripple::RippleConfig {
+                                                color: Some(theme().on_surface),
+                                                bounded: true,
+                                                ..Default::default()
+                                            },
+                                        ))
+                                        .align_items(AlignItems::CENTER)
+                                        .justify_content(JustifyContent::CENTER)
+                                        .clickable()
+                                        .on_click(move || {
+                                            let (y, m, _) = s.selected_date();
+                                            s.set_date(y, m, day_num as u32);
+                                        })
+                                        .semantics(Semantics {
+                                            role: Role::Button,
+                                            label: Some(day_label),
+                                            enabled: true,
+                                            selected: Some(is_selected),
+                                            value: Some(day_value),
+                                            ..Default::default()
+                                        });
+                                    if is_today && !is_selected {
+                                        cell_mod = cell_mod.border(
+                                            DatePickerDefaults::TODAY_BORDER_WIDTH,
+                                            config.colors.today_border_color,
+                                            cell * 0.5,
+                                        );
+                                    }
+                                    week.push(
+                                        Box(Modifier::new()
+                                            .size(slot, slot)
+                                            .align_items(AlignItems::CENTER)
+                                            .justify_content(JustifyContent::CENTER))
+                                        .child(
+                                            Box(cell_mod).child(
+                                                Text(day_num.to_string())
+                                                    .size(th.typography.body_large)
+                                                    .color(cell_fg),
+                                            ),
+                                        ),
+                                    );
+                                } else {
+                                    week.push(Box(Modifier::new().size(slot, slot)));
+                                }
+                            }
+                        }
+                        rows.push(
+                            Row(Modifier::new()
+                                .fill_max_width()
+                                .height(slot)
+                                .justify_content(JustifyContent::SPACE_EVENLY))
+                            .with_children(week),
+                        );
+                    }
+                    Column(Modifier::new().fill_max_width()).with_children(rows)
+                },
+            ))
         };
         ZStack(Modifier::new().fill_max_width()).child((
             calendar,
@@ -1056,7 +1072,8 @@ pub fn DatePicker(
         config
             .modifier
             .background(config.colors.container_color)
-            .min_width(DatePickerDefaults::CONTAINER_WIDTH)
+            .fill_max_width()
+            .max_width(DatePickerDefaults::CONTAINER_WIDTH)
             .padding_values(PaddingValues {
                 left: DatePickerDefaults::HORIZONTAL_PADDING,
                 right: DatePickerDefaults::HORIZONTAL_PADDING,
@@ -1299,12 +1316,14 @@ pub fn DateRangePicker(
     let confirm_label = config.confirm_label.clone();
     let range_bg = theme().secondary_container;
     let range_fg = theme().on_secondary_container;
+    let grid_state = state.clone();
 
     Column(
         config
             .modifier
             .background(config.colors.container_color)
-            .min_width(DatePickerDefaults::CONTAINER_WIDTH)
+            .fill_max_width()
+            .max_width(DatePickerDefaults::CONTAINER_WIDTH)
             .padding_values(PaddingValues {
                 left: DatePickerDefaults::HORIZONTAL_PADDING,
                 right: DatePickerDefaults::HORIZONTAL_PADDING,
@@ -1347,8 +1366,10 @@ pub fn DateRangePicker(
                 next_month,
             ),
         )),
-        Column(Modifier::new().fill_max_width()).child({
-            let slot = Dp(48.0);
+        BoxWithConstraints(Modifier::new().fill_max_width(), move |bounds| {
+            let state = grid_state.clone();
+            let slot = calendar_slot(bounds.max_width.0);
+            let cell = calendar_cell(slot);
             let mut rows: Vec<View> = Vec::new();
             rows.push(
                 Row(Modifier::new()
@@ -1414,15 +1435,12 @@ pub fn DateRangePicker(
                             );
                             let bar = in_range || (is_endpoint && lo != hi);
                             let mut inner_mod = Modifier::new()
-                                .size(
-                                    DatePickerDefaults::DATE_CELL_SIZE,
-                                    DatePickerDefaults::DATE_CELL_SIZE,
-                                )
+                                .size(cell, cell)
                                 .background(cell_bg)
-                                .clip_rounded(DatePickerDefaults::DATE_CELL_SIZE * 0.5)
+                                .clip_rounded(cell * 0.5)
                                 .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
                                     color: Some(theme().on_surface),
-                                    radius: Some(DatePickerDefaults::DATE_CELL_SIZE * 0.5),
+                                    radius: Some(cell * 0.5),
                                     bounded: true,
                                     ..Default::default()
                                 }))
@@ -1442,7 +1460,7 @@ pub fn DateRangePicker(
                                 inner_mod = inner_mod.border(
                                     DatePickerDefaults::TODAY_BORDER_WIDTH,
                                     config.colors.today_border_color,
-                                    DatePickerDefaults::DATE_CELL_SIZE * 0.5,
+                                    cell * 0.5,
                                 );
                             }
                             week.push(
@@ -1472,7 +1490,7 @@ pub fn DateRangePicker(
                     .with_children(week),
                 );
             }
-            rows
+            Column(Modifier::new().fill_max_width()).with_children(rows)
         }),
         Row(Modifier::new()
             .fill_max_width()

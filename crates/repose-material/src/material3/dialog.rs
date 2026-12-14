@@ -1016,7 +1016,7 @@ pub fn TimePickerDialog(
     }) as Rc<dyn Fn(u32, u32)>;
     let win_w = get_window_container_width();
     let win_h = get_window_container_height();
-    let layout_type = if win_w > win_h && win_w >= 556.0 && win_h >= 340.0 {
+    let layout_type = if win_w > win_h && win_w >= 556.0 {
         super::TimePickerLayoutType::Horizontal
     } else {
         super::TimePickerLayoutType::Vertical
