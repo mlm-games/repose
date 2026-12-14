@@ -224,12 +224,6 @@ impl IndicationDrawNode for RippleDrawNode {
         let press_phase_early = remember_state_with_key(format!("{}:ph", base), || 0u8);
         let press_active = *press_phase_early.borrow() != 0;
         if layer_a > 0.001 && !press_active {
-            let layer_rect = Rect {
-                x: center_scene.x - target_radius,
-                y: center_scene.y - target_radius,
-                w: target_radius * 2.0,
-                h: target_radius * 2.0,
-            };
             let brush = base_color.with_alpha_f32(layer_a).into();
             if bounded {
                 scene.nodes.push(SceneNode::PushClip {
@@ -238,9 +232,10 @@ impl IndicationDrawNode for RippleDrawNode {
                     op: repose_core::ClipOp::Intersect,
                 });
             }
-            scene.nodes.push(SceneNode::Ellipse {
-                rect: layer_rect,
+            scene.nodes.push(SceneNode::Rect {
+                rect,
                 brush,
+                radius,
             });
             if bounded {
                 scene.nodes.push(SceneNode::PopClip);

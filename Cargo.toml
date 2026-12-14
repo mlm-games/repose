@@ -71,6 +71,7 @@ evdev = "0.13"
 
 accesskit = "0.25"
 accesskit_winit = "0.34"
+accesskit_android = { version = "0.9", features = ["embedded-dex"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 lyon_tessellation = "1.0"
 lyon_path = "1.0"
