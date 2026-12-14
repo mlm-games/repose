@@ -191,6 +191,124 @@ pub fn set_close_to_tray(enabled: bool) {
 /// Helper: ensure caret visibility - now in `repose_ui::textfield::tf_ensure_visible_in_rect`.
 pub use repose_ui::textfield::tf_ensure_visible_in_rect;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn process_a11y_actions(
+    rt: &mut repose_app::ReposeRuntime,
+    actions: &Arc<Mutex<Vec<accesskit::ActionRequest>>>,
+) -> bool {
+    let mut pending = {
+        let mut q = actions.lock().unwrap_or_else(|e| e.into_inner());
+        if q.is_empty() {
+            return false;
+        }
+        std::mem::take(&mut *q)
+    };
+    let Some(f) = &rt.frame_cache else {
+        return false;
+    };
+    let mut handled = false;
+    for req in pending {
+        let target_id = req.target_node.0;
+        match req.action {
+            accesskit::Action::Click => {
+                if let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id)
+                    && let Some(cb) = &hit.on_click
+                {
+                    cb();
+                    handled = true;
+                }
+            }
+            accesskit::Action::Focus => {
+                let _ = repose_core::request_input_mode(repose_core::InputMode::Keyboard);
+                rt.sched.focused = Some(target_id);
+                handled = true;
+            }
+            accesskit::Action::ScrollUp
+            | accesskit::Action::ScrollDown
+            | accesskit::Action::ScrollLeft
+            | accesskit::Action::ScrollRight => {
+                let delta = match req.action {
+                    accesskit::Action::ScrollUp => repose_core::Vec2 { x: 0.0, y: -200.0 },
+                    accesskit::Action::ScrollDown => repose_core::Vec2 { x: 0.0, y: 200.0 },
+                    accesskit::Action::ScrollLeft => repose_core::Vec2 { x: -200.0, y: 0.0 },
+                    _ => repose_core::Vec2 { x: 200.0, y: 0.0 },
+                };
+                if let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id) {
+                    if let Some(scroll) = &hit.on_scroll_with_source {
+                        scroll(delta, repose_core::input::ScrollSource::Wheel);
+                        handled = true;
+                    } else if let Some(scroll) = &hit.on_scroll {
+                        scroll(delta);
+                        handled = true;
+                    }
+                }
+            }
+            accesskit::Action::SetValue => {
+                let value = match &req.data {
+                    Some(accesskit::ActionData::NumericValue(v)) => Some(*v as f32),
+                    Some(accesskit::ActionData::Value(v)) => v.parse::<f32>().ok(),
+                    _ => None,
+                };
+                if let Some(value) = value
+                    && let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id)
+                    && let Some(cb) = &hit.on_set_progress
+                {
+                    cb(value);
+                    handled = true;
+                }
+            }
+            accesskit::Action::Increment | accesskit::Action::Decrement => {
+                if let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id)
+                    && let Some(cb) = &hit.on_set_progress
+                {
+                    let dir = if matches!(req.action, accesskit::Action::Increment) {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                    let value = f
+                        .semantics_nodes
+                        .iter()
+                        .find(|n| n.id == target_id)
+                        .and_then(|n| n.progress)
+                        .map(|p| p.current + dir * p.step.unwrap_or((p.max - p.min) / 20.0));
+                    if let Some(value) = value {
+                        cb(value);
+                        handled = true;
+                    }
+                }
+            }
+            accesskit::Action::ReplaceSelectedText => {
+                if let Some(accesskit::ActionData::Value(text)) = &req.data
+                    && let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id)
+                    && let Some(cb) = &hit.on_text_change
+                {
+                    cb(text.to_string());
+                    handled = true;
+                }
+            }
+            accesskit::Action::Expand => {
+                if let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id)
+                    && let Some(cb) = &hit.on_expand
+                {
+                    cb();
+                    handled = true;
+                }
+            }
+            accesskit::Action::Collapse => {
+                if let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id)
+                    && let Some(cb) = &hit.on_collapse
+                {
+                    cb();
+                    handled = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    handled
+}
+
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 use common::{cursor_is_hidden, map_cursor};
 
@@ -344,120 +462,8 @@ pub fn run_desktop_app_with_config(
 
     impl App {
         fn process_a11y_actions(&mut self) {
-            let mut actions = self.a11y_actions.lock().unwrap_or_else(|e| e.into_inner());
-            if actions.is_empty() {
-                return;
-            }
-            let pending = actions.drain(..).collect::<Vec<_>>();
-            drop(actions);
-
-            let Some(f) = &self.rt.frame_cache else {
-                return;
-            };
-
-            for req in pending {
-                let target_id = req.target_node.0;
-                match req.action {
-                    accesskit::Action::Click => {
-                        if let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id)
-                            && let Some(cb) = &hit.on_click
-                        {
-                            cb();
-                            self.request_redraw();
-                        }
-                    }
-                    accesskit::Action::Focus => {
-                        // Assistive tech focus should show the focus ring.
-                        let _ = repose_core::request_input_mode(repose_core::InputMode::Keyboard);
-                        self.rt.sched.focused = Some(target_id);
-                        self.request_redraw();
-                    }
-                    accesskit::Action::ScrollUp
-                    | accesskit::Action::ScrollDown
-                    | accesskit::Action::ScrollLeft
-                    | accesskit::Action::ScrollRight => {
-                        let delta = match req.action {
-                            accesskit::Action::ScrollUp => repose_core::Vec2 { x: 0.0, y: -200.0 },
-                            accesskit::Action::ScrollDown => repose_core::Vec2 { x: 0.0, y: 200.0 },
-                            accesskit::Action::ScrollLeft => {
-                                repose_core::Vec2 { x: -200.0, y: 0.0 }
-                            }
-                            _ => repose_core::Vec2 { x: 200.0, y: 0.0 },
-                        };
-                        if let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id) {
-                            if let Some(scroll) = &hit.on_scroll_with_source {
-                                scroll(delta, repose_core::input::ScrollSource::Wheel);
-                                self.request_redraw();
-                            } else if let Some(scroll) = &hit.on_scroll {
-                                scroll(delta);
-                                self.request_redraw();
-                            }
-                        }
-                    }
-                    accesskit::Action::SetValue => {
-                        let value = match &req.data {
-                            Some(accesskit::ActionData::NumericValue(v)) => Some(*v as f32),
-                            Some(accesskit::ActionData::Value(v)) => v.parse::<f32>().ok(),
-                            _ => None,
-                        };
-                        if let Some(value) = value
-                            && let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id)
-                            && let Some(cb) = &hit.on_set_progress
-                        {
-                            cb(value);
-                            self.request_redraw();
-                        }
-                    }
-                    accesskit::Action::Increment | accesskit::Action::Decrement => {
-                        if let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id)
-                            && let Some(cb) = &hit.on_set_progress
-                        {
-                            let dir = if matches!(req.action, accesskit::Action::Increment) {
-                                1.0
-                            } else {
-                                -1.0
-                            };
-                            let value = f
-                                .semantics_nodes
-                                .iter()
-                                .find(|n| n.id == target_id)
-                                .and_then(|n| n.progress)
-                                .map(|p| {
-                                    p.current + dir * p.step.unwrap_or((p.max - p.min) / 20.0)
-                                });
-                            if let Some(value) = value {
-                                cb(value);
-                                self.request_redraw();
-                            }
-                        }
-                    }
-                    accesskit::Action::ReplaceSelectedText => {
-                        if let Some(accesskit::ActionData::Value(text)) = &req.data
-                            && let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id)
-                            && let Some(cb) = &hit.on_text_change
-                        {
-                            cb(text.to_string());
-                            self.request_redraw();
-                        }
-                    }
-                    accesskit::Action::Expand => {
-                        if let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id)
-                            && let Some(cb) = &hit.on_expand
-                        {
-                            cb();
-                            self.request_redraw();
-                        }
-                    }
-                    accesskit::Action::Collapse => {
-                        if let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id)
-                            && let Some(cb) = &hit.on_collapse
-                        {
-                            cb();
-                            self.request_redraw();
-                        }
-                    }
-                    _ => {}
-                }
+            if crate::process_a11y_actions(&mut self.rt, &self.a11y_actions) {
+                self.request_redraw();
             }
         }
 

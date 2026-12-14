@@ -44,6 +44,7 @@ jni = "0.22"
 jni-min-helper = "0.4"
 winit = { workspace = true, features = ["android-native-activity"] }
 accesskit_winit = { workspace = true }
+accesskit_android.workspace = true
 rlobkit-app-events = { workspace = true, features = ["jni-bridge"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

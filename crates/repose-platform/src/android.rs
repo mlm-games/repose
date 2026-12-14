@@ -164,6 +164,101 @@ fn take_back_event() -> Option<rlobkit_app_events::back::BackEvent> {
         .pop_front()
 }
 
+struct AndroidActivationHandler {
+    active: Arc<AtomicBool>,
+    needs_full: Arc<AtomicBool>,
+}
+
+impl accesskit::ActivationHandler for AndroidActivationHandler {
+    fn request_initial_tree(&mut self) -> Option<accesskit::TreeUpdate> {
+        self.active.store(true, Ordering::Release);
+        self.needs_full.store(true, Ordering::Release);
+        crate::wake_event_loop();
+        Some(repose_core::a11y::A11yTree::initial_tree())
+    }
+}
+
+struct AndroidActionHandler {
+    pending_actions: Arc<Mutex<Vec<accesskit::ActionRequest>>>,
+}
+
+impl accesskit::ActionHandler for AndroidActionHandler {
+    fn do_action(&mut self, request: accesskit::ActionRequest) {
+        self.pending_actions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(request);
+        crate::wake_event_loop();
+    }
+}
+
+
+
+fn create_android_a11y_adapter(
+    el: &winit::event_loop::ActiveEventLoop,
+    actions: Arc<Mutex<Vec<accesskit::ActionRequest>>>,
+    active: Arc<AtomicBool>,
+    needs_full: Arc<AtomicBool>,
+) -> Option<accesskit_android::InjectingAdapter> {
+    use accesskit_android::jni::JavaVM;
+    use winit::platform::android::ActiveEventLoopExtAndroid;
+    let app = el.android_app();
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) }.ok()?;
+    let mut env = vm.get_env().ok()?;
+    let fail = |env: &mut accesskit_android::jni::JNIEnv<'_>, stage: &str| {
+        let _ = env.exception_clear();
+        log::warn!("repose_platform::android: host view lookup failed at {stage}");
+    };
+    macro_rules! try_step {
+        ($env:expr, $stage:expr, $call:expr) => {
+            match $call {
+                Ok(v) => v,
+                Err(_) => {
+                    fail(&mut $env, $stage);
+                    return None;
+                }
+            }
+        };
+    }
+    let activity = unsafe {
+        accesskit_android::jni::objects::JObject::from_raw(app.activity_as_ptr() as *mut _)
+    };
+    let loader = try_step!(env, "getClassLoader", env.call_method(
+        &activity,
+        "getClassLoader",
+        "()Ljava/lang/ClassLoader;",
+        &[],
+    ));
+    let loader = try_step!(env, "loader object", loader.l());
+    let class_name = try_step!(env, "new_string", env.new_string("rust.rlobkit.RlobKitMainActivity"));
+    let cls_obj = try_step!(env, "loadClass", env.call_method(
+        &loader,
+        "loadClass",
+        "(Ljava/lang/String;)Ljava/lang/Class;",
+        &[(&class_name).into()],
+    ));
+    let cls_obj = try_step!(env, "class object", cls_obj.l());
+    let cls: accesskit_android::jni::objects::JClass = cls_obj.into();
+    let view_val = try_step!(
+        env,
+        "invoke accessibilityHostView",
+        env.call_static_method(cls, "accessibilityHostView", "()Landroid/view/View;", &[])
+    );
+    let view = try_step!(env, "view object", view_val.l());
+    if view.is_null() {
+        log::debug!("repose_platform::android: surface view unavailable yet");
+        return None;
+    }
+    Some(accesskit_android::InjectingAdapter::new(
+        &mut env,
+        &view,
+        AndroidActivationHandler { active, needs_full },
+        AndroidActionHandler {
+            pending_actions: actions,
+        },
+    ))
+}
+
 /// Run an Android app with default [`AndroidOptions`].
 ///
 /// Deprecated: use [`run_android_app_with_options`] with
@@ -262,6 +357,13 @@ pub fn run_android_app_with_options(
         /// A committed gesture whose back dispatch waits for the transition to
         /// finish leaving.
         pending_back: bool,
+
+        a11y_adapter: Option<accesskit_android::InjectingAdapter>,
+        a11y_actions: Arc<Mutex<Vec<accesskit::ActionRequest>>>,
+        a11y_tree: repose_core::a11y::A11yTree,
+        a11y_active: Arc<AtomicBool>,
+        a11y_needs_full: Arc<AtomicBool>,
+        a11y_create_attempts: u32,
     }
 
     impl AppState {
@@ -298,6 +400,13 @@ pub fn run_android_app_with_options(
                 frame_pacer: rc::FramePacer::new(effective_max_fps(options.common.max_fps)),
                 redraw_deferred: false,
                 pending_back: false,
+
+                a11y_adapter: None,
+                a11y_actions: Arc::new(Mutex::new(Vec::new())),
+                a11y_tree: repose_core::a11y::A11yTree::default(),
+                a11y_active: Arc::new(AtomicBool::new(false)),
+                a11y_needs_full: Arc::new(AtomicBool::new(false)),
+                a11y_create_attempts: 0,
             }
         }
 
@@ -773,6 +882,19 @@ pub fn run_android_app_with_options(
                     let sz = w.inner_size();
                     let sf = w.scale_factor() as f32;
                     self.sync_window_size(sz, sf);
+                    if self.a11y_adapter.is_none() {
+                        self.a11y_adapter = create_android_a11y_adapter(
+                            el,
+                            self.a11y_actions.clone(),
+                            self.a11y_active.clone(),
+                            self.a11y_needs_full.clone(),
+                        );
+                        if self.a11y_adapter.is_some() {
+                            log::info!("repose_platform::android: accessibility adapter attached to host view");
+                        } else {
+                            log::warn!("repose_platform::android: accessibility adapter unavailable");
+                        }
+                    }
 
                     match self.try_create_backend(el, w.clone(), sf) {
                         Ok(()) => {
@@ -1098,6 +1220,20 @@ pub fn run_android_app_with_options(
                             .is_some()
                         });
                     let frame = output.into_shared_frame();
+                    if self.a11y_active.load(Ordering::Acquire) {
+                        if self.a11y_needs_full.swap(false, Ordering::AcqRel) {
+                            self.a11y_tree = repose_core::a11y::A11yTree::default();
+                        }
+                        if let Some(adapter) = &mut self.a11y_adapter {
+                            if let Some(update) = self.a11y_tree.update(
+                                &frame.semantics_nodes,
+                                1.0,
+                                self.rt.sched.focused,
+                            ) {
+                                adapter.update_if_active(|| update);
+                            }
+                        }
+                    }
                     self.rt.after_compose_shared(frame.clone(), scale);
                     self.sync_back_handled();
 
@@ -1143,6 +1279,23 @@ pub fn run_android_app_with_options(
             self.rt.process_deeplinks();
             self.rt.process_lifecycle();
             self.drain_back_events();
+            if crate::process_a11y_actions(&mut self.rt, &self.a11y_actions) {
+                self.request_redraw();
+            }
+            if self.a11y_adapter.is_none() {
+                self.a11y_create_attempts += 1;
+                if self.a11y_create_attempts % 30 == 1 {
+                    self.a11y_adapter = create_android_a11y_adapter(
+                        el,
+                        self.a11y_actions.clone(),
+                        self.a11y_active.clone(),
+                        self.a11y_needs_full.clone(),
+                    );
+                    if self.a11y_adapter.is_some() {
+                        log::info!("repose_platform::android: accessibility adapter attached to host view");
+                    }
+                }
+            }
             self.sync_back_handled();
             let redraw_deferred = self.redraw_deferred;
 
@@ -1293,6 +1446,9 @@ pub fn run_android_app_with_options(
         fn user_event(&mut self, _: &winit::event_loop::ActiveEventLoop, _: ()) {
             self.drain_back_events();
             self.sync_back_handled();
+            if crate::process_a11y_actions(&mut self.rt, &self.a11y_actions) {
+                self.request_redraw();
+            }
             request_frame();
         }
     }
