@@ -651,7 +651,7 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
     .with_children(face)
 }
 
-fn horizontal_dial_size() -> f32 {
+fn dial_size_for_height() -> f32 {
     let h = get_window_container_height();
     if h >= 384.0 {
         256.0
@@ -716,10 +716,10 @@ pub fn TimePicker(
                     Box(Modifier::new().width(Dp(4.0))),
                     period_toggle(&state, &colors, false, 80.0),
                 )),
-                clock_face(state.clone(), dial_mode, 256.0),
+                clock_face(state.clone(), dial_mode, dial_size_for_height()),
             )),
             TimePickerLayoutType::Horizontal => {
-                let dial_size = horizontal_dial_size();
+                let dial_size = dial_size_for_height();
                 let left = Column(Modifier::new().align_items(AlignItems::START)).child((
                     numbers,
                     Box(Modifier::new().padding_values(PaddingValues {
@@ -833,7 +833,7 @@ pub fn TimePicker(
 
 /// Material 3 clock face for a 24-hour selection.
 pub fn TimePicker24Hour(state: Rc<TimePickerState>, layout: TimePickerLayoutType) -> View {
-    const DIAL: f32 = 256.0;
+    let dial_size = dial_size_for_height();
     let colors = TimePickerColors::default();
     let (hour, minute) = state.selected_time();
     let field = state.selected_field.get();
@@ -858,7 +858,7 @@ pub fn TimePicker24Hour(state: Rc<TimePickerState>, layout: TimePickerLayoutType
         } else {
             DialMode::Minute
         },
-        DIAL,
+        dial_size,
     );
 
     match layout {
@@ -868,7 +868,7 @@ pub fn TimePicker24Hour(state: Rc<TimePickerState>, layout: TimePickerLayoutType
         .child((display, dial)),
         TimePickerLayoutType::Vertical => Column(
             Modifier::new()
-                .width(Dp(DIAL))
+                .width(Dp(dial_size))
                 .align_items(AlignItems::CENTER)
                 .gap(Dp(36.0)),
         )
@@ -886,7 +886,7 @@ pub fn TimePicker24HourDialog(
 ) -> View {
     let width = get_window_container_width();
     let height = get_window_container_height();
-    let landscape = width > height && width >= 556.0 && height >= 340.0;
+    let landscape = width > height && width >= 556.0;
     let layout = if landscape {
         TimePickerLayoutType::Horizontal
     } else {
@@ -901,7 +901,8 @@ pub fn TimePicker24HourDialog(
     .child((dismiss_button, confirm_button));
     let content = if landscape {
         let bottom = if height >= 384.0 { 24.0 } else { 8.0 };
-        let picker_top = (height - 256.0) / 2.0 - 22.0;
+        let dial_size = dial_size_for_height();
+        let picker_top = (height - dial_size) / 2.0 - 22.0;
         Column(
             Modifier::new()
                 .fill_max_width()
@@ -917,7 +918,9 @@ pub fn TimePicker24HourDialog(
             Box(Modifier::new().height(Dp(24.0))).child(title),
             Box(Modifier::new().height(Dp((picker_top - 48.0).max(0.0)))),
             picker,
-            Box(Modifier::new().height(Dp((height - bottom - 48.0 - picker_top - 256.0).max(0.0)))),
+            Box(Modifier::new().height(Dp(
+                (height - bottom - 48.0 - picker_top - dial_size).max(0.0)
+            ))),
             actions,
         ))
     } else {
@@ -935,7 +938,7 @@ pub fn TimePicker24HourDialog(
     .child(content);
     Dialog(
         dialog,
-        Modifier::new().width(panel_width),
+        Modifier::new().max_width(panel_width),
         DialogProperties {
             use_platform_default_width: false,
             use_platform_insets: false,
