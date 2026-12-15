@@ -129,15 +129,15 @@ impl LayoutEngine {
                 _ => continue,
             };
             let pad_border = if vertical {
-                Self::length_value(parent_style.padding.top).unwrap_or(0.0)
-                    + Self::length_value(parent_style.padding.bottom).unwrap_or(0.0)
-                    + Self::length_value(parent_style.border.top).unwrap_or(0.0)
-                    + Self::length_value(parent_style.border.bottom).unwrap_or(0.0)
+                Self::length_percentage_value(parent_style.padding.top).unwrap_or(0.0)
+                    + Self::length_percentage_value(parent_style.padding.bottom).unwrap_or(0.0)
+                    + Self::length_percentage_value(parent_style.border.top).unwrap_or(0.0)
+                    + Self::length_percentage_value(parent_style.border.bottom).unwrap_or(0.0)
             } else {
-                Self::length_value(parent_style.padding.left).unwrap_or(0.0)
-                    + Self::length_value(parent_style.padding.right).unwrap_or(0.0)
-                    + Self::length_value(parent_style.border.left).unwrap_or(0.0)
-                    + Self::length_value(parent_style.border.right).unwrap_or(0.0)
+                Self::length_percentage_value(parent_style.padding.left).unwrap_or(0.0)
+                    + Self::length_percentage_value(parent_style.padding.right).unwrap_or(0.0)
+                    + Self::length_percentage_value(parent_style.border.left).unwrap_or(0.0)
+                    + Self::length_percentage_value(parent_style.border.right).unwrap_or(0.0)
             };
             let effective_main = (main_size.min(main_layout) - pad_border).max(0.0);
             let gap_len = if vertical {
