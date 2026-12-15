@@ -1925,12 +1925,37 @@ name = "lalrpop-util"
 version = "0.23.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "364b49d1c98c07972e16fe1346463becc08bcd663da04e6e37ab1bea068dce6a"
+dependencies = [
+ "regex-automata",
+]
 
 [[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "lexical"
+version = "7.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bc8a009b2ff1f419ccc62706f04fe0ca6e67b37460513964a3dfdb919bb37d6"
+dependencies = [
+ "lexical-core",
+]
+
+[[package]]
+name = "lexical-core"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d8d125a277f807e55a77304455eb7b1cb52f2b18c143b60e766c120bd64a594"
+dependencies = [
+ "lexical-parse-float",
+ "lexical-parse-integer",
+ "lexical-util",
+ "lexical-write-float",
+ "lexical-write-integer",
+]
 
 [[package]]
 name = "lexical-parse-float"
@@ -1956,6 +1981,25 @@ name = "lexical-util"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2604dd126bb14f13fb5d1bd6a66155079cb9fa655b37f875b3a742c705dbed17"
+
+[[package]]
+name = "lexical-write-float"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50c438c87c013188d415fbabbb1dceb44249ab81664efbd31b14ae55dabb6361"
+dependencies = [
+ "lexical-util",
+ "lexical-write-integer",
+]
+
+[[package]]
+name = "lexical-write-integer"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "409851a618475d2d5796377cad353802345cba92c867d9fbcde9cf4eac4e14df"
+dependencies = [
+ "lexical-util",
+]
 
 [[package]]
 name = "libc"
@@ -4539,13 +4583,16 @@ dependencies = [
 [[package]]
 name = "wesl"
 version = "0.6.0"
-source = "git+https://github.com/mlm-games/wesl-rs?rev=628f790347e7dc9531319da0a44212d3aa153034#628f790347e7dc9531319da0a44212d3aa153034"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fdd8f9619baa4c7bde4df0899d6f626b70ee92d6e9c18c5f74473419b5bb6fa6"
 dependencies = [
  "annotate-snippets",
  "anstream",
  "derive_more",
  "glob",
+ "half",
  "itertools",
+ "num-traits",
  "serde",
  "thiserror 2.0.21",
  "toml",
@@ -4558,12 +4605,14 @@ dependencies = [
 [[package]]
 name = "wesl-core"
 version = "0.1.0"
-source = "git+https://github.com/mlm-games/wesl-rs?rev=628f790347e7dc9531319da0a44212d3aa153034#628f790347e7dc9531319da0a44212d3aa153034"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84dd3e600497eda0b47afcd21bd84c8953a9dfce7e93ed27a38ba97ac0747e03"
 
 [[package]]
 name = "wesl-macros"
 version = "0.6.0"
-source = "git+https://github.com/mlm-games/wesl-rs?rev=628f790347e7dc9531319da0a44212d3aa153034#628f790347e7dc9531319da0a44212d3aa153034"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac8767ec26e75262a8e581d5f188b1f63a288baaf885bb33c9f4f73a693e06fc"
 dependencies = [
  "itertools",
  "proc-macro2",
@@ -4780,14 +4829,14 @@ dependencies = [
 [[package]]
 name = "wgsl-parse"
 version = "0.6.0"
-source = "git+https://github.com/mlm-games/wesl-rs?rev=628f790347e7dc9531319da0a44212d3aa153034#628f790347e7dc9531319da0a44212d3aa153034"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37cee524ba5cfabfd65d10a316b646f8a4c50f3663e7e787471f21b783261f47"
 dependencies = [
  "annotate-snippets",
  "derive_more",
  "itertools",
  "lalrpop-util",
- "lexical-parse-float",
- "lexical-parse-integer",
+ "lexical",
  "logos",
  "thiserror 2.0.21",
  "wgsl-types",
@@ -4796,7 +4845,8 @@ dependencies = [
 [[package]]
 name = "wgsl-types"
 version = "0.6.0"
-source = "git+https://github.com/mlm-games/wesl-rs?rev=628f790347e7dc9531319da0a44212d3aa153034#628f790347e7dc9531319da0a44212d3aa153034"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e119dd12e57d937397535201959ddddb5dbf26505402db5ef305ebb1ca9a7e5f"
 dependencies = [
  "half",
  "itertools",
