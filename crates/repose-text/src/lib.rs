@@ -1423,11 +1423,11 @@ fn build_layout(
     }
     push_font_family(&mut builder, font_family, text.len());
     let mut layout = builder.build(text);
-    layout.break_all_lines(None);
-    layout.align(
+    layout.set_alignment(
         parley::Alignment::Start,
         parley::AlignmentOptions::default(),
     );
+    layout.break_all_lines(None);
     layout
 }
 
@@ -1782,15 +1782,14 @@ fn synthesis_has_weight(synthesis: &parley::fontique::Synthesis) -> bool {
     synthesis.embolden()
         || synthesis
             .variation_settings()
-            .iter()
-            .any(|(tag, _)| tag.to_be_bytes() == *b"wght")
+            .any(|(tag, _)| tag.to_bytes() == *b"wght")
 }
 
 fn synthesis_has_style(synthesis: &parley::fontique::Synthesis) -> bool {
     synthesis.skew().is_some()
-        || synthesis.variation_settings().iter().any(|(tag, _)| {
+        || synthesis.variation_settings().any(|(tag, _)| {
             matches!(
-                tag.to_be_bytes(),
+                tag.to_bytes(),
                 [b'i', b't', b'a', b'l'] | [b's', b'l', b'n', b't']
             )
         })

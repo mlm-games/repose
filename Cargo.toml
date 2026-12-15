@@ -71,18 +71,18 @@ evdev = "0.13"
 
 accesskit = "0.25"
 accesskit_winit = "0.34"
-accesskit_android = { version = "0.9", features = ["embedded-dex"] }
+accesskit_android = { version = "0.10", features = ["embedded-dex"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 lyon_tessellation = "1.0"
 lyon_path = "1.0"
 proc-macro2 = "1"
 quote = "1"
-syn = { version = "2", features = ["full"] }
+syn = { version = "3", features = ["full"] }
 rlobkit-dialogs = "0.8"
 
-font-awl = "0.2"
-parley = { version = "0.11", default-features = false, features = ["std"] }
-skrifa = "0.44"
+font-awl = "0.3"
+parley = { version = "0.14", default-features = false, features = ["std"] }
+skrifa = "0.50"
 swash = "0.2"
 
 rlobkit-app-events = { version = "0.8", default-features = false }

@@ -198,75 +198,83 @@ fn create_android_a11y_adapter(
     active: Arc<AtomicBool>,
     needs_full: Arc<AtomicBool>,
 ) -> Option<accesskit_android::InjectingAdapter> {
-    use accesskit_android::jni::JavaVM;
+    use accesskit_android::jni::objects::JClass;
+    use accesskit_android::jni::{JValue, JavaVM, jni_sig, jni_str};
     use winit::platform::android::ActiveEventLoopExtAndroid;
     let app = el.android_app();
-    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) }.ok()?;
-    let mut env = vm.get_env().ok()?;
-    let fail = |env: &mut accesskit_android::jni::JNIEnv<'_>, stage: &str| {
-        let _ = env.exception_clear();
-        log::warn!("repose_platform::android: host view lookup failed at {stage}");
-    };
-    macro_rules! try_step {
-        ($env:expr, $stage:expr, $call:expr) => {
-            match $call {
-                Ok(v) => v,
-                Err(_) => {
-                    fail(&mut $env, $stage);
-                    return None;
-                }
-            }
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) };
+    vm.attach_current_thread(|env| {
+        let fail = |env: &mut accesskit_android::jni::Env<'_>, stage: &str| {
+            env.exception_clear();
+            log::warn!("repose_platform::android: host view lookup failed at {stage}");
         };
-    }
-    let activity = unsafe {
-        accesskit_android::jni::objects::JObject::from_raw(app.activity_as_ptr() as *mut _)
-    };
-    let loader = try_step!(
-        env,
-        "getClassLoader",
-        env.call_method(
-            &activity,
+        macro_rules! try_step {
+            ($env:expr, $stage:expr, $call:expr) => {
+                match $call {
+                    Ok(v) => v,
+                    Err(_) => {
+                        fail($env, $stage);
+                        return Ok(None);
+                    }
+                }
+            };
+        }
+        let activity = unsafe {
+            accesskit_android::jni::objects::JObject::from_raw(env, app.activity_as_ptr() as *mut _)
+        };
+        let loader = try_step!(
+            env,
             "getClassLoader",
-            "()Ljava/lang/ClassLoader;",
-            &[],
-        )
-    );
-    let loader = try_step!(env, "loader object", loader.l());
-    let class_name = try_step!(
-        env,
-        "new_string",
-        env.new_string("rust.rlobkit.RlobKitMainActivity")
-    );
-    let cls_obj = try_step!(
-        env,
-        "loadClass",
-        env.call_method(
-            &loader,
+            env.call_method(
+                &activity,
+                jni_str!("getClassLoader"),
+                jni_sig!("()Ljava/lang/ClassLoader;"),
+                &[],
+            )
+        );
+        let loader = try_step!(env, "loader object", loader.l());
+        let class_name = try_step!(
+            env,
+            "new_string",
+            env.new_string("rust.rlobkit.RlobKitMainActivity")
+        );
+        let cls_obj = try_step!(
+            env,
             "loadClass",
-            "(Ljava/lang/String;)Ljava/lang/Class;",
-            &[(&class_name).into()],
-        )
-    );
-    let cls_obj = try_step!(env, "class object", cls_obj.l());
-    let cls: accesskit_android::jni::objects::JClass = cls_obj.into();
-    let view_val = try_step!(
-        env,
-        "invoke accessibilityHostView",
-        env.call_static_method(cls, "accessibilityHostView", "()Landroid/view/View;", &[])
-    );
-    let view = try_step!(env, "view object", view_val.l());
-    if view.is_null() {
-        log::debug!("repose_platform::android: surface view unavailable yet");
-        return None;
-    }
-    Some(accesskit_android::InjectingAdapter::new(
-        &mut env,
-        &view,
-        AndroidActivationHandler { active, needs_full },
-        AndroidActionHandler {
-            pending_actions: actions,
-        },
-    ))
+            env.call_method(
+                &loader,
+                jni_str!("loadClass"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+                &[JValue::Object(&class_name)],
+            )
+        );
+        let cls_obj = try_step!(env, "class object", cls_obj.l());
+        let cls = try_step!(env, "cast class", env.as_cast::<JClass>(&cls_obj));
+        let view_val = try_step!(
+            env,
+            "invoke accessibilityHostView",
+            env.call_static_method(
+                &*cls,
+                jni_str!("accessibilityHostView"),
+                jni_sig!("()Landroid/view/View;"),
+                &[],
+            )
+        );
+        let view = try_step!(env, "view object", view_val.l());
+        if view.is_null() {
+            log::debug!("repose_platform::android: surface view unavailable yet");
+            return Ok(None);
+        }
+        Ok(Some(accesskit_android::InjectingAdapter::new(
+            env,
+            &view,
+            AndroidActivationHandler { active, needs_full },
+            AndroidActionHandler {
+                pending_actions: actions,
+            },
+        )))
+    })
+    .ok()?
 }
 
 /// Run an Android app with default [`AndroidOptions`].
