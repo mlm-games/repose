@@ -839,6 +839,9 @@ impl LayoutEngine {
             if explicit {
                 return None;
             }
+            if m.scroll.is_some() {
+                return None;
+            }
             let fill = if vertical {
                 m.fill_max_h.or(m.fill_max)
             } else {
@@ -847,7 +850,7 @@ impl LayoutEngine {
             if let Some(f) = fill {
                 return Some(f.clamp(0.0, 1.0));
             }
-            if m.scroll.is_some() || cur.children.len() != 1 {
+            if cur.children.len() != 1 {
                 return None;
             }
             cur_id = cur.children[0];

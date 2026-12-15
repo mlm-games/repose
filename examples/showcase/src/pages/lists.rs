@@ -107,7 +107,7 @@ pub fn screen() -> View {
                 },
                 LazyColumnConfig {
                     state: scroll,
-                    modifier: Modifier::new().fill_max_width().max_height(Dp(400.0)),
+                    modifier: Modifier::new().fill_max_width().height(Dp(400.0)),
                     ..Default::default()
                 },
             )
@@ -143,7 +143,7 @@ pub fn screen() -> View {
                 },
                 LazyColumnConfig {
                     state: hetero_scroll,
-                    modifier: Modifier::new().fill_max_width().max_height(Dp(400.0)),
+                    modifier: Modifier::new().fill_max_width().height(Dp(400.0)),
                     ..Default::default()
                 },
             )

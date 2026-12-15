@@ -127,7 +127,7 @@ pub fn SectionWith(title: &str, subtitle: Option<&str>, body: View) -> View {
             || {
                 Column(
                     Modifier::new()
-                        .fill_max_size()
+                        .fill_max_width()
                         .align_items(AlignItems::STRETCH),
                 )
                 .child(body)
