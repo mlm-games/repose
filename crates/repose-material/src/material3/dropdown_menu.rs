@@ -1449,10 +1449,7 @@ mod tests {
                         state.clone(),
                         Modifier::new().fill_max_width(),
                         Modifier::new(),
-                        vec![DropdownMenuEntry::Item(DropdownMenuItem::new(
-                            "One",
-                            || {},
-                        ))],
+                        vec![DropdownMenuEntry::Item(DropdownMenuItem::new("One", || {}))],
                         DropdownMenuConfig::default(),
                     ),
                 ))
