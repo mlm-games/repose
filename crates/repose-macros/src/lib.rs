@@ -1,7 +1,7 @@
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::{
-    Expr, Ident, braced,
+    Expr, Ident, Token, braced,
     parse::{Parse, ParseStream},
 };
 
