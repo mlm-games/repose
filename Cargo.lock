@@ -208,7 +208,7 @@ checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 
 [[package]]
 name = "android_counter"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "anyhow",
  "log",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "animation_demo"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "anyhow",
  "env_logger",
@@ -3442,7 +3442,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "repose-app"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "log",
  "repose-core",
@@ -3453,7 +3453,7 @@ dependencies = [
 
 [[package]]
 name = "repose-canvas"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "lyon_path",
  "lyon_tessellation",
@@ -3463,7 +3463,7 @@ dependencies = [
 
 [[package]]
 name = "repose-core"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "accesskit",
  "log",
@@ -3477,7 +3477,7 @@ dependencies = [
 
 [[package]]
 name = "repose-devtools"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "repose-core",
  "web-time",
@@ -3486,7 +3486,7 @@ dependencies = [
 
 [[package]]
 name = "repose-docking"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "repose-core",
  "repose-ui",
@@ -3496,7 +3496,7 @@ dependencies = [
 
 [[package]]
 name = "repose-macros"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3505,7 +3505,7 @@ dependencies = [
 
 [[package]]
 name = "repose-material"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "repose-canvas",
  "repose-core",
@@ -3518,7 +3518,7 @@ dependencies = [
 
 [[package]]
 name = "repose-navigation"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "log",
  "repose-core",
@@ -3529,7 +3529,7 @@ dependencies = [
 
 [[package]]
 name = "repose-platform"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "accesskit",
  "accesskit_android",
@@ -3566,7 +3566,7 @@ dependencies = [
 
 [[package]]
 name = "repose-render-wgpu"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3590,7 +3590,7 @@ dependencies = [
 
 [[package]]
 name = "repose-text"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "font-awl",
  "js-sys",
@@ -3608,7 +3608,7 @@ dependencies = [
 
 [[package]]
 name = "repose-tree"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "log",
  "rapidhash",
@@ -3621,7 +3621,7 @@ dependencies = [
 
 [[package]]
 name = "repose-ui"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "log",
  "repose-core",
@@ -3636,7 +3636,7 @@ dependencies = [
 
 [[package]]
 name = "repose-ui-test"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "pollster 1.0.1",
  "repose-app",
@@ -3909,7 +3909,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "showcase"
-version = "0.39.56"
+version = "0.39.57"
 dependencies = [
  "anyhow",
  "bytemuck",
