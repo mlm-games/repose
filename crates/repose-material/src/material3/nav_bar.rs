@@ -211,7 +211,7 @@ pub fn NavigationBar(
                         .propagate_min_constraints(true)
                         .on_size_changed({
                             let w = item_width.clone();
-                            move |size| w.set_neq(size.x)
+                            move |size| w.set_neq(Px(size.x).to_dp().0)
                         })
                         .semantics(
                             Semantics::new(Role::Tab)

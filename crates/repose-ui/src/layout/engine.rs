@@ -235,6 +235,12 @@ impl LayoutEngine {
         let px = |v: Dp| v.to_px().0;
         let font_px = |s: Sp| s.to_px().0;
 
+        for node_id in &self.tree.removed_ids {
+            if let Some(vid) = self.view_ids.get(node_id) {
+                self.prev_observed_rects.remove(vid);
+            }
+        }
+
         // 3. Sync Taffy
         // 3a. Sync scope-internal TaffyTrees first
         self.sync_scope_trees(&font_px);

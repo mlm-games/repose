@@ -1331,7 +1331,7 @@ where
             let viewport_w = viewport_w.clone();
             move |size| {
                 if size.x.is_finite() {
-                    viewport_w.set_neq(size.x);
+                    viewport_w.set_neq(Px(size.x).to_dp().0);
                 }
             }
         })

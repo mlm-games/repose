@@ -267,12 +267,7 @@ pub fn DropdownMenu(
     let trigger = Box(Modifier::new().on_globally_positioned({
         let tr = trigger_rect.clone();
         move |rect| {
-            let rect = repose_core::Rect {
-                x: repose_core::Px(rect.x).to_dp().0,
-                y: repose_core::Px(rect.y).to_dp().0,
-                w: repose_core::Px(rect.w).to_dp().0,
-                h: repose_core::Px(rect.h).to_dp().0,
-            };
+            let rect = super::util::rect_px_to_dp(rect);
             let changed = tr.borrow().as_ref() != Some(&rect);
             if changed {
                 *tr.borrow_mut() = Some(rect);
@@ -455,6 +450,7 @@ pub fn DropdownMenu(
                         .transform_origin(pivot_x, transform_origin_y);
                     let popup_size = root_popup_size.clone();
                     menu_modifier = menu_modifier.on_size_changed(move |size| {
+                        let size = super::util::measured_size_dp(size);
                         if *popup_size.borrow() != size {
                             *popup_size.borrow_mut() = size;
                             request_frame();
@@ -844,12 +840,7 @@ fn render_dropdown_submenu(
             let parent = parent.clone();
             let text = sub.text.clone();
             move |rect| {
-                let rect = repose_core::Rect {
-                    x: repose_core::Px(rect.x).to_dp().0,
-                    y: repose_core::Px(rect.y).to_dp().0,
-                    w: repose_core::Px(rect.w).to_dp().0,
-                    h: repose_core::Px(rect.h).to_dp().0,
-                };
+                let rect = super::util::rect_px_to_dp(rect);
                 if parent.anchor_rects.borrow().get(&text) != Some(&rect) {
                     parent.anchor_rects.borrow_mut().insert(text.clone(), rect);
                     request_frame();
@@ -863,12 +854,7 @@ fn render_dropdown_submenu(
             let parent = parent.clone();
             let text = sub.text.clone();
             move |rect| {
-                let rect = repose_core::Rect {
-                    x: repose_core::Px(rect.x).to_dp().0,
-                    y: repose_core::Px(rect.y).to_dp().0,
-                    w: repose_core::Px(rect.w).to_dp().0,
-                    h: repose_core::Px(rect.h).to_dp().0,
-                };
+                let rect = super::util::rect_px_to_dp(rect);
                 parent.anchor_rects.borrow_mut().insert(text.clone(), rect);
                 request_frame();
             }
@@ -1007,9 +993,10 @@ fn render_dropdown_submenu(
                         );
                     })
                     .on_size_changed(move |size| {
+                        let width = Px(size.x).to_dp().0;
                         let mut widths = popup_widths.borrow_mut();
-                        if widths.get(&popup_width_text) != Some(&size.x) {
-                            widths.insert(popup_width_text.clone(), size.x);
+                        if widths.get(&popup_width_text) != Some(&width) {
+                            widths.insert(popup_width_text.clone(), width);
                             drop(widths);
                             request_frame();
                         }
@@ -1085,12 +1072,7 @@ fn render_dropdown_submenu(
         let parent = parent.clone();
         let text = sub.text.clone();
         move |rect| {
-            let rect = repose_core::Rect {
-                x: repose_core::Px(rect.x).to_dp().0,
-                y: repose_core::Px(rect.y).to_dp().0,
-                w: repose_core::Px(rect.w).to_dp().0,
-                h: repose_core::Px(rect.h).to_dp().0,
-            };
+            let rect = super::util::rect_px_to_dp(rect);
             if parent.anchor_rects.borrow().get(&text) != Some(&rect) {
                 parent.anchor_rects.borrow_mut().insert(text.clone(), rect);
                 request_frame();

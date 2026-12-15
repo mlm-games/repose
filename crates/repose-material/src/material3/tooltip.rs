@@ -698,12 +698,7 @@ fn tooltip_box_impl(
     let trigger = Box(Modifier::new().on_globally_positioned({
         let anchor_rect = anchor_rect.clone();
         move |rect| {
-            let rect = repose_core::Rect {
-                x: repose_core::Px(rect.x).to_dp().0,
-                y: repose_core::Px(rect.y).to_dp().0,
-                w: repose_core::Px(rect.w).to_dp().0,
-                h: repose_core::Px(rect.h).to_dp().0,
-            };
+            let rect = super::util::rect_px_to_dp(rect);
             let mut slot = anchor_rect.borrow_mut();
             if *slot != Some(rect) {
                 *slot = Some(rect);
@@ -869,6 +864,7 @@ fn tooltip_box_impl(
                         let caret = tooltip_caret(&config, container, side, real, anchor, win_w);
                         let popup_size = popup_size.clone();
                         let body = Box(Modifier::new().on_size_changed(move |s| {
+                            let s = super::util::measured_size_dp(s);
                             let mut slot = popup_size.borrow_mut();
                             if *slot != s {
                                 *slot = s;

@@ -3118,6 +3118,48 @@ fn weight_without_fill_keeps_the_intrinsic_basis() {
 }
 
 #[test]
+fn layout_callbacks_report_physical_pixels_and_distinguish_moves_from_resizes() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let positions = Rc::new(RefCell::new(Vec::new()));
+    let sizes = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = make_engine();
+    locals::with_density(locals::Density { scale: 2.0 }, || {
+        for (x, w) in [(3.0, 20.0), (3.0, 20.0), (7.0, 20.0), (7.0, 24.0)] {
+            let positions = positions.clone();
+            let sizes = sizes.clone();
+            let root = Column(Modifier::new()).child(RBox(
+                Modifier::new()
+                    .size(Dp(w), Dp(10.0))
+                    .offset(Dp(x), Dp(4.0))
+                    .repaint_boundary()
+                    .on_globally_positioned(move |r| {
+                        positions.borrow_mut().push((r.x, r.y, r.w, r.h))
+                    })
+                    .on_size_changed(move |s| sizes.borrow_mut().push((s.x, s.y))),
+            ));
+            engine.layout_frame(
+                &root,
+                (200, 100),
+                &HashMap::new(),
+                &Interactions::default(),
+                None,
+            );
+        }
+    });
+    assert_eq!(
+        *positions.borrow(),
+        [
+            (6.0, 8.0, 40.0, 20.0),
+            (14.0, 8.0, 40.0, 20.0),
+            (14.0, 8.0, 48.0, 20.0)
+        ]
+    );
+    assert_eq!(*sizes.borrow(), [(40.0, 20.0), (48.0, 20.0)]);
+}
+
+#[test]
 fn explicit_size_clamps_to_tight_parent() {
     let root = Row(Modifier::new().size(Dp(200.0), Dp(40.0))).child((
         RBox(
