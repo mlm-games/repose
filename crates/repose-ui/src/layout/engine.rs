@@ -878,6 +878,61 @@ impl LayoutEngine {
                     .unwrap_or_else(|| p.to_px().0);
             }
         }
+        if let Some(node) = self.tree.get(node_id)
+            && !matches!(node.modifier.position_type, Some(PositionType::Absolute))
+            && !node.modifier.match_parent_size
+            && node.modifier.layout_offset.is_none()
+            && node.modifier.absolute_layout_offset.is_none()
+            && node.modifier.padding_from_baseline.is_none()
+            && node.modifier.baseline_align.is_none()
+            && self.baseline_shift_for(node_id).is_none()
+            && let Some(parent_id) = node.parent
+            && let Some(parent) = self.tree.get(parent_id)
+        {
+            let mut exempt_w = false;
+            let mut exempt_h = false;
+            let mut cur = Some(parent_id);
+            while let Some(pid) = cur {
+                let Some(p) = self.tree.get(pid) else {
+                    break;
+                };
+                if let Some(scroll) = &p.modifier.scroll {
+                    match scroll.axis() {
+                        ScrollAxis::Vertical => exempt_h = true,
+                        ScrollAxis::Horizontal => exempt_w = true,
+                        ScrollAxis::Both => {
+                            exempt_w = true;
+                            exempt_h = true;
+                        }
+                    }
+                }
+                cur = p.parent;
+            }
+            if !(exempt_w && exempt_h) {
+                let pl = self.raw_layout_for_node(parent_id);
+                let pm = &parent.modifier;
+                let (pad_r, pad_b) = if let Some(pv) = pm.padding_values {
+                    (pv.right.to_px().0, pv.bottom.to_px().0)
+                } else if let Some(p) = pm.padding {
+                    let v = p.to_px().0;
+                    (v, v)
+                } else {
+                    (0.0, 0.0)
+                };
+                if !exempt_w {
+                    let avail = (pl.size.width - pad_r - l.location.x).max(0.0);
+                    if l.size.width > avail {
+                        l.size.width = avail;
+                    }
+                }
+                if !exempt_h {
+                    let avail = (pl.size.height - pad_b - l.location.y).max(0.0);
+                    if l.size.height > avail {
+                        l.size.height = avail;
+                    }
+                }
+            }
+        }
         l
     }
 

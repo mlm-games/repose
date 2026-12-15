@@ -1020,10 +1020,11 @@ pub struct Modifier {
     /// Called when the element is long-pressed.
     pub on_long_click: Option<Rc<dyn Fn()>>,
     /// Called when the element's global position changes after layout.
-    /// Provides the element's rect in window coordinates.
+    /// Provides the element's rect in window coordinates, in px
+    /// (Compose `LayoutCoordinates` are px).
     pub on_globally_positioned: Option<Rc<dyn Fn(crate::Rect)>>,
     /// Called when the element's size changes after layout.
-    /// Provides the new size.
+    /// Provides the new size, in px.
     pub on_size_changed: Option<Rc<dyn Fn(crate::Vec2)>>,
     /// Called when a key event is received while this element is focused.
     /// Return `true` to consume the event. This is the normal handler.

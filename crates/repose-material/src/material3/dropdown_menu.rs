@@ -267,6 +267,12 @@ pub fn DropdownMenu(
     let trigger = Box(Modifier::new().on_globally_positioned({
         let tr = trigger_rect.clone();
         move |rect| {
+            let rect = repose_core::Rect {
+                x: repose_core::Px(rect.x).to_dp().0,
+                y: repose_core::Px(rect.y).to_dp().0,
+                w: repose_core::Px(rect.w).to_dp().0,
+                h: repose_core::Px(rect.h).to_dp().0,
+            };
             let changed = tr.borrow().as_ref() != Some(&rect);
             if changed {
                 *tr.borrow_mut() = Some(rect);
@@ -838,6 +844,12 @@ fn render_dropdown_submenu(
             let parent = parent.clone();
             let text = sub.text.clone();
             move |rect| {
+                let rect = repose_core::Rect {
+                    x: repose_core::Px(rect.x).to_dp().0,
+                    y: repose_core::Px(rect.y).to_dp().0,
+                    w: repose_core::Px(rect.w).to_dp().0,
+                    h: repose_core::Px(rect.h).to_dp().0,
+                };
                 if parent.anchor_rects.borrow().get(&text) != Some(&rect) {
                     parent.anchor_rects.borrow_mut().insert(text.clone(), rect);
                     request_frame();
@@ -851,6 +863,12 @@ fn render_dropdown_submenu(
             let parent = parent.clone();
             let text = sub.text.clone();
             move |rect| {
+                let rect = repose_core::Rect {
+                    x: repose_core::Px(rect.x).to_dp().0,
+                    y: repose_core::Px(rect.y).to_dp().0,
+                    w: repose_core::Px(rect.w).to_dp().0,
+                    h: repose_core::Px(rect.h).to_dp().0,
+                };
                 parent.anchor_rects.borrow_mut().insert(text.clone(), rect);
                 request_frame();
             }
@@ -1067,6 +1085,12 @@ fn render_dropdown_submenu(
         let parent = parent.clone();
         let text = sub.text.clone();
         move |rect| {
+            let rect = repose_core::Rect {
+                x: repose_core::Px(rect.x).to_dp().0,
+                y: repose_core::Px(rect.y).to_dp().0,
+                w: repose_core::Px(rect.w).to_dp().0,
+                h: repose_core::Px(rect.h).to_dp().0,
+            };
             if parent.anchor_rects.borrow().get(&text) != Some(&rect) {
                 parent.anchor_rects.borrow_mut().insert(text.clone(), rect);
                 request_frame();

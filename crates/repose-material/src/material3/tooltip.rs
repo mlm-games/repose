@@ -698,6 +698,12 @@ fn tooltip_box_impl(
     let trigger = Box(Modifier::new().on_globally_positioned({
         let anchor_rect = anchor_rect.clone();
         move |rect| {
+            let rect = repose_core::Rect {
+                x: repose_core::Px(rect.x).to_dp().0,
+                y: repose_core::Px(rect.y).to_dp().0,
+                w: repose_core::Px(rect.w).to_dp().0,
+                h: repose_core::Px(rect.h).to_dp().0,
+            };
             let mut slot = anchor_rect.borrow_mut();
             if *slot != Some(rect) {
                 *slot = Some(rect);

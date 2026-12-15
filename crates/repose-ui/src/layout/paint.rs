@@ -1236,12 +1236,7 @@ impl LayoutEngine {
             if (modifier.on_globally_positioned.is_some() || modifier.on_size_changed.is_some())
                 && !self.suppress_position_callbacks
             {
-                let observed = repose_core::Rect {
-                    x: px_to_dp(Px(rect.x)).0,
-                    y: px_to_dp(Px(rect.y)).0,
-                    w: px_to_dp(Px(rect.w)).0,
-                    h: px_to_dp(Px(rect.h)).0,
-                };
+                let observed = rect;
                 if let Some(callback) = &modifier.on_globally_positioned
                     && self.prev_observed_rects.get(&view_id).copied() != Some(observed)
                 {
@@ -2917,37 +2912,32 @@ impl LayoutEngine {
         }
 
         // Fire on_globally_positioned / on_size_changed if position/size changed.
-        // Taffy/paint work in px; callbacks observe Dp magnitudes.
+        // Callbacks observe px (Compose LayoutCoordinates are px).
         let view_id_for_pos = view_id;
-        let dp_rect = repose_core::Rect {
-            x: px_to_dp(Px(rect.x)).0,
-            y: px_to_dp(Px(rect.y)).0,
-            w: px_to_dp(Px(rect.w)).0,
-            h: px_to_dp(Px(rect.h)).0,
-        };
+        let observed = rect;
         if let Some(cb) = &modifier.on_globally_positioned
             && !self.suppress_position_callbacks
         {
             let prev = self.prev_observed_rects.get(&view_id_for_pos).copied();
-            if prev != Some(dp_rect) {
-                cb(dp_rect);
+            if prev != Some(observed) {
+                cb(observed);
             }
         }
         if let Some(cb) = &modifier.on_size_changed
             && !self.suppress_position_callbacks
         {
             let prev = self.prev_observed_rects.get(&view_id_for_pos).copied();
-            if prev.map(|r| (r.w, r.h)) != Some((dp_rect.w, dp_rect.h)) {
+            if prev.map(|r| (r.w, r.h)) != Some((observed.w, observed.h)) {
                 cb(Vec2 {
-                    x: dp_rect.w,
-                    y: dp_rect.h,
+                    x: observed.w,
+                    y: observed.h,
                 });
             }
         }
         if (modifier.on_globally_positioned.is_some() || modifier.on_size_changed.is_some())
             && !self.suppress_position_callbacks
         {
-            self.prev_observed_rects.insert(view_id_for_pos, dp_rect);
+            self.prev_observed_rects.insert(view_id_for_pos, observed);
         }
 
         // Children

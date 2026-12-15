@@ -3118,6 +3118,30 @@ fn weight_without_fill_keeps_the_intrinsic_basis() {
 }
 
 #[test]
+fn explicit_size_clamps_to_tight_parent() {
+    let root = Row(Modifier::new().size(Dp(200.0), Dp(40.0))).child((
+        RBox(Modifier::new().size(Dp(150.0), Dp(20.0)).background(Color::from_rgb(255, 0, 0))),
+        RBox(Modifier::new().size(Dp(150.0), Dp(20.0)).background(Color::from_rgb(0, 0, 255))),
+    ));
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (200, 40),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let widths: Vec<f32> = scene
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            SceneNode::Rect { rect, .. } => Some(rect.w),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(widths, vec![150.0, 50.0]);
+}
+
+#[test]
 fn weighted_text_keeps_its_intrinsic_cross_size() {
     let root = Row(Modifier::new().size(Dp(300.0), Dp(10.0))).child(
         Text("Package name")

@@ -961,8 +961,12 @@ pub fn SearchBarInputField(
 fn track_collapsed_layout(state: &Rc<SearchBarState>) -> Modifier {
     let s = state.clone();
     Modifier::new().on_globally_positioned(move |rect| {
-        s.collapsed_layout_rect
-            .set((rect.x, rect.y, rect.w, rect.h));
+        s.collapsed_layout_rect.set((
+            repose_core::Px(rect.x).to_dp().0,
+            repose_core::Px(rect.y).to_dp().0,
+            repose_core::Px(rect.w).to_dp().0,
+            repose_core::Px(rect.h).to_dp().0,
+        ));
     })
 }
 
