@@ -517,6 +517,10 @@ mod tests {
                 SceneNode::Ellipse {
                     brush: repose_core::Brush::Solid(color),
                     ..
+                }
+                | SceneNode::Rect {
+                    brush: repose_core::Brush::Solid(color),
+                    ..
                 } => Some(color.3),
                 _ => None,
             })
@@ -557,6 +561,10 @@ mod tests {
                 .iter()
                 .filter_map(|node| match node {
                     SceneNode::Ellipse {
+                        brush: repose_core::Brush::Solid(color),
+                        ..
+                    }
+                    | SceneNode::Rect {
                         brush: repose_core::Brush::Solid(color),
                         ..
                     } => Some(color.3),
