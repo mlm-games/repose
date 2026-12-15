@@ -499,7 +499,8 @@ impl LayoutEngine {
         let node_tid = *taffy_map.get(&node_id)?;
         let nl = taffy.layout(node_tid).ok()?;
         for &child in node.children.iter() {
-            if let Some(b) = Self::subtree_first_baseline(tree, taffy, taffy_map, baseline_map, child)
+            if let Some(b) =
+                Self::subtree_first_baseline(tree, taffy, taffy_map, baseline_map, child)
                 && let Some(&ctid) = taffy_map.get(&child)
                 && let Ok(cl) = taffy.layout(ctid)
             {
@@ -626,7 +627,11 @@ impl LayoutEngine {
             let Ok(pl) = taffy.layout(parent_tid) else {
                 continue;
             };
-            let main = if vertical { pl.size.height } else { pl.size.width };
+            let main = if vertical {
+                pl.size.height
+            } else {
+                pl.size.width
+            };
             if main <= 0.0 || !main.is_finite() {
                 continue;
             }
@@ -653,7 +658,11 @@ impl LayoutEngine {
                 if let Some(&ctid) = taffy_map.get(&cid)
                     && let Ok(cl) = taffy.layout(ctid)
                 {
-                    fixed += if vertical { cl.size.height } else { cl.size.width };
+                    fixed += if vertical {
+                        cl.size.height
+                    } else {
+                        cl.size.width
+                    };
                 }
             }
             let avail = (main - fixed).max(0.0);
@@ -664,7 +673,11 @@ impl LayoutEngine {
                 let Ok(cl) = taffy.layout(ctid) else {
                     continue;
                 };
-                let cur = if vertical { cl.size.height } else { cl.size.width };
+                let cur = if vertical {
+                    cl.size.height
+                } else {
+                    cl.size.width
+                };
                 let desired = match weighted.iter().find(|(id, _, _)| *id == cid) {
                     Some((_, w, fill)) => {
                         let share = avail * w / total_w;

@@ -360,7 +360,9 @@ pub fn hit_test_disabled_clickable_above(frame: &Frame, position: Vec2, target_i
     order[..target_pos].iter().any(|&index| {
         let hit = &frame.hit_regions[index];
         hit.disabled
-            && (hit.on_click.is_some() || hit.on_double_click.is_some() || hit.on_long_click.is_some())
+            && (hit.on_click.is_some()
+                || hit.on_double_click.is_some()
+                || hit.on_long_click.is_some())
     })
 }
 

@@ -5222,7 +5222,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::R8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
-            texture_binding_view_dimension: None,
+                texture_binding_view_dimension: None,
             });
             let view_y = tex_y.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -5239,7 +5239,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::Rg8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
-            texture_binding_view_dimension: None,
+                texture_binding_view_dimension: None,
             });
             let view_uv = tex_uv.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -5466,7 +5466,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::R16Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
-            texture_binding_view_dimension: None,
+                texture_binding_view_dimension: None,
             });
             let view_y = tex_y.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -5483,7 +5483,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::Rg16Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
-            texture_binding_view_dimension: None,
+                texture_binding_view_dimension: None,
             });
             let view_uv = tex_uv.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -6593,7 +6593,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::Rgba16Float,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
-            texture_binding_view_dimension: None,
+                texture_binding_view_dimension: None,
             });
             let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
             self.ws_msaa_bytes = texture_storage_bytes_with_samples(
@@ -8263,7 +8263,7 @@ fn glyph_atlas_texture(
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
-            texture_binding_view_dimension: None,
+        texture_binding_view_dimension: None,
     })
 }
 

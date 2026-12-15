@@ -97,8 +97,8 @@ impl TapState {
         let Some(press_id) = self.active.get(&touch).map(|p| p.id) else {
             return;
         };
-        let outside = enabled(frame, press_id)
-            .is_none_or(|hit| !within_extended_bounds(hit, pos, scale));
+        let outside =
+            enabled(frame, press_id).is_none_or(|hit| !within_extended_bounds(hit, pos, scale));
         if outside {
             self.cancel(touch);
             return;

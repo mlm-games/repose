@@ -632,7 +632,9 @@ impl LayoutEngine {
                 || pm.size.is_some_and(|s| s.height.is_finite())
                 || pm.intrinsic_height.is_some()
                 || pm.fit_content_height.is_some()
-                || pm.required_size.is_some_and(|s| s.width.0.is_finite() && s.height.0.is_finite()))
+                || pm
+                    .required_size
+                    .is_some_and(|s| s.width.0.is_finite() && s.height.0.is_finite()))
         } else {
             if pm.offset_left.is_some() && pm.offset_right.is_some() {
                 return false;
@@ -643,7 +645,9 @@ impl LayoutEngine {
                 || pm.size.is_some_and(|s| s.width.is_finite())
                 || pm.intrinsic_width.is_some()
                 || pm.fit_content_width.is_some()
-                || pm.required_size.is_some_and(|s| s.width.0.is_finite() && s.height.0.is_finite()))
+                || pm
+                    .required_size
+                    .is_some_and(|s| s.width.0.is_finite() && s.height.0.is_finite()))
         }
     }
 
@@ -702,12 +706,10 @@ impl LayoutEngine {
         // children's flex bases (zero for weighted children), collapsing them.
         if node.modifier.scroll.is_none()
             && node.children.iter().any(|child_id| {
-                self.tree
-                    .get(*child_id)
-                    .is_some_and(|child| {
-                        child.modifier.weight_value.is_some()
-                            || child.modifier.flex_grow.is_some_and(|g| g > 0.0)
-                    })
+                self.tree.get(*child_id).is_some_and(|child| {
+                    child.modifier.weight_value.is_some()
+                        || child.modifier.flex_grow.is_some_and(|g| g > 0.0)
+                })
             })
         {
             match s.flex_direction {
@@ -1141,10 +1143,14 @@ impl LayoutEngine {
                 s.size.width = length(v + add);
             }
             if m.required_size.is_some() {
-                if let taffy::style::ExpandedLengthPercentageAuto::Length(v) = s.min_size.width.expand() {
+                if let taffy::style::ExpandedLengthPercentageAuto::Length(v) =
+                    s.min_size.width.expand()
+                {
                     s.min_size.width = length(v + add);
                 }
-                if let taffy::style::ExpandedLengthPercentageAuto::Length(v) = s.max_size.width.expand() {
+                if let taffy::style::ExpandedLengthPercentageAuto::Length(v) =
+                    s.max_size.width.expand()
+                {
                     s.max_size.width = length(v + add);
                 }
             }
@@ -1155,10 +1161,14 @@ impl LayoutEngine {
                 s.size.height = length(v + add);
             }
             if m.required_size.is_some() {
-                if let taffy::style::ExpandedLengthPercentageAuto::Length(v) = s.min_size.height.expand() {
+                if let taffy::style::ExpandedLengthPercentageAuto::Length(v) =
+                    s.min_size.height.expand()
+                {
                     s.min_size.height = length(v + add);
                 }
-                if let taffy::style::ExpandedLengthPercentageAuto::Length(v) = s.max_size.height.expand() {
+                if let taffy::style::ExpandedLengthPercentageAuto::Length(v) =
+                    s.max_size.height.expand()
+                {
                     s.max_size.height = length(v + add);
                 }
             }

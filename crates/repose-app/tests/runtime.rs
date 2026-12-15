@@ -456,7 +456,11 @@ fn drag_inside_bounds_clicks_beyond_slop() {
         rt.poll_gesture_timers();
         std::thread::sleep(web_time::Duration::from_millis(350));
         rt.poll_gesture_timers();
-        assert_eq!(*clicks.borrow(), 1, "a {drag}px drag inside bounds still clicks");
+        assert_eq!(
+            *clicks.borrow(),
+            1,
+            "a {drag}px drag inside bounds still clicks"
+        );
         assert_eq!(result.clicked_id, Some(BTN_ID));
     }
     let mut rt = ReposeRuntime::new();
@@ -503,8 +507,16 @@ fn double_tap_beyond_slop_is_a_double_tap() {
     rt.poll_gesture_timers();
     std::thread::sleep(web_time::Duration::from_millis(350));
     rt.poll_gesture_timers();
-    assert_eq!(*doubles.borrow(), 1, "taps 80px apart still form a double tap");
-    assert_eq!(*clicks.borrow(), 0, "the double tap replaces both single clicks");
+    assert_eq!(
+        *doubles.borrow(),
+        1,
+        "taps 80px apart still form a double tap"
+    );
+    assert_eq!(
+        *clicks.borrow(),
+        0,
+        "the double tap replaces both single clicks"
+    );
 }
 
 /// Drags that stay inside the bounds do not cancel the tap in Compose, so
@@ -537,7 +549,11 @@ fn dragging_twice_inside_bounds_is_a_double_tap() {
         1,
         "in-bounds drags compose into a double tap like plain taps"
     );
-    assert_eq!(*clicks.borrow(), 0, "the double tap replaces both single clicks");
+    assert_eq!(
+        *clicks.borrow(),
+        0,
+        "the double tap replaces both single clicks"
+    );
 }
 
 #[test]

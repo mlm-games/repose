@@ -176,12 +176,7 @@ fn split_button_impl(
         .then(config.modifier);
     with_content_color(fg, || {
         repose_core::locals::with_text_style(
-            super::util::role_text_style(
-                theme().typography.label_large,
-                500,
-                Sp(20.0),
-                Sp(0.1),
-            ),
+            super::util::role_text_style(theme().typography.label_large, 500, Sp(20.0), Sp(0.1)),
             || Box(m).child(content()),
         )
     })

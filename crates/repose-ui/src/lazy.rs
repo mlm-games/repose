@@ -849,7 +849,9 @@ fn subtree_has_fill_parent(view: &View, axis: ScrollAxis) -> bool {
     {
         return true;
     }
-    view.children.iter().any(|c| subtree_has_fill_parent(c, axis))
+    view.children
+        .iter()
+        .any(|c| subtree_has_fill_parent(c, axis))
 }
 
 fn measured_item_modifier() -> Modifier {
@@ -1195,7 +1197,10 @@ where
         children.push(crate::Box(
             Modifier::new()
                 .fill_max_width()
-                .height(Dp(Px(viewport_height_px - content_height_px).to_dp().0.max(0.0))),
+                .height(Dp(Px(viewport_height_px - content_height_px)
+                    .to_dp()
+                    .0
+                    .max(0.0))),
         ));
     }
 
@@ -1473,11 +1478,9 @@ where
     let mut children: Vec<View> = Vec::new();
 
     if reverse_layout && viewport_width_px > 0.0 && content_width_px < viewport_width_px {
-        children.push(crate::Box(
-            Modifier::new()
-                .fill_max_height()
-                .width(Dp(Px(viewport_width_px - content_width_px).to_dp().0.max(0.0))),
-        ));
+        children.push(crate::Box(Modifier::new().fill_max_height().width(Dp(
+            Px(viewport_width_px - content_width_px).to_dp().0.max(0.0),
+        ))));
     }
 
     let left_padding_dp = Px(padding_left_px).to_dp().0.max(0.0);
@@ -1811,11 +1814,9 @@ where
     let mut children = Vec::new();
 
     if reverse_layout && viewport_width_px > 0.0 && content_width_px < viewport_width_px {
-        children.push(crate::Box(
-            Modifier::new()
-                .fill_max_height()
-                .width(Dp(Px(viewport_width_px - content_width_px).to_dp().0.max(0.0))),
-        ));
+        children.push(crate::Box(Modifier::new().fill_max_height().width(Dp(
+            Px(viewport_width_px - content_width_px).to_dp().0.max(0.0),
+        ))));
     }
 
     let left_padding_dp = Px(padding_left_px).to_dp().0.max(0.0);

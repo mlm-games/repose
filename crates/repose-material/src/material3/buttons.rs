@@ -279,12 +279,7 @@ fn button_impl(
     m = m.then(outer_modifier);
     let content = with_content_color(content_color, || {
         repose_core::locals::with_text_style(
-            super::util::role_text_style(
-                theme().typography.label_large,
-                500,
-                Sp(20.0),
-                Sp(0.1),
-            ),
+            super::util::role_text_style(theme().typography.label_large, 500, Sp(20.0), Sp(0.1)),
             content,
         )
     });
@@ -641,15 +636,9 @@ fn toggle_button_impl(
     });
     with_content_color(fg, || {
         repose_core::locals::with_text_style(
-            super::util::role_text_style(
-                theme().typography.label_large,
-                500,
-                Sp(20.0),
-                Sp(0.1),
-            ),
-            || {
-            Box(m).child(content(checked))
-        })
+            super::util::role_text_style(theme().typography.label_large, 500, Sp(20.0), Sp(0.1)),
+            || Box(m).child(content(checked)),
+        )
     })
 }
 

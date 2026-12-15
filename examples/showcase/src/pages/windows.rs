@@ -580,7 +580,11 @@ pub fn screen(global_windows: Rc<RefCell<WindowManagerState>>) -> View {
                                 if compact {
                                     Column(modifier).child((title, dimensions))
                                 } else {
-                                    Row(modifier).child((title, Spacer().modifier(Modifier::new().weight(1.0)), dimensions))
+                                    Row(modifier).child((
+                                        title,
+                                        Spacer().modifier(Modifier::new().weight(1.0)),
+                                        dimensions,
+                                    ))
                                 }
                             })
                             .collect::<Vec<_>>(),

@@ -1236,7 +1236,7 @@ pub fn run_android_app_with_options(
                         if let Some(adapter) = &mut self.a11y_adapter {
                             if let Some(update) = self.a11y_tree.update(
                                 &frame.semantics_nodes,
-                                scale,
+                                scale.into(),
                                 self.rt.sched.focused,
                             ) {
                                 adapter.update_if_active(|| update);
