@@ -371,6 +371,43 @@ pub fn hit_region_contains(hit: &HitRegion, position: Vec2) -> bool {
         .unwrap_or_else(|| hit.rect.contains(position))
 }
 
+fn extended_contains(
+    hit: &HitRegion,
+    metadata: Option<&HitRegionMetadata>,
+    position: Vec2,
+    scale: f32,
+) -> bool {
+    let Some(metadata) = metadata else {
+        let pad_x = (48.0 * scale - hit.rect.w).max(0.0) / 2.0;
+        let pad_y = (48.0 * scale - hit.rect.h).max(0.0) / 2.0;
+        return position.x >= hit.rect.x - pad_x
+            && position.x <= hit.rect.x + hit.rect.w + pad_x
+            && position.y >= hit.rect.y - pad_y
+            && position.y <= hit.rect.y + hit.rect.h + pad_y;
+    };
+    let local = apply_matrix(metadata.world_to_local, position);
+    let r = metadata.local_rect;
+    let pad_x = (48.0 * scale - r.w).max(0.0) / 2.0;
+    let pad_y = (48.0 * scale - r.h).max(0.0) / 2.0;
+    local.x >= r.x - pad_x
+        && local.x <= r.x + r.w + pad_x
+        && local.y >= r.y - pad_y
+        && local.y <= r.y + r.h + pad_y
+}
+
+pub fn hit_region_extended_contains(hit: &HitRegion, position: Vec2, scale: f32) -> bool {
+    with_metadata(hit, |metadata| {
+        extended_contains(hit, Some(metadata), position, scale)
+    })
+    .unwrap_or_else(|| extended_contains(hit, None, position, scale))
+}
+
+impl HitRegionSnapshot {
+    pub fn extended_contains(&self, position: Vec2, scale: f32) -> bool {
+        extended_contains(&self.hit, self.metadata.as_deref(), position, scale)
+    }
+}
+
 pub fn hit_region_to_local(hit: &HitRegion, position: Vec2) -> Vec2 {
     with_metadata(hit, |metadata| to_local(hit, Some(metadata), position)).unwrap_or(position)
 }
@@ -788,6 +825,36 @@ mod tests {
         event.origin = origin;
         event.position = local;
         assert_eq!(event.position_in_window(), global);
+    }
+
+    #[test]
+    fn extended_contains_uses_local_bounds_under_transform() {
+        let mut hit = HitRegion {
+            id: 9_876_545,
+            rect: Rect {
+                x: 10.0,
+                y: 20.0,
+                w: 20.0,
+                h: 20.0,
+            },
+            ..Default::default()
+        };
+        let context = HitContext::root().with_transform(Transform {
+            scale_x: 2.0,
+            scale_y: 2.0,
+            ..Transform::identity()
+        });
+        register_hit(&mut hit, &context, None);
+        assert!(hit_region_extended_contains(
+            &hit,
+            Vec2 { x: 20.0, y: 40.0 },
+            1.0
+        ));
+        assert!(!hit_region_extended_contains(
+            &hit,
+            Vec2 { x: 0.0, y: 40.0 },
+            1.0
+        ));
     }
 
     #[test]

@@ -89,10 +89,10 @@ pub mod anim_ext;
 pub mod color_picker;
 pub(crate) mod hit_testing;
 pub use hit_testing::{
-    HitRegionSnapshot, dispatch_keyboard_action, hit_region_contains, hit_region_local_rect,
-    hit_region_pointer_coordinates, hit_region_to_local, hit_region_transformed_origin,
-    hit_region_world_rect, hit_test_disabled_clickable_above, hit_test_enabled_frame,
-    hit_test_frame, hit_test_frame_path, hit_test_frame_regions,
+    HitRegionSnapshot, dispatch_keyboard_action, hit_region_contains, hit_region_extended_contains,
+    hit_region_local_rect, hit_region_pointer_coordinates, hit_region_to_local,
+    hit_region_transformed_origin, hit_region_world_rect, hit_test_disabled_clickable_above,
+    hit_test_enabled_frame, hit_test_frame, hit_test_frame_path, hit_test_frame_regions,
 };
 pub mod layout;
 pub use layout::IntrinsicSizeMode;

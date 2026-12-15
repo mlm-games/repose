@@ -42,12 +42,7 @@ fn enabled(frame: &Frame, id: u64) -> Option<&HitRegion> {
 }
 
 fn within_extended_bounds(hit: &HitRegion, pos: Vec2, scale: f32) -> bool {
-    let pad_x = (48.0 * scale - hit.rect.w).max(0.0) / 2.0;
-    let pad_y = (48.0 * scale - hit.rect.h).max(0.0) / 2.0;
-    pos.x >= hit.rect.x - pad_x
-        && pos.x <= hit.rect.x + hit.rect.w + pad_x
-        && pos.y >= hit.rect.y - pad_y
-        && pos.y <= hit.rect.y + hit.rect.h + pad_y
+    repose_ui::hit_region_extended_contains(hit, pos, scale)
 }
 
 impl TapState {
@@ -159,7 +154,9 @@ impl ReposeRuntime {
             return;
         }
         let now = Instant::now();
-        if !within_extended_bounds(hit, pos, self.scale) {
+        if !within_extended_bounds(hit, pos, self.scale)
+            || (touch.is_none() && !repose_ui::hit_region_contains(hit, pos))
+        {
             return;
         } else if press.long_at.is_some_and(|at| now >= at)
             && let Some(long) = &hit.on_long_click
