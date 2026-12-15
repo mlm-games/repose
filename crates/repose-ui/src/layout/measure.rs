@@ -107,6 +107,9 @@ impl LayoutEngine {
             let Ok(parent_style) = taffy.style(parent_tid).cloned() else {
                 continue;
             };
+            if parent_style.flex_wrap != taffy::style::FlexWrap::NoWrap {
+                continue;
+            }
             let Ok(parent_layout) = taffy.layout(parent_tid).cloned() else {
                 continue;
             };
