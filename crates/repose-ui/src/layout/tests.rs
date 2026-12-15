@@ -3195,6 +3195,112 @@ fn explicit_size_clamps_to_tight_parent() {
 }
 
 #[test]
+fn exact_child_inside_padded_parent_clamps_at_measure_time() {
+    let root = Row(Modifier::new().size(Dp(200.0), Dp(40.0)).padding(Dp(10.0))).child((
+        RBox(
+            Modifier::new()
+                .size(Dp(150.0), Dp(20.0))
+                .background(Color::from_rgb(255, 0, 0)),
+        ),
+        RBox(
+            Modifier::new()
+                .size(Dp(150.0), Dp(20.0))
+                .background(Color::from_rgb(0, 0, 255)),
+        ),
+    ));
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (200, 40),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let rects: Vec<Rect> = scene
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            SceneNode::Rect { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rects.len(), 2);
+    assert_eq!((rects[0].w, rects[0].h), (150.0, 20.0));
+    assert_eq!((rects[1].w, rects[1].h), (30.0, 20.0));
+    assert_eq!(rects[1].x, 160.0);
+}
+
+#[test]
+fn required_size_child_overflows_instead_of_clamping() {
+    let root = Row(Modifier::new().size(Dp(200.0), Dp(40.0))).child((
+        RBox(
+            Modifier::new()
+                .required_size(Dp(150.0), Dp(20.0))
+                .background(Color::from_rgb(255, 0, 0)),
+        ),
+        RBox(
+            Modifier::new()
+                .required_size(Dp(150.0), Dp(20.0))
+                .background(Color::from_rgb(0, 0, 255)),
+        ),
+    ));
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (200, 40),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let widths: Vec<f32> = scene
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            SceneNode::Rect { rect, .. } => Some(rect.w),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(widths, vec![150.0, 150.0]);
+}
+
+#[test]
+fn exact_child_in_scroll_column_keeps_its_size() {
+    use crate::scroll::{ScrollArea, ScrollState};
+    use std::rc::Rc;
+
+    let state = ScrollState::new();
+    let root = ScrollArea(
+        Modifier::new().height(Dp(100.0)).width(Dp(200.0)),
+        Rc::new(state),
+        Column(Modifier::new())
+            .child(RBox(
+                Modifier::new().height(Dp(80.0)).background(Color::WHITE),
+            ))
+            .child(RBox(
+                Modifier::new().height(Dp(80.0)).background(Color::BLACK),
+            )),
+    );
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (200, 100),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let heights: Vec<f32> = scene
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            SceneNode::Rect { rect, .. } => Some(rect.h),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        heights.contains(&80.0),
+        "scroll content keeps exact height: {heights:?}"
+    );
+    assert_eq!(heights.iter().filter(|h| **h == 80.0).count(), 2);
+}
+
+#[test]
 fn weighted_text_keeps_its_intrinsic_cross_size() {
     let root = Row(Modifier::new().size(Dp(300.0), Dp(10.0))).child(
         Text("Package name")

@@ -26,7 +26,312 @@ pub(super) fn natural_line_height(px: f32, family: Option<&str>, weight: u16) ->
 }
 
 impl LayoutEngine {
+    fn length_value(value: taffy::LengthPercentageAuto) -> Option<f32> {
+        match value.expand() {
+            taffy::style::ExpandedLengthPercentageAuto::Length(v) if v.is_finite() => Some(v),
+            _ => None,
+        }
+    }
+
+    fn dimension_length(value: taffy::Dimension) -> Option<f32> {
+        match value.expand() {
+            taffy::style::ExpandedDimension::Length(v) if v.is_finite() => Some(v),
+            _ => None,
+        }
+    }
+
+    fn resolve_definite_sizes(
+        tree: &ViewTree,
+        taffy: &mut TaffyTree<NodeContext>,
+        taffy_map: &FxHashMap<NodeId, taffy::NodeId>,
+        active: bool,
+    ) -> bool {
+        if !active {
+            return false;
+        }
+        fn scroll_exempt(tree: &ViewTree, mut parent: Option<NodeId>, vertical: bool) -> bool {
+            while let Some(pid) = parent {
+                let Some(p) = tree.get(pid) else {
+                    return false;
+                };
+                if let Some(scroll) = &p.modifier.scroll {
+                    let axis = scroll.axis();
+                    let on_axis = if vertical {
+                        matches!(axis, ScrollAxis::Vertical | ScrollAxis::Both)
+                    } else {
+                        matches!(axis, ScrollAxis::Horizontal | ScrollAxis::Both)
+                    };
+                    if on_axis {
+                        return true;
+                    }
+                }
+                let m = &p.modifier;
+                let definite = if vertical {
+                    m.height.is_some()
+                        || m.min_height.is_some_and(|v| v.0.is_finite())
+                        || m.size.is_some_and(|s| s.height.is_finite())
+                        || m.required_size.is_some_and(|s| s.height.0.is_finite())
+                } else {
+                    m.width.is_some()
+                        || m.min_width.is_some_and(|v| v.0.is_finite())
+                        || m.size.is_some_and(|s| s.width.is_finite())
+                        || m.required_size.is_some_and(|s| s.width.0.is_finite())
+                };
+                if definite {
+                    return false;
+                }
+                parent = p.parent;
+            }
+            false
+        }
+
+        let mut changed = false;
+        let entries: Vec<(NodeId, taffy::NodeId)> =
+            taffy_map.iter().map(|(k, v)| (*k, *v)).collect();
+        for (parent_id, parent_tid) in entries {
+            let Some(parent) = tree.get(parent_id) else {
+                continue;
+            };
+            let vertical = match main_axis_vertical(&parent.kind, &parent.modifier) {
+                Some(v) => v,
+                None => continue,
+            };
+            let Ok(parent_style) = taffy.style(parent_tid).cloned() else {
+                continue;
+            };
+            let Ok(parent_layout) = taffy.layout(parent_tid).cloned() else {
+                continue;
+            };
+            let main_size = if vertical {
+                Self::dimension_length(parent_style.size.height)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .or_else(|| Self::length_value(parent_style.min_size.height))
+            } else {
+                Self::dimension_length(parent_style.size.width)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .or_else(|| Self::length_value(parent_style.min_size.width))
+            };
+            let Some(main_size) = main_size.filter(|v| v.is_finite() && *v > 0.0) else {
+                continue;
+            };
+            let main_layout = if vertical {
+                parent_layout.size.height
+            } else {
+                parent_layout.size.width
+            };
+            if !main_layout.is_finite() || main_layout <= 0.0 {
+                continue;
+            }
+            let effective_main = main_size.min(main_layout);
+            let gap_len = if vertical {
+                parent_style.gap.height
+            } else {
+                parent_style.gap.width
+            };
+            let gap = Self::length_value(gap_len).unwrap_or(0.0).max(0.0);
+            let mut sequential: Vec<(NodeId, taffy::NodeId, taffy::Style, f32, f32)> = Vec::new();
+            let mut occupied = 0.0f32;
+            for &child_id in parent.children.iter() {
+                let Some(child) = tree.get(child_id) else {
+                    continue;
+                };
+                let Some(&child_tid) = taffy_map.get(&child_id) else {
+                    continue;
+                };
+                let Ok(child_style) = taffy.style(child_tid).cloned() else {
+                    continue;
+                };
+                let Ok(child_layout) = taffy.layout(child_tid).cloned() else {
+                    continue;
+                };
+                let cur = if vertical {
+                    child_layout.size.height
+                } else {
+                    child_layout.size.width
+                };
+                let margin = if vertical {
+                    child_style.margin.top
+                } else {
+                    child_style.margin.left
+                };
+                let margin_sum = if vertical {
+                    child_style.margin.top + child_style.margin.bottom
+                } else {
+                    child_style.margin.left + child_style.margin.right
+                };
+                let margin_sum = Self::length_value(margin_sum).unwrap_or(0.0);
+                let _ = margin;
+                let remaining = (effective_main - occupied - margin_sum).max(0.0);
+                sequential.push((child_id, child_tid, child_style.clone(), cur, remaining));
+                occupied += cur + margin_sum;
+                if parent.children.len() > 1 {
+                    occupied += gap;
+                }
+            }
+            for (child_id, child_tid, child_style, cur, remaining) in sequential {
+                if cur <= remaining + 0.01 {
+                    continue;
+                }
+                let Some(child) = tree.get(child_id) else {
+                    continue;
+                };
+                let m = &child.modifier;
+                let exact = if vertical {
+                    m.size_lock_h
+                } else {
+                    m.size_lock_w
+                };
+                if !exact {
+                    continue;
+                }
+                if m.required_size.is_some() {
+                    continue;
+                }
+                if m.weight_value.is_some_and(|w| w > 0.0) {
+                    continue;
+                }
+                if matches!(m.position_type, Some(PositionType::Absolute)) || m.match_parent_size {
+                    continue;
+                }
+                if m.layout_offset.is_some()
+                    || m.absolute_layout_offset.is_some()
+                    || m.padding_from_baseline.is_some()
+                    || m.baseline_align.is_some()
+                {
+                    continue;
+                }
+                if scroll_exempt(tree, child.parent, vertical) {
+                    continue;
+                }
+                let _ = child;
+                let mut style = child_style.clone();
+                let target = remaining;
+                if vertical {
+                    if Self::dimension_length(style.size.height) != Some(target) {
+                        style.size.height = length(target);
+                    }
+                    style.flex_shrink = 0.0;
+                    if let Some(v) = Self::length_value(style.max_size.height)
+                        && v < target
+                    {
+                        style.max_size.height = length(target);
+                    }
+                    if let Some(v) = Self::length_value(style.min_size.height)
+                        && v > target
+                    {
+                        style.min_size.height = length(target);
+                    }
+                } else {
+                    if Self::dimension_length(style.size.width) != Some(target) {
+                        style.size.width = length(target);
+                    }
+                    style.flex_shrink = 0.0;
+                    if let Some(v) = Self::length_value(style.max_size.width)
+                        && v < target
+                    {
+                        style.max_size.width = length(target);
+                    }
+                    if let Some(v) = Self::length_value(style.min_size.width)
+                        && v > target
+                    {
+                        style.min_size.width = length(target);
+                    }
+                }
+                if style != child_style && taffy.set_style(child_tid, style).is_ok() {
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    fn restore_definite_sizes(
+        tree: &ViewTree,
+        taffy: &mut TaffyTree<NodeContext>,
+        taffy_map: &FxHashMap<NodeId, taffy::NodeId>,
+        px: &dyn Fn(Dp) -> f32,
+    ) -> bool {
+        let mut changed = false;
+        for (&node_id, &tid) in taffy_map.iter() {
+            let Some(node) = tree.get(node_id) else {
+                continue;
+            };
+            let m = &node.modifier;
+            let Some(parent_id) = node.parent else {
+                continue;
+            };
+            let Some(parent) = tree.get(parent_id) else {
+                continue;
+            };
+            let Some(vertical) = main_axis_vertical(&parent.kind, &parent.modifier) else {
+                continue;
+            };
+            let exact = if vertical {
+                m.size_lock_h
+            } else {
+                m.size_lock_w
+            };
+            if !exact || m.required_size.is_some() {
+                continue;
+            }
+            let Some(target_dp) = (if vertical {
+                m.height.or_else(|| m.size.map(|s| s.height))
+            } else {
+                m.width.or_else(|| m.size.map(|s| s.width))
+            }) else {
+                continue;
+            };
+            if !target_dp.0.is_finite() {
+                continue;
+            }
+            let add = if vertical {
+                px(Dp(m.outer_pad_h))
+            } else {
+                px(Dp(m.outer_pad_w))
+            };
+            let target = px(target_dp.max(Dp::ZERO)) + add;
+            let Ok(current) = taffy.style(tid).cloned() else {
+                continue;
+            };
+            let mut style = current.clone();
+            if vertical {
+                if Self::dimension_length(style.size.height) != Some(target) {
+                    style.size.height = length(target);
+                }
+                if let Some(v) = Self::length_value(style.max_size.height)
+                    && v < target
+                {
+                    style.max_size.height = length(target);
+                }
+                if let Some(v) = Self::length_value(style.min_size.height)
+                    && v > target
+                {
+                    style.min_size.height = length(target);
+                }
+            } else {
+                if Self::dimension_length(style.size.width) != Some(target) {
+                    style.size.width = length(target);
+                }
+                if let Some(v) = Self::length_value(style.max_size.width)
+                    && v < target
+                {
+                    style.max_size.width = length(target);
+                }
+                if let Some(v) = Self::length_value(style.min_size.width)
+                    && v > target
+                {
+                    style.min_size.width = length(target);
+                }
+            }
+            if style != current && taffy.set_style(tid, style).is_ok() {
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub(crate) fn run_measure_pass(
+        active: bool,
         taffy: &mut TaffyTree<NodeContext>,
         taffy_root: taffy::NodeId,
         available: taffy::geometry::Size<taffy::style::AvailableSpace>,
@@ -167,6 +472,7 @@ impl LayoutEngine {
                 },
             );
             Self::apply_baseline_shifts(tree, taffy, taffy_map, baseline_map, shifts_out);
+            let _ = Self::restore_definite_sizes(tree, taffy, taffy_map, px);
             let mut changed = Self::grow_rows_for_baseline_overflow(
                 tree,
                 taffy,
@@ -174,6 +480,7 @@ impl LayoutEngine {
                 shifts_out,
                 baseline_map,
             );
+            changed |= Self::resolve_definite_sizes(tree, taffy, taffy_map, active);
             changed |= Self::resolve_weight_shares(tree, taffy, taffy_map);
             changed |=
                 Self::resolve_baseline_padding(tree, taffy, taffy_map, baseline_map, pad_map);
@@ -206,6 +513,7 @@ impl LayoutEngine {
         }
 
         let mut st = scope_trees.remove(key)?;
+        st.definite_size_active = true;
         let root_tid = st.root_taffy_id?;
         let scope_avail = taffy::geometry::Size {
             width: match known.width {
@@ -315,6 +623,12 @@ impl LayoutEngine {
                 &st.baseline_shifts,
                 &st.baseline_map,
             );
+            changed |= Self::resolve_definite_sizes(
+                tree,
+                &mut st_taffy,
+                &st.taffy_map,
+                st.definite_size_active,
+            );
             changed |= Self::resolve_weight_shares(tree, &mut st_taffy, &st.taffy_map);
             changed |= Self::resolve_baseline_padding(
                 tree,
@@ -323,6 +637,7 @@ impl LayoutEngine {
                 &st.baseline_map,
                 &mut st.baseline_pad_map,
             );
+            let _ = Self::restore_definite_sizes(tree, &mut st_taffy, &st.taffy_map, px);
             if !changed {
                 break;
             }

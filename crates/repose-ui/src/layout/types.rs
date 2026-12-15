@@ -36,6 +36,7 @@ pub(crate) struct ScopeLayoutTree {
     pub(crate) intrinsic_cache: FxHashMap<NodeId, IntrinsicTextSize>,
     pub(crate) wrap_keys: FxHashMap<NodeId, u32>,
     pub(crate) valid: bool,
+    pub(crate) definite_size_active: bool,
     /// Measured text geometry by ViewTree NodeId, filled during measure.
     /// Consumed by the baseline-alignment post-pass (and grow pass).
     pub(crate) baseline_map: FxHashMap<NodeId, TextBaselines>,
@@ -60,6 +61,7 @@ impl ScopeLayoutTree {
             intrinsic_cache: FxHashMap::default(),
             wrap_keys: FxHashMap::default(),
             valid: false,
+            definite_size_active: false,
             baseline_map: FxHashMap::default(),
             baseline_shifts: FxHashMap::default(),
             baseline_pad_map: FxHashMap::default(),
@@ -113,6 +115,7 @@ pub struct LayoutEngine {
     pub(crate) baseline_pad_map: FxHashMap<NodeId, f32>,
     pub(crate) unbounded_height_measure: bool,
     pub(crate) suppress_position_callbacks: bool,
+    pub(crate) definite_size_active: bool,
 
     /// Last window size used for layout.
     pub(crate) last_size_px: Option<(u32, u32)>,
