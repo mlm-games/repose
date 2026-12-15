@@ -22,6 +22,7 @@ repose-ui.workspace = true
 repose-navigation.workspace = true
 repose-render-wgpu.workspace = true
 repose-devtools.workspace = true
+repose-text.workspace = true
 log = { workspace = true }
 env_logger = { workspace = true }
 anyhow = { workspace = true }
@@ -52,7 +53,6 @@ wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 gilrs = { workspace = true, optional = true }
 web-sys = { workspace = true }
-repose-text = { workspace = true }
 image = { workspace = true }
 winit = { workspace = true, features = ["rwh_05"] }
 console_error_panic_hook = { workspace = true }
