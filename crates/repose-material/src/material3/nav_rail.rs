@@ -17,18 +17,18 @@ use super::*;
 pub struct NavigationRailConfig {
     pub modifier: Modifier,
     pub container_color: Color,
+    pub content_color: Color,
     pub selected_icon_color: Color,
     pub selected_text_color: Color,
     pub unselected_icon_color: Color,
     pub unselected_text_color: Color,
     pub indicator_color: Color,
     pub width: Dp,
-    pub item_radius: Dp,
     pub indicator_opacity: f32,
     pub item_spacing: Dp,
     pub indicator_width: Dp,
     pub indicator_height: Dp,
-    pub always_show_label: bool,
+    pub window_insets: Option<repose_core::locals::WindowInsets>,
 }
 
 impl Default for NavigationRailConfig {
@@ -36,18 +36,18 @@ impl Default for NavigationRailConfig {
         Self {
             modifier: Modifier::new(),
             container_color: NavigationRailDefaults::container_color(),
+            content_color: NavigationRailDefaults::content_color(),
             selected_icon_color: NavigationRailDefaults::selected_icon_color(),
             selected_text_color: NavigationRailDefaults::selected_text_color(),
             unselected_icon_color: NavigationRailDefaults::unselected_icon_color(),
             unselected_text_color: NavigationRailDefaults::unselected_text_color(),
             indicator_color: NavigationRailDefaults::indicator_color(),
             width: NavigationRailDefaults::WIDTH,
-            item_radius: NavigationRailDefaults::ITEM_RADIUS,
             indicator_opacity: NavigationRailDefaults::ITEM_ACTIVE_INDICATOR_OPACITY,
             item_spacing: NavigationRailDefaults::ITEM_SPACING,
             indicator_width: NavigationRailDefaults::ACTIVE_INDICATOR_WIDTH,
             indicator_height: NavigationRailDefaults::ACTIVE_INDICATOR_HEIGHT,
-            always_show_label: true,
+            window_insets: None,
         }
     }
 }
@@ -55,7 +55,10 @@ impl Default for NavigationRailConfig {
 /// A destination entry inside a NavigationRail.
 pub struct NavRailItem {
     pub icon: View,
-    pub label: String,
+    pub label: Option<String>,
+    pub always_show_label: bool,
+    pub disabled_icon_color: Option<Color>,
+    pub disabled_label_color: Option<Color>,
     pub on_click: Rc<dyn Fn()>,
     pub badge: Option<View>,
     pub enabled: bool,
@@ -114,18 +117,21 @@ fn rail_top_children(
 
 fn rail_item_colors(
     config: &NavigationRailConfig,
+    item: &NavRailItem,
     selected: bool,
-    enabled: bool,
 ) -> (Color, Color) {
+    let enabled = item.enabled;
     let icon = if !enabled {
-        config.unselected_icon_color.with_alpha_f32(0.38)
+        item.disabled_icon_color
+            .unwrap_or_else(|| config.unselected_icon_color.with_alpha_f32(0.38))
     } else if selected {
         config.selected_icon_color
     } else {
         config.unselected_icon_color
     };
     let label = if !enabled {
-        config.unselected_text_color.with_alpha_f32(0.38)
+        item.disabled_label_color
+            .unwrap_or_else(|| config.unselected_text_color.with_alpha_f32(0.38))
     } else if selected {
         config.selected_text_color
     } else {
@@ -145,24 +151,50 @@ pub fn NavigationRail(
     let id = remember(|| NAVRAIL_COUNTER.fetch_add(1, Ordering::Relaxed));
     let default_effects = th.motion.default_effects;
 
-    let top_children = rail_top_children(header, fab, Dp(12.0), true);
     let mut item_views: Vec<View> = Vec::new();
 
     for (i, item) in items.into_iter().enumerate() {
         let selected = i == selected_index;
         let is_enabled = item.enabled;
 
-        let (icon_target, label_target) = rail_item_colors(&config, selected, is_enabled);
+        let (icon_target, label_target) = rail_item_colors(&config, &item, selected);
         let fg = animate_color(format!("nr_fg_{}_{}", id, i), icon_target, default_effects);
         let fg_label = animate_color(format!("nr_fl_{}_{}", id, i), label_target, default_effects);
+
+        let icon_size =
+            remember_mutable_with_key(format!("rail_icon_{}_{}", id, i), || (0.0f32, 0.0f32));
+        let (iw_px, ih_px) = *icon_size.get();
+        let has_label = item.label.is_some();
+        let icon_w = if iw_px > 0.0 {
+            Px(iw_px).to_dp()
+        } else {
+            Dp(24.0)
+        };
+        let icon_h = if ih_px > 0.0 {
+            Px(ih_px).to_dp()
+        } else {
+            Dp(24.0)
+        };
+        let ind_w = if iw_px > 0.0 {
+            icon_w + Dp(32.0)
+        } else {
+            config.indicator_width
+        };
+        let ind_h = if ih_px > 0.0 {
+            icon_h + if has_label { Dp(8.0) } else { Dp(32.0) }
+        } else {
+            config.indicator_height
+        };
         let indicator = super::nav_bar::navigation_indicator(
             &format!("nr_{id}_{i}"),
             selected,
-            config.always_show_label,
-            config.indicator_width,
-            config.indicator_height,
+            item.always_show_label,
+            ind_w,
+            ind_h,
         );
         let indicator_w = indicator.width;
+        let ind_radius = Dp(ind_w.0.min(ind_h.0) * 0.5);
+        let bg_radius = Dp(indicator_w.0.min(ind_h.0) * 0.5);
 
         let cb = item.on_click.clone();
         let nr_source: Rc<MutableInteractionSource> = item
@@ -171,95 +203,86 @@ pub fn NavigationRail(
             .map(Rc::new)
             .unwrap_or_else(|| remember(MutableInteractionSource::new));
 
-        let item_width = remember_mutable_with_key(format!("rail_w_{}_{}", id, i), || 0.0f32);
         let mut item_m = Modifier::new()
-            .fill_max_width()
+            .min_width(Dp(80.0))
             .min_height(NavigationRailDefaults::ITEM_MIN_HEIGHT)
             .propagate_min_constraints(true)
             .padding_values(PaddingValues {
-                left: Dp(4.0),
-                right: Dp(4.0),
+                left: Dp::ZERO,
+                right: Dp::ZERO,
                 top: Dp(4.0),
                 bottom: Dp(4.0),
             })
             .align_items(AlignItems::CENTER)
-            .justify_content(JustifyContent::CENTER)
-            .on_size_changed({
-                let w = item_width.clone();
-                move |size| w.set_neq(size.x)
-            })
-            .semantics(
-                Semantics::new(Role::Tab)
-                    .with_label(&item.label)
-                    .with_selected(selected),
-            );
+            .justify_content(JustifyContent::CENTER);
+        let mut sem = Semantics::new(Role::Tab).with_selected(selected);
+        if let Some(label) = &item.label {
+            sem = sem.with_label(label);
+        }
+        item_m = item_m.semantics(sem);
 
         item_m = apply_m3_clickable_without_indication(item_m, &nr_source, is_enabled, {
             let cb = cb.clone();
             move || cb()
         });
 
-        let measured_width = *item_width.get();
         let bg_m = Modifier::new()
             .absolute()
             .inset(
-                Some((Dp(24.0) - indicator_w) / 2.0),
-                Some((Dp(24.0) - config.indicator_height) / 2.0),
+                Some((icon_w - indicator_w) / 2.0),
+                Some((icon_h - ind_h) / 2.0),
                 None,
                 None,
             )
             .width(indicator_w)
-            .height(config.indicator_height)
+            .height(ind_h)
             .background(config.indicator_color)
-            .alpha(indicator.alpha)
-            .clip_rounded(config.item_radius);
+            .alpha(indicator.alpha * config.indicator_opacity)
+            .clip_rounded(bg_radius);
 
-        let dx = (Px(measured_width).to_dp() - config.indicator_width) / 2.0;
         let pill_m = Modifier::new()
             .absolute()
             .inset(
-                Some((Dp(24.0) - config.indicator_width) / 2.0),
-                Some((Dp(24.0) - config.indicator_height) / 2.0),
+                Some((icon_w - ind_w) / 2.0),
+                Some((icon_h - ind_h) / 2.0),
                 None,
                 None,
             )
-            .width(config.indicator_width)
-            .height(config.indicator_height)
-            .clip_rounded(config.item_radius)
+            .width(ind_w)
+            .height(ind_h)
+            .clip_rounded(ind_radius)
             .interaction_source(&nr_source)
             .indication(ripple(RippleConfig {
-                color: Some(th.on_surface),
+                color: Some(config.content_color),
                 bounded: true,
-                press_offset: if measured_width > 0.0 {
-                    Some(Vec2 {
-                        x: dx.to_px().0,
-                        y: 0.0,
-                    })
-                } else {
-                    None
-                },
+                press_offset: Some(Vec2 {
+                    x: (Dp(80.0).to_px().0 - ind_w.to_px().0) / 2.0,
+                    y: 0.0,
+                }),
                 ..Default::default()
             }));
 
-        item_views.push(
-            Column(item_m).child((
-                Column(Modifier::new().translate(0.0, indicator.offset)).child((
-                    Box(Modifier::new().size(Dp(24.0), Dp(24.0))).child((
-                        Box(bg_m),
-                        tint_content(item.icon, fg),
-                        Box(pill_m),
-                    )),
-                    item.badge
-                        .map(|b| {
-                            Box(Modifier::new()
-                                .absolute()
-                                .inset(None, None, None, Some(Dp(0.0))))
-                            .child(b)
-                        })
-                        .unwrap_or(Box(Modifier::new())),
-                )),
-                Box(Modifier::new().height(indicator.gap)),
-                Text(item.label)
+        let icon_view = tint_content(item.icon, fg);
+        let icon_view = match item.badge {
+            Some(b) => {
+                super::badge::BadgedBox(b, icon_view, super::badge::BadgedBoxConfig::default())
+            }
+            None => icon_view,
+        };
+        let icon_slot = Box(Modifier::new().on_size_changed({
+            let captured = icon_size.clone();
+            move |size| captured.set_neq((size.x, size.y))
+        }))
+        .child((Box(bg_m), icon_view, Box(pill_m)));
+
+        let mut content_children: Vec<View> =
+            vec![Column(Modifier::new().translate(0.0, indicator.offset)).child(icon_slot)];
+        if let Some(label) = &item.label
+            && (item.always_show_label || indicator.label_alpha > 0.0)
+        {
+            content_children.push(Box(Modifier::new().height(indicator.gap)));
+            content_children.push(
+                Text(label.clone())
                     .color(fg_label)
                     .size(th.typography.label_medium)
                     .line_height(Sp(16.0))
@@ -269,35 +292,61 @@ pub fn NavigationRail(
                             .translate(0.0, indicator.offset)
                             .alpha(indicator.label_alpha),
                     ),
-            )),
-        );
+            );
+        }
+        item_views.push(Column(item_m).with_children(content_children));
     }
 
-    Column(
-        Modifier::new()
-            .padding_values(PaddingValues {
-                top: Dp(4.0),
-                ..PaddingValues::default()
-            })
-            .min_width(config.width)
-            .fill_max_height()
-            .background(config.container_color)
-            .align_items(AlignItems::CENTER)
-            .semantics(Semantics::new(Role::Container).with_selectable_group())
-            .then(config.modifier),
-    )
-    .child((
-        Column(Modifier::new()).with_children(top_children),
-        Box(Modifier::new().flex_grow(1.0)).child(
-            Column(
-                Modifier::new()
-                    .fill_max_width()
-                    .gap(NavigationRailDefaults::ITEM_SPACING)
-                    .align_items(AlignItems::CENTER),
-            )
-            .with_children(item_views),
-        ),
-    ))
+    let insets = config.window_insets.unwrap_or_else(|| {
+        let current = locals::window_insets();
+        locals::WindowInsets {
+            top: current.top,
+            bottom: 0.0,
+            left: current.left,
+            right: 0.0,
+            ime_bottom: 0.0,
+            corner_radius: 0.0,
+        }
+    });
+    let top_pad = Dp(4.0) + Px(insets.top).to_dp();
+    let left_pad = Px(insets.left).to_dp();
+
+    let mut children: Vec<View> = Vec::new();
+    let has_top = header.is_some() || fab.is_some();
+    if let Some(h) = header {
+        children.push(Box(Modifier::new().align_self(AlignSelf::CENTER)).child(h));
+    }
+    if let Some(f) = fab {
+        children.push(Box(Modifier::new().align_self(AlignSelf::CENTER)).child(f));
+    }
+    if has_top {
+        children.push(Box(Modifier::new().fill_max_width().height(Dp(8.0))));
+    }
+    children.extend(item_views);
+
+    with_content_color(config.content_color, move || {
+        Column(
+            Modifier::new()
+                .padding_values(PaddingValues {
+                    left: left_pad,
+                    top: top_pad,
+                    bottom: Dp(4.0),
+                    right: Dp::ZERO,
+                })
+                .min_width(config.width)
+                .fill_max_height()
+                .background(config.container_color)
+                .gap(Dp(4.0))
+                .align_items(AlignItems::CENTER)
+                .semantics(
+                    Semantics::new(Role::Container)
+                        .with_selectable_group()
+                        .with_traversal_group(),
+                )
+                .then(config.modifier),
+        )
+        .with_children(children)
+    })
 }
 
 fn wide_expanded_rail(
@@ -318,7 +367,7 @@ fn wide_expanded_rail(
     for (i, item) in items.into_iter().enumerate() {
         let selected = i == selected_index;
         let is_enabled = item.enabled;
-        let (icon_target, label_target) = rail_item_colors(&config, selected, is_enabled);
+        let (icon_target, label_target) = rail_item_colors(&config, &item, selected);
         let fg_icon = animate_color(format!("wr_fi_{}_{}", id, i), icon_target, default_effects);
         let fg_label = animate_color(format!("wr_fl_{}_{}", id, i), label_target, default_effects);
         let bg = animate_color(
@@ -338,15 +387,15 @@ fn wide_expanded_rail(
             .unwrap_or_else(|| remember(MutableInteractionSource::new));
         let badge = item.badge;
         let label = item.label.clone();
+        let mut sem = Semantics::new(Role::Tab).with_selected(selected);
+        if let Some(l) = &label {
+            sem = sem.with_label(l);
+        }
         let mut item_m = Modifier::new()
             .fill_max_width()
             .min_height(Dp(56.0))
             .clip_rounded(Dp(28.0))
-            .semantics(
-                Semantics::new(Role::Tab)
-                    .with_label(&label)
-                    .with_selected(selected),
-            );
+            .semantics(sem);
         item_m =
             super::util::apply_m3_clickable(item_m, &wr_source, fg_icon, is_enabled, move || cb());
         let row_children: View = Row(Modifier::new()
@@ -364,10 +413,14 @@ fn wide_expanded_rail(
                 .content_alignment(Alignment::Center))
             .child(tint_content(item.icon, fg_icon)),
             Box(Modifier::new().width(Dp(8.0))),
-            Text(label)
-                .color(fg_label)
-                .size(th.typography.label_large)
-                .single_line(),
+            label
+                .map(|l| {
+                    Text(l)
+                        .color(fg_label)
+                        .size(th.typography.label_large)
+                        .single_line()
+                })
+                .unwrap_or_else(|| Box(Modifier::new())),
             badge
                 .map(|b| {
                     Box(Modifier::new().padding_values(PaddingValues {

@@ -38,7 +38,10 @@ fn rail_item(
 ) -> NavRailItem {
     NavRailItem {
         icon,
-        label: label.into(),
+        label: Some(label.into()),
+        always_show_label: true,
+        disabled_icon_color: None,
+        disabled_label_color: None,
         on_click: Rc::new(sel),
         badge,
         enabled: true,

@@ -811,6 +811,9 @@ impl NavigationRailDefaults {
     pub fn container_color() -> Color {
         theme().surface
     }
+    pub fn content_color() -> Color {
+        theme().on_surface
+    }
     pub fn selected_icon_color() -> Color {
         theme().on_secondary_container
     }
