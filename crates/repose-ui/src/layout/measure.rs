@@ -110,18 +110,6 @@ impl LayoutEngine {
             let Ok(parent_layout) = taffy.layout(parent_tid).cloned() else {
                 continue;
             };
-            let main_size = if vertical {
-                Self::dimension_length(parent_style.size.height)
-                    .filter(|v| v.is_finite() && *v > 0.0)
-                    .or_else(|| Self::length_value(parent_style.min_size.height))
-            } else {
-                Self::dimension_length(parent_style.size.width)
-                    .filter(|v| v.is_finite() && *v > 0.0)
-                    .or_else(|| Self::length_value(parent_style.min_size.width))
-            };
-            let Some(main_size) = main_size.filter(|v| v.is_finite() && *v > 0.0) else {
-                continue;
-            };
             let main_layout = if vertical {
                 parent_layout.size.height
             } else {
@@ -130,7 +118,28 @@ impl LayoutEngine {
             if !main_layout.is_finite() || main_layout <= 0.0 {
                 continue;
             }
-            let effective_main = main_size.min(main_layout);
+            let size_dim = if vertical {
+                parent_style.size.height
+            } else {
+                parent_style.size.width
+            };
+            let main_size = match size_dim.expand() {
+                taffy::style::ExpandedDimension::Length(v) if v.is_finite() && v > 0.0 => v,
+                taffy::style::ExpandedDimension::Percent(_) => main_layout,
+                _ => continue,
+            };
+            let pad_border = if vertical {
+                Self::length_value(parent_style.padding.top).unwrap_or(0.0)
+                    + Self::length_value(parent_style.padding.bottom).unwrap_or(0.0)
+                    + Self::length_value(parent_style.border.top).unwrap_or(0.0)
+                    + Self::length_value(parent_style.border.bottom).unwrap_or(0.0)
+            } else {
+                Self::length_value(parent_style.padding.left).unwrap_or(0.0)
+                    + Self::length_value(parent_style.padding.right).unwrap_or(0.0)
+                    + Self::length_value(parent_style.border.left).unwrap_or(0.0)
+                    + Self::length_value(parent_style.border.right).unwrap_or(0.0)
+            };
+            let effective_main = (main_size.min(main_layout) - pad_border).max(0.0);
             let gap_len = if vertical {
                 parent_style.gap.height
             } else {
@@ -483,7 +492,9 @@ impl LayoutEngine {
                 },
             );
             Self::apply_baseline_shifts(tree, taffy, taffy_map, baseline_map, shifts_out);
-            let _ = Self::restore_definite_sizes(tree, taffy, taffy_map, px);
+            if active {
+                let _ = Self::restore_definite_sizes(tree, taffy, taffy_map, px);
+            }
             let mut changed = Self::grow_rows_for_baseline_overflow(
                 tree,
                 taffy,
@@ -627,6 +638,9 @@ impl LayoutEngine {
                 &st.baseline_map,
                 &mut st.baseline_shifts,
             );
+            if st.definite_size_active {
+                let _ = Self::restore_definite_sizes(tree, &mut st_taffy, &st.taffy_map, px);
+            }
             let mut changed = Self::grow_rows_for_baseline_overflow(
                 tree,
                 &mut st_taffy,
@@ -648,7 +662,6 @@ impl LayoutEngine {
                 &st.baseline_map,
                 &mut st.baseline_pad_map,
             );
-            let _ = Self::restore_definite_sizes(tree, &mut st_taffy, &st.taffy_map, px);
             if !changed {
                 break;
             }

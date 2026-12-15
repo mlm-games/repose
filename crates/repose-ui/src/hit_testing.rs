@@ -850,9 +850,14 @@ mod tests {
             Vec2 { x: 20.0, y: 40.0 },
             1.0
         ));
-        assert!(!hit_region_extended_contains(
+        assert!(hit_region_extended_contains(
             &hit,
             Vec2 { x: 0.0, y: 40.0 },
+            1.0
+        ));
+        assert!(!hit_region_extended_contains(
+            &hit,
+            Vec2 { x: -20.0, y: 40.0 },
             1.0
         ));
     }
