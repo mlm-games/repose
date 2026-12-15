@@ -252,7 +252,10 @@ pub fn screen() -> View {
                             )),
                         ),
                         Modifier::new().fill_max_width(),
-                        SwipeToDismissConfig::default(),
+                        SwipeToDismissConfig {
+                            enable_dismiss_from_start_to_end: false,
+                            ..Default::default()
+                        },
                     )
                 })
                 .collect();
