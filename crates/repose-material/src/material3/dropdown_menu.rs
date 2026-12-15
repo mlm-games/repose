@@ -1419,3 +1419,73 @@ pub fn ExposedDropdownMenuBox(
         config,
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use repose_core::SceneNode;
+    use repose_core::runtime::ComposeGuard;
+    use repose_core::scope::Scope;
+    use repose_ui::layout::LayoutEngine;
+    use repose_ui::overlay::{OverlayHandle, with_ambient_overlay};
+    use std::collections::HashMap;
+
+    #[test]
+    fn exposed_dropdown_menu_opens_below_field() {
+        let overlay = OverlayHandle::new();
+        let state = Rc::new(MenuState::new());
+        let field = Box(Modifier::new().size(Dp(200.0), Dp(56.0))).child(Text("Field"));
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        let mut card_rects = Vec::new();
+        let compose_and_layout = |engine: &mut LayoutEngine, collect: &mut Vec<Rect>| {
+            let view = with_ambient_overlay(overlay.clone(), || {
+                Column(Modifier::new()).child((
+                    Box(Modifier::new().height(Dp(100.0))),
+                    ExposedDropdownMenuBox(
+                        true,
+                        |_| {},
+                        field.clone(),
+                        state.clone(),
+                        Modifier::new().fill_max_width(),
+                        Modifier::new(),
+                        vec![DropdownMenuEntry::Item(DropdownMenuItem::new(
+                            "One",
+                            || {},
+                        ))],
+                        DropdownMenuConfig::default(),
+                    ),
+                ))
+            });
+            let root = overlay.host(Modifier::new().fill_max_size(), view);
+            let (scene, _, _) = engine.layout_frame(
+                &root,
+                (800, 600),
+                &HashMap::new(),
+                &repose_ui::Interactions::default(),
+                None,
+            );
+            for node in &scene.nodes {
+                match node {
+                    SceneNode::Rect { rect, .. } | SceneNode::ShapeRect { rect, .. } => {
+                        collect.push(*rect);
+                    }
+                    SceneNode::Text { rect, text, .. } if text.as_ref() == "One" => {
+                        collect.push(*rect);
+                    }
+                    _ => {}
+                }
+            }
+        };
+        scope.run(|| {
+            let mut engine = LayoutEngine::new();
+            let mut sink = Vec::new();
+            compose_and_layout(&mut engine, &mut sink);
+            compose_and_layout(&mut engine, &mut card_rects);
+        });
+        drop(guard);
+        scope.dispose();
+        let below = card_rects.iter().any(|r| r.y >= 155.0 && r.h > 20.0);
+        assert!(below, "menu card below field; rects={card_rects:?}");
+    }
+}
