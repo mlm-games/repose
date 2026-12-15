@@ -579,11 +579,13 @@ fn apply_size_fraction(
         let fw = full_w.clone();
         let fh = full_h.clone();
         move |sz: Vec2| {
-            if sz.x > 0.5 {
-                fw.set_neq(sz.x);
+            let w = Px(sz.x).to_dp().0;
+            let h = Px(sz.y).to_dp().0;
+            if w > 0.5 {
+                fw.set_neq(w);
             }
-            if sz.y > 0.5 {
-                fh.set_neq(sz.y);
+            if h > 0.5 {
+                fh.set_neq(h);
             }
         }
     };

@@ -237,7 +237,7 @@ fn fixed_tab_row(
     let widths: Vec<Mutable<f32>> = (0..tabs.len())
         .map(|i| remember_mutable_with_key(format!("tab_w_{}_{}", id, i), || 0.0f32))
         .collect();
-    let cells: Vec<f32> = widths.iter().map(|w| Dp(*w.get()).to_px().0).collect();
+    let cells: Vec<f32> = widths.iter().map(|w| *w.get()).collect();
     let (left, width) = indicator_geometry(&cells, &content_widths, selected_index, mode);
 
     let mut children: Vec<View> = tabs
@@ -363,7 +363,7 @@ pub fn ScrollableTabRow(
     let widths: Vec<Mutable<f32>> = (0..tabs.len())
         .map(|i| remember_mutable_with_key(format!("stab_w_{}_{}", id, i), || 0.0f32))
         .collect();
-    let cells: Vec<f32> = widths.iter().map(|w| Dp(*w.get()).to_px().0).collect();
+    let cells: Vec<f32> = widths.iter().map(|w| *w.get()).collect();
     let (left, width) = indicator_geometry(
         &cells,
         &content_widths,
@@ -381,7 +381,7 @@ pub fn ScrollableTabRow(
     };
 
     let total: f32 = cells.iter().sum::<f32>() + edge_px * 2.0;
-    let vp = Dp(*viewport.get()).to_px().0;
+    let vp = *viewport.get();
     let centering = remember_state_with_key(format!("stab_off_{id}"), || TabScroll {
         selected: None,
         last_target: None,

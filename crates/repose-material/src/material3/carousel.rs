@@ -1152,7 +1152,7 @@ where
     let viewport_w = remember_mutable_with_key(format!("mcarousel_vw_{}", *instance_id), || 0.0f32);
     let spacing_dp = config.item_spacing.0;
     let preferred_dp = config.preferred_item_width.0;
-    let available_dp = *viewport_w.get();
+    let available_dp = Px(*viewport_w.get()).to_dp().0;
     let scroll_offset = Px(state.get()).to_dp().0;
 
     let default_keylines = if available_dp > 0.0 {

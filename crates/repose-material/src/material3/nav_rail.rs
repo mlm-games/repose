@@ -214,7 +214,7 @@ pub fn NavigationRail(
             .alpha(indicator.alpha)
             .clip_rounded(config.item_radius);
 
-        let dx = (Dp(measured_width) - config.indicator_width) / 2.0;
+        let dx = (Px(measured_width).to_dp() - config.indicator_width) / 2.0;
         let pill_m = Modifier::new()
             .absolute()
             .inset(

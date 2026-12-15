@@ -1565,7 +1565,8 @@ impl Modifier {
         self
     }
     /// Fill the available space in both dimensions.
-    /// By default fills 100% (fraction = 1.0). Pass a fraction to fill partially.
+    /// Unlike Compose, an explicit size takes precedence over fill in either order.
+    /// `fill_max_size().height(Dp(200.0))` fills the width and requests 200 dp of height.
     pub fn fill_max_size(mut self) -> Self {
         if self.fill_lock_w && self.fill_lock_h {
             return self;
@@ -1584,7 +1585,7 @@ impl Modifier {
         self.fill_lock_h = true;
         self
     }
-    /// Fill the available width. By default fills 100%.
+    /// Fill the available width unless an explicit width is set, in either order.
     pub fn fill_max_width(mut self) -> Self {
         if self.fill_lock_w {
             return self;
@@ -1607,7 +1608,7 @@ impl Modifier {
         self.fill_parent_max_size = Some((ScrollAxis::Horizontal, true));
         self
     }
-    /// Fill the available height. By default fills 100%.
+    /// Fill the available height unless an explicit height is set, in either order.
     pub fn fill_max_height(mut self) -> Self {
         if self.fill_lock_h {
             return self;
@@ -3105,8 +3106,7 @@ impl Modifier {
     }
 
     /// Called after layout when this element's position changes.
-    /// The callback receives the element's rect with [`Dp`] magnitudes
-    /// (device-independent pixels).
+    /// The callback receives the element's window rect in physical pixels.
     /// Fires whenever the rect changes, including on the initial layout.
     pub fn on_globally_positioned(mut self, f: impl Fn(crate::Rect) + 'static) -> Self {
         self.on_globally_positioned = Some(Rc::new(f));
@@ -3114,7 +3114,7 @@ impl Modifier {
     }
 
     /// Called after layout when this element's size changes.
-    /// Provides the new (width, height) with [`Dp`] magnitudes.
+    /// Provides the new (width, height) in physical pixels.
     pub fn on_size_changed(mut self, f: impl Fn(crate::Vec2) + 'static) -> Self {
         self.on_size_changed = Some(Rc::new(f));
         self

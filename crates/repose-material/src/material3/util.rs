@@ -6,6 +6,22 @@ use repose_core::*;
 
 use crate::ripple::{RippleConfig, ripple};
 
+pub(crate) fn rect_px_to_dp(rect: Rect) -> Rect {
+    Rect {
+        x: Px(rect.x).to_dp().0,
+        y: Px(rect.y).to_dp().0,
+        w: Px(rect.w).to_dp().0,
+        h: Px(rect.h).to_dp().0,
+    }
+}
+
+pub(crate) fn measured_size_dp(size: Vec2) -> Vec2 {
+    Vec2 {
+        x: Px(size.x).to_dp().0,
+        y: Px(size.y).to_dp().0,
+    }
+}
+
 pub(crate) fn role_text_style(size: Sp, weight: u16, line: Sp, tracking: Sp) -> TextStyle {
     TextStyle {
         font_size: size,

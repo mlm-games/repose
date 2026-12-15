@@ -100,7 +100,7 @@ fn measured_bar(bar: View, measured: Rc<Signal<f32>>, placement: Modifier) -> Vi
     let measured_for_callback = measured;
     Box(placement.fill_max_width().on_size_changed(move |size| {
         let height = if size.y.is_finite() {
-            size.y.max(0.0)
+            Px(size.y).to_dp().0.max(0.0)
         } else {
             0.0
         };
@@ -226,7 +226,7 @@ fn scaffold_inner(
             let measured = fab_height.clone();
             move |size| {
                 let height = if size.y.is_finite() {
-                    size.y.max(0.0)
+                    Px(size.y).to_dp().0.max(0.0)
                 } else {
                     0.0
                 };

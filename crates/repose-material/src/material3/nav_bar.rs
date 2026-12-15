@@ -226,7 +226,7 @@ pub fn NavigationBar(
                         });
 
                     let measured_width = *item_width.get();
-                    let pill_dx = (Dp(measured_width) - config.indicator_width) / 2.0;
+                    let pill_dx = (Px(measured_width).to_dp() - config.indicator_width) / 2.0;
                     let pill_dy = Dp(12.0);
                     let pill_m = Modifier::new()
                         .absolute()

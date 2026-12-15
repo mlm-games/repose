@@ -123,6 +123,29 @@ fn matrix_is_identity(matrix: &[f32; 9]) -> bool {
 }
 
 impl LayoutEngine {
+    fn notify_layout(&mut self, view_id: u64, modifier: &Modifier, rect: Rect) {
+        if self.suppress_position_callbacks
+            || (modifier.on_globally_positioned.is_none() && modifier.on_size_changed.is_none())
+        {
+            return;
+        }
+        let previous = self.prev_observed_rects.insert(view_id, rect);
+        if previous == Some(rect) {
+            return;
+        }
+        if let Some(callback) = &modifier.on_globally_positioned {
+            callback(rect);
+        }
+        if let Some(callback) = &modifier.on_size_changed
+            && previous.map(|r| (r.w, r.h)) != Some((rect.w, rect.h))
+        {
+            callback(Vec2 {
+                x: rect.w,
+                y: rect.h,
+            });
+        }
+    }
+
     pub(crate) fn walk_tick(&self, _root_id: NodeId) {
         for &id in &self.scroll_node_ids {
             let Some(node) = self.tree.get(id) else {
@@ -1233,29 +1256,7 @@ impl LayoutEngine {
                         .insert(hit.id, source.clone());
                 }
             }
-            if (modifier.on_globally_positioned.is_some() || modifier.on_size_changed.is_some())
-                && !self.suppress_position_callbacks
-            {
-                let observed = rect;
-                if let Some(callback) = &modifier.on_globally_positioned
-                    && self.prev_observed_rects.get(&view_id).copied() != Some(observed)
-                {
-                    callback(observed);
-                }
-                if let Some(callback) = &modifier.on_size_changed
-                    && self
-                        .prev_observed_rects
-                        .get(&view_id)
-                        .map(|previous| (previous.w, previous.h))
-                        != Some((observed.w, observed.h))
-                {
-                    callback(Vec2 {
-                        x: observed.w,
-                        y: observed.h,
-                    });
-                }
-                self.prev_observed_rects.insert(view_id, observed);
-            }
+            self.notify_layout(view_id, &modifier, rect);
             if let Some(callback) = &modifier.on_focus_changed {
                 self.focus_callbacks.insert(view_id, callback.clone());
             }
@@ -2911,34 +2912,7 @@ impl LayoutEngine {
             }
         }
 
-        // Fire on_globally_positioned / on_size_changed if position/size changed.
-        // Callbacks observe px (Compose LayoutCoordinates are px).
-        let view_id_for_pos = view_id;
-        let observed = rect;
-        if let Some(cb) = &modifier.on_globally_positioned
-            && !self.suppress_position_callbacks
-        {
-            let prev = self.prev_observed_rects.get(&view_id_for_pos).copied();
-            if prev != Some(observed) {
-                cb(observed);
-            }
-        }
-        if let Some(cb) = &modifier.on_size_changed
-            && !self.suppress_position_callbacks
-        {
-            let prev = self.prev_observed_rects.get(&view_id_for_pos).copied();
-            if prev.map(|r| (r.w, r.h)) != Some((observed.w, observed.h)) {
-                cb(Vec2 {
-                    x: observed.w,
-                    y: observed.h,
-                });
-            }
-        }
-        if (modifier.on_globally_positioned.is_some() || modifier.on_size_changed.is_some())
-            && !self.suppress_position_callbacks
-        {
-            self.prev_observed_rects.insert(view_id_for_pos, observed);
-        }
+        self.notify_layout(view_id, &modifier, rect);
 
         // Children
         let child_offset_px = base_px;

@@ -406,6 +406,7 @@ impl LayoutEngine {
             if let Some(&vid) = self.view_ids.get(&node_id) {
                 self.focus_callbacks.remove(&vid);
                 self.focus_interaction_sources.remove(&vid);
+                self.prev_observed_rects.remove(&vid);
             }
         }
 

@@ -17,13 +17,13 @@ fn tabs() -> Vec<Tab> {
 
 #[test]
 fn indicator_offset_uses_density_scaled_tab_width() {
-    repose_core::set_density_default(Density { scale: 2.0 });
     let marker = Color::from_rgb(255, 0, 0);
     let config = TabRowConfig {
         indicator_color: marker,
         ..Default::default()
     };
-    let harness = UiTest::new((600, 100), move || TabRow(1, tabs(), config.clone()));
+    let harness =
+        UiTest::new_with_scale((600, 100), 2.0, move || TabRow(1, tabs(), config.clone()));
     harness.pump();
     harness.advance_time_by(std::time::Duration::from_millis(600));
     let rects: Vec<Rect> = harness
@@ -40,7 +40,6 @@ fn indicator_offset_uses_density_scaled_tab_width() {
             _ => None,
         })
         .collect();
-    repose_core::set_density_default(Density { scale: 1.0 });
     assert_eq!(rects.len(), 1);
     let center = rects[0].x + rects[0].w / 2.0;
     assert!(

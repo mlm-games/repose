@@ -961,12 +961,9 @@ pub fn SearchBarInputField(
 fn track_collapsed_layout(state: &Rc<SearchBarState>) -> Modifier {
     let s = state.clone();
     Modifier::new().on_globally_positioned(move |rect| {
-        s.collapsed_layout_rect.set((
-            repose_core::Px(rect.x).to_dp().0,
-            repose_core::Px(rect.y).to_dp().0,
-            repose_core::Px(rect.w).to_dp().0,
-            repose_core::Px(rect.h).to_dp().0,
-        ));
+        let rect = super::util::rect_px_to_dp(rect);
+        s.collapsed_layout_rect
+            .set((rect.x, rect.y, rect.w, rect.h));
     })
 }
 
@@ -1901,7 +1898,7 @@ fn expanded_docked_search_bar(
                         let height = remember_mutable_with_key(state.key("gap-height"), || 0.0f32);
                         if shown || (slide > 0.0 && c_alpha > 0.0) {
                             let gap = config.dropdown_gap_size;
-                            let shift = Dp(*height.get() * (slide - 1.0) * 0.5).to_px().0;
+                            let shift = *height.get() * (slide - 1.0) * 0.5;
                             let dropdown = Box(Modifier::new()
                                 .fill_max_width()
                                 .on_size_changed(move |size| height.set_neq(size.y))
@@ -2127,7 +2124,7 @@ pub fn AppBarWithSearch(
             .translate(0.0, scroll_offset)
             .on_size_changed({
                 let sb = Rc::clone(sb);
-                move |size| sb.set_scroll_offset_limit(Dp(size.y))
+                move |size| sb.set_scroll_offset_limit(Px(size.y).to_dp())
             });
     } else {
         bar_m = bar_m.translate(0.0, scroll_offset);

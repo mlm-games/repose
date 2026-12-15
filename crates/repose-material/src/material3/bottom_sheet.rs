@@ -788,7 +788,7 @@ pub fn ModalBottomSheet(
 
                             move |size| {
                                 if size.y.is_finite() && size.y > 0.0 {
-                                    let height = size.y.max(0.0);
+                                    let height = Px(size.y).to_dp().0.max(0.0);
                                     if (sheet_height.get() - height).abs() > f32::EPSILON {
                                         sheet_height.set(height);
                                         let distance = Dp(height + 1.0).to_px().0;
