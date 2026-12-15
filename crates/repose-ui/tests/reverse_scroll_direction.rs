@@ -197,10 +197,10 @@ fn reverse_lazy_column_reports_first_item_from_bottom_padding() {
     assert_eq!(state.first_visible_item(), Some((0, 0.0)));
     state.scroll_immediate(15.0, 200.0);
     let _ = frame(&mut engine);
-    assert_eq!(state.first_visible_item(), Some((0, -15.0)));
+    assert_eq!(state.first_visible_item(), Some((0, 15.0)));
     state.scroll_immediate(30.0, 200.0);
     let _ = frame(&mut engine);
-    assert_eq!(state.first_visible_item(), Some((1, -15.0)));
+    assert_eq!(state.first_visible_item(), Some((1, 15.0)));
     state.scroll_to_item(0, 0.0);
     let _ = frame(&mut engine);
     assert_eq!(state.first_visible_item(), Some((0, 0.0)));

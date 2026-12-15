@@ -917,7 +917,7 @@ impl LayoutEngine {
             s.justify_content = JustifyContent::FLEX_START;
         }
 
-        if matches!(kind, ViewKind::Image { .. }) {
+        if matches!(kind, ViewKind::Image { .. }) || m.size_lock_w || m.size_lock_h {
             s.flex_shrink = 0.0;
         } else {
             s.flex_shrink = 1.0;
