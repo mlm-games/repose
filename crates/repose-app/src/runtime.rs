@@ -414,6 +414,9 @@ impl ReposeRuntime {
     }
 
     pub fn poll_gesture_timers(&mut self) {
+        if repose_text::take_fallback_dirty() {
+            repose_core::request_frame();
+        }
         self.poll_taps();
         self.poll_key_long_press();
         repose_ui::scrollbar_repeat::poll_track_repeat();

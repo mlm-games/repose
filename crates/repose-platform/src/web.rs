@@ -34,6 +34,15 @@ use winit::window::Window;
 
 use repose_app::ReposeRuntime;
 
+struct FontWakeListener;
+
+impl repose_text::unresolved::UnresolvedListener for FontWakeListener {
+    fn on_new_font_installed(&self) {
+        repose_core::request_frame();
+        crate::wake_event_loop();
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ClipboardPasteTarget {
     focus_id: u64,
@@ -158,6 +167,15 @@ pub fn run_web_app(
     std::panic::set_hook(Box::new(console_error_panic_hook::hook));
     let _ = console_log::init_with_level(log::Level::Info);
     repose_text::ensure_web_fallback_initialized();
+    {
+        static FONT_WAKE_LISTENER: std::sync::OnceLock<
+            Arc<dyn repose_text::unresolved::UnresolvedListener>,
+        > = std::sync::OnceLock::new();
+        let listener = FONT_WAKE_LISTENER.get_or_init(|| {
+            Arc::new(FontWakeListener) as Arc<dyn repose_text::unresolved::UnresolvedListener>
+        });
+        repose_text::unresolved::web_unresolved_registry().add_listener(listener.clone());
+    }
     #[cfg(feature = "local-fonts")]
     wasm_bindgen_futures::spawn_local(async {
         repose_text::init_fonts_wasm().await;

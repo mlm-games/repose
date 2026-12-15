@@ -1717,6 +1717,10 @@ pub fn run_desktop_app_with_config(
                 request_frame();
             }
 
+            if repose_text::take_fallback_dirty() {
+                request_frame();
+            }
+
             let wakeup_deadline = self
                 .rt
                 .next_wakeup_deadline()
