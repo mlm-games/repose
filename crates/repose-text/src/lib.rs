@@ -792,6 +792,15 @@ fn configure_collection(collection: &mut parley::fontique::Collection) {
     }
 }
 
+fn decode_woff(bytes: &[u8]) -> Option<Arc<[u8]>> {
+    let decoded = match bytes.get(..4)? {
+        b"wOF2" => wuff::decompress_woff2(bytes).ok()?,
+        b"wOFF" => wuff::decompress_woff1(bytes).ok()?,
+        _ => return None,
+    };
+    Some(Arc::from(decoded))
+}
+
 fn font_blob(bytes: Arc<[u8]>) -> parley::fontique::Blob<u8> {
     let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(bytes);
     parley::fontique::Blob::new(data)
@@ -928,6 +937,8 @@ pub fn register_font_as(bytes: &[u8], alias: &str) -> bool {
     if alias.is_empty() {
         return false;
     }
+    let decoded = decode_woff(bytes);
+    let bytes: &[u8] = decoded.as_deref().unwrap_or(bytes);
     let (font_cx, newly_registered) = {
         let mut p = provider().lock().unwrap();
         // An alias can already be present (for example a system-wide Open Sans).
@@ -1093,6 +1104,8 @@ fn restore_retained_font_data(collection: &mut parley::fontique::Collection) {
 }
 
 pub(crate) fn register_font_data_if_usable(bytes: &[u8]) -> bool {
+    let decoded = decode_woff(bytes);
+    let bytes: &[u8] = decoded.as_deref().unwrap_or(bytes);
     #[cfg(all(target_arch = "wasm32", feature = "local-fonts"))]
     let mut retained_bytes = None;
     let (font_cx, newly_registered) = {
@@ -1249,6 +1262,9 @@ pub fn primary_font_vertical_metrics(
 /// Returns `None` if the font data is invalid or contains no names.
 pub fn font_family_name(bytes: &[u8]) -> Option<String> {
     use skrifa::string::StringId;
+
+    let decoded = decode_woff(bytes);
+    let bytes: &[u8] = decoded.as_deref().unwrap_or(bytes);
 
     for face_index in 0..4096u32 {
         let Ok(font) = skrifa::FontRef::from_index(bytes, face_index) else {
