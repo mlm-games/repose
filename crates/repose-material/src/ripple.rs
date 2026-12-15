@@ -205,10 +205,14 @@ impl IndicationDrawNode for RippleDrawNode {
                     op: repose_core::ClipOp::Intersect,
                 });
             }
-            scene.nodes.push(SceneNode::Rect {
-                rect,
+            scene.nodes.push(SceneNode::Ellipse {
+                rect: Rect {
+                    x: center_scene.x - target_radius,
+                    y: center_scene.y - target_radius,
+                    w: target_radius * 2.0,
+                    h: target_radius * 2.0,
+                },
                 brush,
-                radius,
             });
             if bounded {
                 scene.nodes.push(SceneNode::PopClip);

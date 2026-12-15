@@ -106,13 +106,23 @@ pub(crate) enum LocalId {
     InputMode,
     TextStyle,
     Locale,
+    MinimumInteractiveComponentSize,
 }
 
-const LOCAL_COUNT: usize = LocalId::Locale as usize + 1;
+const LOCAL_COUNT: usize = LocalId::MinimumInteractiveComponentSize as usize + 1;
 
 impl LocalId {
     fn index(self) -> usize {
         self as usize
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MinimumInteractiveComponentSize(pub DpSize);
+
+impl Default for MinimumInteractiveComponentSize {
+    fn default() -> Self {
+        Self(DpSize::new(Dp(48.0), Dp(48.0)))
     }
 }
 
@@ -125,6 +135,7 @@ struct Defaults {
     density: Density,
     window_insets: WindowInsets,
     window_size_class: WindowSizeClass,
+    minimum_interactive_component_size: MinimumInteractiveComponentSize,
 }
 
 static DEFAULTS: OnceLock<RwLock<Defaults>> = OnceLock::new();
@@ -200,6 +211,36 @@ pub fn set_text_scale_default(s: TextScale) {
         let mut defaults = defaults().write();
         let changed = defaults.text_scale.0.to_bits() != value.0.to_bits();
         defaults.text_scale = value;
+        changed
+    };
+    if changed {
+        crate::request_frame();
+    }
+}
+
+/// Set the global default minimum interactive component size used when no
+/// local [`MinimumInteractiveComponentSize`] is active. `Dp::ZERO` disables
+/// the minimum (Compose `LocalMinimumInteractiveComponentSize`).
+pub fn set_minimum_interactive_component_size_default(s: MinimumInteractiveComponentSize) {
+    let value = MinimumInteractiveComponentSize(DpSize::new(
+        s.0.width.max(Dp::ZERO),
+        s.0.height.max(Dp::ZERO),
+    ));
+    let changed = {
+        let mut defaults = defaults().write();
+        let changed = defaults
+            .minimum_interactive_component_size
+            .0
+            .width
+            .to_bits()
+            != value.0.width.to_bits()
+            || defaults
+                .minimum_interactive_component_size
+                .0
+                .height
+                .to_bits()
+                != value.0.height.to_bits();
+        defaults.minimum_interactive_component_size = value;
         changed
     };
     if changed {
@@ -939,6 +980,19 @@ pub fn with_text_scale<R>(ts: TextScale, f: impl FnOnce() -> R) -> R {
     })
 }
 
+pub fn with_minimum_interactive_component_size<R>(
+    size: MinimumInteractiveComponentSize,
+    f: impl FnOnce() -> R,
+) -> R {
+    with_locals_frame(|| {
+        set_local_boxed(
+            TypeId::of::<MinimumInteractiveComponentSize>(),
+            Box::new(size),
+        );
+        f()
+    })
+}
+
 pub fn with_text_direction<R>(dir: TextDirection, f: impl FnOnce() -> R) -> R {
     with_locals_frame(|| {
         set_local_boxed(TypeId::of::<TextDirection>(), Box::new(dir));
@@ -1383,6 +1437,15 @@ pub fn text_scale() -> TextScale {
 pub fn text_direction() -> TextDirection {
     let value = get_local::<TextDirection>().unwrap_or_else(|| defaults().read().text_direction);
     record_local(LocalId::TextDirection, &value, fingerprint_text_direction);
+    value
+}
+
+pub fn minimum_interactive_component_size() -> MinimumInteractiveComponentSize {
+    let value = get_local::<MinimumInteractiveComponentSize>()
+        .unwrap_or_else(|| defaults().read().minimum_interactive_component_size);
+    record_local(LocalId::MinimumInteractiveComponentSize, &value, |value| {
+        fingerprint_f32(value.0.width.0) ^ fingerprint_f32(value.0.height.0)
+    });
     value
 }
 

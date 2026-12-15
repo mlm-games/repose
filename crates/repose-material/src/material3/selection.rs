@@ -11,7 +11,7 @@ use repose_ui::{
 };
 use web_time::Duration;
 
-use super::util::{apply_enabled_click, apply_m3_clickable_ex};
+use super::util::{apply_enabled_click, apply_m3_clickable_without_indication};
 
 use super::*;
 
@@ -86,7 +86,7 @@ fn check_segment(
     let dy = b.1 - a.1;
     let len = dx.hypot(dy).max(0.001);
     let (ux, uy) = (dx / len, dy / len);
-    let half = 1.0;
+    let half = (Dp(2.0).to_px().0.floor() / (2.0 * Dp(1.0).to_px().0)).max(0.0);
     let ea = if extend_a { half } else { 0.0 };
     let eb = if extend_b { half } else { 0.0 };
     let a2 = (a.0 - ux * ea, a.1 - uy * ea);
@@ -121,7 +121,7 @@ fn checkbox_check(fraction: f32, gravitation: f32, color: Color) -> View {
         let d1 = drawn.min(l1);
         let t1 = d1 / l1;
         let mid = (p0.0 + (p1.0 - p0.0) * t1, p0.1 + (p1.1 - p0.1) * t1);
-        children.push(check_segment(p0, mid, true, drawn >= l1, color));
+        children.push(check_segment(p0, mid, true, true, color));
         if drawn > l1 {
             let t2 = ((drawn - l1) / l2).clamp(0.0, 1.0);
             let end = (p1.0 + (p2.0 - p1.0) * t2, p1.1 + (p2.1 - p1.1) * t2);
@@ -210,29 +210,33 @@ fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxCon
         previous == TriState::Unchecked && filled,
         mark_spec,
     );
-    let target_size = if on_click.is_some() {
-        CheckboxDefaults::TOUCH_TARGET_SIZE
+    let visual_layout = sz + Dp(4.0);
+    let (target_w, target_h) = if on_click.is_some() {
+        let local = locals::minimum_interactive_component_size().0;
+        (
+            visual_layout.max(local.width),
+            visual_layout.max(local.height),
+        )
     } else {
-        sz + Dp(4.0)
+        (visual_layout, visual_layout)
     };
     let mut m = Modifier::new()
-        .size(target_size, target_size)
+        .size(target_w, target_h)
         .content_alignment(Alignment::Center);
 
+    let mut indication_source: Option<Rc<MutableInteractionSource>> = None;
     if let Some(on_click) = on_click {
         let interaction = config
             .interaction_source
             .map(Rc::new)
             .unwrap_or_else(|| remember(MutableInteractionSource::new));
-        m = apply_m3_clickable_ex(
+        indication_source = Some(interaction.clone());
+        m = apply_m3_clickable_without_indication(
             m.background(Color::TRANSPARENT)
                 .state_colors(config.state_colors),
             &interaction,
-            locals::content_color(),
             config.enabled,
             move || on_click(),
-            false,
-            Some(Dp(20.0)),
         )
         .semantics(Semantics {
             role: Role::Checkbox,
@@ -256,9 +260,23 @@ fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxCon
         }
     }
     children.push(checkbox_check(check_fraction, gravitation, check_col));
-    Box(m.then(config.modifier)).child(
-        repose_ui::ZStack(box_mod.content_alignment(Alignment::Center)).with_children(children),
-    )
+    let visual =
+        repose_ui::ZStack(box_mod.content_alignment(Alignment::Center)).with_children(children);
+    let visual = match &indication_source {
+        Some(source) => Box(Modifier::new()
+            .size(visual_layout, visual_layout)
+            .content_alignment(Alignment::Center)
+            .interaction_source(source)
+            .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+                color: Some(locals::content_color()),
+                bounded: false,
+                radius: Some(Dp(20.0)),
+                ..Default::default()
+            })))
+        .child(visual),
+        None => visual,
+    };
+    Box(m.then(config.modifier)).child(visual)
 }
 
 /// Three-state value for [`TriStateCheckbox`].
@@ -330,6 +348,21 @@ pub fn RadioButton(
     on_select: impl Fn() + 'static,
     config: RadioButtonConfig,
 ) -> View {
+    radio_button(selected, Some(Rc::new(on_select)), config)
+}
+
+/// A radio button visual for rows that handle the selection themselves.
+/// Layout is the 24dp visual (20dp circle + 2dp padding per side), matching
+/// Compose's non-interactive `RadioButton` form.
+pub fn RadioButtonIndicator(selected: bool, config: RadioButtonConfig) -> View {
+    radio_button(selected, None, config)
+}
+
+fn radio_button(
+    selected: bool,
+    on_select: Option<Rc<dyn Fn()>>,
+    config: RadioButtonConfig,
+) -> View {
     let th = theme();
     let d = RadioButtonDefaults::OUTER_RADIUS * 2.0;
 
@@ -366,52 +399,71 @@ pub fn RadioButton(
         spring,
     ) - RadioButtonDefaults::STROKE_WIDTH.0;
 
-    let cb = move || {
-        if config.enabled {
-            on_select()
-        }
+    let visual_layout = d + Dp(4.0);
+    let interactive = on_select.is_some();
+    let (host_w, host_h) = if interactive {
+        let local = locals::minimum_interactive_component_size().0;
+        (
+            visual_layout.max(local.width),
+            visual_layout.max(local.height),
+        )
+    } else {
+        (visual_layout, visual_layout)
     };
 
     let mut m = Modifier::new()
-        .width(RadioButtonDefaults::TOUCH_TARGET_SIZE)
-        .height(RadioButtonDefaults::TOUCH_TARGET_SIZE)
+        .width(host_w)
+        .height(host_h)
         .padding(Dp(0.0))
         .background(Color::TRANSPARENT)
         .state_colors(config.state_colors)
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER);
 
-    m = apply_m3_clickable_ex(
-        m,
-        &rb_source,
-        locals::content_color(),
-        config.enabled,
-        cb,
-        false,
-        Some(Dp(20.0)),
-    );
+    if let Some(on_select) = on_select {
+        let enabled = config.enabled;
+        m = apply_m3_clickable_without_indication(m, &rb_source, enabled, move || {
+            if enabled {
+                on_select()
+            }
+        });
+    }
     m = m.semantics(Semantics {
         role: Role::RadioButton,
         enabled: config.enabled,
         selected: Some(selected),
         ..Default::default()
     });
-    Box(m.then(config.modifier)).child(
+    let circle = Box(Modifier::new()
+        .size(d, d)
+        .border(RadioButtonDefaults::STROKE_WIDTH, ring_col, d * 0.5)
+        .clip_rounded(d * 0.5)
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::CENTER))
+    .child(if dot_size > 0.0 {
         Box(Modifier::new()
-            .size(d, d)
-            .border(RadioButtonDefaults::STROKE_WIDTH, ring_col, d * 0.5)
-            .clip_rounded(d * 0.5)
-            .align_items(AlignItems::CENTER)
-            .justify_content(JustifyContent::CENTER))
-        .child(if dot_size > 0.0 {
-            Box(Modifier::new()
-                .size(Dp(dot_size), Dp(dot_size))
-                .background(ring_col)
-                .clip_rounded(Dp(dot_size * 0.5)))
-        } else {
-            Box(Modifier::new())
-        }),
-    )
+            .size(Dp(dot_size), Dp(dot_size))
+            .background(ring_col)
+            .clip_rounded(Dp(dot_size * 0.5)))
+    } else {
+        Box(Modifier::new())
+    });
+    let visual = if interactive {
+        Box(Modifier::new()
+            .size(visual_layout, visual_layout)
+            .content_alignment(Alignment::Center)
+            .interaction_source(&rb_source)
+            .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+                color: Some(locals::content_color()),
+                bounded: false,
+                radius: Some(Dp(20.0)),
+                ..Default::default()
+            })))
+        .child(circle)
+    } else {
+        circle
+    };
+    Box(m.then(config.modifier)).child(visual)
 }
 
 /// Configuration for [`Switch`].
@@ -498,8 +550,13 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         .map(Rc::new)
         .unwrap_or_else(|| remember(MutableInteractionSource::new));
 
-    // Thumb: spring-animated position and size
-    let has_content = config.thumb_content.is_some();
+    // Thumb: spring-animated position and size. Compose keys the unchecked
+    // thumb size off the content's intrinsic size, not mere presence.
+    let has_content = config.thumb_content.as_ref().is_some_and(|v| {
+        let mut engine = repose_ui::layout::LayoutEngine::new();
+        let (w, h) = engine.intrinsic_size(v, repose_ui::layout::IntrinsicSizeMode::MaxContent);
+        w > 0.5 && h > 0.5
+    });
     let pressed = config.enabled && sw_source.source().collect_is_pressed();
     let max_bound = (track_w - SwitchDefaults::THUMB_CHECKED_SIZE - Dp(4.0)).0;
     let min_bound = if has_content { 4.0 } else { 8.0 };
@@ -565,13 +622,15 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         .size(track_w, track_h)
         .padding(Dp(0.0))
         .clip_rounded(track_h * 0.5)
+        .overflow(Overflow::Visible)
         .background(track_bg)
         .border(Dp(2.0), border_color, track_h * 0.5);
 
     let host = if let Some(on_change) = on_change {
+        let local = locals::minimum_interactive_component_size().0;
         apply_enabled_click(
             Modifier::new()
-                .size(track_w, Dp(48.0))
+                .size(track_w.max(local.width), track_h.max(local.height))
                 .align_items(AlignItems::CENTER)
                 .interaction_source(&sw_source),
             is_enabled,
@@ -588,12 +647,19 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
     };
 
     Box(host.then(config.modifier)).child(
-        Box(track_visual).child((
+        Box(track_visual).child(
             Box(Modifier::new()
                 .size(Dp(thumb_d), Dp(thumb_d))
                 .background(thumb_bg)
                 .clip_rounded(Dp(thumb_d * 0.5))
                 .hit_passthrough()
+                .interaction_source(&sw_source)
+                .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+                    color: Some(locals::content_color()),
+                    bounded: false,
+                    radius: Some(Dp(20.0)),
+                    ..Default::default()
+                }))
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER)
                 .absolute()
@@ -617,23 +683,6 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                     })
                     .unwrap_or(Box(Modifier::new())),
             ),
-            Box(Modifier::new()
-                .size(Dp(40.0), Dp(40.0))
-                .hit_passthrough()
-                .interaction_source(&sw_source)
-                .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
-                    color: Some(locals::content_color()),
-                    bounded: false,
-                    radius: Some(Dp(20.0)),
-                    ..Default::default()
-                }))
-                .absolute()
-                .inset(
-                    Some(Dp(thumb_left + thumb_d * 0.5 - 20.0)),
-                    Some(track_h * 0.5 - Dp(20.0)),
-                    None,
-                    None,
-                )),
-        )),
+        ),
     )
 }
