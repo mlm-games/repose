@@ -129,15 +129,20 @@ impl LayoutEngine {
         {
             return;
         }
-        let previous = self.prev_observed_rects.insert(view_id, rect);
-        if previous == Some(rect) {
+        let scale_bits = repose_core::locals::effective_density_scale().to_bits();
+        let previous = self.prev_observed_rects.insert(view_id, (rect, scale_bits));
+        if previous == Some((rect, scale_bits)) {
             return;
         }
         if let Some(callback) = &modifier.on_globally_positioned {
             callback(rect);
         }
+        let size_changed = match previous {
+            None => true,
+            Some((r, bits)) => (r.w, r.h) != (rect.w, rect.h) || bits != scale_bits,
+        };
         if let Some(callback) = &modifier.on_size_changed
-            && previous.map(|r| (r.w, r.h)) != Some((rect.w, rect.h))
+            && size_changed
         {
             callback(Vec2 {
                 x: rect.w,

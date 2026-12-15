@@ -1393,6 +1393,15 @@ pub fn ExposedDropdownMenuBox(
         let on_expanded_change = on_expanded_change.clone();
         move || on_expanded_change(!expanded)
     };
+    let field = Box(Modifier::new()
+        .fill_max_width()
+        .semantics(
+            Semantics::new(Role::Button)
+                .with_label(l10n::get(MaterialString::ToggleDropdownMenu))
+                .with_expanded(expanded),
+        )
+        .on_click(toggle))
+    .child(text_field);
     Box(modifier.semantics(
         Semantics::new(Role::DropdownList)
             .with_expanded(expanded)
@@ -1402,21 +1411,10 @@ pub fn ExposedDropdownMenuBox(
                 MaterialString::MenuCollapsed
             })),
     ))
-    .child(
-        Box(Modifier::new()
-            .fill_max_width()
-            .semantics(
-                Semantics::new(Role::Button)
-                    .with_label(l10n::get(MaterialString::ToggleDropdownMenu))
-                    .with_expanded(expanded),
-            )
-            .on_click(toggle))
-        .child(text_field),
-    )
     .child(DropdownMenu(
         menu_state,
         menu_modifier,
-        Box(Modifier::new()),
+        field,
         items,
         config,
     ))

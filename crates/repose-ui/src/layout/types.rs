@@ -168,7 +168,7 @@ pub struct LayoutEngine {
     pub(crate) graphics_scope_epoch: u64,
 
     /// Previous absolute rects for `on_globally_positioned` / `on_size_changed` callbacks.
-    pub(crate) prev_observed_rects: FxHashMap<u64, repose_core::Rect>,
+    pub(crate) prev_observed_rects: FxHashMap<u64, (repose_core::Rect, u32)>,
 
     /// Stack of active focus group IDs. When non-empty, newly created hit regions
     /// get `focus_group_id` set to the top of this stack. A focus group is entered

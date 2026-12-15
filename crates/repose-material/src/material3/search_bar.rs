@@ -2087,7 +2087,7 @@ pub fn AppBarWithSearch(
     // height, translates up and is clipped to the slot. The manual path
     // translates the whole bar as before.
     let slot_height = if scroll_behavior.is_some() {
-        Dp((base_height.0 + scroll_offset).max(0.0))
+        Dp((base_height.0 + Px(scroll_offset).to_dp().0).max(0.0))
     } else {
         base_height
     };

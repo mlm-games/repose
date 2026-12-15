@@ -311,7 +311,7 @@ pub fn tooltip_position(
     window_w: f32,
     window_h: f32,
 ) -> (f32, f32) {
-    match position.resolve() {
+    let (x, y) = match position.resolve() {
         TooltipAnchorPosition::Above => {
             tooltip_position_above(anchor, popup_w, popup_h, spacing, window_w)
         }
@@ -326,7 +326,11 @@ pub fn tooltip_position(
         }
         // `resolve()` maps Start/End to Left/Right above.
         TooltipAnchorPosition::Start | TooltipAnchorPosition::End => unreachable!(),
-    }
+    };
+    (
+        x.clamp(0.0, (window_w - popup_w).max(0.0)),
+        y.clamp(0.0, (window_h - popup_h).max(0.0)),
+    )
 }
 
 /// Which edge of the popup the caret sits on, derived from actual geometry
@@ -621,6 +625,7 @@ struct TooltipPopupCache {
     window: (f32, f32),
     measured: Vec2,
     position: (f32, f32),
+    scale: f32,
     body: View,
     caret: Option<View>,
 }
@@ -833,6 +838,7 @@ fn tooltip_box_impl(
                         win_h,
                     );
                     let scale = 0.8 + 0.2 * frame_alpha.min(1.0);
+                    let popup_scale = dp_to_px(Dp(1.0)).0;
                     let reusable = popup_cache.borrow().as_ref().is_some_and(|cached| {
                         cached.config.as_ref() == config.as_ref()
                             && cached.text.as_ref() == text.as_ref()
@@ -841,6 +847,7 @@ fn tooltip_box_impl(
                             && cached.window == (win_w, win_h)
                             && cached.measured == measured
                             && cached.position == (x, y)
+                            && cached.scale == popup_scale
                     });
                     if !reusable {
                         let body = body_cache
@@ -880,6 +887,7 @@ fn tooltip_box_impl(
                             window: (win_w, win_h),
                             measured,
                             position: (x, y),
+                            scale: popup_scale,
                             body,
                             caret,
                         });

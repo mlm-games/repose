@@ -536,31 +536,31 @@ fn apply_size_fraction(
     let full_h = remember_mutable_with_key(format!("{measure_key}:h"), || 0.0f32);
 
     let mut have = match axis {
-        SizeAxis::Vertical => *full_h.get() > 0.5,
-        SizeAxis::Horizontal => *full_w.get() > 0.5,
-        SizeAxis::Both => *full_w.get() > 0.5 && *full_h.get() > 0.5,
+        SizeAxis::Vertical => Px(*full_h.get()).to_dp().0 > 0.5,
+        SizeAxis::Horizontal => Px(*full_w.get()).to_dp().0 > 0.5,
+        SizeAxis::Both => Px(*full_w.get()).to_dp().0 > 0.5 && Px(*full_h.get()).to_dp().0 > 0.5,
     };
     if !have {
         let mut engine = crate::layout::LayoutEngine::new();
         let (w_px, h_px) =
             engine.intrinsic_size(&view, crate::layout::IntrinsicSizeMode::MaxContent);
-        let w = Px(w_px).to_dp().0;
-        let h = Px(h_px).to_dp().0;
+        let w = w_px;
+        let h = h_px;
         match axis {
             SizeAxis::Vertical => {
-                if h > 0.5 {
+                if Px(h).to_dp().0 > 0.5 {
                     full_h.set_neq(h);
                     have = true;
                 }
             }
             SizeAxis::Horizontal => {
-                if w > 0.5 {
+                if Px(w).to_dp().0 > 0.5 {
                     full_w.set_neq(w);
                     have = true;
                 }
             }
             SizeAxis::Both => {
-                if w > 0.5 && h > 0.5 {
+                if Px(w).to_dp().0 > 0.5 && Px(h).to_dp().0 > 0.5 {
                     full_w.set_neq(w);
                     full_h.set_neq(h);
                     have = true;
@@ -579,21 +579,19 @@ fn apply_size_fraction(
         let fw = full_w.clone();
         let fh = full_h.clone();
         move |sz: Vec2| {
-            let w = Px(sz.x).to_dp().0;
-            let h = Px(sz.y).to_dp().0;
-            if w > 0.5 {
-                fw.set_neq(w);
+            if Px(sz.x).to_dp().0 > 0.5 {
+                fw.set_neq(sz.x);
             }
-            if h > 0.5 {
-                fh.set_neq(h);
+            if Px(sz.y).to_dp().0 > 0.5 {
+                fh.set_neq(sz.y);
             }
         }
     };
 
     let settled = from < to && progress >= 0.999;
 
-    let full_w = *full_w.get();
-    let full_h = *full_h.get();
+    let full_w = Px(*full_w.get()).to_dp().0;
+    let full_h = Px(*full_h.get()).to_dp().0;
 
     let shown_w = match axis {
         SizeAxis::Vertical => full_w,

@@ -68,6 +68,7 @@ pub struct SwipeToDismissState {
     swipeable: RefCell<repose_core::SwipeableState<DismissValue>>,
     config: SwipeToDismissConfig,
     dismiss_offset: Cell<f32>,
+    build_scale: Cell<f32>,
     dismiss_latch: Cell<bool>,
     dragging: Cell<bool>,
     direction: Signal<SwipeDirection>,
@@ -100,7 +101,7 @@ impl SwipeToDismissState {
         let positional_threshold =
             Dp(config.dismiss_threshold).to_px().0 / Dp(config.dismissed_offset.max(1.0)).to_px().0;
         let swipeable = repose_core::SwipeableState::new(
-            Self::anchors_for(config.dismissed_offset, config),
+            Self::anchors_for(Dp(config.dismissed_offset.max(1.0)).to_px().0, config),
             repose_core::SwipeableConfig {
                 animation_spec: config.animation_spec,
                 positional_threshold,
@@ -113,11 +114,12 @@ impl SwipeToDismissState {
     }
 
     pub fn with_config(config: SwipeToDismissConfig) -> Self {
-        let dismiss_offset = config.dismissed_offset;
+        let dismiss_offset = Dp(config.dismissed_offset).to_px().0;
         Self {
             swipeable: RefCell::new(Self::build_swipeable(&config)),
             config,
             dismiss_offset: Cell::new(dismiss_offset),
+            build_scale: Cell::new(repose_core::locals::effective_density_scale()),
             dismiss_latch: Cell::new(false),
             dragging: Cell::new(false),
             direction: signal(SwipeDirection::None),
@@ -131,9 +133,11 @@ impl SwipeToDismissState {
 
     /// Update the dismissed anchors from the measured container width.
     pub fn set_dismiss_offset(&self, offset: f32) {
-        if (self.dismiss_offset.get() - offset).abs() < 0.5 {
+        let scale = repose_core::locals::effective_density_scale();
+        if (self.dismiss_offset.get() - offset).abs() < 0.5 && self.build_scale.get() == scale {
             return;
         }
+        self.build_scale.set(scale);
         self.dismiss_offset.set(offset);
         let current = self.swipeable.borrow().offset();
         let swipeable = repose_core::SwipeableState::new(
@@ -236,6 +240,10 @@ pub fn SwipeToDismiss(
     modifier: Modifier,
     config: SwipeToDismissConfig,
 ) -> View {
+    let scale = repose_core::locals::effective_density_scale();
+    if state.build_scale.get() != scale {
+        state.set_dismiss_offset(state.dismiss_offset());
+    }
     let offset = state.offset();
     state.try_handle_dismiss(&on_dismiss);
 
