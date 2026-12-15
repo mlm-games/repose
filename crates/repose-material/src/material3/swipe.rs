@@ -7,7 +7,7 @@ use web_time::Duration;
 
 use repose_core::animation::AnimationSpec;
 use repose_core::*;
-use repose_ui::{Box, Column, ViewExt};
+use repose_ui::{Box, ViewExt};
 
 use super::*;
 
@@ -53,7 +53,6 @@ pub enum DismissValue {
     DismissedToEnd,
 }
 
-/// State for `SwipeToDismiss` - backed by a generic `SwipeableState<DismissValue>`.
 /// Swipe direction of the dismissible content, mirroring Compose
 /// `SwipeToDismissBoxState.dismissDirection`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -65,13 +64,11 @@ pub enum SwipeDirection {
 }
 
 pub struct SwipeToDismissState {
-    swipeable: RefCell<repose_core::SwipeableState<DismissValue>>,
-    config: SwipeToDismissConfig,
+    swipeable: Rc<RefCell<repose_core::SwipeableState<DismissValue>>>,
+    config: RefCell<SwipeToDismissConfig>,
+    confirm: RefCell<Option<Rc<dyn Fn(DismissValue) -> bool>>>,
     dismiss_offset: Cell<f32>,
-    build_scale: Cell<f32>,
-    dismiss_latch: Cell<bool>,
-    dragging: Cell<bool>,
-    direction: Signal<SwipeDirection>,
+    last_notified_settled: Cell<DismissValue>,
 }
 
 impl Default for SwipeToDismissState {
@@ -86,6 +83,9 @@ impl SwipeToDismissState {
     }
 
     fn anchors_for(offset: f32, config: &SwipeToDismissConfig) -> Vec<(f32, DismissValue)> {
+        if offset <= 0.0 {
+            return vec![(0.0, DismissValue::Default)];
+        }
         let mut anchors = vec![(0.0, DismissValue::Default)];
         if config.enable_dismiss_from_end_to_start {
             anchors.push((-offset, DismissValue::DismissedToStart));
@@ -97,63 +97,74 @@ impl SwipeToDismissState {
         anchors
     }
 
-    fn build_swipeable(config: &SwipeToDismissConfig) -> repose_core::SwipeableState<DismissValue> {
-        let positional_threshold =
-            Dp(config.dismiss_threshold).to_px().0 / Dp(config.dismissed_offset.max(1.0)).to_px().0;
-        let swipeable = repose_core::SwipeableState::new(
-            Self::anchors_for(Dp(config.dismissed_offset.max(1.0)).to_px().0, config),
-            repose_core::SwipeableConfig {
-                animation_spec: config.animation_spec,
-                positional_threshold,
-                velocity_threshold: Dp(125.0).to_px().0,
-                ..Default::default()
-            },
-        );
-        swipeable.snap_to(0.0);
-        swipeable
-    }
-
-    pub fn with_config(config: SwipeToDismissConfig) -> Self {
-        let dismiss_offset = Dp(config.dismissed_offset).to_px().0;
-        Self {
-            swipeable: RefCell::new(Self::build_swipeable(&config)),
-            config,
-            dismiss_offset: Cell::new(dismiss_offset),
-            build_scale: Cell::new(repose_core::locals::effective_density_scale()),
-            dismiss_latch: Cell::new(false),
-            dragging: Cell::new(false),
-            direction: signal(SwipeDirection::None),
+    fn swipeable_config(config: &SwipeToDismissConfig) -> repose_core::SwipeableConfig {
+        let threshold_dp = config.dismiss_threshold;
+        repose_core::SwipeableConfig {
+            animation_spec: config.animation_spec,
+            positional_threshold_px: Some(Rc::new(move |_| Dp(threshold_dp).to_px().0)),
+            velocity_threshold: Dp(125.0).to_px().0,
+            reverse_direction: locals::text_direction() == locals::TextDirection::Rtl,
+            ..Default::default()
         }
     }
 
-    /// Currently active dismissed anchor distance.
+    pub fn with_config(config: SwipeToDismissConfig) -> Self {
+        Self::with_config_and_initial(config, DismissValue::Default)
+    }
+
+    pub fn with_config_and_initial(config: SwipeToDismissConfig, initial: DismissValue) -> Self {
+        let swipeable = repose_core::SwipeableState::new_with_initial(
+            vec![(0.0, DismissValue::Default)],
+            Self::swipeable_config(&config),
+            initial,
+        );
+        Self {
+            swipeable: Rc::new(RefCell::new(swipeable)),
+            config: RefCell::new(config),
+            confirm: RefCell::new(None),
+            dismiss_offset: Cell::new(0.0),
+            last_notified_settled: Cell::new(DismissValue::Default),
+        }
+    }
+
+    /// Install a veto consulted whenever a new settled target is chosen
+    /// (Compose `confirmValueChange`). Returning false keeps the settled value.
+    pub fn set_confirm_value_change(&self, confirm: impl Fn(DismissValue) -> bool + 'static) {
+        *self.confirm.borrow_mut() = Some(Rc::new(confirm));
+    }
+
+    fn apply_config(&self, config: &SwipeToDismissConfig) {
+        *self.config.borrow_mut() = config.clone();
+        let width = self.dismiss_offset.get();
+        let anchors = Self::anchors_for(width, config);
+        let swipeable = self.swipeable.borrow();
+        swipeable.update_anchors(anchors, Some(swipeable.target_value()));
+        swipeable.set_config(Self::swipeable_config(config));
+        let confirm = self.confirm.borrow().as_ref().map(|f| {
+            let f = f.clone();
+            Rc::new(move |v: &DismissValue| f(*v)) as Rc<dyn Fn(&DismissValue) -> bool>
+        });
+        swipeable.set_confirm_target(confirm);
+    }
+
+    /// Currently measured content width in px (0 before first layout).
     pub fn dismiss_offset(&self) -> f32 {
         self.dismiss_offset.get()
     }
 
-    /// Update the dismissed anchors from the measured container width.
+    /// Update the dismissed anchors from the measured content width, in
+    /// place: the running animation, drag and target are preserved.
     pub fn set_dismiss_offset(&self, offset: f32) {
-        let scale = repose_core::locals::effective_density_scale();
-        if (self.dismiss_offset.get() - offset).abs() < 0.5 && self.build_scale.get() == scale {
+        if offset <= 0.0 || (self.dismiss_offset.get() - offset).abs() < 0.5 {
             return;
         }
-        self.build_scale.set(scale);
         self.dismiss_offset.set(offset);
-        let current = self.swipeable.borrow().offset();
-        let swipeable = repose_core::SwipeableState::new(
-            Self::anchors_for(offset, &self.config),
-            repose_core::SwipeableConfig {
-                animation_spec: self.config.animation_spec,
-                positional_threshold: Dp(self.config.dismiss_threshold).to_px().0 / offset.max(1.0),
-                velocity_threshold: Dp(125.0).to_px().0,
-                ..Default::default()
-            },
-        );
-        swipeable.snap_to(current);
-        *self.swipeable.borrow_mut() = swipeable;
+        let anchors = Self::anchors_for(offset, &self.config.borrow());
+        let swipeable = self.swipeable.borrow();
+        swipeable.update_anchors(anchors, Some(swipeable.target_value()));
     }
 
-    /// Current animated offset in pixels.
+    /// Current animated offset in logical px.
     pub fn offset(&self) -> f32 {
         self.swipeable.borrow().offset()
     }
@@ -163,37 +174,54 @@ impl SwipeToDismissState {
         self.swipeable.borrow().snap_to(off);
     }
 
-    /// Whether the current position is past the dismiss threshold.
+    /// Whether the offset is currently nearest a dismissed anchor.
     pub fn is_dismissed(&self) -> bool {
         self.swipeable.borrow().current_value() != DismissValue::Default
     }
 
-    /// Current swipe direction from the resting offset sign.
+    /// The last anchor the offset settled at.
+    pub fn settled_value(&self) -> DismissValue {
+        self.swipeable.borrow().settled_value()
+    }
+
+    /// The anchor the offset is currently animating toward.
+    pub fn target_value(&self) -> DismissValue {
+        self.swipeable.borrow().target_value()
+    }
+
+    /// Current swipe direction derived from the logical offset sign.
     pub fn direction(&self) -> SwipeDirection {
-        self.direction.get()
+        let off = self.swipeable.borrow().offset();
+        if off > 0.5 {
+            SwipeDirection::StartToEnd
+        } else if off < -0.5 {
+            SwipeDirection::EndToStart
+        } else {
+            SwipeDirection::None
+        }
     }
 
     /// Whether the item has settled at a dismissed anchor (Compose
     /// `settledValue` dismissed): gestures are disabled from here.
     pub fn is_settled_dismissed(&self) -> bool {
-        self.dismiss_latch.get() && !self.dragging.get() && !self.swipeable.borrow().is_animating()
+        self.settled_value() != DismissValue::Default
     }
 
-    /// Animate to the dismissed position.
+    /// Animate to the end-to-start dismissed position. No-op when that
+    /// anchor is not enabled.
     pub fn dismiss(&self) {
-        self.direction.set_neq(SwipeDirection::EndToStart);
         self.swipeable
             .borrow()
             .animate_to(&DismissValue::DismissedToStart);
     }
 
-    /// Animate to the dismissed position with custom offset.
+    /// Animate to the dismissed anchor for `value`.
+    pub fn dismiss_to_value(&self, value: DismissValue) {
+        self.swipeable.borrow().animate_to(&value);
+    }
+
+    /// Animate to the dismissed position with custom offset sign.
     pub fn dismiss_to(&self, offset: f32) {
-        self.direction.set_neq(if offset < 0.0 {
-            SwipeDirection::EndToStart
-        } else {
-            SwipeDirection::StartToEnd
-        });
         let value = if offset < 0.0 {
             DismissValue::DismissedToStart
         } else {
@@ -202,24 +230,24 @@ impl SwipeToDismissState {
         self.swipeable.borrow().animate_to(&value);
     }
 
-    /// Animate back to origin.
+    /// Snap instantly to the anchor for `value`.
+    pub fn snap_to_value(&self, value: DismissValue) {
+        self.swipeable.borrow().snap_to_value(&value);
+    }
+
+    /// Animate back to origin. Gestures stay disabled until the reset
+    /// animation settles at Default.
     pub fn reset(&self) {
-        self.direction.set_neq(SwipeDirection::None);
-        self.dismiss_latch.set(false);
         self.swipeable.borrow().animate_to(&DismissValue::Default);
     }
 
-    /// Fire the dismiss callback once when settled at a dismissed anchor
-    /// (never mid-drag, mirroring Compose `settledValue` semantics).
     fn try_handle_dismiss(&self, on_dismiss: &Option<Rc<dyn Fn()>>) {
-        let swipeable = self.swipeable.borrow();
-        if !self.dragging.get() && !swipeable.is_animating() {
-            let val = swipeable.current_value();
-            if val == DismissValue::Default {
-                self.dismiss_latch.set(false);
-            } else if let Some(cb) = on_dismiss
-                && !self.dismiss_latch.replace(true)
-            {
+        let settled = self.settled_value();
+        if settled == DismissValue::Default {
+            self.last_notified_settled.set(DismissValue::Default);
+        } else if self.last_notified_settled.get() != settled {
+            self.last_notified_settled.set(settled);
+            if let Some(cb) = on_dismiss {
                 cb();
             }
         }
@@ -228,7 +256,7 @@ impl SwipeToDismissState {
 
 /// M3 SwipeToDismiss - wraps content that can be swiped to reveal
 /// a `background` action view. On release past the threshold the content
-/// springs to the dismissed position and `on_dismiss` fires **once**.
+/// settles at the dismissed anchor and `on_dismiss` fires **once**.
 ///
 /// The gesture logic uses `SwipeableState<DismissValue>` internally, so it
 /// supports both left and right dismiss directions based on the config.
@@ -240,74 +268,70 @@ pub fn SwipeToDismiss(
     modifier: Modifier,
     config: SwipeToDismissConfig,
 ) -> View {
-    let scale = repose_core::locals::effective_density_scale();
-    if state.build_scale.get() != scale {
-        state.set_dismiss_offset(state.dismiss_offset());
-    }
-    let offset = state.offset();
+    state.apply_config(&config);
+    let logical_offset = state.offset();
     state.try_handle_dismiss(&on_dismiss);
 
-    let s1 = state.swipeable.clone();
-    let s2 = state.swipeable.clone();
-    let s3 = state.swipeable.clone();
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+    let sign = if rtl { -1.0 } else { 1.0 };
+    let width = state.dismiss_offset();
+    let display_offset = if width > 0.0 {
+        (logical_offset * sign).clamp(-width, width)
+    } else {
+        logical_offset * sign
+    };
+
+    let outer_swipeable = state.swipeable.clone();
     let on_down = {
-        let st = state.clone();
+        let sw = outer_swipeable.clone();
         move |e: PointerEvent| {
-            st.dragging.set(true);
-            s1.borrow().on_pointer_down(e.position.x);
+            sw.borrow().on_pointer_down_at(e.window_position, e.id.0);
         }
     };
     let on_move = {
-        let st = state.clone();
+        let sw = outer_swipeable.clone();
         move |e: PointerEvent| {
-            s2.borrow().on_pointer_move(e.position.x);
-            let off = s2.borrow().offset();
-            st.direction.set_neq(if off > 0.5 {
-                SwipeDirection::StartToEnd
-            } else if off < -0.5 {
-                SwipeDirection::EndToStart
-            } else {
-                SwipeDirection::None
-            });
+            sw.borrow().on_pointer_move_at(e.window_position, e.id.0);
         }
     };
     let on_up = {
-        let st = state.clone();
-        move |_e: PointerEvent| {
-            st.dragging.set(false);
-            s3.borrow().on_pointer_up();
+        let sw = outer_swipeable.clone();
+        move |e: PointerEvent| {
+            sw.borrow().on_pointer_up_at(e.window_position, e.id.0);
         }
     };
-
-    let active_offset = state.dismiss_offset();
-    let display_offset = offset.max(-active_offset).min(active_offset);
+    let on_cancel = {
+        let sw = outer_swipeable.clone();
+        move |e: PointerEvent| {
+            sw.borrow().on_pointer_cancel_at(e.window_position, e.id.0);
+        }
+    };
 
     let width_state = state.clone();
-    let content_modifier = {
-        let mut m = Modifier::new()
-            .fill_max_width()
-            .translate(display_offset, 0.0)
-            .on_size_changed({
-                move |size| {
-                    if size.x > 0.0 {
-                        width_state.set_dismiss_offset(size.x);
-                        repose_core::request_frame();
-                    }
+    let mut content_modifier = Modifier::new()
+        .translate(display_offset, 0.0)
+        .on_size_changed({
+            move |size| {
+                if size.x > 0.0 {
+                    width_state.set_dismiss_offset(size.x);
+                    repose_core::request_frame();
                 }
-            });
-        if config.gestures_enabled && !state.is_settled_dismissed() {
-            m = m
-                .on_pointer_down(on_down)
-                .on_pointer_move(on_move)
-                .on_pointer_up(on_up);
-        }
-        if let Some(dismiss) = on_dismiss.clone() {
-            m = m.on_dismiss(move || dismiss());
-        }
-        m
-    };
+            }
+        });
+    if let Some(dismiss) = on_dismiss.clone() {
+        content_modifier = content_modifier.on_dismiss(move || dismiss());
+    }
 
-    Column(modifier.fill_max_width()).child((
+    let mut outer_modifier = modifier;
+    if config.gestures_enabled && !state.is_settled_dismissed() {
+        outer_modifier = outer_modifier
+            .on_pointer_down(on_down)
+            .on_pointer_move(on_move)
+            .on_pointer_up(on_up)
+            .on_pointer_cancel(on_cancel);
+    }
+
+    Box(outer_modifier).child((
         Box(Modifier::new().fill_max_size().absolute()).child(background),
         Box(content_modifier).child(content),
     ))

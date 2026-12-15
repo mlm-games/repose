@@ -1,4 +1,4 @@
-use crate::animation::{AnimatedValue, AnimationSpec, DecayAnimationSpec};
+use crate::animation::{AnimatedValue, AnimationSpec};
 use crate::frame_clock::request_frame;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -14,15 +14,24 @@ pub enum DragOrientation {
 /// Configuration for a [`SwipeableState`].
 #[derive(Clone)]
 pub struct SwipeableConfig {
-    /// How the offset animates to the target anchor on release (default: spring_gentle).
+    /// How the offset animates to the target anchor on release.
     pub animation_spec: AnimationSpec,
-    /// Fractional threshold between anchors for positional snapping (0.0–1.0).
-    /// 0.3 means the swipe must cross 30% of the gap to snap to the next anchor.
+    /// Legacy fractional positional threshold (0.0–1.0 of the anchor gap),
+    /// used when `positional_threshold_px` is `None`.
     pub positional_threshold: f32,
-    /// Velocity threshold in px/s. If the release velocity exceeds this,
-    /// the offset snaps to the anchor in the direction of movement regardless
-    /// of positional threshold. Set to `f32::MAX` to disable velocity-based snapping.
+    /// Absolute positional threshold in px as a function of the anchor gap
+    /// (Compose `computeTarget` positional threshold). Takes precedence over
+    /// the fractional threshold when set.
+    pub positional_threshold_px: Option<Rc<dyn Fn(f32) -> f32>>,
+    /// Velocity threshold in px/s. At or above it, the target is the closest
+    /// anchor in the velocity direction.
     pub velocity_threshold: f32,
+    /// Cap applied to tracked fling velocity in px/s.
+    pub max_fling_velocity: f32,
+    /// Distance in px the pointer must travel before a drag starts.
+    pub touch_slop_px: f32,
+    /// When true, drag deltas and offsets are logical (negated for RTL).
+    pub reverse_direction: bool,
     /// Maximum offset past the first/last anchor (resistance). 0 = no limit.
     pub max_overshoot: f32,
 }
@@ -30,290 +39,507 @@ pub struct SwipeableConfig {
 impl Default for SwipeableConfig {
     fn default() -> Self {
         Self {
-            animation_spec: AnimationSpec::spring_gentle(),
-            positional_threshold: 0.3,
+            animation_spec: AnimationSpec::tween(
+                web_time::Duration::from_millis(300),
+                crate::animation::Easing::FastOutSlowIn,
+            ),
+            positional_threshold: 0.5,
+            positional_threshold_px: None,
             velocity_threshold: f32::MAX,
+            max_fling_velocity: f32::MAX,
+            touch_slop_px: crate::units::Dp(18.0).to_px().0,
+            reverse_direction: false,
             max_overshoot: 0.0,
         }
     }
 }
 
-/// A generic swipeable state that tracks an animated offset and snaps to
-/// the nearest anchor point on release.
-///
-/// # Type Parameters
-///
-/// * `T` - The anchor value type (e.g. `DismissValue`, `usize` for pager pages).
-///
-/// # Usage
-///
-/// ```ignore
-/// use repose_core::*;
-///
-/// let state = SwipeableState::new(
-///     vec![(0.0, "start"), (-200.0, "end")],
-///     SwipeableConfig::default(),
-/// );
-///
-/// // Wire pointer events using on_pointer_down/move/up modifier callbacks:
-/// // state.on_pointer_down(e.position.x)
-/// // state.on_pointer_move(e.position.x)
-/// // state.on_pointer_up()
-///
-/// // Read offset each frame:
-/// let offset = state.offset();
-/// ```
+#[derive(Default)]
+struct SwipeDrag {
+    pointer_id: Option<u64>,
+    start: crate::Vec2,
+    base: f32,
+    active: bool,
+    rejected: bool,
+    start_immediately: bool,
+    samples: std::collections::VecDeque<(Instant, f32)>,
+}
+
+/// A generic swipeable state that tracks an animated offset and settles on
+/// anchors with Compose `AnchoredDraggable` computeTarget semantics.
 pub struct SwipeableState<T: Clone + PartialEq + 'static> {
     anim: Rc<RefCell<AnimatedValue<f32>>>,
-    decay: Rc<RefCell<Option<(AnimatedValue<f32>, f32)>>>,
-    anchors: Rc<Vec<(f32, T)>>,
-    config: Rc<SwipeableConfig>,
-    drag_start: Rc<Cell<Option<f32>>>,
-    drag_base: Rc<Cell<f32>>,
-    last_move_time: Rc<Cell<Option<Instant>>>,
-    last_move_pos: Rc<Cell<Option<f32>>>,
-    release_velocity: Rc<Cell<f32>>,
+    anchors: Rc<RefCell<Vec<(f32, T)>>>,
+    config: Rc<RefCell<SwipeableConfig>>,
+    confirm: Rc<RefCell<Option<Rc<dyn Fn(&T) -> bool>>>>,
+    settled: Rc<RefCell<T>>,
+    target: Rc<RefCell<T>>,
+    drag: Rc<RefCell<SwipeDrag>>,
 }
 
 impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
-    /// Create a new swipeable state.
-    ///
-    /// `anchors` - pairs of `(offset_px, value)` sorted by offset. The first anchor
-    /// is the initial position. At least one anchor is required.
     pub fn new(anchors: Vec<(f32, T)>, config: SwipeableConfig) -> Self {
         assert!(
             !anchors.is_empty(),
             "SwipeableState requires at least one anchor"
         );
-        let initial_offset = anchors[0].0;
+        let initial = anchors[0].1.clone();
+        Self::new_with_initial(anchors, config, initial)
+    }
+
+    pub fn new_with_initial(anchors: Vec<(f32, T)>, config: SwipeableConfig, initial: T) -> Self {
+        assert!(
+            !anchors.is_empty(),
+            "SwipeableState requires at least one anchor"
+        );
+        let mut anchors = anchors;
+        anchors.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let initial_offset = anchors
+            .iter()
+            .find(|(_, v)| *v == initial)
+            .map(|(o, _)| *o)
+            .unwrap_or(anchors[0].0);
         Self {
             anim: Rc::new(RefCell::new(AnimatedValue::new(
                 initial_offset,
                 config.animation_spec,
             ))),
-            decay: Rc::new(RefCell::new(None)),
-            anchors: Rc::new(anchors),
-            config: Rc::new(config),
-            drag_start: Rc::new(Cell::new(None)),
-            drag_base: Rc::new(Cell::new(initial_offset)),
-            last_move_time: Rc::new(Cell::new(None)),
-            last_move_pos: Rc::new(Cell::new(None)),
-            release_velocity: Rc::new(Cell::new(0.0)),
+            anchors: Rc::new(RefCell::new(anchors)),
+            config: Rc::new(RefCell::new(config)),
+            confirm: Rc::new(RefCell::new(None)),
+            settled: Rc::new(RefCell::new(initial.clone())),
+            target: Rc::new(RefCell::new(initial)),
+            drag: Rc::new(RefCell::new(SwipeDrag::default())),
         }
     }
 
-    /// Current animated offset in pixels. Call every frame that needs the value.
-    /// Requests a re-draw while the spring is still running.
+    fn sign(&self) -> f32 {
+        if self.config.borrow().reverse_direction {
+            -1.0
+        } else {
+            1.0
+        }
+    }
+
+    fn logical_x(&self, pos: crate::Vec2) -> f32 {
+        self.sign() * pos.x
+    }
+
+    fn confirmed(&self, value: &T) -> bool {
+        match &*self.confirm.borrow() {
+            Some(f) => f(value),
+            None => true,
+        }
+    }
+
+    /// Current animated offset in logical px. Call every frame that needs
+    /// the value. Requests a re-draw while the animation is still running.
     pub fn offset(&self) -> f32 {
-        let mut decay = self.decay.borrow_mut();
-        if decay.is_some() {
-            let (active, target) = decay.as_mut().unwrap();
-            let still = active.update_decay(0.95, 0.5);
-            let value = *active.get();
-            let velocity = active.current_velocity();
-            let target = *target;
-            let crossed =
-                (velocity > 0.0 && value >= target) || (velocity < 0.0 && value <= target);
-            let next = if crossed { target } else { value };
-            drop(decay);
-            self.anim.borrow_mut().snap_to(next);
-            if crossed || !still {
-                *self.decay.borrow_mut() = None;
-                self.anim
-                    .borrow_mut()
-                    .set_target_with_velocity_value(target, velocity);
+        let value = {
+            let mut anim = self.anim.borrow_mut();
+            if anim.update() {
+                request_frame();
             }
-            request_frame();
-            return next;
+            *anim.get()
+        };
+        if self.drag.borrow().pointer_id.is_none() && !self.anim.borrow().is_animating() {
+            let target = self.target.borrow().clone();
+            if let Some(off) = self.anchor_offset(&target)
+                && (value - off).abs() <= 0.5
+            {
+                *self.settled.borrow_mut() = target;
+            }
         }
-        let mut anim = self.anim.borrow_mut();
-        if anim.update() {
-            request_frame();
-        }
-        *anim.get()
+        value
     }
 
-    /// Resolve the nearest anchor value from the current offset.
+    /// Whether a drag is currently being tracked past slop.
+    pub fn is_dragging(&self) -> bool {
+        self.drag.borrow().active
+    }
+
+    /// The anchor value nearest the current offset.
     pub fn current_value(&self) -> T {
         let off = *self.anim.borrow().get();
-        self.nearest_anchor(off).map(|(_, v)| v).unwrap_or_else(|| {
-            self.anchors
-                .first()
-                .map(|(_, v)| v.clone())
-                .unwrap_or_else(|| panic!("SwipeableState has no anchors"))
-        })
+        self.nearest_anchor(off).1
+    }
+
+    /// The last anchor the offset settled at.
+    pub fn settled_value(&self) -> T {
+        self.settled.borrow().clone()
+    }
+
+    /// The anchor the offset is currently animating (or dragging) toward.
+    pub fn target_value(&self) -> T {
+        self.target.borrow().clone()
     }
 
     /// All registered `(offset, value)` anchors in order.
     pub fn anchors(&self) -> Vec<(f32, T)> {
-        self.anchors.iter().cloned().collect()
+        self.anchors.borrow().iter().cloned().collect()
     }
 
     /// Offset registered for an anchor value, if present.
     pub fn anchor_offset(&self, value: &T) -> Option<f32> {
         self.anchors
+            .borrow()
             .iter()
             .find(|(_, v)| v == value)
             .map(|(o, _)| *o)
     }
 
-    /// Snap to an absolute offset instantly (used during active drag).
-    pub fn snap_to(&self, off: f32) {
-        *self.decay.borrow_mut() = None;
-        let clamped = self.clamp_offset(off);
-        self.anim.borrow_mut().snap_to(clamped);
+    /// Replace the config in place (thresholds, specs, direction).
+    pub fn set_config(&self, config: SwipeableConfig) {
+        *self.config.borrow_mut() = config;
+    }
+
+    /// Install a veto consulted whenever a new target anchor is chosen.
+    pub fn set_confirm_target(&self, confirm: Option<Rc<dyn Fn(&T) -> bool>>) {
+        *self.confirm.borrow_mut() = confirm;
+    }
+
+    /// Replace anchors in place, preserving the animation and target where
+    /// possible (Compose `updateAnchors`): the requested target wins when
+    /// present, then the previous target, then the settled value, else the
+    /// first anchor.
+    pub fn update_anchors(&self, new_anchors: Vec<(f32, T)>, new_target: Option<T>) {
+        assert!(
+            !new_anchors.is_empty(),
+            "SwipeableState requires at least one anchor"
+        );
+        if self.anchors() == new_anchors
+            && new_target
+                .as_ref()
+                .is_none_or(|t| *t == *self.target.borrow())
+        {
+            return;
+        }
+        let old_target = self.target.borrow().clone();
+        let old_settled = self.settled.borrow().clone();
+        let mut sorted = new_anchors;
+        sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let has = |v: &T| sorted.iter().any(|(_, x)| x == v);
+        let desired = new_target
+            .filter(|t| has(t))
+            .or_else(|| has(&old_target).then_some(old_target))
+            .or_else(|| has(&old_settled).then_some(old_settled.clone()))
+            .unwrap_or_else(|| sorted[0].1.clone());
+        *self.anchors.borrow_mut() = sorted;
+        *self.target.borrow_mut() = desired.clone();
+        if self.drag.borrow().pointer_id.is_some() {
+            let value = *self.anim.borrow().get();
+            let clamped = self.clamp_offset(value);
+            self.anim.borrow_mut().snap_to(clamped);
+        } else if let Some(off) = self.anchor_offset(&desired) {
+            if self.anim.borrow().is_animating() {
+                let vel = self.anim.borrow().current_velocity();
+                self.anim
+                    .borrow_mut()
+                    .set_target_with_velocity_value(off, vel);
+            } else {
+                self.anim.borrow_mut().snap_to(off);
+                *self.settled.borrow_mut() = desired;
+            }
+        }
         request_frame();
     }
 
-    /// Animate to the offset corresponding to a target value.
-    pub fn animate_to(&self, value: &T) {
-        *self.decay.borrow_mut() = None;
-        if let Some((offset, _)) = self.anchors.iter().find(|(_, v)| v == value) {
-            self.anim.borrow_mut().set_target(*offset);
+    /// Snap to an absolute logical offset instantly (used during active drag).
+    pub fn snap_to(&self, off: f32) {
+        let clamped = self.clamp_offset(off);
+        self.anim.borrow_mut().snap_to(clamped);
+        let nearest = self.nearest_anchor(clamped).1;
+        *self.settled.borrow_mut() = nearest.clone();
+        *self.target.borrow_mut() = nearest;
+        request_frame();
+    }
+
+    /// Snap instantly to the anchor for `value` (Compose `snapTo`).
+    pub fn snap_to_value(&self, value: &T) {
+        if !self.confirmed(value) {
+            return;
+        }
+        if let Some(off) = self.anchor_offset(value) {
+            *self.drag.borrow_mut() = SwipeDrag::default();
+            self.anim.borrow_mut().snap_to(off);
+            *self.settled.borrow_mut() = value.clone();
+            *self.target.borrow_mut() = value.clone();
             request_frame();
         }
     }
 
-    /// Returns true if the spring is still running.
-    pub fn is_animating(&self) -> bool {
-        self.decay.borrow().is_some() || self.anim.borrow().is_animating()
-    }
-
-    /// Call from `on_pointer_down` with the position along the drag axis.
-    pub fn on_pointer_down(&self, axis_pos: f32) {
-        self.offset();
-        *self.decay.borrow_mut() = None;
-        self.drag_start.set(Some(axis_pos));
-        self.drag_base.set(*self.anim.borrow().get());
-        self.last_move_time.set(Some(Instant::now()));
-        self.last_move_pos.set(Some(axis_pos));
-        self.release_velocity.set(0.0);
-    }
-
-    /// Call from `on_pointer_move` with the position along the drag axis.
-    pub fn on_pointer_move(&self, axis_pos: f32) {
-        if let Some(start) = self.drag_start.get() {
-            let now = Instant::now();
-            let delta = axis_pos - start;
-            let new_offset = self.drag_base.get() + delta;
-
-            // Compute velocity from the last frame
-            if let (Some(last_pos), Some(last_time)) =
-                (self.last_move_pos.get(), self.last_move_time.get())
-            {
-                let dt = (now - last_time).as_secs_f32().max(1.0 / 240.0);
-                let vel = (axis_pos - last_pos) / dt;
-                self.release_velocity.set(vel);
-            }
-
-            self.snap_to(new_offset);
-            self.last_move_pos.set(Some(axis_pos));
-            self.last_move_time.set(Some(now));
+    /// Animate to the offset corresponding to a target value, carrying the
+    /// current animation velocity into the new target.
+    pub fn animate_to(&self, value: &T) {
+        if !self.confirmed(value) {
+            return;
         }
-    }
-
-    /// Call from `on_pointer_up`. Snaps to the appropriate anchor based on
-    /// position and velocity.
-    pub fn on_pointer_up(&self) {
-        self.drag_start.set(None);
-        let off = *self.anim.borrow().get();
-        let vel = self.release_velocity.get();
-        let config = &*self.config;
-
-        let target_off = if vel.abs() > config.velocity_threshold {
-            if vel < 0.0 {
-                self.next_anchor_down(off)
-            } else {
-                self.next_anchor_up(off)
-            }
-        } else {
-            self.snap_target(off, config.positional_threshold)
-        };
-        let projected = off + DecayAnimationSpec::new(0.95).predicted_displacement(vel);
-        let reaches = vel * (target_off - off) >= 0.0
-            && (vel > 0.0 && projected >= target_off || vel < 0.0 && projected <= target_off);
-        if reaches && vel != 0.0 {
-            let mut decay = AnimatedValue::new(off, config.animation_spec);
-            decay.set_target_with_velocity_value(off + 1.0, vel);
-            *self.decay.borrow_mut() = Some((decay, target_off));
-        } else {
+        if let Some(off) = self.anchor_offset(value) {
+            *self.target.borrow_mut() = value.clone();
+            let vel = self.anim.borrow().current_velocity();
             self.anim
                 .borrow_mut()
-                .set_target_with_velocity_value(target_off, vel);
+                .set_target_with_velocity_value(off, vel);
+            request_frame();
         }
+    }
+
+    /// Returns true if the settle animation is still running.
+    pub fn is_animating(&self) -> bool {
+        self.anim.borrow().is_animating()
+    }
+
+    fn velocity(&self, drag: &SwipeDrag) -> f32 {
+        let now = Instant::now();
+        let window: Vec<(Instant, f32)> = drag
+            .samples
+            .iter()
+            .copied()
+            .filter(|(t, _)| now.duration_since(*t) <= std::time::Duration::from_millis(100))
+            .collect();
+        if window.len() < 2 {
+            return 0.0;
+        }
+        let t0 = window[0].0;
+        let xs: Vec<(f32, f32)> = window
+            .iter()
+            .map(|(t, x)| (t.duration_since(t0).as_secs_f32(), *x))
+            .collect();
+        let n = xs.len() as f32;
+        let mean_t = xs.iter().map(|(t, _)| t).sum::<f32>() / n;
+        let mean_x = xs.iter().map(|(_, x)| x).sum::<f32>() / n;
+        let mut num = 0.0f32;
+        let mut den = 0.0f32;
+        for (t, x) in &xs {
+            num += (t - mean_t) * (x - mean_x);
+            den += (t - mean_t) * (t - mean_t);
+        }
+        if den <= f32::EPSILON {
+            return 0.0;
+        }
+        let slope = num / den;
+        let cap = self.config.borrow().max_fling_velocity;
+        if cap.is_finite() {
+            slope.clamp(-cap, cap)
+        } else {
+            slope
+        }
+    }
+
+    /// Begin tracking a pointer at a physical window position. A second
+    /// simultaneous pointer is ignored. Dragging starts immediately when an
+    /// animation is running, otherwise after touch slop.
+    pub fn on_pointer_down_at(&self, pos: crate::Vec2, pointer_id: u64) {
+        self.offset();
+        let mut drag = self.drag.borrow_mut();
+        if drag.pointer_id.is_some() {
+            return;
+        }
+        let was_animating = self.anim.borrow().is_animating();
+        let base = *self.anim.borrow().get();
+        if was_animating {
+            self.anim.borrow_mut().snap_to(base);
+        }
+        drag.pointer_id = Some(pointer_id);
+        drag.start = pos;
+        drag.base = base;
+        drag.active = was_animating;
+        drag.rejected = false;
+        drag.start_immediately = was_animating;
+        drag.samples.clear();
+        drag.samples
+            .push_back((Instant::now(), self.logical_x(pos)));
+    }
+
+    /// Feed a pointer move. Returns true once the drag is past slop and the
+    /// offset is being driven by the pointer.
+    pub fn on_pointer_move_at(&self, pos: crate::Vec2, pointer_id: u64) -> bool {
+        let slop = self.config.borrow().touch_slop_px;
+        let mut drag = self.drag.borrow_mut();
+        if drag.pointer_id != Some(pointer_id) || drag.rejected {
+            return false;
+        }
+        let delta_phys = crate::geometry::Vec2 {
+            x: pos.x - drag.start.x,
+            y: pos.y - drag.start.y,
+        };
+        if !drag.active && !drag.start_immediately {
+            if delta_phys.x.hypot(delta_phys.y) < slop {
+                return false;
+            }
+            if delta_phys.y.abs() > delta_phys.x.abs() * 0.577_350_27 {
+                drag.rejected = true;
+                return false;
+            }
+            drag.active = true;
+        }
+        let delta_logical = self.logical_x(pos) - self.logical_x(drag.start);
+        let applied = if drag.start_immediately {
+            delta_logical
+        } else {
+            delta_logical.signum() * (delta_logical.abs() - slop).max(0.0)
+        };
+        let logical_pos = self.logical_x(pos);
+        let now = Instant::now();
+        drag.samples.push_back((now, logical_pos));
+        while let Some((t, _)) = drag.samples.front() {
+            if now.duration_since(*t) > std::time::Duration::from_millis(100) {
+                drag.samples.pop_front();
+            } else {
+                break;
+            }
+        }
+        let new_offset = drag.base + applied;
+        drop(drag);
+        let clamped = self.clamp_offset(new_offset);
+        self.anim.borrow_mut().snap_to(clamped);
+        request_frame();
+        true
+    }
+
+    /// End the drag for `pointer_id`, settling via Compose `computeTarget`.
+    pub fn on_pointer_up_at(&self, pos: crate::Vec2, pointer_id: u64) {
+        self.finish_drag(pos, pointer_id, false);
+    }
+
+    /// Cancel the drag for `pointer_id`, settling with zero velocity.
+    pub fn on_pointer_cancel_at(&self, pos: crate::Vec2, pointer_id: u64) {
+        self.finish_drag(pos, pointer_id, true);
+    }
+
+    fn finish_drag(&self, pos: crate::Vec2, pointer_id: u64, cancelled: bool) {
+        let (active, vel) = {
+            let mut drag = self.drag.borrow_mut();
+            if drag.pointer_id != Some(pointer_id) {
+                return;
+            }
+            if !cancelled {
+                drag.samples
+                    .push_back((Instant::now(), self.logical_x(pos)));
+            }
+            let vel = if cancelled { 0.0 } else { self.velocity(&drag) };
+            let active = drag.active;
+            *drag = SwipeDrag::default();
+            (active, vel)
+        };
+        if !active {
+            request_frame();
+            return;
+        }
+        let off = *self.anim.borrow().get();
+        let (target_off, target_value) = self.compute_target(off, vel);
+        let (target_off, target_value) = if self.confirmed(&target_value) {
+            (target_off, target_value)
+        } else {
+            let settled = self.settled.borrow().clone();
+            (self.anchor_offset(&settled).unwrap_or(off), settled)
+        };
+        *self.target.borrow_mut() = target_value;
+        self.anim
+            .borrow_mut()
+            .set_target_with_velocity_value(target_off, vel);
         request_frame();
     }
 
-    /// Clamp offset to the anchor range (with optional overshoot).
+    /// Legacy axis-only entry points (single-pointer, id 0).
+    pub fn on_pointer_down(&self, axis_pos: f32) {
+        self.on_pointer_down_at(
+            crate::geometry::Vec2 {
+                x: axis_pos,
+                y: 0.0,
+            },
+            0,
+        );
+    }
+
+    pub fn on_pointer_move(&self, axis_pos: f32) {
+        self.on_pointer_move_at(
+            crate::geometry::Vec2 {
+                x: axis_pos,
+                y: 0.0,
+            },
+            0,
+        );
+    }
+
+    pub fn on_pointer_up(&self) {
+        let pos = self
+            .drag
+            .borrow()
+            .samples
+            .back()
+            .map(|(_, x)| crate::geometry::Vec2 { x: *x, y: 0.0 })
+            .unwrap_or(crate::geometry::Vec2 { x: 0.0, y: 0.0 });
+        self.on_pointer_up_at(pos, 0);
+    }
+
+    pub fn on_pointer_cancel(&self) {
+        self.on_pointer_cancel_at(crate::geometry::Vec2 { x: 0.0, y: 0.0 }, 0);
+    }
+
     fn clamp_offset(&self, off: f32) -> f32 {
-        let min = self.anchors.first().map(|(o, _)| *o).unwrap_or(0.0);
-        let max = self.anchors.last().map(|(o, _)| *o).unwrap_or(0.0);
-        let lo = if min <= max {
-            min - self.config.max_overshoot
-        } else {
-            max - self.config.max_overshoot
+        let anchors = self.anchors.borrow();
+        let min = anchors.first().map(|(o, _)| *o).unwrap_or(0.0);
+        let max = anchors.last().map(|(o, _)| *o).unwrap_or(0.0);
+        let overshoot = self.config.borrow().max_overshoot;
+        off.clamp(min - overshoot, max + overshoot)
+    }
+
+    fn nearest_anchor(&self, off: f32) -> (f32, T) {
+        let anchors = self.anchors.borrow();
+        let mut best: Option<(f32, T)> = None;
+        let mut best_distance = f32::INFINITY;
+        for (anchor_off, value) in anchors.iter() {
+            let distance = (off - *anchor_off).abs();
+            if distance <= best_distance {
+                best_distance = distance;
+                best = Some((*anchor_off, value.clone()));
+            }
+        }
+        best.unwrap_or_else(|| (off, self.settled.borrow().clone()))
+    }
+
+    fn directional_anchor(&self, off: f32, search_upwards: bool) -> (f32, T) {
+        let anchors = self.anchors.borrow();
+        let mut best: Option<(f32, T)> = None;
+        let mut best_distance = f32::INFINITY;
+        for (anchor_off, value) in anchors.iter() {
+            let delta = if search_upwards {
+                anchor_off - off
+            } else {
+                off - anchor_off
+            };
+            let distance = if delta < 0.0 { f32::INFINITY } else { delta };
+            if distance <= best_distance {
+                best_distance = distance;
+                best = Some((*anchor_off, value.clone()));
+            }
+        }
+        best.unwrap_or_else(|| self.nearest_anchor(off))
+    }
+
+    fn compute_target(&self, off: f32, vel: f32) -> (f32, T) {
+        let config = self.config.borrow();
+        if vel == 0.0 {
+            return self.nearest_anchor(off);
+        }
+        let moving_forward = vel > 0.0;
+        if vel.abs() >= config.velocity_threshold.abs() {
+            return self.directional_anchor(off, moving_forward);
+        }
+        let left = self.directional_anchor(off, false);
+        let right = self.directional_anchor(off, true);
+        let distance = (right.0 - left.0).abs();
+        let relative_threshold = match &config.positional_threshold_px {
+            Some(f) => f(distance).abs(),
+            None => distance * config.positional_threshold,
         };
-        let hi = if min <= max {
-            max + self.config.max_overshoot
+        let closest_from_start = if moving_forward { left } else { right };
+        let relative_position = (closest_from_start.0 - off).abs();
+        if relative_position >= relative_threshold {
+            if moving_forward { right } else { left }
         } else {
-            min + self.config.max_overshoot
-        };
-        off.clamp(lo.min(hi), lo.max(hi))
-    }
-
-    /// Find the anchor value nearest to a given offset.
-    fn nearest_anchor(&self, off: f32) -> Option<(f32, T)> {
-        self.anchors
-            .iter()
-            .min_by(|(a, _), (b, _)| (a - off).abs().partial_cmp(&(b - off).abs()).unwrap())
-            .map(|(o, v)| (*o, v.clone()))
-    }
-
-    /// Next anchor to the left (more negative).
-    fn next_anchor_down(&self, off: f32) -> f32 {
-        self.anchors
-            .iter()
-            .rev()
-            .find(|(a, _)| *a < off)
-            .map(|(o, _)| *o)
-            .unwrap_or_else(|| self.anchors.first().map(|(o, _)| *o).unwrap_or(off))
-    }
-
-    /// Next anchor to the right (more positive).
-    fn next_anchor_up(&self, off: f32) -> f32 {
-        self.anchors
-            .iter()
-            .find(|(a, _)| *a > off)
-            .map(|(o, _)| *o)
-            .unwrap_or_else(|| self.anchors.last().map(|(o, _)| *o).unwrap_or(off))
-    }
-
-    /// Determine the snap target based on positional fraction between anchors.
-    fn snap_target(&self, off: f32, threshold: f32) -> f32 {
-        // Find the surrounding anchor pair
-        let upper = self.anchors.iter().find(|(a, _)| *a >= off);
-        let lower = self.anchors.iter().rev().find(|(a, _)| *a <= off);
-
-        match (lower, upper) {
-            (Some((lo, _)), Some((hi, _))) if lo != hi => {
-                // Fraction between lo and hi
-                let range = hi - lo;
-                if range == 0.0 {
-                    *lo
-                } else {
-                    let fraction = (off - lo) / range;
-                    if fraction >= threshold { *hi } else { *lo }
-                }
-            }
-            (Some((lo, _)), _) => {
-                // Past the minimum anchor - snap to it
-                *lo
-            }
-            (_, Some((hi, _))) => {
-                // Past the maximum anchor - snap to it
-                *hi
-            }
-            _ => off,
+            closest_from_start
         }
     }
 }
@@ -444,8 +670,13 @@ impl<T: Clone + PartialEq + 'static> AnchoredDraggableState<T> {
         confirm_value_change: Option<ConfirmValueChange<T>>,
     ) -> Self {
         let target = anchors.first().map(|(_, v)| v.clone());
+        let inner = SwipeableState::new(anchors, config.clone());
+        if let Some(confirm) = &confirm_value_change {
+            let confirm = confirm.clone();
+            inner.set_confirm_target(Some(Rc::new(move |v: &T| confirm(v.clone()))));
+        }
         Self {
-            inner: SwipeableState::new(anchors, config.clone()),
+            inner,
             config,
             confirm_value_change: Rc::new(RefCell::new(confirm_value_change)),
             target: Rc::new(RefCell::new(target)),
@@ -453,9 +684,9 @@ impl<T: Clone + PartialEq + 'static> AnchoredDraggableState<T> {
     }
 
     pub fn update_anchors(&mut self, anchors: Vec<(f32, T)>) {
-        let current = self.inner.offset();
-        self.inner = SwipeableState::new(anchors, self.config.clone());
-        self.inner.snap_to(current);
+        self.inner
+            .update_anchors(anchors, self.target.borrow().clone());
+        *self.target.borrow_mut() = Some(self.inner.target_value());
     }
 
     pub fn anchors(&self) -> Vec<(f32, T)> {
@@ -491,9 +722,9 @@ impl<T: Clone + PartialEq + 'static> AnchoredDraggableState<T> {
         {
             return;
         }
-        if let Some(offset) = self.inner.anchor_offset(value) {
+        if self.inner.anchor_offset(value).is_some() {
             *self.target.borrow_mut() = Some(value.clone());
-            self.inner.snap_to(offset);
+            self.inner.snap_to_value(value);
         }
     }
 
@@ -518,22 +749,13 @@ impl<T: Clone + PartialEq + 'static> AnchoredDraggableState<T> {
         self.inner.on_pointer_move(axis_pos);
     }
 
+    pub fn settled_value(&self) -> T {
+        self.inner.settled_value()
+    }
+
     pub fn on_pointer_up(&self) {
-        let candidate = self.inner.current_value();
-        if self
-            .confirm_value_change
-            .borrow()
-            .as_ref()
-            .is_some_and(|f| !f(candidate.clone()))
-        {
-            let settled = self.target.borrow().clone();
-            if let Some(settled) = settled {
-                self.inner.animate_to(&settled);
-            }
-            return;
-        }
-        *self.target.borrow_mut() = Some(candidate);
         self.inner.on_pointer_up();
+        *self.target.borrow_mut() = Some(self.inner.target_value());
     }
 }
 
@@ -552,14 +774,12 @@ impl<T: Clone + PartialEq + 'static> Clone for SwipeableState<T> {
     fn clone(&self) -> Self {
         Self {
             anim: self.anim.clone(),
-            decay: self.decay.clone(),
             anchors: self.anchors.clone(),
             config: self.config.clone(),
-            drag_start: self.drag_start.clone(),
-            drag_base: self.drag_base.clone(),
-            last_move_time: self.last_move_time.clone(),
-            last_move_pos: self.last_move_pos.clone(),
-            release_velocity: self.release_velocity.clone(),
+            confirm: self.confirm.clone(),
+            settled: self.settled.clone(),
+            target: self.target.clone(),
+            drag: self.drag.clone(),
         }
     }
 }
