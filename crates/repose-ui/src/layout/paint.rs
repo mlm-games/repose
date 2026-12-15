@@ -1256,14 +1256,17 @@ impl LayoutEngine {
                         .insert(hit.id, source.clone());
                 }
             }
+            let cached_nodes = entry.nodes.clone();
+            let cached_hits = entry.hits.clone();
+            let cached_sems = entry.sems.clone();
             self.notify_layout(view_id, &modifier, rect);
             if let Some(callback) = &modifier.on_focus_changed {
                 self.focus_callbacks.insert(view_id, callback.clone());
             }
             set_focus_requester(&modifier, view_id);
-            scene.nodes.extend(entry.nodes.iter().cloned());
-            hits.extend(entry.hits.iter().cloned());
-            sems.extend(entry.sems.iter().cloned());
+            scene.nodes.extend(cached_nodes.iter().cloned());
+            hits.extend(cached_hits.iter().cloned());
+            sems.extend(cached_sems.iter().cloned());
             return;
         }
         if boundary_cacheable {

@@ -13,6 +13,7 @@ use crate::textfield::{
     TextFieldMetrics, TextMeasureConfig, layout_text_area_with_metrics, measure_text,
 };
 
+use super::taffy_sync::main_axis_vertical;
 use super::*;
 
 /// Extra height added to every `Text` line box on top of the font size, in px.
@@ -29,6 +30,13 @@ impl LayoutEngine {
     fn length_value(value: taffy::LengthPercentageAuto) -> Option<f32> {
         match value.expand() {
             taffy::style::ExpandedLengthPercentageAuto::Length(v) if v.is_finite() => Some(v),
+            _ => None,
+        }
+    }
+
+    fn length_percentage_value(value: taffy::LengthPercentage) -> Option<f32> {
+        match value.expand() {
+            taffy::style::ExpandedLengthPercentage::Length(v) if v.is_finite() => Some(v),
             _ => None,
         }
     }
@@ -128,7 +136,9 @@ impl LayoutEngine {
             } else {
                 parent_style.gap.width
             };
-            let gap = Self::length_value(gap_len).unwrap_or(0.0).max(0.0);
+            let gap = Self::length_percentage_value(gap_len)
+                .unwrap_or(0.0)
+                .max(0.0);
             let mut sequential: Vec<(NodeId, taffy::NodeId, taffy::Style, f32, f32)> = Vec::new();
             let mut occupied = 0.0f32;
             for &child_id in parent.children.iter() {
@@ -155,11 +165,12 @@ impl LayoutEngine {
                     child_style.margin.left
                 };
                 let margin_sum = if vertical {
-                    child_style.margin.top + child_style.margin.bottom
+                    Self::length_value(child_style.margin.top).unwrap_or(0.0)
+                        + Self::length_value(child_style.margin.bottom).unwrap_or(0.0)
                 } else {
-                    child_style.margin.left + child_style.margin.right
+                    Self::length_value(child_style.margin.left).unwrap_or(0.0)
+                        + Self::length_value(child_style.margin.right).unwrap_or(0.0)
                 };
-                let margin_sum = Self::length_value(margin_sum).unwrap_or(0.0);
                 let _ = margin;
                 let remaining = (effective_main - occupied - margin_sum).max(0.0);
                 sequential.push((child_id, child_tid, child_style.clone(), cur, remaining));
