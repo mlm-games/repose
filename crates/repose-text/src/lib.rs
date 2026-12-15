@@ -4087,7 +4087,10 @@ mod tests {
         assert!(ranges.len() >= 2 && !truncated, "{ranges:?}");
         let hold = hold.expect("clean word wrap should produce a hold");
         assert!(hold.contains(90.0), "hold {hold:?} should contain 90");
-        let mut eng = engine().lock().unwrap();
+        let measurement = {
+            let mut eng = engine().lock().unwrap();
+            measure_line_with_engine(&mut eng, text, 16.0, None, 400, 0, 0.0, None)
+        };
         for w in [
             hold.min,
             hold.min + 3.0,
@@ -4097,8 +4100,6 @@ mod tests {
             if w > hold.max {
                 continue;
             }
-            let measurement =
-                measure_line_with_engine(&mut eng, text, 16.0, None, 400, 0, 0.0, None);
             let (fresh, fresh_trunc, _) = wrap_one_hard_line_ranges(text, w, None, &measurement);
             let (cached, cached_trunc) =
                 wrap_line_ranges_with_family(text, 16.0, w, None, true, None, 400, 0, 0.0, None);
