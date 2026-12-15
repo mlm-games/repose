@@ -98,23 +98,45 @@ pub(crate) fn overlay_box(kind: &ViewKind, m: &repose_core::Modifier, n_children
     matches!(kind, ViewKind::Box) && m.scroll.is_none() && m.grid.is_none() && n_children > 1
 }
 
+pub(crate) fn main_axis_vertical(kind: &ViewKind, m: &repose_core::Modifier) -> Option<bool> {
+    if let Some(scroll) = &m.scroll {
+        return Some(matches!(
+            scroll.axis(),
+            ScrollAxis::Vertical | ScrollAxis::Both
+        ));
+    }
+    match kind {
+        ViewKind::Row => Some(false),
+        ViewKind::Column | ViewKind::OverlayHost => Some(true),
+        _ => None,
+    }
+}
+
 impl LayoutEngine {
     pub(crate) fn build_taffy_subtree(
         &self,
         view: &View,
         taffy: &mut taffy::TaffyTree<NodeContext>,
         font_px: &dyn Fn(Sp) -> f32,
+        parent_main_vertical: Option<bool>,
     ) -> taffy::NodeId {
         let is_zstack = matches!(view.kind, ViewKind::ZStack);
         let is_box = overlay_box(&view.kind, &view.modifier, view.children.len());
-        let style = self.style_from_kind(&view.kind, &view.modifier, is_box, font_px);
+        let style = self.style_from_kind(
+            &view.kind,
+            &view.modifier,
+            is_box,
+            parent_main_vertical,
+            font_px,
+        );
         let ctx = Self::context_from_kind_or_modifier(&view.kind, &view.modifier);
         let scroll_axis = view.modifier.scroll.as_ref().map(|s| s.axis());
 
+        let child_main_vertical = main_axis_vertical(&view.kind, &view.modifier);
         let child_tids: Vec<taffy::NodeId> = view
             .children
             .iter()
-            .map(|c| self.build_taffy_subtree(c, taffy, font_px))
+            .map(|c| self.build_taffy_subtree(c, taffy, font_px, child_main_vertical))
             .collect();
 
         let t = if child_tids.is_empty() {
@@ -673,7 +695,17 @@ impl LayoutEngine {
         font_px: &dyn Fn(Sp) -> f32,
     ) -> taffy::Style {
         let overlay_box = overlay_box(&node.kind, &node.modifier, node.children.len());
-        let mut s = self.style_from_kind(&node.kind, &node.modifier, overlay_box, font_px);
+        let parent_main_vertical = node
+            .parent
+            .and_then(|pid| self.tree.get(pid))
+            .and_then(|p| main_axis_vertical(&p.kind, &p.modifier));
+        let mut s = self.style_from_kind(
+            &node.kind,
+            &node.modifier,
+            overlay_box,
+            parent_main_vertical,
+            font_px,
+        );
         if node.modifier.gone {
             s.display = Display::None;
         }
@@ -827,6 +859,7 @@ impl LayoutEngine {
         kind: &ViewKind,
         m: &repose_core::Modifier,
         overlay_box: bool,
+        parent_main_vertical: Option<bool>,
         _font_px: &dyn Fn(Sp) -> f32,
     ) -> taffy::Style {
         // Taffy works in px; Modifier speaks Dp. Convert at this boundary.
@@ -917,7 +950,12 @@ impl LayoutEngine {
             s.justify_content = JustifyContent::FLEX_START;
         }
 
-        if matches!(kind, ViewKind::Image { .. }) || m.size_lock_w || m.size_lock_h {
+        let exact_main_size = match parent_main_vertical {
+            Some(true) => m.size_lock_h,
+            Some(false) => m.size_lock_w,
+            None => false,
+        };
+        if matches!(kind, ViewKind::Image { .. }) || exact_main_size {
             s.flex_shrink = 0.0;
         } else {
             s.flex_shrink = 1.0;

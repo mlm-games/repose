@@ -546,8 +546,9 @@ impl ViewTree {
     /// The scope is computed by walking the node's ancestor chain and
     /// intersecting the root scope with each ancestor's `Modifier` width /
     /// height / min / max fields, plus the SubcomposeLayout's own modifier.
-    /// Ancestors additionally narrow the scope by their own cached
-    /// Taffy-computed size from the previous frame's layout pass.
+    /// Ancestors whose size is constraint-determined additionally narrow the
+    /// scope by their own cached Taffy-computed size from the previous
+    /// frame's layout pass; wrap-content ancestors pass it through unchanged.
     fn run_subcompose(
         &mut self,
         node_id: NodeId,
@@ -585,9 +586,13 @@ impl ViewTree {
     /// Compute the `SubcomposeScope` visible to a `SubcomposeLayout` at
     /// `node_id`. Starts with the user-set root scope and intersects each
     /// ancestor's `Modifier` width / height / min / max / padding fields in
-    /// root-to-leaf order. Each ancestor also narrows the scope by its cached
-    /// Taffy-computed size from the previous frame's layout pass, so
-    /// parent-dependent sizes are reflected in the scope after the first frame.
+    /// root-to-leaf order. An ancestor whose size is constraint-determined
+    /// (tight, filled, or grown under a definite parent) also narrows the
+    /// scope by its cached Taffy-computed size from the previous frame's
+    /// layout pass, so parent-dependent sizes are reflected in the scope
+    /// after the first frame. Wrap-content ancestors never narrow by cache:
+    /// their size is an outcome of this subtree, and feeding it back would
+    /// shrink the scope every frame.
     ///
     /// The SubcomposeLayout's own measured size is deliberately excluded: a
     /// node's size is an outcome of its content, so feeding it back would let
@@ -604,23 +609,51 @@ impl ViewTree {
             }
         }
         chain.reverse();
+        let mut definite_w = true;
+        let mut definite_h = true;
+        let mut parent_main_vertical: Option<bool> = None;
         for &ancestor_id in &chain {
-            if let Some(node) = self.nodes.get(ancestor_id) {
-                scope = intersect_scope_with_modifier(scope, &node.modifier);
-                if ancestor_id == node_id {
-                    continue;
-                }
+            let Some(node) = self.nodes.get(ancestor_id) else {
+                continue;
+            };
+            let m = &node.modifier;
+            scope = intersect_scope_with_modifier(scope, m);
+            let fill_w = m.fill_max_w.or(m.fill_max).is_some_and(|f| f > 0.0);
+            let fill_h = m.fill_max_h.or(m.fill_max).is_some_and(|f| f > 0.0);
+            let tight_w = scope.min_width == scope.max_width && scope.max_width.0.is_finite();
+            let tight_h = scope.min_height == scope.max_height && scope.max_height.0.is_finite();
+            let grows = m.weight_value.is_some() || m.flex_grow.is_some_and(|g| g > 0.0);
+            let grow_w = parent_main_vertical == Some(false) && grows && definite_w;
+            let grow_h = parent_main_vertical == Some(true) && grows && definite_h;
+            let node_def_w = tight_w || (fill_w && definite_w) || grow_w;
+            let node_def_h = tight_h || (fill_h && definite_h) || grow_h;
+            let node_tight_w = tight_w || (grow_w && m.weight_fill);
+            let node_tight_h = tight_h || (grow_h && m.weight_fill);
+            if ancestor_id != node_id {
                 if let Some(cache) = &node.layout_cache {
-                    let w = cache.rect.w;
-                    if w > 0.0 && w.is_finite() {
-                        scope.max_width = scope.max_width.min(repose_core::Dp(w));
+                    if node_def_w {
+                        let w = cache.rect.w;
+                        if w > 0.0 && w.is_finite() && w >= scope.min_width.0 {
+                            scope.max_width = scope.max_width.min(repose_core::Dp(w));
+                            if node_tight_w {
+                                scope.min_width = scope.min_width.max(repose_core::Dp(w));
+                            }
+                        }
                     }
-                    let h = cache.rect.h;
-                    if h > 0.0 && h.is_finite() {
-                        scope.max_height = scope.max_height.min(repose_core::Dp(h));
+                    if node_def_h {
+                        let h = cache.rect.h;
+                        if h > 0.0 && h.is_finite() && h >= scope.min_height.0 {
+                            scope.max_height = scope.max_height.min(repose_core::Dp(h));
+                            if node_tight_h {
+                                scope.min_height = scope.min_height.max(repose_core::Dp(h));
+                            }
+                        }
                     }
                 }
             }
+            definite_w = node_def_w;
+            definite_h = node_def_h;
+            parent_main_vertical = scope_main_vertical(&node.kind, m);
         }
         scope
     }
@@ -1487,13 +1520,26 @@ impl ViewTree {
     }
 }
 
+fn scope_main_vertical(kind: &ViewKind, modifier: &Modifier) -> Option<bool> {
+    if let Some(scroll) = &modifier.scroll {
+        return Some(matches!(
+            scroll.axis(),
+            repose_core::scroll::ScrollAxis::Vertical | repose_core::scroll::ScrollAxis::Both
+        ));
+    }
+    match kind {
+        ViewKind::Row => Some(false),
+        ViewKind::Column | ViewKind::OverlayHost => Some(true),
+        _ => None,
+    }
+}
+
 /// Intersect a `SubcomposeScope` with a `Modifier`'s size-related fields.
 /// `Modifier::width` / `Modifier::height` are treated as exact sizes (the
 /// resulting min and max both equal that value). Padding values reduce the
 /// available content area (matching Compose semantics where padding offsets
-/// the child constraints). `fill_max_w` / `fill_max_h` are layout-direction
-/// hints resolved by Taffy and cannot produce a concrete size here. They
-/// are handled by storing the Taffy-computed size after layout.
+/// the child constraints). Fill fractions scale the current bound and
+/// tighten it.
 fn intersect_scope_with_modifier(scope: SubcomposeScope, modifier: &Modifier) -> SubcomposeScope {
     let mut s = scope;
     // `size()` sets both min and max to the same value (exact size).
@@ -1539,6 +1585,26 @@ fn intersect_scope_with_modifier(scope: SubcomposeScope, modifier: &Modifier) ->
         s.max_width = (s.max_width - h_total).max(repose_core::Dp::ZERO);
         s.min_height = (s.min_height - v_total).max(repose_core::Dp::ZERO);
         s.max_height = (s.max_height - v_total).max(repose_core::Dp::ZERO);
+    }
+    if let Some(f) = modifier.fill_max_w.or(modifier.fill_max) {
+        let f = f.clamp(0.0, 1.0);
+        if s.max_width.0.is_finite() {
+            let v = s.max_width.0 * f;
+            s.max_width = repose_core::Dp(v);
+            if s.min_width.0 <= v {
+                s.min_width = repose_core::Dp(v);
+            }
+        }
+    }
+    if let Some(f) = modifier.fill_max_h.or(modifier.fill_max) {
+        let f = f.clamp(0.0, 1.0);
+        if s.max_height.0.is_finite() {
+            let v = s.max_height.0 * f;
+            s.max_height = repose_core::Dp(v);
+            if s.min_height.0 <= v {
+                s.min_height = repose_core::Dp(v);
+            }
+        }
     }
     if let Some(required) = modifier.required_size {
         s.min_width = required.width.max(repose_core::Dp::ZERO);
@@ -2205,6 +2271,37 @@ mod tests {
 
         let observed = *captured.lock().unwrap();
         assert_eq!(observed.max_width, Dp(200.0));
+    }
+
+    #[test]
+    fn test_subcompose_wrap_ancestor_cache_does_not_narrow_scope() {
+        let mut tree = ViewTree::new();
+        tree.set_subcompose_scope(SubcomposeScope::new(
+            Dp(0.0),
+            Dp(1000.0),
+            Dp(0.0),
+            Dp(1000.0),
+        ));
+        let captured = Arc::new(std::sync::Mutex::new(SubcomposeScope::UNBOUNDED));
+        let cap2 = captured.clone();
+        let sub = multi_slot_view(move |scope| {
+            *cap2.lock().unwrap() = *scope;
+            vec![(0, text_view("hi"))]
+        });
+        let root = box_view()
+            .modifier(Modifier::new().width(800.0.dp()))
+            .with_children(vec![box_view().with_children(vec![sub])]);
+        let root_id = tree.update(&root);
+        let wrap_id = tree.children(root_id).unwrap()[0];
+        let narrow = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 300.0,
+            h: 300.0,
+        };
+        tree.set_layout(wrap_id, narrow, narrow, crate::LayoutConstraints::default());
+        tree.update(&root);
+        assert_eq!(captured.lock().unwrap().max_width, Dp(800.0));
     }
 
     #[test]

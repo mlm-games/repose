@@ -739,7 +739,7 @@ impl LayoutEngine {
         let font_px_closure = |s: Sp| s.to_px().0;
 
         let mut temp_taffy = taffy::TaffyTree::new();
-        let root_tid = self.build_taffy_subtree(view, &mut temp_taffy, &font_px_closure);
+        let root_tid = self.build_taffy_subtree(view, &mut temp_taffy, &font_px_closure, None);
 
         let avail = match mode {
             IntrinsicSizeMode::MinContent => taffy::geometry::Size {
