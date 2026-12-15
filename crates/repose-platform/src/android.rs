@@ -192,6 +192,7 @@ impl accesskit::ActionHandler for AndroidActionHandler {
     }
 }
 
+
 fn create_android_a11y_adapter(
     el: &winit::event_loop::ActiveEventLoop,
     actions: Arc<Mutex<Vec<accesskit::ActionRequest>>>,
