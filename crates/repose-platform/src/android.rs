@@ -192,7 +192,6 @@ impl accesskit::ActionHandler for AndroidActionHandler {
     }
 }
 
-
 fn create_android_a11y_adapter(
     el: &winit::event_loop::ActiveEventLoop,
     actions: Arc<Mutex<Vec<accesskit::ActionRequest>>>,
@@ -897,6 +896,7 @@ pub fn run_android_app_with_options(
                             self.a11y_needs_full.clone(),
                         );
                         if self.a11y_adapter.is_some() {
+                            self.a11y_needs_full.store(true, Ordering::Release);
                             log::info!(
                                 "repose_platform::android: accessibility adapter attached to host view"
                             );
@@ -1292,7 +1292,7 @@ pub fn run_android_app_with_options(
             if crate::process_a11y_actions(&mut self.rt, &self.a11y_actions) {
                 self.request_redraw();
             }
-            if self.a11y_adapter.is_none() {
+            if self.a11y_adapter.is_none() && self.a11y_create_attempts < 600 {
                 self.a11y_create_attempts += 1;
                 if self.a11y_create_attempts % 30 == 1 {
                     self.a11y_adapter = create_android_a11y_adapter(
@@ -1302,6 +1302,7 @@ pub fn run_android_app_with_options(
                         self.a11y_needs_full.clone(),
                     );
                     if self.a11y_adapter.is_some() {
+                        self.a11y_needs_full.store(true, Ordering::Release);
                         log::info!(
                             "repose_platform::android: accessibility adapter attached to host view"
                         );
