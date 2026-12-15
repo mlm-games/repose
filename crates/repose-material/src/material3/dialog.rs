@@ -1137,6 +1137,72 @@ mod tests {
     }
 
     #[test]
+    fn alert_dialog_button_receives_click_at_its_center() {
+        use crate::material3::{Button, ButtonConfig};
+        use repose_ui::hit_test_frame_regions;
+        let overlay = OverlayHandle::new();
+        let state = Rc::new(DialogState::new());
+        state.show();
+        let clicked = Rc::new(Cell::new(false));
+        let clicked_flag = clicked.clone();
+        let button = Button(
+            Modifier::new(),
+            move || clicked_flag.set(true),
+            ButtonConfig::default(),
+            || Text("OK"),
+        );
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        scope.run(|| {
+            let view = with_ambient_overlay(overlay.clone(), || {
+                AlertDialog(
+                    state.clone(),
+                    Text("Title"),
+                    Text("Body"),
+                    button.clone(),
+                    None,
+                    AlertDialogConfig::default(),
+                )
+            });
+            let root = overlay.host(Modifier::new().fill_max_size(), view);
+            let (scene, hits, sems) = LayoutEngine::new().layout_frame(
+                &root,
+                (800, 600),
+                &HashMap::new(),
+                &repose_ui::Interactions::default(),
+                None,
+            );
+            let frame = repose_core::runtime::Frame {
+                scene,
+                hit_regions: hits,
+                semantics_nodes: sems,
+                focus_chain: Vec::new(),
+            };
+            let mut y = 4.0f32;
+            while y < 600.0 {
+                let mut x = 4.0f32;
+                while x < 800.0 {
+                    let pos = repose_core::Vec2 { x, y };
+                    if let Some(&top_id) = hit_test_frame_regions(&frame, pos).first()
+                        && let Some(hit) = frame.hit_regions.iter().find(|h| h.id == top_id)
+                        && let Some(click) = &hit.on_click
+                    {
+                        click();
+                    }
+                    x += 6.0;
+                }
+                y += 6.0;
+            }
+        });
+        drop(guard);
+        scope.dispose();
+        assert!(
+            clicked.get(),
+            "dialog button on_click fired during grid scan"
+        );
+    }
+
+    #[test]
     fn alert_dialog_height_stable_across_frames_at_density() {
         use repose_core::locals::{Density, with_density};
         use repose_ui::scroll::{ScrollArea, ScrollState};

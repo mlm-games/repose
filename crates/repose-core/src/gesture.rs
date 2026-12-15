@@ -534,7 +534,11 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
             Some(f) => f(distance).abs(),
             None => distance * config.positional_threshold,
         };
-        let closest_from_start = if moving_forward { left } else { right };
+        let closest_from_start = if moving_forward {
+            left.clone()
+        } else {
+            right.clone()
+        };
         let relative_position = (closest_from_start.0 - off).abs();
         if relative_position >= relative_threshold {
             if moving_forward { right } else { left }
