@@ -64,7 +64,8 @@ bytemuck = { version = "1.25.0", features = ["derive"] }
 taffy = "0.16"
 winit = "0.30"
 wgpu = { version = "31", features = ["webgl"] }
-wesl = "0.3.2"
+# NOTE: git pin until upstream releases the deterministic-import fix (post-0.6.0 main); back to version = "0.6" then.
+wesl = { version = "0.6", git = "https://github.com/mlm-games/wesl-rs", rev = "628f790347e7dc9531319da0a44212d3aa153034", package = "wesl" }
 pollster = "1"
 gilrs = "0.11"
 evdev = "0.13"
