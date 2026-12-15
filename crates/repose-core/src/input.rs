@@ -822,6 +822,48 @@ mod input_mode_tests {
     }
 
     #[test]
+    fn latest_interaction_tracks_activation_order() {
+        use crate::modifier::ActiveInteraction;
+        let src = MutableInteractionSource::new();
+        let read = src.source();
+        src.emit(Interaction::Focus);
+        assert_eq!(
+            read.collect_latest_interaction(true, true),
+            Some(ActiveInteraction::Focus)
+        );
+        assert_eq!(read.collect_latest_interaction(false, true), None);
+        src.emit(Interaction::HoverEnter);
+        assert_eq!(
+            read.collect_latest_interaction(true, true),
+            Some(ActiveInteraction::Hover)
+        );
+        let press = Interaction::new_press(Vec2::ZERO);
+        src.emit(press);
+        assert_eq!(
+            read.collect_latest_interaction(true, true),
+            Some(ActiveInteraction::Press)
+        );
+        src.emit(Interaction::HoverLeave);
+        assert_eq!(
+            read.collect_latest_interaction(true, true),
+            Some(ActiveInteraction::Press)
+        );
+        let Interaction::Press(id, _) = press else {
+            unreachable!()
+        };
+        src.emit(Interaction::Release(id));
+        assert_eq!(
+            read.collect_latest_interaction(true, true),
+            Some(ActiveInteraction::Focus)
+        );
+        src.emit(Interaction::DragStart);
+        assert_eq!(
+            read.collect_latest_interaction(true, true),
+            Some(ActiveInteraction::Drag)
+        );
+    }
+
+    #[test]
     fn with_input_mode_overrides_global() {
         set_input_mode_default(InputMode::Touch);
         crate::locals::with_input_mode(InputMode::Keyboard, || {

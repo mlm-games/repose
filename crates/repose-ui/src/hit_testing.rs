@@ -349,6 +349,21 @@ pub fn hit_test_frame_regions(frame: &Frame, position: Vec2) -> Vec<u64> {
         .collect()
 }
 
+pub fn hit_test_disabled_clickable_above(frame: &Frame, position: Vec2, target_id: u64) -> bool {
+    let order = frame_hit_order(frame, position, true);
+    let Some(target_pos) = order
+        .iter()
+        .position(|&index| frame.hit_regions[index].id == target_id)
+    else {
+        return false;
+    };
+    order[..target_pos].iter().any(|&index| {
+        let hit = &frame.hit_regions[index];
+        hit.disabled
+            && (hit.on_click.is_some() || hit.on_double_click.is_some() || hit.on_long_click.is_some())
+    })
+}
+
 pub fn hit_region_contains(hit: &HitRegion, position: Vec2) -> bool {
     with_metadata(hit, |metadata| contains(hit, Some(metadata), position))
         .unwrap_or_else(|| hit.rect.contains(position))
@@ -429,8 +444,13 @@ pub(crate) fn textfield_metrics(hit: &HitRegion) -> TextFieldMetrics {
         .unwrap_or_else(|| {
             let mut metrics = TextFieldMetrics::default();
             if hit.tf_font_size != Sp::ZERO {
-                metrics.font_px = hit.tf_font_size.to_px().0;
-                metrics.line_height_px = metrics.font_px;
+                (metrics.font_px, metrics.line_height_px) = TextFieldMetrics::line_dimensions(
+                    hit.tf_font_size,
+                    Sp::ZERO,
+                    metrics.font_family,
+                    metrics.font_weight,
+                    &|sp| sp.to_px().0,
+                );
             }
             metrics
         })

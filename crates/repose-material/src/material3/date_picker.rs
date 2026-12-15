@@ -76,6 +76,8 @@ pub struct DatePickerState {
     pub year: Signal<i32>,
     pub month: Signal<u32>,
     pub day: Signal<u32>,
+    pub displayed_year: Signal<i32>,
+    pub displayed_month: Signal<u32>,
     id: u64,
     _parts: Rc<DateParts>,
 }
@@ -96,10 +98,14 @@ impl DatePickerState {
             month_normalizer: RefCell::new(None),
         });
         install_date_normalizers(&parts);
+        let displayed_year = signal(year.get());
+        let displayed_month = signal(month.get().clamp(1, 12));
         Self {
             year,
             month,
             day,
+            displayed_year,
+            displayed_month,
             id: unique_component_id(),
             _parts: parts,
         }
@@ -129,6 +135,8 @@ impl DatePickerState {
             self.year.set_neq(year);
             self.month.set_neq(month);
             self.day.set_neq(day);
+            self.displayed_year.set_neq(year);
+            self.displayed_month.set_neq(month);
         });
     }
 
@@ -140,6 +148,8 @@ impl DatePickerState {
             self.year.set_neq(year);
             self.month.set_neq(month);
             self.day.set_neq(day);
+            self.displayed_year.set_neq(year);
+            self.displayed_month.set_neq(month);
         });
     }
 
@@ -151,6 +161,8 @@ impl DatePickerState {
             self.year.set_neq(year);
             self.month.set_neq(month);
             self.day.set_neq(day);
+            self.displayed_year.set_neq(year);
+            self.displayed_month.set_neq(month);
         });
     }
 
@@ -162,7 +174,40 @@ impl DatePickerState {
             self.year.set_neq(year);
             self.month.set_neq(month);
             self.day.set_neq(day);
+            self.displayed_year.set_neq(year);
+            self.displayed_month.set_neq(month);
         });
+        true
+    }
+
+    pub fn displayed_month_date(&self) -> (i32, u32) {
+        (
+            self.displayed_year.get(),
+            self.displayed_month.get().clamp(1, 12),
+        )
+    }
+
+    pub fn set_displayed_month(&self, year: i32, month: u32) {
+        let year = year.clamp(YEAR_RANGE_FIRST, YEAR_RANGE_LAST);
+        let month = month.clamp(1, 12);
+        repose_core::reactive::batch(|| {
+            self.displayed_year.set_neq(year);
+            self.displayed_month.set_neq(month);
+        });
+    }
+
+    pub fn navigate_displayed_month(&self, delta: i32) -> bool {
+        let (year, month) = self.displayed_month_date();
+        let total = year
+            .saturating_mul(12)
+            .saturating_add(month as i32 - 1)
+            .saturating_add(delta);
+        let min_total = YEAR_RANGE_FIRST * 12;
+        let max_total = YEAR_RANGE_LAST * 12 + 11;
+        if !(min_total..=max_total).contains(&total) {
+            return false;
+        }
+        self.set_displayed_month(total.div_euclid(12), (total.rem_euclid(12) + 1) as u32);
         true
     }
 
@@ -356,7 +401,8 @@ pub fn DatePicker(
 ) -> View {
     let th = theme();
     let instance_key = state.key("navigation");
-    let (year, month, day) = state.selected_date();
+    let (sel_year, sel_month, day) = state.selected_date();
+    let (year, month) = state.displayed_month_date();
     let dim = days_in_month(year, month);
     let start_dow = first_day_of_month(year, month);
 
@@ -422,7 +468,7 @@ pub fn DatePicker(
             };
             let threshold = calendar_slot(get_window_container_width()).0 * 7.0 * 0.5;
             let vel_threshold = 125.0f32;
-            let (y, m, d) = st.selected_date();
+            let (y, m) = st.displayed_month_date();
             let next_available = y <= YEAR_RANGE_LAST && !(y == YEAR_RANGE_LAST && m == 12);
             let prev_available = y >= YEAR_RANGE_FIRST && !(y == YEAR_RANGE_FIRST && m == 1);
             let advance_next = allow_advance
@@ -441,7 +487,7 @@ pub fn DatePicker(
                 } else {
                     (y, m - 1)
                 };
-                st.set_date(next_y, next_m, d.min(days_in_month(next_y, next_m)));
+                st.set_displayed_month(next_y, next_m);
             } else {
                 snap_from.set(*drag_x.get());
                 let next_snap = *snap_counter.get() + 1;
@@ -510,45 +556,33 @@ pub fn DatePicker(
     let prev_month = {
         let s = state.clone();
         move || {
-            let (y, m, d) = s.selected_date();
-            let (next_y, next_m) = if m == 1 {
-                (y.saturating_sub(1), 12)
-            } else {
-                (y, m - 1)
-            };
-            s.set_date(next_y, next_m, d.min(days_in_month(next_y, next_m)));
+            s.navigate_displayed_month(-1);
         }
     };
     let next_month = {
         let s = state.clone();
         move || {
-            let (y, m, d) = s.selected_date();
-            let (next_y, next_m) = if m == 12 {
-                (y.saturating_add(1), 1)
-            } else {
-                (y, m + 1)
-            };
-            s.set_date(next_y, next_m, d.min(days_in_month(next_y, next_m)));
+            s.navigate_displayed_month(1);
         }
     };
     let prev_enabled = year >= YEAR_RANGE_FIRST && !(year == YEAR_RANGE_FIRST && month == 1);
     let next_enabled = year <= YEAR_RANGE_LAST && !(year == YEAR_RANGE_LAST && month == 12);
 
     let today = today_date();
-    let selected_value = format!("{year:04}-{month:02}-{day:02}");
+    let selected_value = format!("{sel_year:04}-{sel_month:02}-{day:02}");
     let dismiss_label = config.dismiss_label.clone();
     let confirm_label = config.confirm_label.clone();
     let dismiss_semantics_label = dismiss_label.clone();
     let confirm_semantics_label = confirm_label.clone();
 
-    let headline_text = l10n::format_headline(year, month, day);
+    let headline_text = l10n::format_headline(sel_year, sel_month, day);
     let headline_description = l10n::get_with_arg(
         if is_input_mode {
             MaterialString::DateInputHeadlineDescription
         } else {
             MaterialString::DatePickerHeadlineDescription
         },
-        &l10n::format_headline_verbose(year, month, day),
+        &l10n::format_headline_verbose(sel_year, sel_month, day),
     );
     let title_text = if is_input_mode {
         l10n::get(MaterialString::DateInputTitle)
@@ -637,7 +671,7 @@ pub fn DatePicker(
                             .with_live_region(LiveRegion::Polite),
                     ),
             ),
-            Spacer(),
+            Spacer().modifier(Modifier::new().weight(1.0)),
             Box(Modifier::new().padding_values(PaddingValues {
                 left: Dp::ZERO,
                 right: Dp(12.0),
@@ -777,7 +811,8 @@ pub fn DatePicker(
                                 }))
                                 .clickable()
                                 .on_click(move || {
-                                    s.set_year(y);
+                                    let (_, m) = s.displayed_month_date();
+                                    s.set_displayed_month(y, m);
                                     yp.set_neq(false);
                                 })
                                 .semantics(Semantics {
@@ -935,7 +970,9 @@ pub fn DatePicker(
                             } else {
                                 let day_num = (cell_idx - start_dow + 1) as i32;
                                 if day_num <= dim as i32 {
-                                    let is_selected = day_num == day as i32;
+                                    let is_selected = year == sel_year
+                                        && month == sel_month
+                                        && day_num == day as i32;
                                     let is_today = today.0 == year
                                         && today.1 == month
                                         && today.2 == day_num as u32;
@@ -985,7 +1022,7 @@ pub fn DatePicker(
                                         .justify_content(JustifyContent::CENTER)
                                         .clickable()
                                         .on_click(move || {
-                                            let (y, m, _) = s.selected_date();
+                                            let (y, m) = s.displayed_month_date();
                                             s.set_date(y, m, day_num as u32);
                                         })
                                         .semantics(Semantics {
@@ -1155,6 +1192,23 @@ mod tests {
         assert_eq!(state.day.get(), 29);
         state.year.set(2023);
         assert_eq!(state.day.get(), 28);
+    }
+
+    #[test]
+    fn browsing_months_does_not_change_selection() {
+        let state = DatePickerState::new(2024, 1, 31);
+        assert_eq!(state.displayed_month_date(), (2024, 1));
+        assert!(state.navigate_displayed_month(1));
+        assert_eq!(state.displayed_month_date(), (2024, 2));
+        assert_eq!(state.selected_date(), (2024, 1, 31));
+        assert!(state.navigate_displayed_month(-1));
+        assert_eq!(state.displayed_month_date(), (2024, 1));
+        assert_eq!(state.selected_date(), (2024, 1, 31));
+        assert!(state.set_date(2024, 2, 29));
+        assert_eq!(state.displayed_month_date(), (2024, 2));
+        let edge = DatePickerState::new(YEAR_RANGE_FIRST, 1, 15);
+        assert!(!edge.navigate_displayed_month(-1));
+        assert_eq!(edge.displayed_month_date(), (YEAR_RANGE_FIRST, 1));
     }
 
     #[test]

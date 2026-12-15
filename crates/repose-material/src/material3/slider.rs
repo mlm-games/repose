@@ -26,18 +26,69 @@ fn schedule_wheel_finish(
     }
 }
 
-fn slider_key_handled(key: &Key) -> bool {
-    matches!(
-        key,
-        Key::ArrowLeft
-            | Key::ArrowDown
-            | Key::ArrowRight
-            | Key::ArrowUp
-            | Key::PageDown
-            | Key::PageUp
-            | Key::Home
-            | Key::End
-    )
+#[derive(Clone, Copy)]
+struct SliderAxis {
+    min: f32,
+    max: f32,
+    step: Option<f32>,
+    rtl: bool,
+}
+
+impl SliderAxis {
+    fn new(min: f32, max: f32, step: Option<f32>) -> Self {
+        Self {
+            min,
+            max,
+            step,
+            rtl: locals::text_direction() == locals::TextDirection::Rtl,
+        }
+    }
+
+    fn x(self, rect: Rect, x: f32) -> f32 {
+        if self.rtl {
+            rect.x + rect.w - (x - rect.x)
+        } else {
+            x
+        }
+    }
+
+    fn left(self, rect: Rect, x: f32, width: f32) -> f32 {
+        if self.rtl { self.x(rect, x + width) } else { x }
+    }
+
+    fn corners(self, start: f32, end: f32) -> [Px; 4] {
+        let (left, right) = if self.rtl { (end, start) } else { (start, end) };
+        [Px(left), Px(right), Px(right), Px(left)]
+    }
+
+    fn value(self, x: f32, rect: Rect) -> f32 {
+        let fraction = ((self.x(rect, x) - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+        snap_step(
+            self.min + fraction * (self.max - self.min),
+            self.min,
+            self.max,
+            self.step,
+        )
+    }
+
+    fn key_value(self, key: &Key, value: f32) -> Option<f32> {
+        let span = self.max - self.min;
+        let step = self.step.unwrap_or(span / 100.0).max(1e-6);
+        let page = step * (span / step / 10.0).floor().clamp(1.0, 10.0);
+        let right = if self.rtl { -step } else { step };
+        let value = match key {
+            Key::ArrowLeft => value - right,
+            Key::ArrowRight => value + right,
+            Key::ArrowDown => value - step,
+            Key::ArrowUp => value + step,
+            Key::PageDown => value - page,
+            Key::PageUp => value + page,
+            Key::Home => return Some(self.min),
+            Key::End => return Some(self.max),
+            _ => return None,
+        };
+        Some(snap_step(value, self.min, self.max, self.step))
+    }
 }
 
 /// Configuration for [`Slider`] and [`RangeSlider`].
@@ -197,13 +248,6 @@ fn snap_step(v: f32, min: f32, max: f32, step: Option<f32>) -> f32 {
     }
 }
 
-fn value_from_x(x: f32, rect: Rect, min: f32, max: f32, step: Option<f32>) -> f32 {
-    let w = rect.w.max(1.0);
-    let t = ((x - rect.x) / w).clamp(0.0, 1.0);
-    let v = min + t * (max - min);
-    snap_step(v, min, max, step)
-}
-
 fn paint_slider_part(
     scene: &mut Scene,
     rect: Rect,
@@ -310,7 +354,8 @@ pub fn Slider(
     if !is_enabled {
         host = host.enabled(false);
     }
-    host = host.focusable(true);
+    let axis = SliderAxis::new(min, max, step);
+    host = host.focusable(is_enabled);
     Box(host
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
             let mul_c = |c: Color| {
@@ -362,11 +407,11 @@ pub fn Slider(
 
             let inactive_x = track_x.max(kx + gap);
             let inactive_w = (track_x + track_w - inactive_x).max(0.0);
-            if inactive_w > 0.0 {
+            if inactive_w > corner {
                 paint_slider_part(
                     scene,
                     Rect {
-                        x: inactive_x,
+                        x: axis.left(rect, inactive_x, inactive_w),
                         y: cy - track_h * 0.5,
                         w: inactive_w,
                         h: track_h,
@@ -374,12 +419,12 @@ pub fn Slider(
                     &inactive_track_visuals,
                     visual_state,
                     mul_c(inact_trk),
-                    [Px(dot_r), Px(corner), Px(corner), Px(dot_r)],
+                    axis.corners(dot_r, corner),
                 );
                 let sx = track_x + track_w - corner;
                 scene.nodes.push(SceneNode::Ellipse {
                     rect: Rect {
-                        x: sx - dot_r,
+                        x: axis.x(rect, sx) - dot_r,
                         y: cy - dot_r,
                         w: dot_r * 2.0,
                         h: dot_r * 2.0,
@@ -388,11 +433,11 @@ pub fn Slider(
                 });
             }
             let fill_w = (kx - gap - track_x).max(0.0);
-            if fill_w > 0.0 {
+            if fill_w > corner {
                 paint_slider_part(
                     scene,
                     Rect {
-                        x: track_x,
+                        x: axis.left(rect, track_x, fill_w),
                         y: cy - track_h * 0.5,
                         w: fill_w,
                         h: track_h,
@@ -400,13 +445,12 @@ pub fn Slider(
                     &active_track_visuals,
                     visual_state,
                     mul_c(act_trk),
-                    [Px(corner), Px(dot_r), Px(dot_r), Px(corner)],
+                    axis.corners(corner, dot_r),
                 );
             }
             let tick_start = track_x + corner;
             let tick_end = track_x + track_w - corner;
-            for i in 1..tick_frac.len().saturating_sub(1) {
-                let tf = tick_frac[i];
+            for &tf in tick_frac.iter().take(tick_frac.len().saturating_sub(1)) {
                 let tx = tick_start + tf * (tick_end - tick_start);
                 if tx >= kx - gap && tx <= kx + gap {
                     continue;
@@ -414,7 +458,7 @@ pub fn Slider(
                 let on_active = tx <= kx - gap;
                 scene.nodes.push(SceneNode::Ellipse {
                     rect: Rect {
-                        x: tx - dot_r,
+                        x: axis.x(rect, tx) - dot_r,
                         y: cy - dot_r,
                         w: dot_r * 2.0,
                         h: dot_r * 2.0,
@@ -431,7 +475,7 @@ pub fn Slider(
             paint_slider_part(
                 scene,
                 Rect {
-                    x: kx - tw * 0.5,
+                    x: axis.x(rect, kx) - tw * 0.5,
                     y: cy - thumb_h * 0.5,
                     w: tw,
                     h: thumb_h,
@@ -458,7 +502,7 @@ pub fn Slider(
                 *active_pointer.borrow_mut() = Some(pe.id);
                 drag_active.set_neq(true);
                 let r = *track_rect.borrow();
-                (oc)(value_from_x(pe.position_in_window().x, r, min, max, step));
+                (oc)(axis.value(pe.position_in_window().x, r));
                 pe.consume();
             }
         })
@@ -479,7 +523,7 @@ pub fn Slider(
                     return;
                 }
                 let r = *track_rect.borrow();
-                (oc)(value_from_x(pe.position_in_window().x, r, min, max, step));
+                (oc)(axis.value(pe.position_in_window().x, r));
                 pe.consume();
             }
         })
@@ -555,9 +599,9 @@ pub fn Slider(
             let on_finished = config.on_value_change_finished.clone();
             let key_changed = key_changed.clone();
             move |ke: KeyEvent| -> bool {
-                if !en || !slider_key_handled(&ke.key) {
+                let Some(new_val) = axis.key_value(&ke.key, value).filter(|_| en) else {
                     return false;
-                }
+                };
                 if ke.event_type == KeyEventType::Up {
                     if key_changed.replace(false)
                         && let Some(ref cb) = on_finished
@@ -569,22 +613,6 @@ pub fn Slider(
                 if ke.event_type != KeyEventType::Down {
                     return false;
                 }
-                let step_val = step.unwrap_or(((max - min) / 100.0).max(1e-6)).max(1e-6);
-                let page = if let Some(st) = step {
-                    let steps_span = ((max - min) / st).round().max(0.0);
-                    step_val * (((steps_span + 1.0) / 10.0).floor()).clamp(1.0, 10.0)
-                } else {
-                    step_val * 10.0
-                };
-                let new_val = match &ke.key {
-                    Key::ArrowLeft | Key::ArrowDown => snap_step(value - step_val, min, max, step),
-                    Key::ArrowRight | Key::ArrowUp => snap_step(value + step_val, min, max, step),
-                    Key::PageDown => snap_step(value - page, min, max, step),
-                    Key::PageUp => snap_step(value + page, min, max, step),
-                    Key::Home => min,
-                    Key::End => max,
-                    _ => return false,
-                };
                 let changed = (new_val - value).abs() > 1e-6;
                 if changed {
                     (oc)(new_val);
@@ -633,7 +661,8 @@ pub fn RangeSlider(
     let track_rect = remember_state_with_key(format!("mrs_rect_{}", id), Rect::default);
     let drag_active = remember_mutable_with_key(format!("mrs_da_{}", id), || false);
     let active_thumb = remember_mutable_with_key(format!("mrs_at_{}", id), || false);
-    let focused_thumb = remember_mutable_with_key(format!("mrs_ft_{}", id), || false);
+    let focused_thumb = remember_mutable_with_key(format!("mrs_ft_{}", id), || None::<bool>);
+    let focus = remember(|| [FocusRequester::new(), FocusRequester::new()]);
     let active_pointer: Rc<RefCell<Option<PointerId>>> =
         remember_with_key(format!("mrs_ptr_{}", id), || RefCell::new(None));
     let key_changed: Rc<Cell<bool>> =
@@ -709,45 +738,69 @@ pub fn RangeSlider(
     if !is_enabled {
         host = host.enabled(false);
     }
-    host = host.focusable(true);
+    let axis = SliderAxis::new(min, max, step);
+    host = host.focusable(false);
+    let thumb = |is_end: bool| {
+        let current = if is_end { end } else { start };
+        let (lower, upper) = if is_end { (start, max) } else { (min, end) };
+        let label = if is_end {
+            MaterialString::SliderRangeEnd
+        } else {
+            MaterialString::SliderRangeStart
+        };
+        let focused = focused_thumb.clone();
+        let active = active_thumb.clone();
+        let oc = oc.clone();
+        let finished = config.on_value_change_finished.clone();
+        Box(Modifier::new()
+            .width(thumb_width)
+            .fill_max_height()
+            .enabled(is_enabled)
+            .focusable(is_enabled)
+            .focus_requester(focus[is_end as usize].clone())
+            .on_focus_changed(move |has_focus| {
+                if has_focus {
+                    active.set_neq(is_end);
+                    focused.set_neq(Some(is_end));
+                } else if *focused.get() == Some(is_end) {
+                    focused.set_neq(None);
+                }
+            })
+            .on_set_progress(move |value| {
+                let value = snap_step(value, min, max, step).clamp(lower, upper);
+                if is_enabled && value != current {
+                    if is_end {
+                        oc(start, value)
+                    } else {
+                        oc(value, end)
+                    }
+                    if let Some(cb) = &finished {
+                        cb();
+                    }
+                }
+            })
+            .semantics(Semantics {
+                role: Role::Slider,
+                label: Some(l10n::get(label)),
+                enabled: is_enabled,
+                value: Some(format!("{current}")),
+                progress: Some(ProgressRangeInfo {
+                    current,
+                    min: lower,
+                    max: upper,
+                    step,
+                }),
+                ..Default::default()
+            }))
+    };
     let thumb_semantics = repose_ui::Row(Modifier::new().fill_max_width().fill_max_height())
         .with_children(vec![
             Box(Modifier::new().flex_grow(t0.max(0.0)).fill_max_height()),
-            Box(Modifier::new()
-                .width(config.thumb_width)
-                .fill_max_height()
-                .semantics(Semantics {
-                    role: Role::Slider,
-                    label: Some(l10n::get(MaterialString::SliderRangeStart)),
-                    enabled: is_enabled,
-                    value: Some(format!("{start}")),
-                    progress: Some(ProgressRangeInfo {
-                        current: start,
-                        min,
-                        max,
-                        step,
-                    }),
-                    ..Default::default()
-                })),
+            thumb(false),
             Box(Modifier::new()
                 .flex_grow((t1 - t0).max(0.0))
                 .fill_max_height()),
-            Box(Modifier::new()
-                .width(config.thumb_width)
-                .fill_max_height()
-                .semantics(Semantics {
-                    role: Role::Slider,
-                    label: Some(l10n::get(MaterialString::SliderRangeEnd)),
-                    enabled: is_enabled,
-                    value: Some(format!("{end}")),
-                    progress: Some(ProgressRangeInfo {
-                        current: end,
-                        min,
-                        max,
-                        step,
-                    }),
-                    ..Default::default()
-                })),
+            thumb(true),
             Box(Modifier::new()
                 .flex_grow((1.0 - t1).max(0.0))
                 .fill_max_height()),
@@ -809,11 +862,11 @@ pub fn RangeSlider(
             };
 
             let linactive_w = (active_l - gap - track_x).max(0.0);
-            if linactive_w > 0.0 {
+            if linactive_w > corner {
                 paint_slider_part(
                     scene,
                     Rect {
-                        x: track_x,
+                        x: axis.left(rect, track_x, linactive_w),
                         y: cy - track_h * 0.5,
                         w: linactive_w,
                         h: track_h,
@@ -821,12 +874,12 @@ pub fn RangeSlider(
                     &inactive_track_visuals,
                     visual_state,
                     mul_c(inact_trk),
-                    [Px(corner), Px(dot_r), Px(dot_r), Px(corner)],
+                    axis.corners(corner, dot_r),
                 );
                 let sx0 = track_x + corner;
                 scene.nodes.push(SceneNode::Ellipse {
                     rect: Rect {
-                        x: sx0 - dot_r,
+                        x: axis.x(rect, sx0) - dot_r,
                         y: cy - dot_r,
                         w: dot_r * 2.0,
                         h: dot_r * 2.0,
@@ -836,11 +889,11 @@ pub fn RangeSlider(
             }
             let rinactive_x = (active_r + gap).min(track_x + track_w);
             let rinactive_w = (track_x + track_w - rinactive_x).max(0.0);
-            if rinactive_w > 0.0 {
+            if rinactive_w > corner {
                 paint_slider_part(
                     scene,
                     Rect {
-                        x: rinactive_x,
+                        x: axis.left(rect, rinactive_x, rinactive_w),
                         y: cy - track_h * 0.5,
                         w: rinactive_w,
                         h: track_h,
@@ -848,12 +901,12 @@ pub fn RangeSlider(
                     &inactive_track_visuals,
                     visual_state,
                     mul_c(inact_trk),
-                    [Px(dot_r), Px(corner), Px(corner), Px(dot_r)],
+                    axis.corners(dot_r, corner),
                 );
                 let sx = track_x + track_w - corner;
                 scene.nodes.push(SceneNode::Ellipse {
                     rect: Rect {
-                        x: sx - dot_r,
+                        x: axis.x(rect, sx) - dot_r,
                         y: cy - dot_r,
                         w: dot_r * 2.0,
                         h: dot_r * 2.0,
@@ -862,11 +915,11 @@ pub fn RangeSlider(
                 });
             }
             let active_w = (active_r - gap - (active_l + gap)).max(0.0);
-            if active_w > 0.0 {
+            if active_w > dot_r {
                 paint_slider_part(
                     scene,
                     Rect {
-                        x: active_l + gap,
+                        x: axis.left(rect, active_l + gap, active_w),
                         y: cy - track_h * 0.5,
                         w: active_w,
                         h: track_h,
@@ -890,7 +943,7 @@ pub fn RangeSlider(
                 let on_active = tx >= active_l + gap && tx <= active_r - gap;
                 scene.nodes.push(SceneNode::Ellipse {
                     rect: Rect {
-                        x: tx - dot_r,
+                        x: axis.x(rect, tx) - dot_r,
                         y: cy - dot_r,
                         w: dot_r * 2.0,
                         h: dot_r * 2.0,
@@ -902,18 +955,14 @@ pub fn RangeSlider(
             let thumbs = [k0, k1];
             for (idx, &kx) in thumbs.iter().enumerate() {
                 let is_active = da && (if idx == 0 { !at } else { at });
-                let is_focused_thumb = visual_state.focused
-                    && (if idx == 0 {
-                        !*focused_thumb_p.get()
-                    } else {
-                        *focused_thumb_p.get()
-                    });
+                let is_focused_thumb = *focused_thumb_p.get() == Some(idx == 1);
                 let tw = if resize_thumb_on_drag && (is_active || is_focused_thumb) {
                     thumb_w * 0.5
                 } else {
                     thumb_w
                 };
                 let thumb_state = ControlVisualState {
+                    focused: is_focused_thumb,
                     pressed: is_active && visual_state.pressed,
                     dragged: is_active,
                     ..visual_state
@@ -921,7 +970,7 @@ pub fn RangeSlider(
                 paint_slider_part(
                     scene,
                     Rect {
-                        x: kx - tw * 0.5,
+                        x: axis.x(rect, kx) - tw * 0.5,
                         y: cy - thumb_h * 0.5,
                         w: tw,
                         h: thumb_h,
@@ -938,7 +987,6 @@ pub fn RangeSlider(
             let track_rect = track_rect.clone();
             let drag_active = drag_active.clone();
             let active_thumb = active_thumb.clone();
-            let focused_thumb = focused_thumb.clone();
             let active_pointer = active_pointer.clone();
             let en = is_enabled;
             move |pe: PointerEvent| {
@@ -951,10 +999,10 @@ pub fn RangeSlider(
                 *active_pointer.borrow_mut() = Some(pe.id);
                 drag_active.set_neq(true);
                 let r = *track_rect.borrow();
-                let v = value_from_x(pe.position_in_window().x, r, min, max, step);
-                let use_end = (v - end).abs() < (v - start).abs();
+                let v = axis.value(pe.position_in_window().x, r);
+                let use_end = (v - end).abs() < (v - start).abs() || (start == end && v >= end);
                 active_thumb.set_neq(use_end);
-                focused_thumb.set_neq(use_end);
+                focus[use_end as usize].request_focus();
                 let (a, b) = if use_end {
                     (start, v.max(start))
                 } else {
@@ -982,7 +1030,7 @@ pub fn RangeSlider(
                     return;
                 }
                 let r = *track_rect.borrow();
-                let v = value_from_x(pe.position_in_window().x, r, min, max, step);
+                let v = axis.value(pe.position_in_window().x, r);
                 let use_end = *active_thumb.get();
                 let (a, b) = if use_end {
                     (start, v.max(start))
@@ -1072,29 +1120,18 @@ pub fn RangeSlider(
         })
         .on_key_event({
             let oc = oc.clone();
-            let active_thumb = active_thumb.clone();
             let focused_thumb = focused_thumb.clone();
             let en = is_enabled;
             let on_finished = config.on_value_change_finished.clone();
             let key_changed = key_changed.clone();
             move |ke: KeyEvent| -> bool {
-                if en
-                    && ke.key == Key::Tab
-                    && ke.event_type == KeyEventType::Down
-                    && !ke.modifiers.shift
-                {
-                    if *focused_thumb.get() {
-                        focused_thumb.set_neq(false);
-                        active_thumb.set_neq(false);
-                        return false;
-                    }
-                    focused_thumb.set_neq(true);
-                    active_thumb.set_neq(true);
-                    return true;
-                }
-                if !en || !slider_key_handled(&ke.key) {
+                let Some(use_end) = *focused_thumb.get() else {
                     return false;
-                }
+                };
+                let current = if use_end { end } else { start };
+                let Some(next) = axis.key_value(&ke.key, current).filter(|_| en) else {
+                    return false;
+                };
                 if ke.event_type == KeyEventType::Up {
                     if key_changed.replace(false)
                         && let Some(ref cb) = on_finished
@@ -1106,42 +1143,10 @@ pub fn RangeSlider(
                 if ke.event_type != KeyEventType::Down {
                     return false;
                 }
-                let step_val = step.unwrap_or(((max - min) / 100.0).max(1e-6)).max(1e-6);
-                let page = if let Some(st) = step {
-                    let steps_span = ((max - min) / st).round().max(0.0);
-                    step_val * (((steps_span + 1.0) / 10.0).floor()).clamp(1.0, 10.0)
-                } else {
-                    step_val * 10.0
-                };
-                let use_end = *active_thumb.get();
                 let (a, b) = if use_end {
-                    let new_b = match &ke.key {
-                        Key::ArrowLeft | Key::ArrowDown => {
-                            snap_step(end - step_val, min, max, step)
-                        }
-                        Key::ArrowRight | Key::ArrowUp => snap_step(end + step_val, min, max, step),
-                        Key::PageDown => snap_step(end - page, min, max, step),
-                        Key::PageUp => snap_step(end + page, min, max, step),
-                        Key::Home => start,
-                        Key::End => max,
-                        _ => return false,
-                    };
-                    (start, new_b.max(start))
+                    (start, next.max(start))
                 } else {
-                    let new_a = match &ke.key {
-                        Key::ArrowLeft | Key::ArrowDown => {
-                            snap_step(start - step_val, min, max, step)
-                        }
-                        Key::ArrowRight | Key::ArrowUp => {
-                            snap_step(start + step_val, min, max, step)
-                        }
-                        Key::PageDown => snap_step(start - page, min, max, step),
-                        Key::PageUp => snap_step(start + page, min, max, step),
-                        Key::Home => min,
-                        Key::End => end,
-                        _ => return false,
-                    };
-                    (new_a.min(end), end)
+                    (next.min(end), end)
                 };
                 let changed = (a - start).abs() > 1e-6 || (b - end).abs() > 1e-6;
                 if changed {
@@ -1151,29 +1156,9 @@ pub fn RangeSlider(
                 true
             }
         })
-        .on_set_progress({
-            let oc = oc.clone();
-            let en = is_enabled;
-            move |v: f32| {
-                if en {
-                    (oc)(snap_step(v, min, max, step).min(end), end);
-                }
-            }
-        })
         .then(config.modifier))
     .child(thumb_semantics)
-    .semantics(Semantics {
-        role: Role::Slider,
-        enabled: is_enabled,
-        value: Some(format!("{start}..{end}")),
-        progress: Some(ProgressRangeInfo {
-            current: start,
-            min,
-            max,
-            step,
-        }),
-        ..Default::default()
-    })
+    .semantics(Semantics::new(Role::Container).with_traversal_group())
 }
 
 #[cfg(test)]

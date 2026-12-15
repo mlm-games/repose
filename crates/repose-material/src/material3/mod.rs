@@ -84,7 +84,19 @@ use crate::ripple::default_ripple;
 /// Mirrors Compose's Material theme: it provides `LocalIndication` so plain
 /// `.clickable()` surfaces receive a ripple with no per-component wiring.
 pub fn MaterialTheme(theme: Theme, content: impl FnOnce() -> View) -> View {
-    with_theme(theme, || with_material_indication(content))
+    let body_large = theme.typography.body_large;
+    with_theme(theme, || {
+        repose_core::locals::with_text_style(
+            repose_core::TextStyle {
+                font_size: body_large,
+                font_weight: Some(400),
+                line_height: repose_core::Sp(24.0),
+                letter_spacing: repose_core::Sp(0.5),
+                ..Default::default()
+            },
+            || with_material_indication(content),
+        )
+    })
 }
 
 /// Install the default M3 ripple indication (`LocalIndication`) for a subtree.
@@ -103,10 +115,27 @@ pub(crate) fn alert_dialog_body(
 ) -> View {
     let th = repose_core::locals::theme();
     let title = repose_core::locals::with_content_color(th.on_surface, move || {
-        repose_core::locals::with_text_size(th.typography.headline_small, || title)
+        repose_core::locals::with_text_style(
+            repose_core::TextStyle {
+                font_size: th.typography.headline_small,
+                font_weight: Some(400),
+                line_height: repose_core::Sp(32.0),
+                ..Default::default()
+            },
+            || title,
+        )
     });
     let text = repose_core::locals::with_content_color(th.on_surface_variant, move || {
-        repose_core::locals::with_text_size(th.typography.body_medium, || text)
+        repose_core::locals::with_text_style(
+            repose_core::TextStyle {
+                font_size: th.typography.body_medium,
+                font_weight: Some(400),
+                line_height: repose_core::Sp(20.0),
+                letter_spacing: repose_core::Sp(0.25),
+                ..Default::default()
+            },
+            || text,
+        )
     });
     let rtl = repose_core::locals::text_direction() == repose_core::locals::TextDirection::Rtl;
     let mut modifier = Modifier::new()

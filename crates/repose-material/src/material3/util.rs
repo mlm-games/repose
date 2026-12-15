@@ -6,6 +6,16 @@ use repose_core::*;
 
 use crate::ripple::{RippleConfig, ripple};
 
+pub(crate) fn role_text_style(size: Sp, weight: u16, line: Sp, tracking: Sp) -> TextStyle {
+    TextStyle {
+        font_size: size,
+        font_weight: Some(weight),
+        line_height: line,
+        letter_spacing: tracking,
+        ..Default::default()
+    }
+}
+
 /// Generic component id counter (first used by filter chips).
 pub(crate) static FILTERCHIP_COUNTER: AtomicU64 = AtomicU64::new(0);
 

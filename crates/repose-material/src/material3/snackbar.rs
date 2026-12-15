@@ -220,7 +220,7 @@ pub fn Snackbar(
                 }))
                 .color(fg)
                 .size(th.typography.body_medium),
-            Spacer(),
+            Spacer().modifier(Modifier::new().weight(1.0)),
             action
                 .map(|a| {
                     let label = a.label.clone();

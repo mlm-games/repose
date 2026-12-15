@@ -9,8 +9,7 @@ use repose_ui::{
     BasicTextField, Box, Column, Row, Text, TextFieldConfig as BasicTextFieldConfig,
     TextFieldState, TextStyle, ViewExt, ZStack,
     anim::{animate_color, animate_f32},
-    layout::TEXT_LINE_LEADING_PX,
-    textfield::{TextMeasureConfig, measure_text},
+    textfield::{TextFieldMetrics, TextMeasureConfig, measure_text},
 };
 
 use super::l10n::{self, MaterialString};
@@ -20,11 +19,60 @@ static OTF_COUNTER: AtomicU64 = AtomicU64::new(0);
 static OTFS_COUNTER: AtomicU64 = AtomicU64::new(0);
 static TF_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Y offset for a floating label `Text` whose glyphs should be centered on
-/// `ink_center_px`: a `Text` line box is the font size plus
-/// [`TEXT_LINE_LEADING_PX`] and the glyphs sit centered inside it.
-fn label_box_top(ink_center_px: f32, font_px: f32) -> Dp {
-    Px(ink_center_px - (font_px + TEXT_LINE_LEADING_PX) / 2.0).to_dp()
+fn label_metrics(progress: f32) -> (Sp, Dp, TextMeasureConfig) {
+    let typography = theme().typography;
+    let size =
+        Sp(typography.body_large.0
+            + (typography.body_small.0 - typography.body_large.0) * progress);
+    let style = locals::text_style().unwrap_or_default();
+    let config = TextMeasureConfig {
+        font_family: locals::font_family_default().or(Some("sans-serif")),
+        font_weight: style.font_weight.unwrap_or(400),
+        font_style: style.font_style.unwrap_or(0),
+        letter_spacing: style.letter_spacing.to_px().0,
+        font_variation_settings: style.font_variation_settings.clone(),
+    };
+    let height = TextFieldMetrics::line_height_for_font(
+        size.to_px().0,
+        Sp(24.0 - 8.0 * progress).to_px().0,
+        config.font_family,
+        config.font_weight,
+    );
+    (size, Px(height).to_dp(), config)
+}
+
+fn field_affixes(
+    key: &str,
+    visible: bool,
+    prefix: Option<&str>,
+    suffix: Option<&str>,
+    colors: (Color, Color),
+) -> (View, View) {
+    let alpha = animate_f32(
+        format!("{key}:affix"),
+        if visible { 1.0 } else { 0.0 },
+        theme().motion.fast_effects,
+    )
+    .clamp(0.0, 1.0);
+    let affix = |text: Option<&str>, color: Color, left: Dp, right: Dp| {
+        let Some(text) = text.filter(|_| alpha > 0.0) else {
+            return Box(Modifier::new());
+        };
+        Text(text.to_owned())
+            .color(color)
+            .size(theme().typography.body_large)
+            .line_height(Sp(24.0))
+            .single_line()
+            .modifier(Modifier::new().alpha(alpha).padding_values(PaddingValues {
+                left,
+                right,
+                ..Default::default()
+            }))
+    };
+    (
+        affix(prefix, colors.0, Dp::ZERO, Dp(2.0)),
+        affix(suffix, colors.1, Dp(2.0), Dp::ZERO),
+    )
 }
 
 fn resolved_field_text_color(
@@ -770,22 +818,22 @@ fn outlined_field_decoration(
         label_color_target
     };
 
-    // Label font size: 16sp (expanded, inside) -> 12sp (minimized, at border)
-    let label_size = Sp(16.0 - 4.0 * float_t);
-
-    // Label Y: expanded centered within the field -> minimized centered on the
-    // top border. Both are glyph centers, so the box top is half a line box
-    // above them.
-    let label_start_y = label_box_top(
-        OutlinedTextFieldDefaults::MIN_HEIGHT.to_px().0 / 2.0,
-        label_size.to_px().0,
-    );
-    let label_end_y = if has_label {
-        label_box_top(0.0, label_size.to_px().0)
+    let container_bg = if config.enabled {
+        animate_color(
+            format!("{anim_key}:bg"),
+            container_bg,
+            th.motion.fast_effects,
+        )
     } else {
-        Dp::ZERO
+        container_bg
     };
-    let label_y = Dp(label_start_y.0 + (label_end_y.0 - label_start_y.0) * float_t);
+    let (label_size, label_height, measure_config) = label_metrics(float_t);
+    let label_start_y = if config.single_line {
+        (OutlinedTextFieldDefaults::MIN_HEIGHT - label_height) * 0.5
+    } else {
+        TEXT_FIELD_PADDING
+    };
+    let label_y = label_start_y - (label_start_y + label_height * 0.5) * float_t;
 
     // The expanded label shares the input inset; the cutout sits at the border padding.
     let has_leading_icon = config.leading_icon.is_some();
@@ -875,27 +923,34 @@ fn outlined_field_decoration(
 
     // Outer Stack holds both the clipped content and the unclipped label.
     // The label sits outside the clipped Box so it can extend above the border.
-    let label_cutout = label_str.as_ref().map(|lbl| {
-        let font_px = label_size.to_px().0;
-        let m = measure_text(lbl, font_px, TextMeasureConfig::default());
-        let text_width_px = m.content_width();
-        let text_width_dp = Px(text_width_px).to_dp();
+    let label_cutout = label_str.as_ref().filter(|_| float_t > 0.0).map(|lbl| {
+        let m = measure_text(lbl, label_size.to_px().0, measure_config);
+        let text_width_dp = Px(m.content_width()).to_dp() * float_t;
         let pad = Dp(4.0);
-        // The notch follows the glyphs, not the line box, so a label resting
-        // inside the field does not nick the top border.
-        let ink_top = label_y + Px(TEXT_LINE_LEADING_PX / 2.0).to_dp();
-        let ink_h = Px(font_px).to_dp();
+        let half_height = label_height * (float_t * 0.5);
         (
-            label_x - pad,
-            ink_top - pad,
-            label_x + text_width_dp + pad,
-            ink_top + ink_h + pad,
+            label_end_x - pad,
+            Dp::ZERO - half_height,
+            label_end_x + text_width_dp + pad,
+            half_height,
         )
     });
+    let (prefix, suffix) = field_affixes(
+        &anim_key,
+        !has_label || has_content || is_focused,
+        config.prefix.as_deref(),
+        config.suffix.as_deref(),
+        (prefix_color, suffix_color),
+    );
+    let label_padding = if has_label {
+        label_metrics(1.0).1 * 0.5
+    } else {
+        Dp::ZERO
+    };
 
     let inner_max_height = modifier
         .max_height
-        .map(|h| (h - if has_label { Dp(8.0) } else { Dp::ZERO }).max(Dp::ZERO));
+        .map(|h| (h - label_padding).max(Dp::ZERO));
     let mut zstack_mod = Modifier::new()
         .fill_max_width()
         .min_width(TextFieldDefaults::MIN_WIDTH)
@@ -907,7 +962,7 @@ fn outlined_field_decoration(
         modifier
             .min_width(OutlinedTextFieldDefaults::MIN_WIDTH)
             .padding_values(PaddingValues {
-                top: if has_label { Dp(8.0) } else { Dp::ZERO },
+                top: label_padding,
                 ..Default::default()
             }),
     )
@@ -947,36 +1002,15 @@ fn outlined_field_decoration(
                 } else {
                     AlignItems::START
                 }))
-            .with_children({
-                let mut children = vec![
-                    text_field_icon(lead_c, config.leading_icon.clone()),
-                    Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
-                ];
-                if let Some(prefix) = config.prefix.as_ref() {
-                    children.push(
-                        Text(prefix.clone())
-                            .color(prefix_color)
-                            .size(th.typography.body_large)
-                            .single_line(),
-                    );
-                    children.push(Box(Modifier::new().width(Dp(2.0))));
-                }
-                children.push(with_content_color(text_c, move || text_input));
-                if let Some(suffix) = config.suffix.as_ref() {
-                    children.push(Box(Modifier::new().width(Dp(2.0))));
-                    children.push(
-                        Text(suffix.clone())
-                            .color(suffix_color)
-                            .size(th.typography.body_large)
-                            .single_line(),
-                    );
-                }
-                children.push(Box(
-                    Modifier::new().width(text_field_side_padding(has_trailing_icon))
-                ));
-                children.push(text_field_icon(trail_c, config.trailing_icon.clone()));
-                children
-            }),
+            .child((
+                text_field_icon(lead_c, config.leading_icon.clone()),
+                Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
+                prefix,
+                with_content_color(text_c, move || text_input),
+                suffix,
+                Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
+                text_field_icon(trail_c, config.trailing_icon.clone()),
+            )),
             if let Some(lbl) = label_str {
                 Box(Modifier::new()
                     .fill_max_width()
@@ -992,6 +1026,7 @@ fn outlined_field_decoration(
                     Text(lbl.as_ref().to_string())
                         .color(label_color)
                         .size(label_size)
+                        .line_height(label_height.to_sp())
                         .single_line()
                         .overflow_ellipsize(),
                 )
@@ -1089,10 +1124,9 @@ pub fn TextField(
 
     let (indicator_color_target, label_color_target, container_bg) =
         if let Some(ref tc) = config.colors {
-            let enf = config.enabled && is_focused;
-            let ind = tc.indicator_color(config.enabled, config.is_error, enf);
-            let lb = tc.label_color(config.enabled, config.is_error, enf);
-            let bg = tc.container_color(config.enabled, config.is_error, enf);
+            let ind = tc.indicator_color(config.enabled, config.is_error, is_focused);
+            let lb = tc.label_color(config.enabled, config.is_error, is_focused);
+            let bg = tc.container_color(config.enabled, config.is_error, is_focused);
             (ind, lb, bg)
         } else {
             let ind = if !config.enabled {
@@ -1146,7 +1180,7 @@ pub fn TextField(
         container_bg
     };
 
-    let label_size = Sp(16.0 - 4.0 * float_t);
+    let (label_size, label_height, _) = label_metrics(float_t);
 
     // Container padding matches reference: 8dp top/bottom with label, 16dp without
     let (top_pad, bottom_pad) = if has_label {
@@ -1155,16 +1189,12 @@ pub fn TextField(
         (Dp(16.0), Dp(16.0))
     };
 
-    // Expanded: glyphs centered in the field. Minimized: glyphs starting at the
-    // container's top padding, where the filled variant parks the label.
-    let label_font_px = label_size.to_px().0;
-    let label_start_y = label_box_top(TextFieldDefaults::MIN_HEIGHT.to_px().0 / 2.0, label_font_px);
-    let label_end_y = if has_label {
-        label_box_top(top_pad.to_px().0 + label_font_px / 2.0, label_font_px)
+    let label_start_y = if config.single_line {
+        (TextFieldDefaults::MIN_HEIGHT - label_height) * 0.5
     } else {
-        Dp::ZERO
+        top_pad
     };
-    let label_y = Dp(label_start_y.0 + (label_end_y.0 - label_start_y.0) * float_t);
+    let label_y = label_start_y + (top_pad - label_start_y) * float_t;
 
     let has_leading_icon = config.leading_icon.is_some();
     let has_trailing_icon = config.trailing_icon.is_some();
@@ -1312,10 +1342,24 @@ pub fn TextField(
             ..Default::default()
         });
 
+    let (prefix, suffix) = field_affixes(
+        &anim_key,
+        !has_label || should_float,
+        config.prefix.as_deref(),
+        config.suffix.as_deref(),
+        (prefix_color, suffix_color),
+    );
+    let label_allowance = if has_label {
+        label_metrics(1.0).1
+    } else {
+        Dp::ZERO
+    };
+    let field_height = TextFieldDefaults::MIN_HEIGHT
+        .max(top_pad + label_allowance + Sp(24.0).to_dp() + bottom_pad);
     let mut zstack_mod = Modifier::new()
         .fill_max_width()
         .min_width(TextFieldDefaults::MIN_WIDTH)
-        .min_height(TextFieldDefaults::MIN_HEIGHT);
+        .min_height(field_height);
     if let Some(max_height) = modifier.max_height {
         zstack_mod = zstack_mod.max_height(max_height);
     }
@@ -1333,19 +1377,15 @@ pub fn TextField(
                 .background(container_bg)),
             // Input row. Compose places the input at `top padding + label height`,
             // i.e. directly beneath the floated label with a visible gap. The
-            // extra top padding (half the label's line height) shifts the
-            // vertically-centered input down by that amount so it doesn't touch
-            // the label ink.
+            // extra top padding (the label's line-height allowance) shifts the
+            // vertically-centered input down so it doesn't touch the label ink;
+            // centering absorbs half of it, hence the full allowance here.
             Row(Modifier::new()
                 .fill_max_size()
                 .padding_values(PaddingValues {
                     left: Dp::ZERO,
                     right: Dp::ZERO,
-                    top: if has_label {
-                        top_pad + Dp(8.0)
-                    } else {
-                        top_pad
-                    },
+                    top: top_pad + label_allowance,
                     bottom: bottom_pad,
                 })
                 .align_items(if config.single_line {
@@ -1356,35 +1396,9 @@ pub fn TextField(
             .child((
                 text_field_icon(lead_c, config.leading_icon.clone()),
                 Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
-                config
-                    .prefix
-                    .as_ref()
-                    .map(|p| {
-                        Text(p.clone())
-                            .color(prefix_color)
-                            .size(th.typography.body_large)
-                            .single_line()
-                            .modifier(Modifier::new().padding_values(PaddingValues {
-                                right: Dp(2.0),
-                                ..Default::default()
-                            }))
-                    })
-                    .unwrap_or(Box(Modifier::new())),
+                prefix,
                 with_content_color(text_c, move || text_input),
-                config
-                    .suffix
-                    .as_ref()
-                    .map(|s| {
-                        Text(s.clone())
-                            .color(suffix_color)
-                            .size(th.typography.body_large)
-                            .single_line()
-                            .modifier(Modifier::new().padding_values(PaddingValues {
-                                left: Dp(2.0),
-                                ..Default::default()
-                            }))
-                    })
-                    .unwrap_or(Box(Modifier::new())),
+                suffix,
                 Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
                 text_field_icon(trail_c, config.trailing_icon.clone()),
             )),
@@ -1414,6 +1428,7 @@ pub fn TextField(
                     Text(lbl.as_ref().to_string())
                         .color(label_color)
                         .size(label_size)
+                        .line_height(label_height.to_sp())
                         .single_line()
                         .overflow_ellipsize(),
                 )

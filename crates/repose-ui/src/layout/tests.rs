@@ -21,6 +21,89 @@ fn explicit_text_line_height_sets_the_measured_height() {
     assert_eq!(height, Some(16.0));
 }
 
+fn innermost_clip_bottom(clips: &[repose_core::Rect]) -> f32 {
+    clips.last().map_or(f32::INFINITY, |rect| rect.y + rect.h)
+}
+
+#[test]
+fn field_clip_contains_rasterized_descenders_and_accents() {
+    for (value, hint, size, height, multiline) in [
+        ("matrix.org", "", 0.0, 0.0, false),
+        ("", "Ágjpqy", 0.0, 0.0, false),
+        ("Ágjpqy", "", 32.0, 0.0, false),
+        ("Ágjpqy", "", 16.0, 32.0, false),
+        ("Ágjpqy\nmatrix.org", "", 0.0, 0.0, true),
+        ("Ágjpqy\nmatrix.org", "", 27.5, 0.0, true),
+    ] {
+        let input = repose_core::modifier::TextInputConfig {
+            value: value.into(),
+            hint: hint.into(),
+            multiline,
+            text_style: Some(repose_core::TextStyle {
+                font_size: Sp(size),
+                line_height: Sp(height),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let root = Column(Modifier::new()).child(RBox(Modifier::new().text_input(input)));
+        let (scene, _, _) = LayoutEngine::new().layout_frame(
+            &root,
+            (480, 240),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        let mut clips = Vec::new();
+        let mut lines = 0;
+        for node in &scene.nodes {
+            match node {
+                SceneNode::PushClip { rect, .. } => clips.push(*rect),
+                SceneNode::PopClip => {
+                    clips.pop();
+                }
+                SceneNode::Text {
+                    rect,
+                    text,
+                    size,
+                    style,
+                    ..
+                } => {
+                    lines += 1;
+                    assert!(!clips.is_empty());
+                    assert_eq!(rect.h, style.line_height.0);
+                    assert!(
+                        rect.h >= height && rect.y + rect.h <= innermost_clip_bottom(&clips) + 1e-3
+                    );
+                    let glyphs = repose_text::shape_line(
+                        text,
+                        size.0,
+                        rect.h / size.0,
+                        style.font_family,
+                        style.font_weight.0,
+                        0,
+                        style.letter_spacing.0,
+                        None,
+                    );
+                    assert!(glyphs.iter().any(|g| g.rasterized && g.h > 0.0));
+                    for glyph in glyphs.iter().filter(|g| g.rasterized) {
+                        let top = rect.y + glyph.y - glyph.bearing_y;
+                        for clip in &clips {
+                            assert!(
+                                top >= clip.y && top + glyph.h <= clip.y + clip.h,
+                                "{text:?}: ink {top}..{} outside {clip:?}",
+                                top + glyph.h
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(lines, if multiline { 2 } else { 1 });
+    }
+}
+
 #[test]
 fn nested_clickable_child_is_first_hit_over_ancestors() {
     use std::cell::RefCell;
@@ -3029,8 +3112,8 @@ fn weight_without_fill_keeps_the_intrinsic_basis() {
         .collect();
     assert_eq!(
         widths,
-        vec![50.0, 150.0],
-        "unfilled keeps its intrinsic size, filled takes the remaining share"
+        vec![50.0, 100.0],
+        "unfilled keeps its intrinsic size capped at its share; the filled sibling gets only its own share"
     );
 }
 
@@ -3351,6 +3434,107 @@ fn animated_visibility_exit_keeps_absolute_offset() {
         (rect.x, rect.y),
         (160.0, 12.0),
         "exit must keep the same top offset"
+    );
+
+    scope.dispose();
+    set_clock(Box::new(SystemClock));
+}
+
+#[test]
+fn state_elevation_follows_most_recent_interaction() {
+    use repose_core::animation::{SystemClock, TestClock, set_clock};
+    use repose_core::animation_driver;
+    use repose_core::runtime::ComposeGuard;
+    use repose_core::scope::Scope;
+    use std::rc::Rc;
+    use web_time::{Duration, Instant};
+
+    let mut clock = TestClock { t: Instant::now() };
+    set_clock(Box::new(clock.clone()));
+    let source = Rc::new(MutableInteractionSource::new());
+    let scope = Scope::new();
+    let elevations = StateElevation {
+        default: Dp(1.0),
+        hovered: Dp(6.0),
+        focused: Dp(2.0),
+        pressed: Dp(3.0),
+        dragged: Dp(4.0),
+        disabled: Dp(0.0),
+    };
+    let compose = |scope: &Scope| {
+        let guard = ComposeGuard::begin();
+        let view = scope.run(|| {
+            Column(Modifier::new().fill_max_size()).child(RBox(
+                Modifier::new()
+                    .size(Dp(100.0), Dp(40.0))
+                    .background(Color::WHITE)
+                    .state_elevation(elevations)
+                    .interaction_source(&source)
+                    .clickable()
+                    .on_click(|| {}),
+            ))
+        });
+        drop(guard);
+        view
+    };
+    let shadow_elev = |scene: &Scene| {
+        scene.nodes.iter().rev().find_map(|n| match n {
+            SceneNode::Shadow { elevation, .. } => Some(elevation.0),
+            _ => None,
+        })
+    };
+    let mut engine = LayoutEngine::new();
+    let run = |engine: &mut LayoutEngine,
+               view: &View,
+               interactions: &Interactions,
+               focused: Option<u64>| {
+        engine.layout_frame(view, (200, 100), &HashMap::new(), interactions, focused)
+    };
+    let mut settle = |clock: &mut TestClock| {
+        clock.t += Duration::from_millis(300);
+        set_clock(Box::new(clock.clone()));
+        animation_driver::tick();
+    };
+
+    let view = compose(&scope);
+    let (scene, hits, _) = run(&mut engine, &view, &Interactions::default(), None);
+    let view_id = hits.iter().find(|h| h.rect.w == 100.0).expect("box hit").id;
+    assert_eq!(shadow_elev(&scene), Some(1.0), "default elevation");
+
+    source.emit(Interaction::Focus);
+    let view = compose(&scope);
+    let _ = run(&mut engine, &view, &Interactions::default(), Some(view_id));
+    settle(&mut clock);
+    let view = compose(&scope);
+    let (scene, _, _) = run(&mut engine, &view, &Interactions::default(), Some(view_id));
+    assert_eq!(shadow_elev(&scene), Some(2.0), "focused elevation");
+
+    source.emit(Interaction::HoverEnter);
+    let hovered = Interactions {
+        hover: Some(view_id),
+        ..Default::default()
+    };
+    let view = compose(&scope);
+    let _ = run(&mut engine, &view, &hovered, Some(view_id));
+    settle(&mut clock);
+    let view = compose(&scope);
+    let (scene, _, _) = run(&mut engine, &view, &hovered, Some(view_id));
+    assert_eq!(
+        shadow_elev(&scene),
+        Some(6.0),
+        "hover started after focus must win the elevation"
+    );
+
+    source.emit(Interaction::HoverLeave);
+    let view = compose(&scope);
+    let _ = run(&mut engine, &view, &Interactions::default(), Some(view_id));
+    settle(&mut clock);
+    let view = compose(&scope);
+    let (scene, _, _) = run(&mut engine, &view, &Interactions::default(), Some(view_id));
+    assert_eq!(
+        shadow_elev(&scene),
+        Some(2.0),
+        "leaving hover falls back to the still-focused elevation"
     );
 
     scope.dispose();

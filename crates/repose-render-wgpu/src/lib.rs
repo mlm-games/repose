@@ -4422,10 +4422,8 @@ impl WgpuSurfaceBackend {
             if available.contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM) {
                 features |= wgpu::Features::TEXTURE_FORMAT_16BIT_NORM;
             }
-            #[cfg(target_os = "linux")]
-            {
-                features |= available & wgpu::Features::all_native_mask();
-            }
+            // wgpu 31: Vulkan external-memory extensions are enabled whenever
+            // the adapter supports them (features removed); no request needed.
             features
         };
 
@@ -4434,8 +4432,8 @@ impl WgpuSurfaceBackend {
                 label: Some("repose-rs device"),
                 required_features: features,
                 required_limits: limits,
-                default_queue: wgpu::QueueDescriptor { label: None },
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                default_queue: wgpu::QueueDescriptor { label: None },
                 memory_hints: wgpu::MemoryHints::default(),
                 trace: wgpu::Trace::Off,
             })
@@ -5224,7 +5222,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::R8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
-                texture_binding_view_dimension: None,
+            texture_binding_view_dimension: None,
             });
             let view_y = tex_y.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -5241,7 +5239,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::Rg8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
-                texture_binding_view_dimension: None,
+            texture_binding_view_dimension: None,
             });
             let view_uv = tex_uv.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -5468,7 +5466,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::R16Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
-                texture_binding_view_dimension: None,
+            texture_binding_view_dimension: None,
             });
             let view_y = tex_y.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -5485,7 +5483,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::Rg16Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
-                texture_binding_view_dimension: None,
+            texture_binding_view_dimension: None,
             });
             let view_uv = tex_uv.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -5660,12 +5658,12 @@ impl WgpuSceneRenderer {
             0x3031_3050 | 0x5030_3130 => PixelFormat::P010,
             _ => anyhow::bail!("unsupported DMA-BUF fourcc 0x{fourcc:08x}"),
         };
-        if !self
-            .device
-            .features()
-            .intersects(wgpu::Features::all_native_mask())
-        {
-            anyhow::bail!("DMA-BUF import requires native Vulkan external-memory support");
+        // wgpu 31 removed VULKAN_EXTERNAL_MEMORY_* features: the extensions
+        // are enabled whenever the adapter supports them. DMA-BUF import is
+        // Vulkan-only (see create_texture_from_hal below), so bail early on
+        // other backends instead of panicking inside HAL import.
+        if self.device.adapter_info().backend != wgpu::Backend::Vulkan {
+            anyhow::bail!("DMA-BUF import requires the Vulkan backend");
         }
         if pixel_format == PixelFormat::P010
             && !self
@@ -5789,7 +5787,7 @@ impl WgpuSceneRenderer {
                     y_texture,
                     &wgpu_y_desc,
                     wgpu::wgt::TextureUses::UNINITIALIZED,
-                    false,
+                    true,
                 );
             let tex_uv = self
                 .device
@@ -5797,7 +5795,7 @@ impl WgpuSceneRenderer {
                     uv_texture,
                     &wgpu_uv_desc,
                     wgpu::wgt::TextureUses::UNINITIALIZED,
-                    false,
+                    true,
                 );
             let view_y = tex_y.create_view(&wgpu::TextureViewDescriptor::default());
             let view_uv = tex_uv.create_view(&wgpu::TextureViewDescriptor::default());
@@ -6595,7 +6593,7 @@ impl WgpuSceneRenderer {
                 format: wgpu::TextureFormat::Rgba16Float,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
-                texture_binding_view_dimension: None,
+            texture_binding_view_dimension: None,
             });
             let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
             self.ws_msaa_bytes = texture_storage_bytes_with_samples(
@@ -8265,7 +8263,7 @@ fn glyph_atlas_texture(
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
-        texture_binding_view_dimension: None,
+            texture_binding_view_dimension: None,
     })
 }
 

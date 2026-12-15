@@ -102,7 +102,7 @@ pub fn screen() -> View {
                     TextButton(Modifier::new(), { let m = mode.clone(); move || m.set(SpringMode::Gentle) }, ButtonConfig::default(), || Text("Gentle")),
                     TextButton(Modifier::new(), { let m = mode.clone(); move || m.set(SpringMode::Bouncy) }, ButtonConfig::default(), || Text("Bouncy")),
                     ElevatedButton(Modifier::new(), { let m = mode.clone(); move || m.set(SpringMode::Crit) }, ButtonConfig::default(), || Text("Crit")),
-                    Spacer(),
+                    Spacer().modifier(Modifier::new().weight(1.0)),
                     TextButton(Modifier::new(), { let v = visible.clone(); move || v.update(|x| *x = !*x) }, ButtonConfig::default(), || Text("Toggle")),
                 )),
                 Box(Modifier::new().fill_max_width().padding(sp::SM)).child(Box(Modifier::new()
@@ -188,7 +188,7 @@ pub fn screen() -> View {
                     TextButton(Modifier::new(), { let t = transition_kind.clone(); move || t.set(0) }, ButtonConfig::default(), || Text("Fade")),
                     TextButton(Modifier::new(), { let t = transition_kind.clone(); move || t.set(1) }, ButtonConfig::default(), || Text("Slide")),
                     TextButton(Modifier::new(), { let t = transition_kind.clone(); move || t.set(2) }, ButtonConfig::default(), || Text("Scale")),
-                    Spacer(),
+                    Spacer().modifier(Modifier::new().weight(1.0)),
                     Button(Modifier::new(), { let s = content_state.clone(); move || {
                         s.update(|x| *x = match x {
                             ContentState::First => ContentState::Second,
@@ -248,7 +248,7 @@ pub fn screen() -> View {
                         let li = list_items.clone();
                         move || li.update(|v| { v.pop(); })
                     }, ButtonConfig::default(), || Text("Pop Last")),
-                    Spacer(),
+                    Spacer().modifier(Modifier::new().weight(1.0)),
                 )),
                 FlowRow(
                     Modifier::new().fill_max_width().align_items(AlignItems::CENTER).gap(Dp(6.0)),
@@ -258,7 +258,7 @@ pub fn screen() -> View {
                     TextButton(Modifier::new(), { let s = list_anim_spec.clone(); move || s.set(0) }, ButtonConfig::default(), || Text("Fast")),
                     TextButton(Modifier::new(), { let s = list_anim_spec.clone(); move || s.set(1) }, ButtonConfig::default(), || Text("Tween")),
                     TextButton(Modifier::new(), { let s = list_anim_spec.clone(); move || s.set(2) }, ButtonConfig::default(), || Text("Spring")),
-                    Spacer(),
+                    Spacer().modifier(Modifier::new().weight(1.0)),
                     Text("Count: ").size(Sp(13.0)).color(theme().on_surface_variant),
                     Text(items.len().to_string()).size(Sp(13.0)).color(theme().on_surface),
                 )),
@@ -285,7 +285,7 @@ pub fn screen() -> View {
                                 Text(item.label).size(Sp(14.0)).color(theme().on_surface),
                                 Text(format!("id={}", item.id)).size(Sp(11.0)).color(theme().on_surface_variant),
                             )),
-                            Spacer(),
+                            Spacer().modifier(Modifier::new().weight(1.0)),
                             TextButton(Modifier::new(), {
                                 let li = list_items.clone();
                                 let target_id = item.id;

@@ -23,11 +23,11 @@ pub struct TopAppBarColors {
 
 impl TopAppBarColors {
     pub fn container_color(&self, scroll_fraction: f32) -> Color {
-        if scroll_fraction > 0.01 {
-            self.scrolled_container_color
-        } else {
-            self.container_color
-        }
+        lerp_color(
+            self.container_color,
+            self.scrolled_container_color,
+            Easing::FastOutLinearIn.interpolate(scroll_fraction.clamp(0.0, 1.0)),
+        )
     }
 }
 
@@ -80,12 +80,7 @@ struct AppBarSettle {
     last_decay: f32,
     snap: Option<repose_core::animation::AnimatedValue<f32>>,
     max_collapse: f32,
-}
-
-fn appbar_settle_spec() -> repose_core::animation::AnimationSpec {
-    repose_core::animation::AnimationSpec::spring(repose_core::animation::SpringSpec::new(
-        1.0, 1600.0,
-    ))
+    settled: Signal<f32>,
 }
 
 fn cancel_appbar_settle(settle: &Rc<RefCell<Option<AppBarSettle>>>) {
@@ -107,8 +102,7 @@ fn tick_appbar_settle(settle: &Rc<RefCell<Option<AppBarSettle>>>, off: &Signal<f
         state.last_decay = value;
         let current = off.get();
         let new_offset = (current - delta).clamp(state.max_collapse, 0.0);
-        off.set(new_offset);
-        repose_core::request_frame();
+        off.set_neq(new_offset);
         let hit_limit = (new_offset - current + delta).abs() > 0.5;
         if !still_animating || hit_limit {
             let fraction = (-new_offset / -state.max_collapse.max(f32::EPSILON)).clamp(0.0, 1.0);
@@ -118,8 +112,8 @@ fn tick_appbar_settle(settle: &Rc<RefCell<Option<AppBarSettle>>>, off: &Signal<f
                 state.max_collapse
             };
             let mut snap =
-                repose_core::animation::AnimatedValue::new(new_offset, appbar_settle_spec());
-            snap.set_target(target);
+                repose_core::animation::AnimatedValue::new(new_offset, theme().motion.fast_spatial);
+            snap.set_target_with_velocity_value(target, -state.decay.current_velocity());
             state.snap = Some(snap);
         }
         true
@@ -127,8 +121,10 @@ fn tick_appbar_settle(settle: &Rc<RefCell<Option<AppBarSettle>>>, off: &Signal<f
         let snap = state.snap.as_mut().unwrap();
         let still_animating = snap.update();
         let value = (*snap.get()).clamp(state.max_collapse, 0.0);
-        off.set(value);
-        repose_core::request_frame();
+        off.set_neq(value);
+        if !still_animating {
+            state.settled.set_neq(value);
+        }
         still_animating
     };
     if still {
@@ -154,15 +150,14 @@ fn start_appbar_settle(
     if fraction < 0.01 || fraction >= 1.0 {
         return;
     }
-    let mut decay = repose_core::animation::AnimatedValue::new(0.0, appbar_settle_spec());
-    if velocity.abs() > 1.0 {
-        decay.set_target_with_velocity(1.0, velocity);
-    }
+    let mut decay = repose_core::animation::AnimatedValue::new(0.0, theme().motion.default_effects);
+    decay.set_target_with_velocity_value(1.0, velocity);
     *settle.borrow_mut() = Some(AppBarSettle {
         decay,
         last_decay: 0.0,
         snap: None,
         max_collapse,
+        settled: off.clone(),
     });
     let settle_tick = settle.clone();
     let off_tick = off.clone();
@@ -203,16 +198,26 @@ impl TopAppBarScrollBehavior {
     /// Returns a [`NestedScrollConnection`] that collapses the bar on
     /// downward scroll and expands on upward scroll. `ExitUntilCollapsed`
     /// only expands once the nested content is back at the top.
+    fn limit_offset(limit: f32, off: &Signal<f32>, value: f32) -> f32 {
+        off.set_neq(value.clamp(limit, 0.0));
+        off.get()
+    }
+
     pub fn nested_scroll_connection(&self) -> NestedScrollConnection {
         let off = self.collapsed_offset.clone();
         let ov = self.overlapped.clone();
         let settle = self.settle.clone();
         let settle_id = self.id;
         let max_collapse = -(self.height - self.collapsed_height);
+        let limit = max_collapse.min(0.0);
         let settle_on_fling = {
             let off = off.clone();
             let settle = settle.clone();
+            let ov = ov.clone();
             move |available: Vec2| {
+                if available.y < 0.0 {
+                    ov.set_neq(0.0);
+                }
                 start_appbar_settle(
                     off.clone(),
                     settle.clone(),
@@ -238,116 +243,98 @@ impl TopAppBarScrollBehavior {
                     move |d: Vec2, _source| -> Vec2 {
                         cancel_appbar_settle(&settle);
                         if d.y > 0.0 {
-                            ov.set((ov.get() + d.y).max(0.0));
-                            repose_core::request_frame();
+                            ov.set_neq((ov.get() + d.y).max(0.0));
                         }
                         Vec2::ZERO
                     }
                 })
-                .on_post_scroll(move |_consumed: Vec2, available: Vec2, _source| -> Vec2 {
-                    if available.y < 0.0 {
-                        ov.set((ov.get() + available.y).max(0.0));
-                        repose_core::request_frame();
+                .on_post_scroll({
+                    let ov = ov.clone();
+                    move |_consumed: Vec2, available: Vec2, _source| -> Vec2 {
+                        if available.y < 0.0 {
+                            ov.set_neq((ov.get() + available.y).max(0.0));
+                        }
+                        Vec2::ZERO
                     }
-                    Vec2::ZERO
                 }),
-            TopAppBarScrollMode::EnterAlways => {
-                NestedScrollConnection::new()
-                    .on_pre_scroll({
-                        let settle = settle.clone();
-                        move |d: Vec2, _source| -> Vec2 {
-                            cancel_appbar_settle(&settle);
-                            let mut consumed = Vec2::ZERO;
-                            let current = off.get();
-                            if d.y > 0.0 {
-                                // Scrolling down -> collapse bar
-                                if current > max_collapse {
-                                    let consume = d.y.min(current - max_collapse);
-                                    off.set(current - consume);
-                                    consumed.y = consume;
-                                }
-                            } else if current < 0.0 {
-                                // Scrolling up -> expand bar
-                                let consume = (-d.y).min(-current);
-                                off.set(current + consume);
-                                consumed.y = consume;
-                            }
-                            if consumed.y != 0.0 {
-                                repose_core::request_frame();
-                            }
-                            consumed
+            TopAppBarScrollMode::EnterAlways => NestedScrollConnection::new()
+                .on_pre_scroll({
+                    let settle = settle.clone();
+                    let off = off.clone();
+                    move |d: Vec2, _source| -> Vec2 {
+                        cancel_appbar_settle(&settle);
+                        let before = off.get();
+                        let after = Self::limit_offset(limit, &off, before - d.y);
+                        Vec2 {
+                            x: 0.0,
+                            y: before - after,
                         }
-                    })
-                    .on_post_fling({
-                        let settle_on_fling = settle_on_fling.clone();
-                        move |_consumed: Vec2, available: Vec2, _source| -> Vec2 {
-                            settle_on_fling(available);
-                            Vec2::ZERO
+                    }
+                })
+                .on_post_fling({
+                    let settle_on_fling = settle_on_fling.clone();
+                    move |_consumed: Vec2, available: Vec2, _source| -> Vec2 {
+                        settle_on_fling(available);
+                        Vec2::ZERO
+                    }
+                })
+                .on_post_scroll({
+                    let ov = ov.clone();
+                    let off = off.clone();
+                    move |consumed: Vec2, available: Vec2, _source| -> Vec2 {
+                        if consumed.y > 0.0 {
+                            ov.set_neq((ov.get() + consumed.y).max(0.0));
                         }
-                    })
-                    .on_post_scroll({
-                        let ov = ov.clone();
-                        move |consumed: Vec2, available: Vec2, _source| -> Vec2 {
-                            let mut changed = false;
-                            if consumed.y > 0.0 {
-                                ov.set((ov.get() + consumed.y).max(0.0));
-                                changed = true;
-                            }
-                            if available.y < 0.0 {
-                                ov.set((ov.get() + available.y).max(0.0));
-                                changed = true;
-                            }
-                            if changed {
-                                repose_core::request_frame();
-                            }
-                            Vec2::ZERO
+                        if available.y < 0.0 {
+                            ov.set_neq((ov.get() + available.y).max(0.0));
                         }
-                    })
-            }
+                        let before = off.get();
+                        let mut returned = 0.0;
+                        if available.y < 0.0 || consumed.y < 0.0 {
+                            Self::limit_offset(limit, &off, before - consumed.y);
+                        } else if available.y > 0.0 {
+                            let after = Self::limit_offset(limit, &off, before - available.y);
+                            returned = before - after;
+                        }
+                        Vec2 {
+                            x: 0.0,
+                            y: returned,
+                        }
+                    }
+                }),
             TopAppBarScrollMode::ExitUntilCollapsed => NestedScrollConnection::new()
                 .on_pre_scroll({
                     let off = off.clone();
                     let settle = settle.clone();
                     move |d: Vec2, _source| -> Vec2 {
                         cancel_appbar_settle(&settle);
-                        let mut consumed = Vec2::ZERO;
-                        if d.y > 0.0 {
-                            // Scrolling down -> collapse bar
-                            let current = off.get();
-                            if current > max_collapse {
-                                let consume = d.y.min(current - max_collapse);
-                                off.set(current - consume);
-                                consumed.y = consume;
-                                repose_core::request_frame();
-                            }
+                        let before = off.get();
+                        let after = Self::limit_offset(limit, &off, before - d.y.max(0.0));
+                        Vec2 {
+                            x: 0.0,
+                            y: before - after,
                         }
-                        consumed
                     }
                 })
                 .on_post_scroll({
                     let ov = ov.clone();
+                    let off = off.clone();
                     move |consumed: Vec2, available: Vec2, _source| -> Vec2 {
                         if consumed.y > 0.0 {
-                            ov.set((ov.get() + consumed.y).max(0.0));
-                            repose_core::request_frame();
+                            ov.set_neq((ov.get() + consumed.y).max(0.0));
                         }
-                        // Upward scroll leftover means the content is at the top,
-                        // so the bar may expand.
-                        let mut expanded = Vec2::ZERO;
+                        let before = off.get();
+                        let mut returned = 0.0;
                         if available.y < 0.0 {
-                            let current = off.get();
-                            if current < 0.0 {
-                                let consume = (-available.y).min(-current);
-                                off.set(current + consume);
-                                expanded.y = consume;
-                                repose_core::request_frame();
-                            }
+                            let after = Self::limit_offset(limit, &off, before - available.y);
+                            returned = before - after;
+                        } else if consumed.y < 0.0 {
+                            Self::limit_offset(limit, &off, before - consumed.y);
                         }
-                        if available.y < 0.0 {
-                            ov.set((ov.get() + available.y).max(0.0));
-                            repose_core::request_frame();
+                        Vec2 {
+                            x: 0.0,
+                            y: returned,
                         }
-                        expanded
                     }
                 })
                 .on_post_fling({
@@ -359,7 +346,6 @@ impl TopAppBarScrollBehavior {
                 }),
         }
     }
-
     /// Returns the current collapsed offset (0 = fully expanded, negative = collapsed).
     pub fn offset(&self) -> f32 {
         self.collapsed_offset.get()
@@ -368,11 +354,17 @@ impl TopAppBarScrollBehavior {
     /// Collapse progress in `0.0..=1.0` (`0` = expanded, `1` = fully collapsed).
     /// Drives the container color lerp so the scrolled color tracks the offset.
     pub fn collapsed_fraction(&self) -> f32 {
-        if self.overlapped.get() > 0.01 * self.height.max(f32::EPSILON) {
-            return 1.0;
-        }
         let range = (self.height - self.collapsed_height).max(f32::EPSILON);
         ((-self.collapsed_offset.get()) / range).clamp(0.0, 1.0)
+    }
+
+    pub fn overlapped_fraction(&self) -> f32 {
+        let range = (self.height - self.collapsed_height).max(0.0);
+        if range <= f32::EPSILON {
+            0.0
+        } else {
+            (self.overlapped.get() / range).clamp(0.0, 1.0)
+        }
     }
 }
 
@@ -461,7 +453,16 @@ fn top_app_bar_layout(
     // When a behavior is attached, read its offset/fraction reactively so the
     // bar's translate and container color track collapse automatically.
     let (scroll_offset, scroll_fraction) = if let Some(ref sb) = config.scroll_behavior {
-        (sb.offset(), sb.collapsed_fraction())
+        let fraction = if sb.mode == TopAppBarScrollMode::Pinned {
+            if sb.overlapped_fraction() > 0.01 {
+                1.0
+            } else {
+                0.0
+            }
+        } else {
+            sb.collapsed_fraction()
+        };
+        (sb.offset(), fraction)
     } else {
         (config.scroll_offset, config.scroll_fraction)
     };
@@ -634,7 +635,13 @@ fn flexible_app_bar(
                     .color(config.colors.title_content_color),
             ),
         ),
-        Box(Modifier::new().alpha(fraction)).child(
+        Box(Modifier::new().alpha(
+            repose_core::animation::Easing::Custom(repose_core::animation::CubicBezier::new(
+                0.8, 0.0, 0.8, 0.15,
+            ))
+            .interpolate(fraction),
+        ))
+        .child(
             Text(title)
                 .size(collapsed_title)
                 .color(config.colors.title_content_color),

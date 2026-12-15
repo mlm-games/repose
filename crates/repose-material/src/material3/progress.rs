@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use web_time::Duration;
 
@@ -1071,6 +1072,62 @@ pub fn CircularWavyProgressIndicator(
     } else {
         (None, None, None)
     };
+    let last_indeterminate = remember_state_with_key(format!("{identity}:wavy-last-indet"), || {
+        None::<(f32, f32, u64)>
+    });
+    let handoff_state = remember_state_with_key(format!("{identity}:wavy-handoff"), || {
+        None::<(f32, f32, u64, u64)>
+    });
+    let handoff_epoch = remember_state_with_key(format!("{identity}:wavy-handoff-epoch"), || 0u64);
+    let mut handoff_fraction = 1.0f32;
+    let mut handoff_start: Option<(f32, f32)> = None;
+    if value.is_none() {
+        if handoff_state.borrow().is_some() {
+            *last_indeterminate.borrow_mut() = None;
+        }
+        *handoff_state.borrow_mut() = None;
+        if let (Some(global), Some(additional), Some(sweep)) =
+            (&global_animation, &add_animation, &sweep_animation)
+        {
+            let mut epoch = handoff_epoch.borrow_mut();
+            let stored = last_indeterminate.borrow().map(|v| v.2);
+            if stored.is_none() {
+                *epoch = epoch.wrapping_add(1);
+            }
+            let epoch = stored.unwrap_or(*epoch);
+            *last_indeterminate.borrow_mut() =
+                Some((sweep.get(), global.get() + additional.get() + 90.0, epoch));
+        }
+    } else {
+        if handoff_state.borrow().is_none() {
+            if let Some((start_sweep, start_rotation, epoch)) = *last_indeterminate.borrow() {
+                let start_mod = start_rotation.rem_euclid(360.0);
+                let start_mod = if start_mod == 0.0 { 360.0 } else { start_mod };
+                let remaining = (360.0 - start_mod) / 360.0;
+                let duration_ms = (300.0 + 300.0 * remaining).round() as u64;
+                *handoff_state.borrow_mut() = Some((start_sweep, start_mod, duration_ms, epoch));
+            }
+        }
+        let handoff = *handoff_state.borrow();
+        if let Some((start_sweep, start_mod, duration_ms, epoch)) = handoff {
+            handoff_fraction = animate_f32_from(
+                format!("{identity}:wavy-handoff:{epoch}"),
+                0.0,
+                1.0,
+                AnimationSpec::tween(
+                    Duration::from_millis(duration_ms.max(1)),
+                    Easing::Custom(CubicBezier::new(0.05, 0.7, 0.1, 1.0)),
+                ),
+            );
+            handoff_start = Some((start_sweep, start_mod));
+            if handoff_fraction >= 1.0 {
+                *handoff_state.borrow_mut() = None;
+                *last_indeterminate.borrow_mut() = None;
+                handoff_start = None;
+                handoff_fraction = 1.0;
+            }
+        }
+    }
     let amp_target = match val {
         Some(p) => {
             if p <= 0.1 || p >= 0.95 {
@@ -1081,10 +1138,10 @@ pub fn CircularWavyProgressIndicator(
         }
         None => config.amplitude.clamp(0.0, 1.0),
     };
-    let amp_last = remember_state_with_key(format!("{identity}:wavy-amp-last"), || f32::NAN);
+    let amp_prev = remember_state_with_key(format!("{identity}:wavy-amp-value"), || f32::NAN);
     let amp_increasing = {
-        let last = *amp_last.borrow();
-        last.is_nan() || amp_target >= last
+        let prev = *amp_prev.borrow();
+        prev.is_nan() || amp_target >= prev
     };
     let amp_easing = if amp_increasing {
         CubicBezier::new(0.2, 0.0, 0.0, 1.0)
@@ -1097,7 +1154,7 @@ pub fn CircularWavyProgressIndicator(
         amp_target,
         AnimationSpec::tween(Duration::from_millis(500), Easing::Custom(amp_easing)),
     );
-    *amp_last.borrow_mut() = amp_target;
+    *amp_prev.borrow_mut() = animated_amp;
     let star_cache = remember_state_with_key(
         format!("{identity}:wavy-star"),
         || -> Option<(StarLoopKey, StarLoop)> { None },
@@ -1184,6 +1241,17 @@ pub fn CircularWavyProgressIndicator(
 
             match val {
                 Some(p) => {
+                    let (p, rotation_rad) =
+                        if let Some((start_sweep, start_rotation)) = handoff_start {
+                            (
+                                start_sweep + (p - start_sweep) * handoff_fraction,
+                                ((start_rotation + (360.0 - start_rotation) * handoff_fraction)
+                                    % 360.0)
+                                    .to_radians(),
+                            )
+                        } else {
+                            (p, 0.0)
+                        };
                     if config.track_color.3 > 0 {
                         draw_wavy_track(
                             scene,
@@ -1192,7 +1260,7 @@ pub fn CircularWavyProgressIndicator(
                             r,
                             p,
                             progress_len,
-                            0.0,
+                            rotation_rad,
                             stroke_px,
                             gap_px,
                             rect.w,
@@ -1207,14 +1275,14 @@ pub fn CircularWavyProgressIndicator(
                         if base_amp <= f32::EPSILON {
                             scene.nodes.push(SceneNode::Arc {
                                 rect: circle,
-                                start_angle: -std::f32::consts::FRAC_PI_2,
+                                start_angle: -std::f32::consts::FRAC_PI_2 + rotation_rad,
                                 sweep_angle: p * std::f32::consts::TAU,
                                 stroke_width: Px(stroke_px),
                                 brush,
                                 cap: config.stroke_cap,
                             });
                         } else {
-                            draw_segment(scene, p, 0.0, brush);
+                            draw_segment(scene, p, rotation_rad, brush);
                         }
                     }
                 }
@@ -1722,6 +1790,83 @@ mod tests {
     }
 
     #[test]
+    fn circular_wavy_handoff_lerps_sweep_and_rotation() {
+        use repose_core::runtime::Frame;
+        use repose_ui_test::UiTest;
+        use std::cell::Cell;
+
+        let active = Color::from_rgb(9, 8, 7);
+        let config = CircularWavyProgressIndicatorConfig {
+            color: active,
+            amplitude: 0.0,
+            ..CircularWavyProgressIndicatorConfig::default()
+        };
+        let progress = Rc::new(Cell::new(None::<f32>));
+        let cell = progress.clone();
+        let ui = UiTest::new((200, 200), move || {
+            CircularWavyProgressIndicator(cell.get(), config.clone())
+        });
+        let arc_of = |frame: &Frame| -> (f32, f32) {
+            let (start, sweep) = frame
+                .scene
+                .nodes
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::Arc {
+                        start_angle,
+                        sweep_angle,
+                        brush: Brush::Solid(color),
+                        ..
+                    } if *color == active => Some((*start_angle, *sweep_angle)),
+                    _ => None,
+                })
+                .expect("active arc");
+            (start.to_degrees().rem_euclid(360.0), sweep.to_degrees())
+        };
+
+        let _ = ui.frame();
+        ui.advance_time_by(Duration::from_millis(2000));
+        let (start, sweep) = arc_of(&ui.frame());
+        assert!(
+            sweep > 200.0 && sweep < 250.0,
+            "indeterminate sweep at 2000ms should be ~0.61*360, got start={start} sweep={sweep}"
+        );
+
+        progress.set(Some(0.25));
+        let (start, sweep) = arc_of(&ui.frame());
+        assert!(
+            sweep > 180.0,
+            "handoff must start from the captured indeterminate sweep, got {sweep}"
+        );
+        assert!(
+            (start - 180.0).abs() < 30.0,
+            "handoff must start from the captured rotation (270deg -> start 180deg), got {start}"
+        );
+
+        ui.advance_time_by(Duration::from_millis(40));
+        let (start, sweep) = arc_of(&ui.frame());
+        assert!(
+            sweep > 100.0 && sweep < 280.0,
+            "mid-handoff sweep must be lerping toward 90deg, got {sweep}"
+        );
+        assert!(
+            (start - 180.0).abs() > 20.0 && (start - 270.0).abs() > 20.0,
+            "mid-handoff rotation must be between start and determinate, got {start}"
+        );
+
+        ui.advance_time_by(Duration::from_millis(350));
+        let (start, sweep) = arc_of(&ui.frame());
+        assert!(
+            (sweep - 90.0).abs() < 3.0,
+            "handoff completes within 390ms (upstream 300-600ms window), got sweep {sweep}"
+        );
+        assert!(
+            (start - 270.0).abs() < 3.0,
+            "determinate arc starts at -90deg once settled, got {start}"
+        );
+    }
+
+    #[test]
     fn circular_motion_uses_compose_keyframe_intervals() {
         let additional = circular_additional_rotation_keyframes();
         assert!((additional.evaluate(0.025) - 45.0).abs() < 0.001);
@@ -1858,6 +2003,240 @@ mod tests {
     }
 
     #[test]
+    fn loading_shapes_have_expected_extremes_and_morph_ease_overshoots() {
+        for shape in [
+            LoadingShape::Circle,
+            LoadingShape::SoftBurst,
+            LoadingShape::Cookie9,
+            LoadingShape::Pentagon,
+            LoadingShape::Pill,
+            LoadingShape::Sunny,
+            LoadingShape::Cookie4,
+            LoadingShape::Oval,
+        ] {
+            let radii = loading_shape_samples(shape);
+            assert!(
+                radii.iter().all(|r| r.is_finite() && *r > 0.0),
+                "{shape:?} radii {radii:?}"
+            );
+        }
+        let circle = loading_shape_samples(LoadingShape::Circle);
+        assert!(circle.iter().all(|r| (*r - 0.5).abs() < 1e-6));
+        let burst = loading_shape_samples(LoadingShape::SoftBurst);
+        let burst_max = burst.iter().copied().fold(0.0f32, f32::max);
+        let burst_min = burst.iter().copied().fold(f32::MAX, f32::min);
+        assert!(
+            burst_max > 0.48 && burst_min / burst_max < 0.82,
+            "{burst_min}/{burst_max}"
+        );
+        let ratio = |shape: LoadingShape| {
+            let radii = loading_shape_samples(shape);
+            radii.iter().copied().fold(0.0f32, f32::max)
+                / radii.iter().copied().fold(f32::MAX, f32::min)
+        };
+        assert!(
+            ratio(LoadingShape::Oval) > 1.5 && ratio(LoadingShape::Oval) < 1.65,
+            "oval axis ratio {}",
+            ratio(LoadingShape::Oval)
+        );
+        assert!(
+            ratio(LoadingShape::Cookie4) > 1.25,
+            "cookie4 outer/inner ratio {}",
+            ratio(LoadingShape::Cookie4)
+        );
+        assert!(
+            ratio(LoadingShape::Pentagon) > 1.15,
+            "pentagon vertex/edge ratio {}",
+            ratio(LoadingShape::Pentagon)
+        );
+        for shape in [
+            LoadingShape::SoftBurst,
+            LoadingShape::Cookie9,
+            LoadingShape::Pentagon,
+            LoadingShape::Pill,
+            LoadingShape::Sunny,
+            LoadingShape::Cookie4,
+        ] {
+            let sampled = loading_shape_samples(shape);
+            let (vertices, _) = loading_exact_shape(shape);
+            let mut exact = [0.0f32; LOADING_SAMPLES];
+            for (i, radius) in exact.iter_mut().enumerate() {
+                let angle = i as f32 * std::f32::consts::TAU / LOADING_SAMPLES as f32;
+                *radius = loading_polygon_radius(&vertices, angle);
+            }
+            let exact_max = exact.iter().copied().fold(0.0f32, f32::max);
+            let sampled_max = sampled.iter().copied().fold(0.0f32, f32::max);
+            let dev_dp = exact
+                .iter()
+                .zip(sampled.iter())
+                .map(|(e, s)| (s / sampled_max - e / exact_max).abs() * 19.0)
+                .fold(0.0f32, f32::max);
+            let bound = match shape {
+                LoadingShape::Cookie4 => 7.0,
+                LoadingShape::Pill => 3.5,
+                _ => 2.5,
+            };
+            assert!(
+                dev_dp < bound,
+                "{shape:?} rounded samples deviate {dev_dp}dp from exact upstream vertices at 48dp"
+            );
+        }
+        assert_eq!(loading_morph_ease(0.0), 0.0);
+        assert!(loading_morph_ease(0.7) > 1.0);
+        assert_eq!(loading_morph_ease(1.0), 1.0);
+        assert_eq!(
+            LoadingIndicatorConfig::default().diameter,
+            ProgressIndicatorDefaults::LOADING_INDICATOR_SIZE
+        );
+    }
+
+    #[test]
+    fn loading_indicator_morphs_across_frames_and_determinate_is_stable() {
+        use repose_ui_test::{UiTest, scene_fingerprint};
+
+        let ui = UiTest::new((200, 200), || {
+            LoadingIndicator(None, LoadingIndicatorConfig::default())
+        });
+        let mut frames = vec![ui.frame()];
+        frames.extend(ui.advance_frames(90));
+        for frame in &frames {
+            assert!(
+                frame.scene.nodes.iter().any(|node| matches!(
+                    node,
+                    SceneNode::ShapeRect {
+                        resolved: ResolvedShape::Path { .. },
+                        ..
+                    }
+                )),
+                "indeterminate loading indicator must draw a filled morph path"
+            );
+            assert!(
+                !frame
+                    .scene
+                    .nodes
+                    .iter()
+                    .any(|node| matches!(node, SceneNode::Ellipse { .. })),
+                "loading indicator must not draw placeholder dots"
+            );
+        }
+        let prints: Vec<u64> = frames.iter().map(|f| scene_fingerprint(f)).collect();
+        assert!(
+            prints.windows(2).any(|w| w[0] != w[1]),
+            "indeterminate loading indicator must morph across frames"
+        );
+        assert_ne!(
+            prints[0], prints[45],
+            "morph halfway through the sequence differs"
+        );
+
+        let ui = UiTest::new((200, 200), || {
+            LoadingIndicator(Some(0.5), LoadingIndicatorConfig::default())
+        });
+        let first = ui.frame();
+        assert!(
+            first.scene.nodes.iter().any(|node| matches!(
+                node,
+                SceneNode::ShapeRect {
+                    resolved: ResolvedShape::Path { .. },
+                    ..
+                }
+            )),
+            "determinate loading indicator must draw a filled morph path"
+        );
+        let second = ui.frame();
+        assert_eq!(
+            scene_fingerprint(&first),
+            scene_fingerprint(&second),
+            "determinate loading indicator is static at fixed progress"
+        );
+    }
+
+    #[test]
+    fn loading_morph_matching_tracks_polar_mid_morph() {
+        let radii_of = |points: &[(f32, f32)]| {
+            let mut radii = [0.0f32; LOADING_SAMPLES];
+            for (i, radius) in radii.iter_mut().enumerate() {
+                let angle = i as f32 * std::f32::consts::TAU / LOADING_SAMPLES as f32;
+                *radius = loading_polygon_radius(points, angle);
+            }
+            radii
+        };
+        let dev_dp = |a: &[f32; LOADING_SAMPLES], b: &[f32; LOADING_SAMPLES]| {
+            let max_a = a.iter().copied().fold(0.0f32, f32::max);
+            let max_b = b.iter().copied().fold(0.0f32, f32::max);
+            a.iter()
+                .zip(b.iter())
+                .map(|(x, y)| (x / max_a - y / max_b).abs() * 19.0)
+                .fold(0.0f32, f32::max)
+        };
+        for (start, end) in [
+            (LoadingShape::Circle, LoadingShape::SoftBurst),
+            (LoadingShape::SoftBurst, LoadingShape::Cookie9),
+            (LoadingShape::Cookie9, LoadingShape::Pentagon),
+            (LoadingShape::Pill, LoadingShape::Sunny),
+            (LoadingShape::Sunny, LoadingShape::Cookie4),
+            (LoadingShape::Cookie4, LoadingShape::Oval),
+            (LoadingShape::Oval, LoadingShape::SoftBurst),
+        ] {
+            let pairs = loading_morph_match(start, end);
+            assert!(
+                !pairs.is_empty(),
+                "{start:?}->{end:?} produced no matched cubics"
+            );
+            let start_radii = loading_shape_samples(start);
+            let end_radii = loading_shape_samples(end);
+
+            let at_start = radii_of(&loading_morph_sample(&pairs, 0.0));
+            let dev_start = dev_dp(&at_start, &start_radii);
+            assert!(
+                dev_start < 0.75,
+                "{start:?}->{end:?} morph start deviates {dev_start}dp from start shape"
+            );
+            let at_end = radii_of(&loading_morph_sample(&pairs, 1.0));
+            let dev_end = dev_dp(&at_end, &end_radii);
+            assert!(
+                dev_end < 0.75,
+                "{start:?}->{end:?} morph end deviates {dev_end}dp from end shape"
+            );
+
+            let mid = radii_of(&loading_morph_sample(&pairs, 0.5));
+            let mut polar = [0.0f32; LOADING_SAMPLES];
+            for i in 0..LOADING_SAMPLES {
+                polar[i] = start_radii[i] + (end_radii[i] - start_radii[i]) * 0.5;
+            }
+            let dev_mid = dev_dp(&mid, &polar);
+            assert!(
+                dev_mid < 2.0,
+                "{start:?}->{end:?} mid-morph deviates {dev_mid}dp from polar lerp"
+            );
+        }
+
+        let golden90: [f32; 90] = [
+            0.8980, 0.9066, 0.9193, 0.9329, 0.9467, 0.9622, 0.9781, 0.9902, 0.9974, 1.0000, 0.9969,
+            0.9892, 0.9773, 0.9619, 0.9466, 0.9327, 0.9194, 0.9066, 0.8980, 0.8949, 0.8959, 0.9016,
+            0.9131, 0.9267, 0.9403, 0.9552, 0.9714, 0.9839, 0.9925, 0.9962, 0.9931, 0.9837, 0.9633,
+            0.9431, 0.9240, 0.9079, 0.8957, 0.8972, 0.9050, 0.9213, 0.9408, 0.9618, 0.9817, 0.9945,
+            0.9995, 0.9918, 0.9741, 0.9521, 0.9302, 0.9108, 0.8953, 0.8919, 0.8966, 0.9085, 0.9256,
+            0.9437, 0.9624, 0.9787, 0.9871, 0.9870, 0.9820, 0.9723, 0.9582, 0.9425, 0.9284, 0.9150,
+            0.9018, 0.8929, 0.8896, 0.8904, 0.8956, 0.9066, 0.9200, 0.9332, 0.9475, 0.9635, 0.9779,
+            0.9889, 0.9957, 0.9974, 0.9932, 0.9844, 0.9708, 0.9550, 0.9403, 0.9269, 0.9132, 0.9021,
+            0.8960, 0.8949,
+        ];
+        let pairs = loading_morph_match(LoadingShape::Circle, LoadingShape::SoftBurst);
+        let mid = radii_of(&loading_morph_sample(&pairs, 0.5));
+        let mid_max = mid.iter().copied().fold(0.0f32, f32::max);
+        let dev_golden = mid
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (r / mid_max - golden90[i % 90]).abs() * 19.0)
+            .fold(0.0f32, f32::max);
+        assert!(
+            dev_golden < 1.0,
+            "Circle->SoftBurst mid-morph deviates {dev_golden}dp from upstream Morph golden"
+        );
+    }
+
+    #[test]
     fn circular_progress_preserves_caller_size() {
         let scope = Scope::new();
         let guard = ComposeGuard::begin();
@@ -1876,6 +2255,778 @@ mod tests {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoadingShape {
+    Circle,
+    SoftBurst,
+    Cookie9,
+    Pentagon,
+    Pill,
+    Sunny,
+    Cookie4,
+    Oval,
+}
+
+const LOADING_SAMPLES: usize = 180;
+const LOADING_INDETERMINATE_SHAPES: [LoadingShape; 7] = [
+    LoadingShape::SoftBurst,
+    LoadingShape::Cookie9,
+    LoadingShape::Pentagon,
+    LoadingShape::Pill,
+    LoadingShape::Sunny,
+    LoadingShape::Cookie4,
+    LoadingShape::Oval,
+];
+
+fn loading_do_repeat(
+    points: &[(f32, f32, f32)],
+    reps: usize,
+    mirroring: bool,
+) -> (Vec<(f32, f32)>, Vec<f32>) {
+    let mut vertices = Vec::new();
+    let mut roundings = Vec::new();
+    if mirroring {
+        let angles: Vec<f32> = points
+            .iter()
+            .map(|p| (p.1 - 0.5).atan2(p.0 - 0.5).to_degrees())
+            .collect();
+        let distances: Vec<f32> = points
+            .iter()
+            .map(|p| ((p.0 - 0.5).powi(2) + (p.1 - 0.5).powi(2)).sqrt())
+            .collect();
+        let actual_reps = reps * 2;
+        let section = 360.0 / actual_reps as f32;
+        for it in 0..actual_reps {
+            for index in 0..points.len() {
+                let i = if it % 2 == 0 {
+                    index
+                } else {
+                    points.len() - 1 - index
+                };
+                if i > 0 || it % 2 == 0 {
+                    let a_deg = section * it as f32
+                        + if it % 2 == 0 {
+                            angles[i]
+                        } else {
+                            section - angles[i] + 2.0 * angles[0]
+                        };
+                    let a = a_deg.to_radians();
+                    vertices.push((a.cos() * distances[i], a.sin() * distances[i]));
+                    roundings.push(points[i].2);
+                }
+            }
+        }
+    } else {
+        let np = points.len();
+        for it in 0..np * reps {
+            let pt = points[it % np];
+            let rel = (pt.0 - 0.5, pt.1 - 0.5);
+            let rot = ((it / np) as f32 * 360.0 / reps as f32).to_radians();
+            let (s, c) = rot.sin_cos();
+            vertices.push((rel.0 * c - rel.1 * s, rel.0 * s + rel.1 * c));
+            roundings.push(pt.2);
+        }
+    }
+    (vertices, roundings)
+}
+
+fn loading_exact_shape(kind: LoadingShape) -> (Vec<(f32, f32)>, Vec<f32>) {
+    let polar = |degrees: f32, radius: f32| {
+        let a = degrees.to_radians();
+        (a.cos() * radius, a.sin() * radius)
+    };
+    let star = |peaks: u32, inner: f32, phase: f32, rounding: f32| {
+        let mut vertices = Vec::new();
+        let mut roundings = Vec::new();
+        for k in 0..peaks {
+            let base = phase + 360.0 * k as f32 / peaks as f32;
+            vertices.push(polar(base, 1.0));
+            roundings.push(rounding);
+            vertices.push(polar(base + 180.0 / peaks as f32, inner));
+            roundings.push(rounding);
+        }
+        (vertices, roundings)
+    };
+    match kind {
+        LoadingShape::SoftBurst => {
+            loading_do_repeat(&[(0.193, 0.277, 0.053), (0.176, 0.055, 0.053)], 10, false)
+        }
+        LoadingShape::Pentagon => loading_do_repeat(
+            &[
+                (0.5, -0.009, 0.172),
+                (1.03, 0.365, 0.172),
+                (0.828, 0.970, 0.169),
+            ],
+            1,
+            true,
+        ),
+        LoadingShape::Pill => loading_do_repeat(
+            &[
+                (0.961, 0.039, 0.426),
+                (1.001, 0.428, 0.0),
+                (1.0, 0.609, 1.0),
+            ],
+            2,
+            true,
+        ),
+        LoadingShape::Cookie4 => {
+            loading_do_repeat(&[(1.237, 1.236, 0.258), (0.5, 0.918, 0.233)], 4, false)
+        }
+        LoadingShape::Cookie9 => star(9, 0.8, -90.0, 0.5),
+        LoadingShape::Sunny => star(8, 0.8, 0.0, 0.15),
+        LoadingShape::Circle | LoadingShape::Oval => (Vec::new(), Vec::new()),
+    }
+}
+
+fn loading_rounded_polyline(vertices: &[(f32, f32)], roundings: &[f32]) -> Vec<(f32, f32)> {
+    let n = vertices.len();
+    if n < 3 {
+        return vertices.to_vec();
+    }
+    let sub = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0, a.1 - b.1);
+    let len = |v: (f32, f32)| (v.0 * v.0 + v.1 * v.1).sqrt();
+    let unit = |v: (f32, f32)| {
+        let l = len(v);
+        if l > 1e-9 {
+            (v.0 / l, v.1 / l)
+        } else {
+            (0.0, 0.0)
+        }
+    };
+    let mut expected_cut = vec![0.0f32; n];
+    let mut dirs = vec![((0.0f32, 0.0f32), (0.0f32, 0.0f32)); n];
+    for i in 0..n {
+        let v = vertices[i];
+        let d1 = unit(sub(vertices[(i + n - 1) % n], v));
+        let d2 = unit(sub(vertices[(i + 1) % n], v));
+        dirs[i] = (d1, d2);
+        let cos = (d1.0 * d2.0 + d1.1 * d2.1).clamp(-1.0, 1.0);
+        let sin = (1.0 - cos * cos).max(0.0).sqrt();
+        if sin > 1e-3 {
+            expected_cut[i] = roundings[i] * (cos + 1.0) / sin;
+        }
+    }
+    let mut edge_ratio = vec![1.0f32; n];
+    for i in 0..n {
+        let side = len(sub(vertices[(i + 1) % n], vertices[i]));
+        let expected = expected_cut[i] + expected_cut[(i + 1) % n];
+        if expected > side && expected > 0.0 {
+            edge_ratio[i] = side / expected;
+        }
+    }
+    let mut points = Vec::new();
+    for i in 0..n {
+        let v = vertices[i];
+        let (d1, d2) = dirs[i];
+        let allowed =
+            (expected_cut[i] * edge_ratio[(i + n - 1) % n]).min(expected_cut[i] * edge_ratio[i]);
+        let actual_cut = allowed.min(expected_cut[i]);
+        if actual_cut < 1e-6 || roundings[i] < 1e-6 || expected_cut[i] <= 0.0 {
+            points.push(v);
+            continue;
+        }
+        let actual_r = roundings[i] * actual_cut / expected_cut[i];
+        let bisector = unit(((d1.0 + d2.0) * 0.5, (d1.1 + d2.1) * 0.5));
+        if len(bisector) < 1e-6 {
+            points.push(v);
+            continue;
+        }
+        let center_dist = (actual_r * actual_r + actual_cut * actual_cut).sqrt();
+        let center = (
+            v.0 + bisector.0 * center_dist,
+            v.1 + bisector.1 * center_dist,
+        );
+        let c0 = (v.0 + d1.0 * actual_cut, v.1 + d1.1 * actual_cut);
+        let c2 = (v.0 + d2.0 * actual_cut, v.1 + d2.1 * actual_cut);
+        points.push(c0);
+        let p0d = unit(sub(c0, center));
+        let p1d = unit(sub(c2, center));
+        let rotated_p0 = (-p0d.1, p0d.0);
+        let clockwise = rotated_p0.0 * (c2.0 - center.0) + rotated_p0.1 * (c2.1 - center.1) >= 0.0;
+        let cosa = (p0d.0 * p1d.0 + p0d.1 * p1d.1).clamp(-1.0, 1.0);
+        let delta = cosa.acos();
+        let sign = if clockwise { 1.0 } else { -1.0 };
+        let a0 = (c0.1 - center.1).atan2(c0.0 - center.0);
+        for s in 1..6 {
+            let a = a0 + sign * delta * s as f32 / 6.0;
+            points.push((center.0 + a.cos() * actual_r, center.1 + a.sin() * actual_r));
+        }
+        points.push(c2);
+    }
+    points
+}
+
+fn loading_polygon_radius(vertices: &[(f32, f32)], angle: f32) -> f32 {
+    let dir = (angle.cos(), angle.sin());
+    let cross = |a: (f32, f32), b: (f32, f32)| a.0 * b.1 - a.1 * b.0;
+    let mut best = 0.0f32;
+    for i in 0..vertices.len() {
+        let a = vertices[i];
+        let b = vertices[(i + 1) % vertices.len()];
+        let e = (b.0 - a.0, b.1 - a.1);
+        let denom = cross(dir, e);
+        if denom.abs() < 1e-9 {
+            continue;
+        }
+        let t = cross(a, e) / denom;
+        let u = cross(a, dir) / denom;
+        if t > 0.0 && (0.0..=1.0).contains(&u) {
+            best = best.max(t);
+        }
+    }
+    best
+}
+
+fn loading_shape_samples(kind: LoadingShape) -> [f32; LOADING_SAMPLES] {
+    let mut radii = [0.5f32; LOADING_SAMPLES];
+    let polyline = match kind {
+        LoadingShape::Circle | LoadingShape::Oval => Vec::new(),
+        _ => {
+            let (vertices, roundings) = loading_exact_shape(kind);
+            loading_rounded_polyline(&vertices, &roundings)
+        }
+    };
+    for (i, radius) in radii.iter_mut().enumerate() {
+        let angle = i as f32 * std::f32::consts::TAU / LOADING_SAMPLES as f32;
+        *radius = match kind {
+            LoadingShape::Circle => 0.5,
+            LoadingShape::Oval => {
+                let a = 1.0f32;
+                let b = 0.64f32;
+                let d = angle - (-45.0f32).to_radians();
+                (a * b) / ((b * d.cos()).powi(2) + (a * d.sin()).powi(2)).sqrt()
+            }
+            _ => loading_polygon_radius(&polyline, angle),
+        };
+    }
+    radii
+}
+
+fn loading_morph_ease(phase: f32) -> f32 {
+    let x = phase.clamp(0.0, 1.0);
+    let c1 = 1.70158f32;
+    let c3 = c1 + 1.0;
+    1.0 + c3 * (x - 1.0).powi(3) + c1 * (x - 1.0).powi(2)
+}
+
+#[derive(Clone)]
+enum LoadingFeature {
+    Corner(Vec<CubicBez>, bool),
+    Edge(CubicBez),
+}
+
+fn loading_features_from_vertices(
+    vertices: &[(f32, f32)],
+    roundings: &[f32],
+) -> Vec<LoadingFeature> {
+    let n = vertices.len();
+    let mut expected = Vec::with_capacity(n);
+    for i in 0..n {
+        expected.push(
+            corner_expected_cuts(
+                vertices[(i + n - 1) % n],
+                vertices[i],
+                vertices[(i + 1) % n],
+                roundings[i],
+                0.0,
+            )
+            .0,
+        );
+    }
+    let mut edge_ratio = vec![1.0f32; n];
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let sum = expected[i] + expected[j];
+        let side = pt_len(pt_sub(vertices[j], vertices[i]));
+        if sum > side && sum > 0.0 {
+            edge_ratio[i] = side / sum;
+        }
+    }
+    let mut corners: Vec<Vec<CubicBez>> = Vec::with_capacity(n);
+    for i in 0..n {
+        corners.push(rounded_corner_cubics(
+            vertices[(i + n - 1) % n],
+            vertices[i],
+            vertices[(i + 1) % n],
+            roundings[i],
+            0.0,
+            expected[i],
+            expected[i] * edge_ratio[(i + n - 1) % n],
+            expected[i] * edge_ratio[i],
+        ));
+    }
+    let mut features = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let prev = vertices[(i + n - 1) % n];
+        let v = vertices[i];
+        let next = vertices[(i + 1) % n];
+        let e1 = pt_sub(v, prev);
+        let e2 = pt_sub(next, v);
+        let convex = e1.0 * e2.1 - e1.1 * e2.0 > 0.0;
+        let last = corners[i].last().map(|c| c.p1).unwrap_or(v);
+        let first_next = corners[(i + 1) % n].first().map(|c| c.p0).unwrap_or(next);
+        features.push(LoadingFeature::Corner(corners[i].clone(), convex));
+        features.push(LoadingFeature::Edge(CubicBez::straight(last, first_next)));
+    }
+    features
+}
+
+fn loading_transform_features(
+    features: Vec<LoadingFeature>,
+    f: &dyn Fn(Pt) -> Pt,
+) -> Vec<LoadingFeature> {
+    features
+        .into_iter()
+        .map(|feat| match feat {
+            LoadingFeature::Corner(cs, convex) => {
+                LoadingFeature::Corner(cs.iter().map(|c| c.transformed(f)).collect(), convex)
+            }
+            LoadingFeature::Edge(c) => LoadingFeature::Edge(c.transformed(f)),
+        })
+        .collect()
+}
+
+fn loading_normalize_features(features: Vec<LoadingFeature>) -> Vec<LoadingFeature> {
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    let mut visit = |p: Pt| {
+        min_x = min_x.min(p.0);
+        min_y = min_y.min(p.1);
+        max_x = max_x.max(p.0);
+        max_y = max_y.max(p.1);
+    };
+    for feat in &features {
+        match feat {
+            LoadingFeature::Corner(cs, _) => {
+                for c in cs {
+                    for p in [c.p0, c.c0, c.c1, c.p1] {
+                        visit(p);
+                    }
+                }
+            }
+            LoadingFeature::Edge(c) => {
+                for p in [c.p0, c.c0, c.c1, c.p1] {
+                    visit(p);
+                }
+            }
+        }
+    }
+    let side = (max_x - min_x).max(max_y - min_y).max(1e-9);
+    let center = ((min_x + max_x) * 0.5, (min_y + max_y) * 0.5);
+    loading_transform_features(features, &move |p: Pt| {
+        ((p.0 - center.0) / side, (p.1 - center.1) / side)
+    })
+}
+
+fn loading_circle_features() -> Vec<LoadingFeature> {
+    let polygon_radius = 1.0 / (std::f32::consts::FRAC_PI_8).cos();
+    let vertices: Vec<Pt> = (0..8)
+        .map(|k| {
+            let a = 45.0f32.to_radians() * k as f32;
+            (a.cos() * polygon_radius, a.sin() * polygon_radius)
+        })
+        .collect();
+    loading_features_from_vertices(&vertices, &vec![1.0f32; 8])
+}
+
+fn loading_exact_features(kind: LoadingShape) -> Vec<LoadingFeature> {
+    match kind {
+        LoadingShape::Circle => {
+            let rot = 18.0f32.to_radians();
+            let (s, c) = rot.sin_cos();
+            let rotated = loading_transform_features(loading_circle_features(), &move |p: Pt| {
+                (p.0 * c - p.1 * s, p.0 * s + p.1 * c)
+            });
+            loading_normalize_features(rotated)
+        }
+        LoadingShape::Oval => {
+            let (s, c) = (-45.0f32).to_radians().sin_cos();
+            let transformed =
+                loading_transform_features(loading_circle_features(), &move |p: Pt| {
+                    let q = (p.0, p.1 * 0.64);
+                    (q.0 * c - q.1 * s, q.0 * s + q.1 * c)
+                });
+            loading_normalize_features(transformed)
+        }
+        _ => {
+            let (vertices, roundings) = loading_exact_shape(kind);
+            loading_normalize_features(loading_features_from_vertices(&vertices, &roundings))
+        }
+    }
+}
+
+const LOADING_DIST_EPS: f32 = 1e-4;
+const LOADING_ANGLE_EPS: f32 = 1e-6;
+
+fn loading_posmod(v: f32) -> f32 {
+    let m = v % 1.0;
+    if m < 0.0 { m + 1.0 } else { m }
+}
+
+fn loading_closest_progress(c: &CubicBez, threshold: f32) -> (f32, f32) {
+    let segments = 3.0f32;
+    let mut total = 0.0f32;
+    let mut remainder = threshold;
+    let mut prev = c.p0;
+    for i in 1..=3 {
+        let progress = i as f32 / segments;
+        let point = c.point(progress);
+        let segment = pt_len(pt_sub(point, prev));
+        if segment >= remainder {
+            return (progress - (1.0 - remainder / segment) / segments, threshold);
+        }
+        remainder -= segment;
+        total += segment;
+        prev = point;
+    }
+    (1.0, total)
+}
+
+fn loading_cubic_measure(c: &CubicBez) -> f32 {
+    loading_closest_progress(c, f32::INFINITY).1
+}
+
+fn loading_cubic_split(c: &CubicBez, t: f32) -> (CubicBez, CubicBez) {
+    let u = 1.0 - t;
+    let on_curve = c.point(t);
+    let lerp2 = |a: Pt, b: Pt, w: f32| (a.0 * w + b.0 * (1.0 - w), a.1 * w + b.1 * (1.0 - w));
+    let _ = lerp2;
+    (
+        CubicBez {
+            p0: c.p0,
+            c0: (c.p0.0 * u + c.c0.0 * t, c.p0.1 * u + c.c0.1 * t),
+            c1: (
+                c.p0.0 * u * u + c.c0.0 * (2.0 * u * t) + c.c1.0 * (t * t),
+                c.p0.1 * u * u + c.c0.1 * (2.0 * u * t) + c.c1.1 * (t * t),
+            ),
+            p1: on_curve,
+        },
+        CubicBez {
+            p0: on_curve,
+            c0: (
+                c.c0.0 * u * u + c.c1.0 * (2.0 * u * t) + c.p1.0 * (t * t),
+                c.c0.1 * u * u + c.c1.1 * (2.0 * u * t) + c.p1.1 * (t * t),
+            ),
+            c1: (c.c1.0 * u + c.p1.0 * t, c.c1.1 * u + c.p1.1 * t),
+            p1: c.p1,
+        },
+    )
+}
+
+#[derive(Clone)]
+struct LoadingMeasuredCubic {
+    cubic: CubicBez,
+    start: f32,
+    end: f32,
+    size: f32,
+}
+
+impl LoadingMeasuredCubic {
+    fn cut_at(&self, cut: f32) -> (Self, Self) {
+        let bounded = cut.clamp(self.start, self.end);
+        let rel = if self.end > self.start {
+            (bounded - self.start) / (self.end - self.start)
+        } else {
+            0.0
+        };
+        let t = loading_closest_progress(&self.cubic, rel * self.size).0;
+        let (c1, c2) = loading_cubic_split(&self.cubic, t);
+        (
+            Self {
+                cubic: c1,
+                start: self.start,
+                end: bounded,
+                size: loading_cubic_measure(&c1),
+            },
+            Self {
+                cubic: c2,
+                start: bounded,
+                end: self.end,
+                size: loading_cubic_measure(&c2),
+            },
+        )
+    }
+}
+
+#[derive(Clone)]
+struct LoadingMeasured {
+    cubics: Vec<LoadingMeasuredCubic>,
+    features: Vec<(f32, (f32, f32), bool)>,
+}
+
+fn loading_measured_from(
+    cubics: &[CubicBez],
+    outline: &[f32],
+    features: Vec<(f32, (f32, f32), bool)>,
+) -> LoadingMeasured {
+    let mut out = Vec::new();
+    let mut start = 0.0f32;
+    for i in 0..cubics.len() {
+        if outline[i + 1] - outline[i] > LOADING_DIST_EPS {
+            out.push(LoadingMeasuredCubic {
+                cubic: cubics[i],
+                start,
+                end: outline[i + 1],
+                size: loading_cubic_measure(&cubics[i]),
+            });
+            start = outline[i + 1];
+        }
+    }
+    if let Some(last) = out.last_mut() {
+        last.end = 1.0;
+    }
+    LoadingMeasured {
+        cubics: out,
+        features,
+    }
+}
+
+fn loading_measure(features: &[LoadingFeature]) -> LoadingMeasured {
+    let mut flat: Vec<CubicBez> = Vec::new();
+    let mut corner_records: Vec<(usize, (f32, f32), bool)> = Vec::new();
+    for feat in features {
+        match feat {
+            LoadingFeature::Corner(cs, convex) => {
+                let mid_idx = flat.len() + cs.len() / 2;
+                if let (Some(first), Some(last)) = (cs.first(), cs.last()) {
+                    corner_records.push((
+                        mid_idx,
+                        (
+                            (first.p0.0 + last.p1.0) * 0.5,
+                            (first.p0.1 + last.p1.1) * 0.5,
+                        ),
+                        *convex,
+                    ));
+                }
+                flat.extend(cs.iter().copied());
+            }
+            LoadingFeature::Edge(c) => flat.push(*c),
+        }
+    }
+    let mut cum = vec![0.0f32];
+    for c in &flat {
+        cum.push(cum.last().unwrap() + loading_cubic_measure(c));
+    }
+    let total = *cum.last().unwrap_or(&0.0);
+    let outline: Vec<f32> = if total > 0.0 {
+        cum.iter().map(|v| v / total).collect()
+    } else {
+        vec![0.0; flat.len() + 1]
+    };
+    let features_out = corner_records
+        .iter()
+        .map(|(ix, rep, convex)| {
+            (
+                loading_posmod((outline[*ix] + outline[*ix + 1]) * 0.5),
+                *rep,
+                *convex,
+            )
+        })
+        .collect();
+    loading_measured_from(&flat, &outline, features_out)
+}
+
+fn loading_cut_and_shift(m: &LoadingMeasured, cutting_point: f32) -> LoadingMeasured {
+    if cutting_point < LOADING_DIST_EPS {
+        return m.clone();
+    }
+    let size = m.cubics.len();
+    let target_idx = m
+        .cubics
+        .iter()
+        .position(|c| cutting_point >= c.start && cutting_point <= c.end)
+        .unwrap_or(size - 1);
+    let (b1, b2) = m.cubics[target_idx].cut_at(cutting_point);
+    let mut ret_cubics = vec![b2.cubic];
+    for i in 1..size {
+        ret_cubics.push(m.cubics[(i + target_idx) % size].cubic);
+    }
+    ret_cubics.push(b1.cubic);
+    let mut ret_outline = vec![0.0f32];
+    for index in 1..=size {
+        let cubic_index = (target_idx + index - 1) % size;
+        ret_outline.push(loading_posmod(m.cubics[cubic_index].end - cutting_point));
+    }
+    ret_outline.push(1.0);
+    let shifted_features = m
+        .features
+        .iter()
+        .map(|(p, rep, convex)| (loading_posmod(p - cutting_point), *rep, *convex))
+        .collect();
+    loading_measured_from(&ret_cubics, &ret_outline, shifted_features)
+}
+
+fn loading_progress_distance(a: f32, b: f32) -> f32 {
+    let d = (a - b).abs();
+    d.min(1.0 - d)
+}
+
+fn loading_progress_in_range(progress: f32, from: f32, to: f32) -> bool {
+    if to >= from {
+        progress >= from && progress <= to
+    } else {
+        progress >= from || progress <= to
+    }
+}
+
+fn loading_feature_mapper(
+    f1: &[(f32, (f32, f32), bool)],
+    f2: &[(f32, (f32, f32), bool)],
+) -> Vec<(f32, f32)> {
+    let mut candidates: Vec<(f32, usize, usize)> = Vec::new();
+    for (i1, a) in f1.iter().enumerate() {
+        for (i2, b) in f2.iter().enumerate() {
+            if a.2 != b.2 {
+                continue;
+            }
+            let dx = a.1.0 - b.1.0;
+            let dy = a.1.1 - b.1.1;
+            candidates.push((dx * dx + dy * dy, i1, i2));
+        }
+    }
+    candidates.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+    if candidates.is_empty() {
+        return vec![(0.0, 0.0), (0.5, 0.5)];
+    }
+    if candidates.len() == 1 {
+        let (_, i1, i2) = candidates[0];
+        let (p1, p2) = (f1[i1].0, f2[i2].0);
+        return vec![
+            (p1, p2),
+            (loading_posmod(p1 + 0.5), loading_posmod(p2 + 0.5)),
+        ];
+    }
+    let mut mapping: Vec<(f32, f32)> = Vec::new();
+    let mut used1 = vec![false; f1.len()];
+    let mut used2 = vec![false; f2.len()];
+    for (_, i1, i2) in candidates {
+        if used1[i1] || used2[i2] {
+            continue;
+        }
+        let (p1, p2) = (f1[i1].0, f2[i2].0);
+        let insertion = mapping.partition_point(|(a, _)| *a < p1);
+        let n = mapping.len();
+        if n >= 1 {
+            let before = mapping[(insertion + n - 1) % n];
+            let after = mapping[insertion % n];
+            if loading_progress_distance(p1, before.0) < LOADING_DIST_EPS
+                || loading_progress_distance(p1, after.0) < LOADING_DIST_EPS
+                || loading_progress_distance(p2, before.1) < LOADING_DIST_EPS
+                || loading_progress_distance(p2, after.1) < LOADING_DIST_EPS
+            {
+                continue;
+            }
+            if n > 1 && !loading_progress_in_range(p2, before.1, after.1) {
+                continue;
+            }
+        }
+        mapping.insert(insertion, (p1, p2));
+        used1[i1] = true;
+        used2[i2] = true;
+    }
+    if mapping.len() < 2 {
+        return vec![(0.0, 0.0), (0.5, 0.5)];
+    }
+    mapping
+}
+
+struct LoadingDoubleMapper {
+    source: Vec<f32>,
+    target: Vec<f32>,
+}
+
+impl LoadingDoubleMapper {
+    fn new(mappings: Vec<(f32, f32)>) -> Self {
+        Self {
+            source: mappings.iter().map(|m| m.0).collect(),
+            target: mappings.iter().map(|m| m.1).collect(),
+        }
+    }
+    fn linear(xs: &[f32], ys: &[f32], x: f32) -> f32 {
+        let n = xs.len();
+        let mut seg = 0usize;
+        for i in 0..n {
+            if loading_progress_in_range(x, xs[i], xs[(i + 1) % n]) {
+                seg = i;
+                break;
+            }
+        }
+        let end = (seg + 1) % n;
+        let size_x = loading_posmod(xs[end] - xs[seg]);
+        let size_y = loading_posmod(ys[end] - ys[seg]);
+        let pos = if size_x < 0.001 {
+            0.5
+        } else {
+            loading_posmod(x - xs[seg]) / size_x
+        };
+        loading_posmod(ys[seg] + size_y * pos)
+    }
+    fn map(&self, x: f32) -> f32 {
+        Self::linear(&self.source, &self.target, x)
+    }
+    fn map_back(&self, x: f32) -> f32 {
+        Self::linear(&self.target, &self.source, x)
+    }
+}
+
+fn loading_morph_match(start: LoadingShape, end: LoadingShape) -> Vec<(CubicBez, CubicBez)> {
+    let m1 = loading_measure(&loading_exact_features(start));
+    let m2 = loading_measure(&loading_exact_features(end));
+    let mapper = LoadingDoubleMapper::new(loading_feature_mapper(&m1.features, &m2.features));
+    let cut = mapper.map(0.0);
+    let bs1 = m1;
+    let bs2 = loading_cut_and_shift(&m2, cut);
+    let mut ret = Vec::new();
+    let mut i1 = 0usize;
+    let mut i2 = 0usize;
+    let mut b1 = bs1.cubics.get(i1).cloned();
+    i1 += 1;
+    let mut b2 = bs2.cubics.get(i2).cloned();
+    i2 += 1;
+    while let (Some(b1c), Some(b2c)) = (b1.clone(), b2.clone()) {
+        let b1a = if i1 == bs1.cubics.len() { 1.0 } else { b1c.end };
+        let b2a = if i2 == bs2.cubics.len() {
+            1.0
+        } else {
+            mapper.map_back(loading_posmod(b2c.end + cut))
+        };
+        let minb = b1a.min(b2a);
+        let (seg1, new_b1) = if b1a > minb + LOADING_ANGLE_EPS {
+            let (s, n) = b1c.cut_at(minb);
+            (s, Some(n))
+        } else {
+            let n = bs1.cubics.get(i1).cloned();
+            i1 += 1;
+            (b1c, n)
+        };
+        let (seg2, new_b2) = if b2a > minb + LOADING_ANGLE_EPS {
+            let cut2 = loading_posmod(mapper.map(minb) - cut);
+            let (s, n) = b2c.cut_at(cut2);
+            (s, Some(n))
+        } else {
+            let n = bs2.cubics.get(i2).cloned();
+            i2 += 1;
+            (b2c, n)
+        };
+        ret.push((seg1.cubic, seg2.cubic));
+        b1 = new_b1;
+        b2 = new_b2;
+    }
+    ret
+}
+
+fn loading_morph_sample(pairs: &[(CubicBez, CubicBez)], morph: f32) -> Vec<(f32, f32)> {
+    let mut pts = Vec::with_capacity(pairs.len() * 8);
+    for (c1, c2) in pairs {
+        for s in 0..8 {
+            let t = s as f32 / 8.0;
+            let p1 = c1.point(t);
+            let p2 = c2.point(t);
+            pts.push((p1.0 + (p2.0 - p1.0) * morph, p1.1 + (p2.1 - p1.1) * morph));
+        }
+    }
+    pts
+}
+
 #[derive(Clone, Debug)]
 pub struct LoadingIndicatorConfig {
     pub modifier: Modifier,
@@ -1890,7 +3041,7 @@ impl Default for LoadingIndicatorConfig {
             modifier: Modifier::new(),
             color: ProgressIndicatorDefaults::circular_color(),
             dot_count: 5,
-            diameter: ProgressIndicatorDefaults::CIRCULAR_INDICATOR_SIZE,
+            diameter: ProgressIndicatorDefaults::LOADING_INDICATOR_SIZE,
         }
     }
 }
@@ -1898,27 +3049,71 @@ impl Default for LoadingIndicatorConfig {
 pub fn LoadingIndicator(progress: Option<f32>, config: LoadingIndicatorConfig) -> View {
     let instance_id = remember(unique_component_id);
     let identity = progress_identity(&config.modifier, "loading", *instance_id);
-    let driver = if progress.is_none() {
+    let morph_driver = if progress.is_none() {
         Some(indeterminate_value(
-            &format!("{identity}:loading-t"),
+            &format!("{identity}:loading-morph"),
             0.0,
-            indeterminate_spec(Duration::from_millis(1200)),
-            Some(1.0),
+            indeterminate_spec(Duration::from_millis(18200)),
+            Some(28.0),
             None,
         ))
     } else {
         None
     };
-    let dots = config.dot_count.clamp(3, 12);
+    let rotation_driver = if progress.is_none() {
+        Some(indeterminate_value(
+            &format!("{identity}:loading-rot"),
+            0.0,
+            indeterminate_spec(Duration::from_millis(4666)),
+            Some(360.0),
+            None,
+        ))
+    } else {
+        None
+    };
+    let shown_progress = progress.map(|v| {
+        if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    });
+    let (start_shape, end_shape, morph, rotation_deg) = match shown_progress {
+        Some(p) => (LoadingShape::Circle, LoadingShape::SoftBurst, p, -180.0 * p),
+        None => {
+            let cycle = morph_driver
+                .as_ref()
+                .map(|d| d.get().rem_euclid(28.0))
+                .unwrap_or(0.0);
+            let morph_count = cycle.floor();
+            let index = (morph_count as usize) % LOADING_INDETERMINATE_SHAPES.len();
+            let phase = cycle.fract();
+            let morph = loading_morph_ease((phase / 0.77).clamp(0.0, 1.0));
+            let global = rotation_driver
+                .as_ref()
+                .map(|d| d.get().rem_euclid(360.0))
+                .unwrap_or(0.0);
+            (
+                LOADING_INDETERMINATE_SHAPES[index],
+                LOADING_INDETERMINATE_SHAPES[(index + 1) % LOADING_INDETERMINATE_SHAPES.len()],
+                morph,
+                90.0 * (morph_count + 1.0) + morph * 90.0 + global,
+            )
+        }
+    };
+    let matched_pairs = remember_state_with_key(
+        format!("{identity}:loading-match:{start_shape:?}:{end_shape:?}"),
+        || loading_morph_match(start_shape, end_shape),
+    );
     let color = config.color;
     Box(Modifier::new()
         .size(config.diameter, config.diameter)
         .then(config.modifier)
         .semantics(Semantics {
             role: Role::ProgressBar,
-            value: progress.map(|v| format!("{:.0}%", v.clamp(0.0, 1.0) * 100.0)),
-            progress: progress.map(|v| ProgressRangeInfo {
-                current: v.clamp(0.0, 1.0),
+            value: shown_progress.map(|v| format!("{:.0}%", v * 100.0)),
+            progress: shown_progress.map(|v| ProgressRangeInfo {
+                current: v,
                 min: 0.0,
                 max: 1.0,
                 step: None,
@@ -1926,41 +3121,63 @@ pub fn LoadingIndicator(progress: Option<f32>, config: LoadingIndicatorConfig) -
             ..Default::default()
         })
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
-            let t = driver.as_ref().map(|d| d.get()).unwrap_or(0.0);
+            let morph_points = loading_morph_sample(&matched_pairs.borrow(), morph);
+            let max_radius = morph_points
+                .iter()
+                .map(|p| (p.0 * p.0 + p.1 * p.1).sqrt())
+                .fold(0.0f32, f32::max)
+                .max(1e-6);
+            let active_ratio = ProgressIndicatorDefaults::LOADING_ACTIVE_SIZE.0
+                / ProgressIndicatorDefaults::LOADING_INDICATOR_SIZE.0;
+            let scale_px = rect.w.min(rect.h) * 0.5 * active_ratio / max_radius;
             let cx = rect.x + rect.w * 0.5;
             let cy = rect.y + rect.h * 0.5;
-            let radius = (rect.w.min(rect.h) * 0.5 - 4.0).max(1.0);
-            let shown = progress.map(|v| (v.clamp(0.0, 1.0) * dots as f32).round() as usize);
-            for i in 0..dots {
-                let frac = i as f32 / dots as f32;
-                let phase = (t - frac).rem_euclid(1.0);
-                let pulse = if progress.is_none() {
-                    0.4 + 0.6 * (0.5 + 0.5 * (phase * std::f32::consts::TAU).cos())
-                } else {
-                    1.0
-                };
-                let a = if shown.is_some_and(|n| i < n) || progress.is_none() {
-                    alpha * pulse as f32
-                } else {
-                    alpha * 0.25
-                };
-                let r = 3.0 * (0.6 + 0.4 * pulse) as f32;
-                let ang = frac * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-                scene.nodes.push(SceneNode::Ellipse {
-                    rect: Rect {
-                        x: cx + radius * ang.cos() - r,
-                        y: cy + radius * ang.sin() - r,
-                        w: r * 2.0,
-                        h: r * 2.0,
-                    },
-                    brush: Brush::Solid(Color(
-                        color.0,
-                        color.1,
-                        color.2,
-                        ((color.3 as f32) * a).clamp(0.0, 255.0) as u8,
-                    )),
-                });
+            let rotation = rotation_deg.to_radians();
+            let (sin_r, cos_r) = rotation.sin_cos();
+            let density = repose_core::locals::effective_density_scale().max(1e-6);
+            let mut points: Vec<(f32, f32)> = Vec::with_capacity(morph_points.len());
+            for local in &morph_points {
+                let scaled = (local.0 * scale_px, local.1 * scale_px);
+                let rotated = (
+                    scaled.0 * cos_r - scaled.1 * sin_r,
+                    scaled.0 * sin_r + scaled.1 * cos_r,
+                );
+                points.push((
+                    (cx + rotated.0 - rect.x) / density,
+                    (cy + rotated.1 - rect.y) / density,
+                ));
             }
+            if points.len() < 3 {
+                return;
+            }
+            let mut path = ShapePath::new().move_to(Dp(points[0].0), Dp(points[0].1));
+            for idx in 0..points.len() {
+                let p0 = points[(idx + points.len() - 1) % points.len()];
+                let p1 = points[idx];
+                let p2 = points[(idx + 1) % points.len()];
+                let p3 = points[(idx + 2) % points.len()];
+                let c1 = (p1.0 + (p2.0 - p0.0) / 6.0, p1.1 + (p2.1 - p0.1) / 6.0);
+                let c2 = (p2.0 - (p3.0 - p1.0) / 6.0, p2.1 - (p3.1 - p1.1) / 6.0);
+                path = path.cubic_to(
+                    (Dp(c1.0), Dp(c1.1)),
+                    (Dp(c2.0), Dp(c2.1)),
+                    (Dp(p2.0), Dp(p2.1)),
+                );
+            }
+            path = path.close();
+            scene.nodes.push(SceneNode::ShapeRect {
+                rect,
+                resolved: ResolvedShape::Path {
+                    path: Arc::new(path),
+                    offset: (Px(rect.x), Px(rect.y)),
+                },
+                brush: Brush::Solid(Color(
+                    color.0,
+                    color.1,
+                    color.2,
+                    ((color.3 as f32) * alpha).clamp(0.0, 255.0) as u8,
+                )),
+            });
         }))
 }
 
@@ -1988,20 +3205,23 @@ impl Default for WavyProgressIndicatorConfig {
 pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorConfig) -> View {
     let instance_id = remember(unique_component_id);
     let identity = progress_identity(&config.modifier, "wavy", *instance_id);
-    let driver = if value.is_none() {
-        Some(indeterminate_value(
-            &format!("{identity}:wavy-t"),
-            0.0,
-            indeterminate_spec(Duration::from_millis(1600)),
-            Some(1.0),
-            None,
-        ))
-    } else {
-        None
-    };
+    let driver = Some(indeterminate_value(
+        &format!("{identity}:wavy-t"),
+        0.0,
+        indeterminate_spec(Duration::from_millis(1000)),
+        Some(1.0),
+        None,
+    ));
+    let shown = value.map(|v| {
+        if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    });
     let color = config.color;
     let track = config.track_color;
-    let amp = config.amplitude.to_px().0.max(1.0);
+    let amp = config.amplitude.to_px().0.max(0.0);
     let wave = config.wavelength.to_px().0.max(8.0);
     Box(Modifier::new()
         .width(Dp(240.0))
@@ -2009,9 +3229,9 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
         .then(config.modifier)
         .semantics(Semantics {
             role: Role::ProgressBar,
-            value: value.map(|v| format!("{:.0}%", v.clamp(0.0, 1.0) * 100.0)),
-            progress: value.map(|v| ProgressRangeInfo {
-                current: v.clamp(0.0, 1.0),
+            value: shown.map(|v| format!("{:.0}%", v * 100.0)),
+            progress: shown.map(|v| ProgressRangeInfo {
+                current: v,
                 min: 0.0,
                 max: 1.0,
                 step: None,
@@ -2020,31 +3240,59 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
         })
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
             let t = driver.as_ref().map(|d| d.get()).unwrap_or(0.0);
-            let n = ((rect.w / 7.0) as usize).clamp(8, 96);
-            let cy = rect.y + rect.h * 0.5;
-            let paint = |c: Color, a: f32| {
+            let density = repose_core::locals::effective_density_scale().max(1e-6);
+            let stroke_px = Dp(4.0).to_px().0.min(rect.h.max(0.0)).max(0.5);
+            let cy_dp = rect.h * 0.5 / density;
+            let paint = |c: Color| {
                 Brush::Solid(Color(
                     c.0,
                     c.1,
                     c.2,
-                    ((c.3 as f32) * a).clamp(0.0, 255.0) as u8,
+                    ((c.3 as f32) * alpha).clamp(0.0, 255.0) as u8,
                 ))
             };
-            for i in 0..n {
-                let x = rect.x + (i as f32 + 0.5) / n as f32 * rect.w;
-                let y = cy + amp * ((x / wave - t).rem_euclid(1.0) * std::f32::consts::TAU).sin();
-                let active = match value {
-                    Some(v) => x <= rect.x + v.clamp(0.0, 1.0) * rect.w,
-                    None => true,
-                };
-                scene.nodes.push(SceneNode::Ellipse {
-                    rect: Rect {
-                        x: x - 2.0,
-                        y: y - 2.0,
-                        w: 4.0,
-                        h: 4.0,
+            let track_path = ShapePath::new()
+                .move_to(Dp(stroke_px * 0.5 / density), Dp(cy_dp))
+                .line_to(Dp((rect.w - stroke_px * 0.5).max(0.0) / density), Dp(cy_dp));
+            scene.nodes.push(SceneNode::ShapeBorder {
+                rect,
+                resolved: ResolvedShape::Path {
+                    path: Arc::new(track_path),
+                    offset: (Px(rect.x), Px(rect.y)),
+                },
+                brush: paint(track),
+                width: Px(stroke_px),
+            });
+            let inset_w = (rect.w - stroke_px).max(0.0);
+            let active_w = match shown {
+                Some(p) => inset_w * p,
+                None => inset_w,
+            };
+            if active_w > 0.5 {
+                let segments = 48usize;
+                let mut wave_path = ShapePath::new();
+                for i in 0..=segments {
+                    let x_px = active_w * i as f32 / segments as f32;
+                    let y_px =
+                        amp * (((x_px / wave - t).rem_euclid(1.0)) * std::f32::consts::TAU).sin();
+                    let point = (
+                        Dp((stroke_px * 0.5 + x_px) / density),
+                        Dp(cy_dp + y_px / density),
+                    );
+                    wave_path = if i == 0 {
+                        wave_path.move_to(point.0, point.1)
+                    } else {
+                        wave_path.line_to(point.0, point.1)
+                    };
+                }
+                scene.nodes.push(SceneNode::ShapeBorder {
+                    rect,
+                    resolved: ResolvedShape::Path {
+                        path: Arc::new(wave_path),
+                        offset: (Px(rect.x), Px(rect.y)),
                     },
-                    brush: paint(if active { color } else { track }, alpha),
+                    brush: paint(color),
+                    width: Px(stroke_px),
                 });
             }
         }))

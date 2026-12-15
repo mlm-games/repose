@@ -1,0 +1,234 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use repose_core::runtime::Frame;
+use repose_core::{HitRegion, Vec2, request_frame};
+use web_time::{Duration, Instant};
+
+use super::{
+    DOUBLE_CLICK_MS, DOUBLE_TAP_MIN_MS, LONG_PRESS_MS, LONG_PRESS_SLOP_DP, MOUSE_TAP_SLOP_DP,
+    PointerButtonResult, ReposeRuntime, is_tf_hit, moved_past_slop,
+};
+
+const DOUBLE_WINDOW: Duration = Duration::from_millis(DOUBLE_CLICK_MS as u64);
+
+struct Press {
+    id: u64,
+    origin: Vec2,
+    double: bool,
+    focus_on_click: bool,
+    long_at: Option<Instant>,
+}
+
+struct PendingTap {
+    id: u64,
+    touch: bool,
+    pos: Vec2,
+    at: Instant,
+    click: Option<Rc<dyn Fn()>>,
+}
+
+#[derive(Default)]
+pub(super) struct TapState {
+    active: HashMap<Option<u64>, Press>,
+    pending: Vec<PendingTap>,
+}
+
+fn enabled(frame: &Frame, id: u64) -> Option<&HitRegion> {
+    frame
+        .hit_regions
+        .iter()
+        .find(|hit| hit.id == id && !hit.disabled)
+}
+
+fn within_extended_bounds(hit: &HitRegion, pos: Vec2, scale: f32) -> bool {
+    let pad_x = (48.0 * scale - hit.rect.w).max(0.0) / 2.0;
+    let pad_y = (48.0 * scale - hit.rect.h).max(0.0) / 2.0;
+    pos.x >= hit.rect.x - pad_x
+        && pos.x <= hit.rect.x + hit.rect.w + pad_x
+        && pos.y >= hit.rect.y - pad_y
+        && pos.y <= hit.rect.y + hit.rect.h + pad_y
+}
+
+impl TapState {
+    pub(super) fn begin(
+        &mut self,
+        touch: Option<u64>,
+        hit: &HitRegion,
+        pos: Vec2,
+        _scale: f32,
+        frame: &Frame,
+    ) {
+        if self.active.values().any(|p| p.id == hit.id) {
+            return;
+        }
+        let now = Instant::now();
+        let mut double = false;
+        if let Some(index) = self
+            .pending
+            .iter()
+            .position(|tap| tap.id == hit.id && tap.touch == touch.is_some())
+        {
+            let first = self.pending.remove(index);
+            let elapsed = now.duration_since(first.at);
+            double = hit.on_double_click.is_some()
+                && elapsed.as_millis() >= DOUBLE_TAP_MIN_MS
+                && elapsed < DOUBLE_WINDOW;
+            if !double && let Some(click) = first.click {
+                click();
+            }
+        }
+        self.active.insert(
+            touch,
+            Press {
+                id: hit.id,
+                origin: pos,
+                double,
+                focus_on_click: hit.focusable && !is_tf_hit(frame, hit.id),
+                long_at: hit
+                    .on_long_click
+                    .as_ref()
+                    .map(|_| now + Duration::from_millis(LONG_PRESS_MS as u64)),
+            },
+        );
+    }
+
+    pub(super) fn moved(&mut self, touch: Option<u64>, pos: Vec2, scale: f32, frame: &Frame) {
+        let Some(press_id) = self.active.get(&touch).map(|p| p.id) else {
+            return;
+        };
+        let outside = enabled(frame, press_id)
+            .is_none_or(|hit| !within_extended_bounds(hit, pos, scale));
+        if outside {
+            self.cancel(touch);
+            return;
+        }
+        let Some(press) = self.active.get_mut(&touch) else {
+            return;
+        };
+        let long_slop = if touch.is_some() {
+            LONG_PRESS_SLOP_DP
+        } else {
+            MOUSE_TAP_SLOP_DP
+        };
+        if press.long_at.is_some()
+            && (moved_past_slop(press.origin.x, press.origin.y, pos, long_slop, scale)
+                || enabled(frame, press_id)
+                    .is_none_or(|hit| !repose_ui::hit_region_contains(hit, pos)))
+        {
+            press.long_at = None;
+        }
+    }
+
+    pub(super) fn cancel(&mut self, touch: Option<u64>) {
+        self.active.remove(&touch);
+    }
+
+    pub(super) fn retain_live(&mut self, frame: &Frame) {
+        self.pending.retain(|tap| enabled(frame, tap.id).is_some());
+    }
+
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.active
+            .values()
+            .filter_map(|press| press.long_at)
+            .chain(self.pending.iter().map(|tap| tap.at + DOUBLE_WINDOW))
+            .min()
+    }
+}
+
+impl ReposeRuntime {
+    pub(super) fn finish_tap(
+        &mut self,
+        touch: Option<u64>,
+        pos: Vec2,
+        result: &mut PointerButtonResult,
+    ) {
+        let Some(frame) = self.frame_cache.clone() else {
+            self.taps.cancel(touch);
+            return;
+        };
+        self.taps.moved(touch, pos, self.scale, &frame);
+        let Some(press) = self.taps.active.remove(&touch) else {
+            return;
+        };
+        let Some(hit) = enabled(&frame, press.id) else {
+            return;
+        };
+        if result.capture_id != Some(press.id) {
+            return;
+        }
+        let now = Instant::now();
+        if !within_extended_bounds(hit, pos, self.scale) {
+            return;
+        } else if press.long_at.is_some_and(|at| now >= at)
+            && let Some(long) = &hit.on_long_click
+        {
+            long();
+        } else {
+            if press.focus_on_click && hit.focusable {
+                if self.sched.focused != Some(hit.id) {
+                    self.finish_compositions();
+                }
+                self.sched.focused = Some(hit.id);
+                result.focused = Some(hit.id);
+            }
+            if let Some(double) = &hit.on_double_click {
+                if !press.double {
+                    self.taps.pending.push(PendingTap {
+                        id: hit.id,
+                        touch: touch.is_some(),
+                        pos,
+                        at: now,
+                        click: hit.on_click.clone(),
+                    });
+                    result.consumed = true;
+                    return;
+                }
+                double();
+            } else if let Some(click) = &hit.on_click {
+                click();
+            }
+        }
+        result.clicked_id = Some(hit.id);
+        result.needs_a11y_announce = true;
+        result.consumed = true;
+    }
+
+    pub(super) fn poll_taps(&mut self) {
+        let now = Instant::now();
+        for touch in std::iter::once(None).chain(self.touch_primary.map(Some)) {
+            let Some(press) = self.taps.active.get(&touch) else {
+                continue;
+            };
+            if press.long_at.is_none_or(|at| now < at) {
+                continue;
+            }
+            let id = press.id;
+            self.taps.cancel(touch);
+            let pos = match touch {
+                Some(tid) => self.touch_positions.get(&tid).copied(),
+                None => self.sched.pointer_pos_px.map(|(x, y)| Vec2 { x, y }),
+            };
+            if let Some(pos) = pos
+                && let Some(frame) = &self.frame_cache
+                && let Some(hit) = enabled(frame, id)
+                && repose_ui::hit_region_contains(hit, pos)
+                && let Some(long) = &hit.on_long_click
+            {
+                long();
+                request_frame();
+            }
+        }
+        let due = self
+            .taps
+            .pending
+            .partition_point(|tap| tap.at + DOUBLE_WINDOW <= now);
+        for tap in self.taps.pending.drain(..due) {
+            if let Some(click) = tap.click {
+                click();
+                request_frame();
+            }
+        }
+    }
+}

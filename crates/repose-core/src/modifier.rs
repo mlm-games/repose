@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -18,9 +18,7 @@ use crate::units::{Dp, DpSize};
 use crate::view::BlendMode;
 use crate::{Brush, Color, CompositingStrategy, PointerEvent, Transform, Vec2};
 
-/// State-driven colors. Priority: disabled > dragged > pressed > focused > hovered > default.
-///
-/// Priority (paint): disabled > dragged > pressed > focused > hovered > default.
+/// State-driven colors. The most recently started state wins; disabled overrides all states.
 #[derive(Clone, Copy, Debug)]
 pub struct StateColors {
     pub default: Color,
@@ -29,21 +27,20 @@ pub struct StateColors {
     pub focused: Color,
     pub pressed: Color,
     pub disabled: Color,
-    /// While dragged (overrides hover/press/focus).
+    /// While dragged.
     pub dragged: Color,
 }
 
 /// State-driven elevation (levels in [`Dp`]).
-/// Priority: disabled > dragged > pressed > focused > hovered > default.
+/// The most recently started state wins; disabled overrides all states and snaps.
 #[derive(Clone, Copy, Debug)]
 pub struct StateElevation {
     pub default: Dp,
     pub hovered: Dp,
-    /// Applied between pressed and hovered in the paint priority order.
     pub focused: Dp,
     pub pressed: Dp,
     pub disabled: Dp,
-    /// Elevation while the component is being dragged (preferred over hovered/pressed/focused).
+    /// Elevation while the component is being dragged.
     pub dragged: Dp,
 }
 
@@ -95,6 +92,18 @@ macro_rules! impl_option_fields {
             /// Chain another modifier's settings onto this one.
             /// Useful for creating reusable modifier templates.
             pub fn then(mut self, other: Self) -> Self {
+                let locked_w = self.size_lock_w;
+                let locked_h = self.size_lock_h;
+                let fill_locked_w = self.fill_lock_w;
+                let fill_locked_h = self.fill_lock_h;
+                let saved_width = self.width;
+                let saved_height = self.height;
+                let saved_fill_max = self.fill_max;
+                let saved_fill_max_w = self.fill_max_w;
+                let saved_fill_max_h = self.fill_max_h;
+                let saved_required_size = self.required_size;
+                let saved_padding = self.padding;
+                let saved_padding_values = self.padding_values;
                 merge_opts!(self, other;
                     key, size, width, height, required_size, wrap_content,
                     padding, padding_values,
@@ -152,6 +161,61 @@ macro_rules! impl_option_fields {
 
                 // `flex_basis_content` is a plain bool flag: OR like the rest.
                 self.flex_basis_content |= other.flex_basis_content;
+                if locked_w {
+                    self.width = saved_width;
+                }
+                if locked_h {
+                    self.height = saved_height;
+                }
+                if locked_w || locked_h {
+                    self.required_size = saved_required_size;
+                }
+                if fill_locked_w {
+                    self.fill_max_w = saved_fill_max_w;
+                }
+                if fill_locked_h {
+                    self.fill_max_h = saved_fill_max_h;
+                }
+                if fill_locked_w || fill_locked_h {
+                    self.fill_max = saved_fill_max;
+                }
+                self.padding = match (saved_padding, other.padding) {
+                    (Some(a), Some(b)) => Some(Dp(a.0 + b.0)),
+                    (Some(a), None) => Some(a),
+                    (None, b) => b,
+                };
+                self.padding_values = match (saved_padding_values, other.padding_values) {
+                    (Some(a), Some(b)) => Some(PaddingValues {
+                        left: a.left + b.left,
+                        top: a.top + b.top,
+                        right: a.right + b.right,
+                        bottom: a.bottom + b.bottom,
+                    }),
+                    (Some(a), None) => Some(a),
+                    (None, b) => b,
+                };
+                if !locked_w && other.size_lock_w {
+                    let self_pad_w = 2.0 * saved_padding.map(|p| p.0).unwrap_or(0.0)
+                        + saved_padding_values
+                            .map(|pv| pv.left.0 + pv.right.0)
+                            .unwrap_or(0.0);
+                    self.outer_pad_w = (self_pad_w.max(0.0) + other.outer_pad_w).max(0.0);
+                }
+                if !locked_h && other.size_lock_h {
+                    let self_pad_h = 2.0 * saved_padding.map(|p| p.0).unwrap_or(0.0)
+                        + saved_padding_values
+                            .map(|pv| pv.top.0 + pv.bottom.0)
+                            .unwrap_or(0.0);
+                    self.outer_pad_h = (self_pad_h.max(0.0) + other.outer_pad_h).max(0.0);
+                }
+                self.size_lock_w |= other.size_lock_w;
+                self.size_lock_h |= other.size_lock_h;
+                self.fill_lock_w |= other.fill_lock_w;
+                self.fill_lock_h |= other.fill_lock_h;
+                if self.weight_value.is_none() {
+                    self.weight_value = other.weight_value;
+                    self.weight_fill = other.weight_fill;
+                }
                 self.paint_order = other.paint_order;
 
                 if let Some(f) = other.focusable {
@@ -513,6 +577,14 @@ impl Interaction {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActiveInteraction {
+    Hover,
+    Focus,
+    Press,
+    Drag,
+}
+
 /// Read-only handle to a shared interaction state.
 ///
 /// Use [`MutableInteractionSource::source`] to obtain a read handle, or
@@ -543,11 +615,47 @@ impl InteractionSource {
     pub fn collect_is_dragged(&self) -> bool {
         self.state.borrow().dragged > 0
     }
+    pub fn collect_latest_interaction(
+        &self,
+        include_focus: bool,
+        include_press: bool,
+    ) -> Option<ActiveInteraction> {
+        let s = self.state.borrow();
+        let mut best: Option<(u64, ActiveInteraction)> = None;
+        let mut consider = |seq: u64, kind: ActiveInteraction| {
+            if best.is_none_or(|(best_seq, _)| seq >= best_seq) {
+                best = Some((seq, kind));
+            }
+        };
+        if s.hovered {
+            consider(s.hover_seq, ActiveInteraction::Hover);
+        }
+        if include_focus && s.focused {
+            consider(s.focus_seq, ActiveInteraction::Focus);
+        }
+        if include_press && !s.active_presses.is_empty() {
+            consider(s.press_seq, ActiveInteraction::Press);
+        }
+        if s.dragged > 0 {
+            consider(s.drag_seq, ActiveInteraction::Drag);
+        }
+        best.map(|(_, kind)| kind)
+    }
     pub fn collect_last_press_position(&self) -> Option<Vec2> {
         self.state.borrow().last_press_position
     }
     pub fn collect_last_press_id(&self) -> Option<PressId> {
         self.state.borrow().last_press_id
+    }
+    pub fn collect_active_presses(&self) -> Vec<(PressId, Vec2)> {
+        let s = self.state.borrow();
+        let mut out: Vec<(PressId, Vec2)> = s
+            .active_presses
+            .iter()
+            .filter_map(|id| s.press_positions.get(id).map(|p| (*id, *p)))
+            .collect();
+        out.sort_by_key(|(id, _)| *id);
+        out
     }
     /// Stable identity: the pointer of the shared state Rc.
     pub fn stable_id(&self) -> *const () {
@@ -615,12 +723,18 @@ impl MutableInteractionSource {
             let mut s = self.state.borrow_mut();
             let changed = match interaction {
                 Interaction::Press(id, pos) => {
+                    s.press_positions.insert(id, pos);
                     let inserted = s.active_presses.insert(id);
                     s.last_press_id = Some(id);
                     s.last_press_position = Some(pos);
+                    if inserted {
+                        s.seq = s.seq.wrapping_add(1);
+                        s.press_seq = s.seq;
+                    }
                     inserted
                 }
                 Interaction::Release(id) | Interaction::Cancel(id) => {
+                    s.press_positions.remove(&id);
                     if s.active_presses.remove(&id) {
                         true
                     } else if id == 0 {
@@ -637,6 +751,10 @@ impl MutableInteractionSource {
                 Interaction::HoverEnter => {
                     let changed = !s.hovered;
                     s.hovered = true;
+                    if changed {
+                        s.seq = s.seq.wrapping_add(1);
+                        s.hover_seq = s.seq;
+                    }
                     changed
                 }
                 Interaction::HoverLeave => {
@@ -650,6 +768,10 @@ impl MutableInteractionSource {
                 Interaction::Focus => {
                     let changed = !s.focused;
                     s.focused = true;
+                    if changed {
+                        s.seq = s.seq.wrapping_add(1);
+                        s.focus_seq = s.seq;
+                    }
                     changed
                 }
                 Interaction::Unfocus => {
@@ -660,6 +782,8 @@ impl MutableInteractionSource {
                 Interaction::DragStart => {
                     let changed = s.dragged == 0;
                     s.dragged = s.dragged.saturating_add(1);
+                    s.seq = s.seq.wrapping_add(1);
+                    s.drag_seq = s.seq;
                     changed
                 }
                 Interaction::DragStop | Interaction::DragCancel => {
@@ -717,9 +841,15 @@ impl Default for MutableInteractionSource {
 pub(crate) struct InteractionState {
     /// Active press IDs (Press → Release/Cancel pairing).
     active_presses: HashSet<PressId>,
+    press_positions: HashMap<PressId, Vec2>,
     hovered: bool,
     focused: bool,
     dragged: u32,
+    seq: u64,
+    hover_seq: u64,
+    focus_seq: u64,
+    press_seq: u64,
+    drag_seq: u64,
     /// Most recent press position (used by ripple for origin).
     pub(crate) last_press_position: Option<Vec2>,
     /// Most recent press ID.
@@ -730,6 +860,14 @@ pub(crate) struct InteractionState {
 #[doc(hidden)]
 pub type LayoutContent =
     Rc<dyn Fn(crate::Vec2, &mut dyn FnMut(&crate::View, f32) -> f32) -> Vec<crate::View>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum WrapContentAxis {
+    #[default]
+    Both,
+    Width,
+    Height,
+}
 
 #[derive(Clone, Default)]
 pub struct Modifier {
@@ -751,7 +889,15 @@ pub struct Modifier {
     /// Size this node to its content, aligned with `align`. The flag is
     /// `unbounded`: when true the content is measured with infinite constraints.
     /// Consumed by the layout engine; `None` keeps the normal sizing rules.
-    pub wrap_content: Option<(Alignment, bool)>,
+    pub wrap_content: Option<(Alignment, bool, WrapContentAxis)>,
+    pub size_lock_w: bool,
+    pub size_lock_h: bool,
+    pub fill_lock_w: bool,
+    pub fill_lock_h: bool,
+    pub outer_pad_w: f32,
+    pub outer_pad_h: f32,
+    pub weight_value: Option<f32>,
+    pub weight_fill: bool,
     pub required_size: Option<DpSize>,
     pub fill_max: Option<f32>,
     pub fill_max_w: Option<f32>,
@@ -1211,7 +1357,7 @@ impl Alignment {
     pub fn to_flex(self) -> (AlignItems, JustifyContent) {
         use AlignItems as AI;
         use JustifyContent as JC;
-        match self {
+        let (ai, jc) = match self {
             Self::TopStart => (AI::START, JC::START),
             Self::TopCenter => (AI::START, JC::CENTER),
             Self::TopEnd => (AI::START, JC::END),
@@ -1221,7 +1367,16 @@ impl Alignment {
             Self::BottomStart => (AI::END, JC::START),
             Self::BottomCenter => (AI::END, JC::CENTER),
             Self::BottomEnd => (AI::END, JC::END),
+        };
+        if crate::locals::text_direction() == crate::locals::TextDirection::Rtl {
+            let jc = match jc {
+                JC::START => JC::END,
+                JC::END => JC::START,
+                other => other,
+            };
+            return (ai, jc);
         }
+        (ai, jc)
     }
 
     /// Like [`to_flex`](Self::to_flex) but with CSS *safe* alignment:
@@ -1231,7 +1386,7 @@ impl Alignment {
     pub fn to_flex_safe(self) -> (AlignItems, JustifyContent) {
         use AlignItems as AI;
         use JustifyContent as JC;
-        match self {
+        let (ai, jc) = match self {
             Self::TopStart => (AI::SAFE_START, JC::SAFE_START),
             Self::TopCenter => (AI::SAFE_START, JC::SAFE_CENTER),
             Self::TopEnd => (AI::SAFE_START, JC::SAFE_END),
@@ -1241,7 +1396,16 @@ impl Alignment {
             Self::BottomStart => (AI::SAFE_END, JC::SAFE_START),
             Self::BottomCenter => (AI::SAFE_END, JC::SAFE_CENTER),
             Self::BottomEnd => (AI::SAFE_END, JC::SAFE_END),
+        };
+        if crate::locals::text_direction() == crate::locals::TextDirection::Rtl {
+            let jc = match jc {
+                JC::SAFE_START => JC::SAFE_END,
+                JC::SAFE_END => JC::SAFE_START,
+                other => other,
+            };
+            return (ai, jc);
         }
+        (ai, jc)
     }
 }
 
@@ -1256,19 +1420,23 @@ pub enum HorizontalAlignment {
 }
 
 impl HorizontalAlignment {
+    fn rtl(self) -> bool {
+        crate::locals::text_direction() == crate::locals::TextDirection::Rtl
+    }
+
     pub fn to_align_items(self) -> AlignItems {
-        match self {
-            Self::Start => AlignItems::SAFE_START,
-            Self::Center => AlignItems::SAFE_CENTER,
-            Self::End => AlignItems::SAFE_END,
+        match (self, self.rtl()) {
+            (Self::Start, false) | (Self::End, true) => AlignItems::SAFE_START,
+            (Self::End, false) | (Self::Start, true) => AlignItems::SAFE_END,
+            _ => AlignItems::SAFE_CENTER,
         }
     }
 
     pub fn to_justify_content(self) -> JustifyContent {
-        match self {
-            Self::Start => JustifyContent::SAFE_START,
-            Self::Center => JustifyContent::SAFE_CENTER,
-            Self::End => JustifyContent::SAFE_END,
+        match (self, self.rtl()) {
+            (Self::Start, false) | (Self::End, true) => JustifyContent::SAFE_START,
+            (Self::End, false) | (Self::Start, true) => JustifyContent::SAFE_END,
+            _ => JustifyContent::SAFE_CENTER,
         }
     }
 }
@@ -1285,31 +1453,66 @@ impl Modifier {
         self
     }
 
+    fn total_padding_w(&self) -> f32 {
+        let p = self.padding.map(|v| v.0).unwrap_or(0.0);
+        let pv = self.padding_values.unwrap_or_default();
+        (2.0 * p + pv.left.0 + pv.right.0).max(0.0)
+    }
+    fn total_padding_h(&self) -> f32 {
+        let p = self.padding.map(|v| v.0).unwrap_or(0.0);
+        let pv = self.padding_values.unwrap_or_default();
+        (2.0 * p + pv.top.0 + pv.bottom.0).max(0.0)
+    }
+    fn lock_axis_w(&mut self) {
+        if !self.size_lock_w {
+            self.outer_pad_w = self.total_padding_w();
+            self.size_lock_w = true;
+        }
+    }
+    fn lock_axis_h(&mut self) {
+        if !self.size_lock_h {
+            self.outer_pad_h = self.total_padding_h();
+            self.size_lock_h = true;
+        }
+    }
+
     pub fn size(mut self, w: Dp, h: Dp) -> Self {
         self.size = Some(DpSize::new(w, h));
+        self.lock_axis_w();
+        self.lock_axis_h();
         self
     }
     /// Measure this node from its content, aligning the result with `align`.
     /// When `unbounded` is true the content is measured with infinite
     /// constraints in the wrapped dimension. Consumed by the layout engine.
     pub fn wrap_content_size(mut self, align: Alignment, unbounded: bool) -> Self {
-        self.wrap_content = Some((align, unbounded));
+        self.wrap_content = Some((align, unbounded, WrapContentAxis::Both));
         self
     }
     /// Content-driven width, aligned horizontally.
-    pub fn wrap_content_width(self, align: Alignment, unbounded: bool) -> Self {
-        self.wrap_content_size(align, unbounded)
+    pub fn wrap_content_width(mut self, align: Alignment, unbounded: bool) -> Self {
+        self.wrap_content = Some((align, unbounded, WrapContentAxis::Width));
+        self
     }
     /// Content-driven height, aligned vertically.
-    pub fn wrap_content_height(self, align: Alignment, unbounded: bool) -> Self {
-        self.wrap_content_size(align, unbounded)
+    pub fn wrap_content_height(mut self, align: Alignment, unbounded: bool) -> Self {
+        self.wrap_content = Some((align, unbounded, WrapContentAxis::Height));
+        self
     }
     pub fn width(mut self, w: Dp) -> Self {
+        if self.size_lock_w {
+            return self;
+        }
         self.width = Some(w);
+        self.lock_axis_w();
         self
     }
     pub fn height(mut self, h: Dp) -> Self {
+        if self.size_lock_h {
+            return self;
+        }
         self.height = Some(h);
+        self.lock_axis_h();
         self
     }
     /// Set a fixed size that overrides parent constraints.
@@ -1318,6 +1521,8 @@ impl Modifier {
     /// acting as both min and max.
     pub fn required_size(mut self, w: Dp, h: Dp) -> Self {
         self.required_size = Some(DpSize::new(w, h));
+        self.lock_axis_w();
+        self.lock_axis_h();
         self
     }
     pub fn required_width_in(mut self, min: Dp, max: Dp) -> Self {
@@ -1361,20 +1566,38 @@ impl Modifier {
     /// Fill the available space in both dimensions.
     /// By default fills 100% (fraction = 1.0). Pass a fraction to fill partially.
     pub fn fill_max_size(mut self) -> Self {
+        if self.fill_lock_w && self.fill_lock_h {
+            return self;
+        }
         self.fill_max = Some(1.0);
+        self.fill_lock_w = true;
+        self.fill_lock_h = true;
         self
     }
     pub fn fill_max_size_frac(mut self, fraction: f32) -> Self {
+        if self.fill_lock_w && self.fill_lock_h {
+            return self;
+        }
         self.fill_max = Some(fraction.clamp(0.0, 1.0));
+        self.fill_lock_w = true;
+        self.fill_lock_h = true;
         self
     }
     /// Fill the available width. By default fills 100%.
     pub fn fill_max_width(mut self) -> Self {
+        if self.fill_lock_w {
+            return self;
+        }
         self.fill_max_w = Some(1.0);
+        self.fill_lock_w = true;
         self
     }
     pub fn fill_max_width_frac(mut self, fraction: f32) -> Self {
+        if self.fill_lock_w {
+            return self;
+        }
         self.fill_max_w = Some(fraction.clamp(0.0, 1.0));
+        self.fill_lock_w = true;
         self
     }
     /// Fill the parent's maximum width. Marker for lazy-list items whose
@@ -1385,11 +1608,19 @@ impl Modifier {
     }
     /// Fill the available height. By default fills 100%.
     pub fn fill_max_height(mut self) -> Self {
+        if self.fill_lock_h {
+            return self;
+        }
         self.fill_max_h = Some(1.0);
+        self.fill_lock_h = true;
         self
     }
     pub fn fill_max_height_frac(mut self, fraction: f32) -> Self {
+        if self.fill_lock_h {
+            return self;
+        }
         self.fill_max_h = Some(fraction.clamp(0.0, 1.0));
+        self.fill_lock_h = true;
         self
     }
     /// Fill the parent's maximum height. Marker for lazy-list items whose
@@ -1399,7 +1630,7 @@ impl Modifier {
         self
     }
     pub fn padding(mut self, v: Dp) -> Self {
-        self.padding = Some(v);
+        self.padding = Some(Dp(self.padding.map(|p| p.0).unwrap_or(0.0) + v.0));
         self
     }
     /// Add top padding measured from the first text baseline.
@@ -1408,7 +1639,13 @@ impl Modifier {
         self
     }
     pub fn padding_values(mut self, padding: PaddingValues) -> Self {
-        self.padding_values = Some(padding);
+        let cur = self.padding_values.unwrap_or_default();
+        self.padding_values = Some(PaddingValues {
+            left: cur.left + padding.left,
+            top: cur.top + padding.top,
+            right: cur.right + padding.right,
+            bottom: cur.bottom + padding.bottom,
+        });
         self
     }
     /// Add padding equal to the current IME (soft keyboard) bottom inset.
@@ -2191,11 +2428,7 @@ impl Modifier {
             if let Some(l) = on_click_label {
                 s.label = Some(l);
             }
-            return self
-                .clickable()
-                .enabled(false)
-                .default_min_size(Dp(48.0), Dp(48.0))
-                .semantics(s);
+            return self.clickable().enabled(false).semantics(s);
         }
         self = self.clickable().on_click(on_click);
         if role.is_some() || on_click_label.is_some() {
@@ -2211,7 +2444,7 @@ impl Modifier {
             }
             self = self.semantics(s);
         }
-        self.default_min_size(Dp(48.0), Dp(48.0))
+        self
     }
     pub fn combined_clickable(
         mut self,
@@ -2234,7 +2467,7 @@ impl Modifier {
         if let Some(f) = on_double_click {
             self = self.on_double_click(f);
         }
-        self.default_min_size(Dp(48.0), Dp(48.0))
+        self
     }
     pub fn semantics(mut self, s: crate::Semantics) -> Self {
         self.semantics = Some(s);
@@ -2664,6 +2897,8 @@ impl Modifier {
     /// following siblings stay adjacent to the content.
     pub fn weight_with_fill(mut self, w: f32, fill: bool) -> Self {
         let w = w.max(0.0);
+        self.weight_value = Some(w);
+        self.weight_fill = fill;
         self.flex_grow = Some(if fill { w } else { 0.0 });
         self.flex_shrink = Some(1.0);
         // Zero the automatic min size so the item may shrink below its content

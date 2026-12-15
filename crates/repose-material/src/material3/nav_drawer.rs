@@ -1,16 +1,12 @@
 #![allow(non_snake_case)]
 
 use std::rc::Rc;
-use std::sync::atomic::Ordering;
 
 use repose_core::*;
-use repose_ui::{
-    Box, Row, TextStyle, ViewExt, ZStack,
-    anim::{animate_color, animate_f32},
-};
+use repose_ui::{Box, Row, TextStyle, ViewExt, ZStack, anim::animate_f32};
 
 use super::l10n::{self, MaterialString};
-use super::util::FILTERCHIP_COUNTER;
+use super::util::icon_content_with_color;
 use super::*;
 
 /// Configuration for [`NavigationDrawer`].
@@ -257,26 +253,16 @@ pub fn NavigationDrawerItem(
     config: NavigationDrawerItemConfig,
 ) -> View {
     let th = theme();
-    let id = remember(|| FILTERCHIP_COUNTER.fetch_add(1, Ordering::Relaxed));
-    let spec = th.motion.color;
-    let bg = animate_color(
-        format!("ndi_bg_{}", id),
-        if selected {
-            th.secondary_container
-        } else {
-            Color::TRANSPARENT
-        },
-        spec,
-    );
-    let fg = animate_color(
-        format!("ndi_fg_{}", id),
-        if selected {
-            th.on_secondary_container
-        } else {
-            th.on_surface_variant
-        },
-        spec,
-    );
+    let bg = if selected {
+        th.secondary_container
+    } else {
+        Color::TRANSPARENT
+    };
+    let fg = if selected {
+        th.on_secondary_container
+    } else {
+        th.on_surface_variant
+    };
 
     let nd_source: Rc<MutableInteractionSource> = config
         .interaction_source
@@ -286,26 +272,14 @@ pub fn NavigationDrawerItem(
 
     let mut m = Modifier::new()
         .fill_max_width()
-        .padding_values(PaddingValues {
-            left: Dp(12.0),
-            right: Dp(12.0),
-            top: Dp(0.0),
-            bottom: Dp(0.0),
-        })
         .min_height(Dp(56.0))
+        .content_alignment(Alignment::Center)
+        .semantics(Semantics::new(Role::Tab).with_selected(selected))
         .background(bg)
-        .state_colors(StateColors {
-            default: Color::TRANSPARENT,
-            hovered: Color::TRANSPARENT,
-            focused: Color::TRANSPARENT,
-            pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.12),
-            disabled: Color::TRANSPARENT,
-        })
         .clip_rounded(config.shape_radius)
         .interaction_source(&nd_source)
         .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
-            color: Some(th.on_surface),
+            color: Some(fg),
             bounded: true,
             ..Default::default()
         }))
@@ -313,20 +287,23 @@ pub fn NavigationDrawerItem(
 
     if config.enabled {
         m = m.clickable().on_click(on_click);
+    } else {
+        m = m.enabled(false);
     }
 
     let mut children: Vec<View> = Vec::new();
     if let Some(icon) = config.icon {
-        children.push(icon);
+        children.push(icon_content_with_color(fg, icon));
         children.push(Box(Modifier::new().width(Dp(12.0)).height(Dp(1.0))));
     }
-    children.push(Box(Modifier::new().weight(1.0)).child(label));
+    children.push(Box(Modifier::new().weight(1.0)).child(icon_content_with_color(fg, label)));
     if let Some(badge) = config.badge {
         children.push(Box(Modifier::new().width(Dp(12.0)).height(Dp(1.0))));
-        children.push(badge);
+        children.push(icon_content_with_color(fg, badge));
     }
-    Box(m).child(with_content_color(fg, move || {
+    Box(m).child(
         Row(Modifier::new()
+            .fill_max_width()
             .align_items(AlignItems::CENTER)
             .padding_values(PaddingValues {
                 left: Dp(16.0),
@@ -334,8 +311,8 @@ pub fn NavigationDrawerItem(
                 top: Dp(0.0),
                 bottom: Dp(0.0),
             }))
-        .with_children(children)
-    }))
+        .with_children(children),
+    )
 }
 
 pub fn ModalDrawerSheet(modifier: Modifier, content: View) -> View {

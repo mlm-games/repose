@@ -4,7 +4,11 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use repose_core::*;
-use repose_ui::{Box, Column, Row, Text, TextStyle, ViewExt, anim::animate_color, tint_content};
+use repose_ui::{
+    Box, Column, Row, Text, TextStyle, ViewExt,
+    anim::{animate_color, animate_f32},
+    tint_content,
+};
 
 use super::util::apply_enabled_click;
 use super::*;
@@ -287,16 +291,29 @@ pub fn ListItem(
     match config.shape_radii {
         Some(r) => modifier = modifier.clip_rounded_radii(r),
         None => {
-            let radius = if is_selected && config.shape_radius == Dp(4.0) {
-                Dp(16.0)
-            } else if config.shape_radius == Dp(4.0)
-                && on_click.is_none()
+            let source = li_source.source();
+            let morph = config.shape_radius == Dp(4.0);
+            let target = if morph && source.collect_is_pressed() {
+                th.shapes.small
+            } else if morph && is_dragged {
+                th.shapes.large
+            } else if morph && is_selected {
+                th.shapes.large
+            } else if morph && (source.collect_is_focused() || source.collect_is_hovered()) {
+                th.shapes.large
+            } else if on_click.is_none()
                 && on_long_click.is_none()
+                && config.shape_radius == Dp(4.0)
             {
                 Dp::ZERO
             } else {
                 config.shape_radius
             };
+            let radius = Dp(animate_f32(
+                format!("li_shape_{id}"),
+                target.0,
+                th.motion.fast_spatial,
+            ));
             modifier = modifier.clip_rounded(radius);
         }
     }

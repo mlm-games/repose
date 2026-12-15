@@ -2,10 +2,11 @@
 
 use std::rc::Rc;
 
-use super::SplitButtonDefaults;
-use super::util::{apply_m3_clickable, with_button_semantics};
+use super::buttons::resolve_button_colors;
+use super::util::apply_m3_clickable;
+use super::{ButtonColors, ButtonConfig, SplitButtonDefaults, ToggleButtonConfig};
 use repose_core::{locals::with_content_color, *};
-use repose_ui::{Box, Row, Text, TextStyle, ViewExt};
+use repose_ui::{Box, Row, Text, TextStyle, ViewExt, anim::animate_f32};
 
 /// Configuration for [`SplitButtonLayout`].
 #[derive(Clone)]
@@ -40,78 +41,150 @@ pub fn SplitButtonLayout(
     .child((leading_button, trailing_button))
 }
 
-fn split_leading_shape_radii() -> [Dp; 4] {
-    [
-        SplitButtonDefaults::OUTER_CORNER_SIZE,
-        SplitButtonDefaults::SMALL_INNER_CORNER_SIZE,
-        SplitButtonDefaults::SMALL_INNER_CORNER_SIZE,
-        SplitButtonDefaults::OUTER_CORNER_SIZE,
-    ]
+#[derive(Clone, Copy)]
+enum SplitPart {
+    Leading,
+    Trailing,
+    Toggle(bool),
 }
 
-fn split_trailing_shape_radii() -> [Dp; 4] {
-    [
-        SplitButtonDefaults::SMALL_INNER_CORNER_SIZE,
-        SplitButtonDefaults::OUTER_CORNER_SIZE,
-        SplitButtonDefaults::OUTER_CORNER_SIZE,
-        SplitButtonDefaults::SMALL_INNER_CORNER_SIZE,
-    ]
+impl SplitPart {
+    fn padding(self, height: Dp) -> PaddingValues {
+        use SplitButtonDefaults as D;
+        let leading = matches!(self, Self::Leading);
+        match (leading, height.0) {
+            (true, h) if h < D::SMALL_CONTAINER_HEIGHT.0 => D::xsmall_leading_content_padding(),
+            (true, h) if h < D::MEDIUM_CONTAINER_HEIGHT.0 => D::small_leading_content_padding(),
+            (true, h) if h < D::LARGE_CONTAINER_HEIGHT.0 => D::medium_leading_content_padding(),
+            (true, h) if h < D::XLARGE_CONTAINER_HEIGHT.0 => D::large_leading_content_padding(),
+            (true, _) => D::xlarge_leading_content_padding(),
+            (false, h) if h < D::SMALL_CONTAINER_HEIGHT.0 => D::xsmall_trailing_content_padding(),
+            (false, h) if h < D::MEDIUM_CONTAINER_HEIGHT.0 => D::small_trailing_content_padding(),
+            (false, h) if h < D::LARGE_CONTAINER_HEIGHT.0 => D::medium_trailing_content_padding(),
+            (false, h) if h < D::XLARGE_CONTAINER_HEIGHT.0 => D::large_trailing_content_padding(),
+            (false, _) => D::xlarge_trailing_content_padding(),
+        }
+    }
+
+    fn radii(self, height: Dp, pressed: bool) -> [Dp; 4] {
+        use SplitButtonDefaults as D;
+        let (rest, down) =
+            if height.0 <= (D::XSMALL_CONTAINER_HEIGHT + D::SMALL_CONTAINER_HEIGHT).0 * 0.5 {
+                (
+                    D::XSMALL_INNER_CORNER_SIZE,
+                    D::XSMALL_INNER_CORNER_SIZE_PRESSED,
+                )
+            } else if height.0 <= (D::SMALL_CONTAINER_HEIGHT + D::MEDIUM_CONTAINER_HEIGHT).0 * 0.5 {
+                (
+                    D::SMALL_INNER_CORNER_SIZE,
+                    D::SMALL_INNER_CORNER_SIZE_PRESSED,
+                )
+            } else if height.0 <= (D::MEDIUM_CONTAINER_HEIGHT + D::LARGE_CONTAINER_HEIGHT).0 * 0.5 {
+                (
+                    D::MEDIUM_INNER_CORNER_SIZE,
+                    D::MEDIUM_INNER_CORNER_SIZE_PRESSED,
+                )
+            } else if height.0 <= (D::LARGE_CONTAINER_HEIGHT + D::XLARGE_CONTAINER_HEIGHT).0 * 0.5 {
+                (
+                    D::LARGE_INNER_CORNER_SIZE,
+                    D::LARGE_INNER_CORNER_SIZE_PRESSED,
+                )
+            } else {
+                (
+                    D::XLARGE_INNER_CORNER_SIZE,
+                    D::XLARGE_INNER_CORNER_SIZE_PRESSED,
+                )
+            };
+        let outer = height * 0.5;
+        let target = if pressed {
+            down
+        } else if matches!(self, Self::Toggle(true)) {
+            outer
+        } else {
+            rest
+        };
+        let id = remember(unique_component_id);
+        let inner = Dp(animate_f32(
+            format!("split:{id}"),
+            target.0,
+            theme().motion.default_effects,
+        ));
+        let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+        if matches!(self, Self::Leading) != rtl {
+            [outer, inner, inner, outer]
+        } else {
+            [inner, outer, outer, inner]
+        }
+    }
 }
 
 fn split_button_impl(
     outer_modifier: Modifier,
     on_click: impl Fn() + 'static,
     content: impl FnOnce() -> View,
-    content_color: Color,
-    container_color: Option<Color>,
-    state_colors: StateColors,
-    state_elevation: Option<StateElevation>,
-    border: Option<(Dp, Color, Dp)>,
-    pad_left: Dp,
-    pad_right: Dp,
-    height: Dp,
-    enabled: bool,
-    interaction_source: Option<MutableInteractionSource>,
+    config: ButtonConfig,
+    defaults: ButtonColors,
+    part: SplitPart,
 ) -> View {
-    let mut m = Modifier::new()
-        .height(height)
-        .min_width(Dp(48.0))
-        .padding_values(PaddingValues {
-            left: pad_left,
-            right: pad_right,
-            top: Dp::ZERO,
-            bottom: Dp::ZERO,
-        })
-        .align_items(AlignItems::CENTER)
-        .justify_content(JustifyContent::CENTER);
-    if let Some(bg) = container_color {
-        m = m.background(bg);
-    }
-    m = m.state_colors(if enabled {
-        state_colors
-    } else {
-        StateColors {
-            default: Color::TRANSPARENT,
-            hovered: Color::TRANSPARENT,
-            focused: Color::TRANSPARENT,
-            pressed: Color::TRANSPARENT,
-            dragged: Color::TRANSPARENT,
-            disabled: state_colors.disabled,
-        }
-    });
-    if let Some(se) = state_elevation {
-        m = m.state_elevation(se);
-    }
-    if let Some((w, c, r)) = border {
-        m = m.border(w, c, r);
-    }
-    let source: Rc<MutableInteractionSource> = interaction_source
+    let (fg, bg, state_colors, elevation) = resolve_button_colors(&config, defaults);
+    let source = config
+        .interaction_source
         .map(Rc::new)
         .unwrap_or_else(|| remember(MutableInteractionSource::new));
-    m = apply_m3_clickable(m, &source, content_color, enabled, on_click);
-    m = with_button_semantics(m, enabled);
-    m = m.then(outer_modifier);
-    with_content_color(content_color, || Box(m).child(content()))
+    let radii = part.radii(
+        config.height,
+        config.enabled && source.source().collect_is_pressed(),
+    );
+    let pad = config
+        .content_padding
+        .unwrap_or_else(|| part.padding(config.height));
+    let mut m = Modifier::new()
+        .height(config.height)
+        .min_width(SplitButtonDefaults::LEADING_BUTTON_MIN_WIDTH)
+        .padding_values(pad)
+        .clip_rounded_radii(radii)
+        .background(bg.unwrap_or(Color::TRANSPARENT))
+        .state_colors(state_colors)
+        .state_elevation(elevation.unwrap_or_else(super::ButtonDefaults::state_elevation_default))
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::CENTER);
+    if let Some((w, c, r)) = config.border {
+        m = m.border(w, c, r);
+    }
+    if matches!(part, SplitPart::Toggle(true)) {
+        m = m.draw_with_content(move |scene, rect, alpha| {
+            scene.nodes.push(SceneNode::Rect {
+                rect,
+                radius: radii.map(|r| r.to_px()),
+                brush: fg
+                    .with_alpha_f32(0.10 * alpha * (fg.3 as f32 / 255.0))
+                    .into(),
+            });
+        });
+    }
+    m = apply_m3_clickable(m, &source, fg, config.enabled, on_click)
+        .semantics(Semantics {
+            role: Role::Button,
+            enabled: config.enabled,
+            checked: match part {
+                SplitPart::Toggle(checked) => Some(checked),
+                _ => None,
+            },
+            ..Default::default()
+        })
+        .then(outer_modifier)
+        .then(config.modifier);
+    with_content_color(fg, || {
+        repose_core::locals::with_text_style(
+            super::util::role_text_style(
+                theme().typography.label_large,
+                500,
+                Sp(20.0),
+                Sp(0.1),
+            ),
+            || Box(m).child(content()),
+        )
+    })
 }
 
 pub fn SplitButtonLeadingButton(
@@ -120,30 +193,13 @@ pub fn SplitButtonLeadingButton(
     config: super::ButtonConfig,
     content: impl FnOnce() -> View,
 ) -> View {
-    let def = super::ButtonColors {
-        container_color: super::ButtonDefaults::container_color(),
-        content_color: super::ButtonDefaults::content_color(),
-        disabled_container_color: theme().on_surface.with_alpha_f32(0.10),
-        disabled_content_color: theme().on_surface_variant.with_alpha_f32(0.38),
-    };
-    let (cc, bg, sc, se) = resolve_button_colors(&config, def);
-    let pad = config
-        .content_padding
-        .unwrap_or(SplitButtonDefaults::small_leading_content_padding());
     split_button_impl(
-        modifier.clip_rounded_radii(split_leading_shape_radii()),
+        modifier,
         on_click,
         content,
-        cc,
-        bg,
-        sc,
-        se.or(Some(super::ButtonDefaults::state_elevation_default())),
-        config.border,
-        pad.left,
-        pad.right,
-        config.height,
-        config.enabled,
-        config.interaction_source.clone(),
+        config,
+        ButtonColors::filled(),
+        SplitPart::Leading,
     )
 }
 
@@ -153,31 +209,38 @@ pub fn SplitButtonTrailingButton(
     config: super::ButtonConfig,
     content: impl FnOnce() -> View,
 ) -> View {
-    let def = super::ButtonColors {
-        container_color: super::ButtonDefaults::container_color(),
-        content_color: super::ButtonDefaults::content_color(),
-        disabled_container_color: theme().on_surface.with_alpha_f32(0.10),
-        disabled_content_color: theme().on_surface_variant.with_alpha_f32(0.38),
-    };
-    let (cc, bg, sc, se) = resolve_button_colors(&config, def);
-    let pad = config
-        .content_padding
-        .unwrap_or(SplitButtonDefaults::small_trailing_content_padding());
     split_button_impl(
-        modifier.clip_rounded_radii(split_trailing_shape_radii()),
+        modifier,
         on_click,
         content,
-        cc,
-        bg,
-        sc,
-        se.or(Some(super::ButtonDefaults::state_elevation_default())),
-        config.border,
-        pad.left,
-        pad.right,
-        config.height,
-        config.enabled,
-        config.interaction_source.clone(),
+        config,
+        ButtonColors::filled(),
+        SplitPart::Trailing,
     )
+}
+
+fn trailing_config(config: ToggleButtonConfig, checked: bool) -> ButtonConfig {
+    ButtonConfig {
+        modifier: config.modifier,
+        enabled: config.enabled,
+        content_color: if checked {
+            config.checked_content_color.or(config.content_color)
+        } else {
+            config.content_color
+        },
+        container_color: if checked {
+            config.checked_container_color.or(config.container_color)
+        } else {
+            config.container_color
+        },
+        state_colors: config.state_colors,
+        state_elevation: config.state_elevation,
+        border: config.border,
+        content_padding: config.content_padding,
+        height: config.height,
+        interaction_source: config.interaction_source,
+        ..Default::default()
+    }
 }
 
 pub fn SplitButtonTrailingToggleButton(
@@ -187,80 +250,14 @@ pub fn SplitButtonTrailingToggleButton(
     config: super::ToggleButtonConfig,
     content: impl FnOnce(bool) -> View,
 ) -> View {
-    let _th = theme();
-    let cc = config
-        .content_color
-        .unwrap_or_else(super::ToggleButtonDefaults::content_color);
-    let checked_cc = config
-        .checked_content_color
-        .unwrap_or_else(super::ToggleButtonDefaults::checked_content_color);
-    let checked_bg = config
-        .checked_container_color
-        .unwrap_or_else(super::ToggleButtonDefaults::checked_container_color);
-    let bg_base = if checked {
-        checked_bg
-    } else {
-        config.container_color.unwrap_or(Color::TRANSPARENT)
-    };
-    let bg = if !config.enabled {
-        if bg_base.3 == 0 {
-            Color::TRANSPARENT
-        } else {
-            theme().on_surface.with_alpha_f32(0.10)
-        }
-    } else {
-        bg_base
-    };
-    let fg = if !config.enabled {
-        theme().on_surface_variant.with_alpha_f32(0.38)
-    } else if checked {
-        checked_cc
-    } else {
-        cc
-    };
-    let se = config
-        .state_elevation
-        .unwrap_or_else(super::ToggleButtonDefaults::state_elevation_default);
-    let split_padding = super::SplitButtonDefaults::small_trailing_content_padding();
-    let pad_l = config
-        .content_padding
-        .map(|p| p.left)
-        .unwrap_or(split_padding.left);
-    let pad_r = config
-        .content_padding
-        .map(|p| p.right)
-        .unwrap_or(split_padding.right);
-    let mut m = Modifier::new()
-        .height(config.height)
-        .min_width(Dp(48.0))
-        .padding_values(PaddingValues {
-            left: pad_l,
-            right: pad_r,
-            top: Dp::ZERO,
-            bottom: Dp::ZERO,
-        })
-        .background(bg)
-        .align_items(AlignItems::CENTER)
-        .justify_content(JustifyContent::CENTER)
-        .state_colors(config.state_colors)
-        .state_elevation(se);
-    let tg_source: Rc<MutableInteractionSource> = config
-        .interaction_source
-        .clone()
-        .map(Rc::new)
-        .unwrap_or_else(|| remember(MutableInteractionSource::new));
-    if let Some((w, c, r)) = config.border {
-        m = m.border(w, c, r);
-    }
-    let cb = on_checked_change;
-    m = apply_m3_clickable(m, &tg_source, fg, config.enabled, move || cb(!checked));
-    let radii = if checked {
-        [super::SplitButtonDefaults::OUTER_CORNER_SIZE; 4]
-    } else {
-        split_trailing_shape_radii()
-    };
-    m = m.then(modifier.clip_rounded_radii(radii));
-    with_content_color(fg, || Box(m).child(content(checked)))
+    split_button_impl(
+        modifier,
+        move || on_checked_change(!checked),
+        || content(checked),
+        trailing_config(config, checked),
+        ButtonColors::filled(),
+        SplitPart::Toggle(checked),
+    )
 }
 
 pub fn SplitButtonTonalLeadingButton(
@@ -269,30 +266,13 @@ pub fn SplitButtonTonalLeadingButton(
     config: super::ButtonConfig,
     content: impl FnOnce() -> View,
 ) -> View {
-    let def = super::ButtonColors {
-        container_color: super::ButtonDefaults::tonal_container_color(),
-        content_color: super::ButtonDefaults::tonal_content_color(),
-        disabled_container_color: theme().on_surface.with_alpha_f32(0.12),
-        disabled_content_color: theme().on_surface.with_alpha_f32(0.38),
-    };
-    let (cc, bg, sc, se) = resolve_button_colors(&config, def);
-    let pad = config
-        .content_padding
-        .unwrap_or(SplitButtonDefaults::small_leading_content_padding());
     split_button_impl(
-        modifier.clip_rounded_radii(split_leading_shape_radii()),
+        modifier,
         on_click,
         content,
-        cc,
-        bg,
-        sc,
-        se.or(Some(super::ButtonDefaults::state_elevation_default())),
-        config.border,
-        pad.left,
-        pad.right,
-        config.height,
-        config.enabled,
-        config.interaction_source.clone(),
+        config,
+        ButtonColors::tonal(),
+        SplitPart::Leading,
     )
 }
 
@@ -303,80 +283,14 @@ pub fn SplitButtonTonalTrailingToggleButton(
     config: super::ToggleButtonConfig,
     content: impl FnOnce(bool) -> View,
 ) -> View {
-    let _th = theme();
-    let cc = config
-        .content_color
-        .unwrap_or_else(super::ToggleButtonDefaults::tonal_content_color);
-    let checked_cc = config
-        .checked_content_color
-        .unwrap_or_else(super::ToggleButtonDefaults::tonal_checked_content_color);
-    let checked_bg = config
-        .checked_container_color
-        .unwrap_or_else(super::ToggleButtonDefaults::tonal_checked_container_color);
-    let bg_base = if checked {
-        checked_bg
-    } else {
-        config.container_color.unwrap_or(Color::TRANSPARENT)
-    };
-    let bg = if !config.enabled {
-        if bg_base.3 == 0 {
-            Color::TRANSPARENT
-        } else {
-            theme().on_surface.with_alpha_f32(0.12)
-        }
-    } else {
-        bg_base
-    };
-    let fg = if !config.enabled {
-        theme().on_surface_variant.with_alpha_f32(0.38)
-    } else if checked {
-        checked_cc
-    } else {
-        cc
-    };
-    let se = config
-        .state_elevation
-        .unwrap_or_else(super::ToggleButtonDefaults::state_elevation_default);
-    let split_padding = super::SplitButtonDefaults::small_trailing_content_padding();
-    let pad_l = config
-        .content_padding
-        .map(|p| p.left)
-        .unwrap_or(split_padding.left);
-    let pad_r = config
-        .content_padding
-        .map(|p| p.right)
-        .unwrap_or(split_padding.right);
-    let mut m = Modifier::new()
-        .height(config.height)
-        .min_width(Dp(48.0))
-        .padding_values(PaddingValues {
-            left: pad_l,
-            right: pad_r,
-            top: Dp::ZERO,
-            bottom: Dp::ZERO,
-        })
-        .background(bg)
-        .align_items(AlignItems::CENTER)
-        .justify_content(JustifyContent::CENTER)
-        .state_colors(config.state_colors)
-        .state_elevation(se);
-    let tg_source: Rc<MutableInteractionSource> = config
-        .interaction_source
-        .clone()
-        .map(Rc::new)
-        .unwrap_or_else(|| remember(MutableInteractionSource::new));
-    if let Some((w, c, r)) = config.border {
-        m = m.border(w, c, r);
-    }
-    let cb = on_checked_change;
-    m = apply_m3_clickable(m, &tg_source, fg, config.enabled, move || cb(!checked));
-    let radii = if checked {
-        [super::SplitButtonDefaults::OUTER_CORNER_SIZE; 4]
-    } else {
-        split_trailing_shape_radii()
-    };
-    m = m.then(modifier.clip_rounded_radii(radii));
-    with_content_color(fg, || Box(m).child(content(checked)))
+    split_button_impl(
+        modifier,
+        move || on_checked_change(!checked),
+        || content(checked),
+        trailing_config(config, checked),
+        ButtonColors::tonal(),
+        SplitPart::Toggle(checked),
+    )
 }
 
 /// State for the overflow menu in [`ButtonGroup`].
@@ -513,56 +427,4 @@ pub fn ButtonGroup(
             .map(|item| (item.button_group_content)())
             .collect::<Vec<View>>(),
     )
-}
-
-fn resolve_button_colors(
-    config: &super::ButtonConfig,
-    def: super::ButtonColors,
-) -> (Color, Option<Color>, StateColors, Option<StateElevation>) {
-    if let Some(colors) = &config.colors {
-        let bg = if config.enabled {
-            colors.container_color
-        } else {
-            colors.disabled_container_color
-        };
-        let cc = if config.enabled {
-            colors.content_color
-        } else {
-            colors.disabled_content_color
-        };
-        let sc = StateColors {
-            default: Color::TRANSPARENT,
-            hovered: Color::TRANSPARENT,
-            focused: Color::TRANSPARENT,
-            pressed: Color::TRANSPARENT,
-            dragged: colors.content_color.with_alpha_f32(0.16),
-            disabled: Color::TRANSPARENT,
-        };
-        let se = config.elevation.map(|e| StateElevation {
-            default: e.default,
-            hovered: e.hovered,
-            focused: e.focused,
-            pressed: e.pressed,
-            dragged: e.pressed,
-            disabled: e.disabled,
-        });
-        (cc, Some(bg), sc, se)
-    } else {
-        let cc = config.content_color.unwrap_or(def.content_color);
-        let bg = Some(config.container_color.unwrap_or(def.container_color));
-        let sc = if config.enabled {
-            config.state_colors
-        } else {
-            StateColors {
-                default: Color::TRANSPARENT,
-                hovered: Color::TRANSPARENT,
-                focused: Color::TRANSPARENT,
-                pressed: Color::TRANSPARENT,
-                dragged: Color::TRANSPARENT,
-                disabled: config.state_colors.disabled,
-            }
-        };
-        let se = config.state_elevation;
-        (cc, bg, sc, se)
-    }
 }

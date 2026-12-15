@@ -116,7 +116,7 @@ fn platform_status() -> View {
                 Text("Continuous redraw")
                     .size(Sp(14.0))
                     .color(th.on_surface_variant),
-                Spacer(),
+                Spacer().modifier(Modifier::new().weight(1.0)),
                 Switch(
                     is_on,
                     {
@@ -142,7 +142,7 @@ fn status_row(label: &str, value: &str, value_color: Color) -> View {
         .gap(sp::SM))
     .child((
         Caption(label),
-        Spacer(),
+        Spacer().modifier(Modifier::new().weight(1.0)),
         Text(value)
             .size(Sp(13.0))
             .color(value_color)

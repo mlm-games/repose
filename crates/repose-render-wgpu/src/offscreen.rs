@@ -112,9 +112,9 @@ impl OffscreenRenderer {
                 label: Some("repose-offscreen"),
                 required_features: wgpu::Features::empty(),
                 required_limits: wgpu::Limits::default(),
-                default_queue: wgpu::QueueDescriptor { label: None },
                 memory_hints: wgpu::MemoryHints::Performance,
                 experimental_features: wgpu::ExperimentalFeatures::default(),
+                default_queue: wgpu::QueueDescriptor { label: None },
                 trace: wgpu::Trace::Off,
             })
             .await?;
@@ -410,7 +410,7 @@ impl OffscreenRenderer {
                     | wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
-                texture_binding_view_dimension: None,
+            texture_binding_view_dimension: None,
             });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;

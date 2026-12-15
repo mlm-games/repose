@@ -13,7 +13,10 @@ use repose_tree::NodeId;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use crate::Interactions;
-use crate::anim::{animate_color, animate_f32};
+use repose_core::animation::{AnimationSpec, CubicBezier, Easing};
+use web_time::Duration;
+
+use crate::anim::{animate_color, animate_f32_from, animate_f32_snapping};
 use crate::hit_testing::{HitContext, register_hit, restore_metadata};
 use crate::text_selection::{SelectionLine, push_selection, selection_brush, selection_rects};
 use crate::textfield::{TextFieldState, TextMeasureConfig, byte_to_char_index, measure_text};
@@ -1130,8 +1133,25 @@ impl LayoutEngine {
                 (implicit_hovered, implicit_pressed, is_focused, false)
             };
 
-        let state_focused = state_focused
-            && repose_core::input::input_mode() == repose_core::input::InputMode::Keyboard;
+        let state_kind: u8 = if modifier.disabled {
+            5
+        } else {
+            let latest = modifier
+                .interaction_source
+                .as_ref()
+                .and_then(|src| src.collect_latest_interaction(state_focused, true));
+            match latest {
+                Some(ActiveInteraction::Drag) if state_dragged => 4,
+                Some(ActiveInteraction::Press) if state_pressed => 3,
+                Some(ActiveInteraction::Focus) if state_focused => 2,
+                Some(ActiveInteraction::Hover) if state_hovered => 1,
+                _ if state_dragged => 4,
+                _ if state_pressed => 3,
+                _ if state_focused => 2,
+                _ if state_hovered => 1,
+                _ => 0,
+            }
+        };
 
         let alpha_q: u8 = (alpha_accum * 255.0).round() as u8;
 
@@ -1213,7 +1233,9 @@ impl LayoutEngine {
                         .insert(hit.id, source.clone());
                 }
             }
-            if modifier.on_globally_positioned.is_some() || modifier.on_size_changed.is_some() {
+            if (modifier.on_globally_positioned.is_some() || modifier.on_size_changed.is_some())
+                && !self.suppress_position_callbacks
+            {
                 let observed = repose_core::Rect {
                     x: px_to_dp(Px(rect.x)).0,
                     y: px_to_dp(Px(rect.y)).0,
@@ -1548,25 +1570,32 @@ impl LayoutEngine {
         };
         // rendered behind the component
         if let Some(se) = &modifier.state_elevation {
-            let target = if modifier.disabled {
-                se.disabled
-            } else if state_dragged {
-                se.dragged
-            } else if state_pressed {
-                se.pressed
-            } else if state_focused {
-                se.focused
-            } else if state_hovered {
-                se.hovered
-            } else {
-                se.default
+            let target = match state_kind {
+                5 => se.disabled,
+                4 => se.dragged,
+                3 => se.pressed,
+                2 => se.focused,
+                1 => se.hovered,
+                _ => se.default,
             };
-            // Animate in dp, convert to px at the boundary.
-            let elev_dp = animate_f32(
-                format!("m3_elev:{view_id}"),
-                target.0,
-                locals::theme().motion.shape,
-            );
+            let prev_kind = remember_state_with_key(format!("m3_elev_kind:{view_id}"), || 0u8);
+            let prev = *prev_kind.borrow();
+            let outgoing = Easing::Custom(CubicBezier::new(0.4, 0.0, 0.6, 1.0));
+            let spec = if state_kind != 0 && state_kind != 5 {
+                AnimationSpec::tween(Duration::from_millis(120), Easing::FastOutSlowIn)
+            } else if prev == 1 {
+                AnimationSpec::tween(Duration::from_millis(120), outgoing)
+            } else if prev == 2 || prev == 3 || prev == 4 {
+                AnimationSpec::tween(Duration::from_millis(150), outgoing)
+            } else {
+                AnimationSpec::tween(Duration::from_millis(120), Easing::FastOutSlowIn)
+            };
+            let elev_dp = if modifier.disabled {
+                animate_f32_snapping(format!("m3_elev:{view_id}"), target.0, true, spec)
+            } else {
+                animate_f32_from(format!("m3_elev:{view_id}"), target.0, target.0, spec)
+            };
+            *prev_kind.borrow_mut() = state_kind;
             if elev_dp > 0.5 {
                 let shadow_offset = Dp(elev_dp * 0.5).to_px().0;
                 let shadow_alpha = ((elev_dp / 24.0).clamp(0.0, 1.0) * 0.25 * 255.0) as u8;
@@ -1606,18 +1635,13 @@ impl LayoutEngine {
         // Indication (ripple) owns hover/focus/press layers in M3, so controls
         // set those to transparent in `state_colors`; no paint-time guard needed.
         if let Some(sc) = &modifier.state_colors {
-            let target = if modifier.disabled {
-                sc.disabled
-            } else if state_dragged {
-                sc.dragged
-            } else if state_pressed {
-                sc.pressed
-            } else if state_focused {
-                sc.focused
-            } else if state_hovered {
-                sc.hovered
-            } else {
-                sc.default
+            let target = match state_kind {
+                5 => sc.disabled,
+                4 => sc.dragged,
+                3 => sc.pressed,
+                2 => sc.focused,
+                1 => sc.hovered,
+                _ => sc.default,
             };
             let overlay = animate_color(
                 format!("m3_sc:{view_id}"),
@@ -1934,32 +1958,40 @@ impl LayoutEngine {
                         let lh = if line_height.0 > 0.0 {
                             font_px(*line_height)
                         } else {
-                            px
+                            super::measure::natural_line_height(px, *font_family, font_weight.0)
                         };
-                        (px, lh, vec![text.clone()], None, None, None)
+                        let width = measure_text(
+                            text,
+                            px,
+                            TextMeasureConfig {
+                                font_family: *font_family,
+                                font_weight: font_weight.0,
+                                font_style: u8::from(matches!(font_style, FontStyle::Italic)),
+                                letter_spacing: font_px(*letter_spacing),
+                                font_variation_settings: font_variation_settings
+                                    .as_deref()
+                                    .map(str::to_owned),
+                            },
+                        )
+                        .content_width();
+                        (px, lh, vec![text.clone()], None, Some(vec![width]), None)
                     };
                 let total_h = if let Some(ref hs) = line_heights {
                     hs.iter().copied().sum()
                 } else {
                     lines.len() as f32 * line_h_px
                 };
-                let need_v_clip =
-                    total_h > content_rect.h + 0.5 && *overflow != TextOverflow::Visible;
-
-                let need_clip =
-                    *overflow != TextOverflow::Visible && (need_v_clip || content_rect.w > 0.0);
+                let need_clip = *overflow != TextOverflow::Visible
+                    && (total_h > content_rect.h + 0.5
+                        || line_widths.as_ref().is_some_and(|widths| {
+                            widths.iter().any(|&w| w > content_rect.w + 0.5)
+                        }));
                 let mut text_hit_context = node_hit_context.clone();
                 if need_clip {
-                    let clip_rect = repose_core::Rect {
-                        x: content_rect.x,
-                        y: content_rect.y - 1.0,
-                        w: content_rect.w,
-                        h: content_rect.h + 3.0,
-                    };
                     text_hit_context =
-                        text_hit_context.with_clip(clip_rect, crate::ClipOp::Intersect);
+                        text_hit_context.with_clip(content_rect, crate::ClipOp::Intersect);
                     scene.nodes.push(SceneNode::PushClip {
-                        rect: clip_rect,
+                        rect: content_rect,
                         radius: [Px::ZERO; 4],
                         op: crate::ClipOp::Intersect,
                     });
@@ -1988,13 +2020,11 @@ impl LayoutEngine {
                     if content_rect.w <= 0.0 && *overflow != TextOverflow::Visible {
                         (0, 0)
                     } else if need_clip && content_rect.h > 0.0 {
-                        let clip_top = -1.0;
-                        let clip_bottom = content_rect.h + 2.0;
                         let mut first = lines.len();
                         let mut last = 0;
                         for (index, offset) in line_y_offsets.iter().copied().enumerate() {
                             let line_bottom = offset + line_h_for(index);
-                            if line_bottom >= clip_top && offset <= clip_bottom {
+                            if line_bottom > 0.0 && offset < content_rect.h {
                                 first = first.min(index);
                                 last = last.max(index + 1);
                             }
@@ -2516,8 +2546,8 @@ impl LayoutEngine {
                 let scroll_metrics = crate::textfield::TextFieldMetrics::from_config(ti);
                 let on_scroll = if multiline {
                     let key = tf_key;
-                    let h = rect.h;
-                    let wrap_w = rect.w.max(1.0);
+                    let h = content_rect.h;
+                    let wrap_w = content_rect.w.max(1.0);
                     let states = textfield_states.get(&key).cloned();
                     let metrics = scroll_metrics.clone();
                     Some(Rc::new(move |d: Vec2| -> Vec2 {
@@ -2553,7 +2583,7 @@ impl LayoutEngine {
                 } else {
                     // Single-line horizontal scroll (mouse wheel or trackpad)
                     let key = tf_key;
-                    let inner_w = rect.w.max(1.0);
+                    let inner_w = content_rect.w.max(1.0);
                     let states = textfield_states.get(&key).cloned();
                     let metrics = scroll_metrics;
                     Some(Rc::new(move |d: Vec2| -> Vec2 {
@@ -2895,13 +2925,17 @@ impl LayoutEngine {
             w: px_to_dp(Px(rect.w)).0,
             h: px_to_dp(Px(rect.h)).0,
         };
-        if let Some(cb) = &modifier.on_globally_positioned {
+        if let Some(cb) = &modifier.on_globally_positioned
+            && !self.suppress_position_callbacks
+        {
             let prev = self.prev_observed_rects.get(&view_id_for_pos).copied();
             if prev != Some(dp_rect) {
                 cb(dp_rect);
             }
         }
-        if let Some(cb) = &modifier.on_size_changed {
+        if let Some(cb) = &modifier.on_size_changed
+            && !self.suppress_position_callbacks
+        {
             let prev = self.prev_observed_rects.get(&view_id_for_pos).copied();
             if prev.map(|r| (r.w, r.h)) != Some((dp_rect.w, dp_rect.h)) {
                 cb(Vec2 {
@@ -2910,7 +2944,9 @@ impl LayoutEngine {
                 });
             }
         }
-        if modifier.on_globally_positioned.is_some() || modifier.on_size_changed.is_some() {
+        if (modifier.on_globally_positioned.is_some() || modifier.on_size_changed.is_some())
+            && !self.suppress_position_callbacks
+        {
             self.prev_observed_rects.insert(view_id_for_pos, dp_rect);
         }
 

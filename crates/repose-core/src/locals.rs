@@ -125,20 +125,31 @@ struct Defaults {
     density: Density,
     window_insets: WindowInsets,
     window_size_class: WindowSizeClass,
-    /// Logical window container size in dp (defaults match a phone portrait).
-    container_width: f32,
-    container_height: f32,
 }
 
 static DEFAULTS: OnceLock<RwLock<Defaults>> = OnceLock::new();
 
 fn defaults() -> &'static RwLock<Defaults> {
-    DEFAULTS.get_or_init(|| {
-        RwLock::new(Defaults {
-            container_width: 360.0,
-            container_height: 800.0,
-            ..Default::default()
-        })
+    DEFAULTS.get_or_init(|| RwLock::new(Defaults::default()))
+}
+
+thread_local! {
+    static CONTAINER_SIZE: Cell<(f32, f32)> = const { Cell::new((360.0, 800.0)) };
+}
+
+fn container_size() -> (f32, f32) {
+    CONTAINER_SIZE.with(|size| size.get())
+}
+
+fn set_container_size(width_dp: f32, height_dp: f32) -> bool {
+    CONTAINER_SIZE.with(|size| {
+        let (old_w, old_h) = size.get();
+        let changed =
+            old_w.to_bits() != width_dp.to_bits() || old_h.to_bits() != height_dp.to_bits();
+        if changed {
+            size.set((width_dp, height_dp));
+        }
+        changed
     })
 }
 
@@ -1176,15 +1187,7 @@ pub fn window_insets() -> WindowInsets {
 /// Set the logical window container size (in dp). The `LayoutEngine` calls
 /// this on every layout from the physical viewport + density.
 pub fn set_window_container_size(width_dp: f32, height_dp: f32) {
-    let changed = {
-        let mut defaults = defaults().write();
-        let changed = defaults.container_width.to_bits() != width_dp.to_bits()
-            || defaults.container_height.to_bits() != height_dp.to_bits();
-        defaults.container_width = width_dp;
-        defaults.container_height = height_dp;
-        changed
-    };
-    if changed {
+    if set_container_size(width_dp, height_dp) {
         crate::request_frame();
     }
 }
@@ -1192,13 +1195,7 @@ pub fn set_window_container_size(width_dp: f32, height_dp: f32) {
 /// Set just the logical window container width (in dp). Prefer
 /// [`set_window_container_size`]. Kept for hosts that update one axis at a time.
 pub fn set_window_container_width(w_dp: f32) {
-    let changed = {
-        let mut defaults = defaults().write();
-        let changed = defaults.container_width.to_bits() != w_dp.to_bits();
-        defaults.container_width = w_dp;
-        changed
-    };
-    if changed {
+    if set_container_size(w_dp, container_size().1) {
         crate::request_frame();
     }
 }
@@ -1206,20 +1203,14 @@ pub fn set_window_container_width(w_dp: f32) {
 /// Set just the logical window container height (in dp). Prefer
 /// [`set_window_container_size`]. Kept for hosts that update one axis at a time.
 pub fn set_window_container_height(h_dp: f32) {
-    let changed = {
-        let mut defaults = defaults().write();
-        let changed = defaults.container_height.to_bits() != h_dp.to_bits();
-        defaults.container_height = h_dp;
-        changed
-    };
-    if changed {
+    if set_container_size(container_size().0, h_dp) {
         crate::request_frame();
     }
 }
 
 /// The logical window container width in dp (used by Material dropdowns).
 pub fn get_window_container_width() -> f32 {
-    let value = defaults().read().container_width;
+    let value = container_size().0;
     record_local(LocalId::ContainerWidth, &value, |value| {
         fingerprint_f32(*value)
     });
@@ -1228,7 +1219,7 @@ pub fn get_window_container_width() -> f32 {
 
 /// The logical window container height in dp (used by Material search bars).
 pub fn get_window_container_height() -> f32 {
-    let value = defaults().read().container_height;
+    let value = container_size().1;
     record_local(LocalId::ContainerHeight, &value, |value| {
         fingerprint_f32(*value)
     });
@@ -1430,12 +1421,8 @@ pub(crate) fn local_fingerprint(id: usize) -> u64 {
         id if id == LocalId::WindowSizeClass.index() => fingerprint_window_size_class(
             &get_local::<WindowSizeClass>().unwrap_or_else(|| defaults().read().window_size_class),
         ),
-        id if id == LocalId::ContainerWidth.index() => {
-            fingerprint_f32(defaults().read().container_width)
-        }
-        id if id == LocalId::ContainerHeight.index() => {
-            fingerprint_f32(defaults().read().container_height)
-        }
+        id if id == LocalId::ContainerWidth.index() => fingerprint_f32(container_size().0),
+        id if id == LocalId::ContainerHeight.index() => fingerprint_f32(container_size().1),
         id if id == LocalId::ContentColor.index() => fingerprint_color(
             &get_local::<ContentColor>()
                 .map(|value| value.0)

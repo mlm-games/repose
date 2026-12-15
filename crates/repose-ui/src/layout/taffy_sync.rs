@@ -39,11 +39,18 @@ fn wrap_content_axes(alignment: Alignment) -> (AxisAlign, AxisAlign) {
         Alignment::CenterStart | Alignment::Center | Alignment::CenterEnd => AxisAlign::Center,
         Alignment::BottomStart | Alignment::BottomCenter | Alignment::BottomEnd => AxisAlign::End,
     };
-    let horizontal = match alignment {
+    let mut horizontal = match alignment {
         Alignment::TopStart | Alignment::CenterStart | Alignment::BottomStart => AxisAlign::Start,
         Alignment::TopCenter | Alignment::Center | Alignment::BottomCenter => AxisAlign::Center,
         Alignment::TopEnd | Alignment::CenterEnd | Alignment::BottomEnd => AxisAlign::End,
     };
+    if locals::text_direction() == locals::TextDirection::Rtl {
+        horizontal = match horizontal {
+            AxisAlign::Start => AxisAlign::End,
+            AxisAlign::End => AxisAlign::Start,
+            AxisAlign::Center => AxisAlign::Center,
+        };
+    }
     (vertical, horizontal)
 }
 
@@ -66,6 +73,24 @@ fn wrap_content_alignment(alignment: Alignment, column: bool) -> (AlignItems, Ju
         (axis_align_items(horizontal), axis_justify_content(vertical))
     } else {
         (axis_align_items(vertical), axis_justify_content(horizontal))
+    }
+}
+
+fn definite_axis(m: &repose_core::Modifier, vertical: bool) -> bool {
+    if vertical {
+        m.height.is_some_and(|v| v.0.is_finite())
+            || m.fill_max_h.is_some()
+            || m.fill_max.is_some()
+            || m.size.is_some_and(|s| s.height.is_finite())
+            || m.required_size.is_some_and(|s| s.height.0.is_finite())
+            || m.min_height.is_some_and(|v| v.0.is_finite())
+    } else {
+        m.width.is_some_and(|v| v.0.is_finite())
+            || m.fill_max_w.is_some()
+            || m.fill_max.is_some()
+            || m.size.is_some_and(|s| s.width.is_finite())
+            || m.required_size.is_some_and(|s| s.width.0.is_finite())
+            || m.min_width.is_some_and(|v| v.0.is_finite())
     }
 }
 
@@ -477,52 +502,26 @@ impl LayoutEngine {
 
     pub(crate) fn apply_scroll_content_styles(
         axis: ScrollAxis,
-        viewport_main_is_definite: bool,
+        _viewport_main_is_definite: bool,
         child_taffy_ids: &[taffy::NodeId],
         taffy: &mut TaffyTree<NodeContext>,
     ) {
-        let last = child_taffy_ids.last().copied();
+        let single_content = child_taffy_ids.len() == 1;
         for &child_tid in child_taffy_ids {
             let Ok(cs) = taffy.style(child_tid) else {
                 continue;
             };
             let mut new_cs = cs.clone();
             new_cs.flex_shrink = 0.0;
-            if new_cs.min_size.width.is_auto() {
-                new_cs.min_size.width = percent(1.0_f32);
-            }
-            // NOTE: Only the last child gets min-height so short pages still fill
-            // the viewport. For vertical scroll this fill is only applied when the
-            // container is a real viewport (definite/filled height); a content-sized
-            // scroller (e.g. a `max_height` card grid) resolves the percentage against
-            // its own content height and would over-stretch the last item, so it is
-            // left sized to its content instead.
-
-            if last == Some(child_tid)
-                && (axis != ScrollAxis::Vertical || viewport_main_is_definite)
-            {
-                new_cs.min_size.height = percent(1.0_f32);
-            }
-            match axis {
-                ScrollAxis::Vertical => {
-                    new_cs.size.height = Dimension::auto();
-                    if new_cs.size.width.is_auto() {
+            if single_content {
+                match axis {
+                    ScrollAxis::Vertical if new_cs.size.width.is_auto() => {
                         new_cs.size.width = percent(1.0_f32);
                     }
-                }
-                ScrollAxis::Horizontal => {
-                    new_cs.size.width = Dimension::auto();
-                    if new_cs.size.height.is_auto() {
+                    ScrollAxis::Horizontal if new_cs.size.height.is_auto() => {
                         new_cs.size.height = percent(1.0_f32);
                     }
-                }
-                ScrollAxis::Both => {
-                    // NOTE: FORCED ASSYMETRY. Cross-axis `auto` resolves to the definite viewport width
-                    // (align_items: STRETCH), so wide content is squeezed to fit
-                    // instead of overflowing; min-width 100% still floors short
-                    // content at the viewport.
-                    new_cs.size.width = Dimension::max_content();
-                    new_cs.size.height = Dimension::auto();
+                    _ => {}
                 }
             }
             if new_cs != *cs {
@@ -612,6 +611,58 @@ impl LayoutEngine {
         false
     }
 
+    fn has_forcing_parent(&self, node: &TreeNode, vertical: bool) -> bool {
+        let Some(pid) = node.parent else {
+            return false;
+        };
+        let Some(p) = self.tree.get(pid) else {
+            return false;
+        };
+        if p.children.len() != 1 || p.modifier.scroll.is_some() {
+            return false;
+        }
+        let pm = &p.modifier;
+        if vertical {
+            if pm.offset_top.is_some() && pm.offset_bottom.is_some() {
+                return false;
+            }
+            !(pm.height.is_some_and(|v| v.0.is_finite())
+                || pm.fill_max_h.is_some()
+                || pm.fill_max.is_some()
+                || pm.size.is_some_and(|s| s.height.is_finite())
+                || pm.intrinsic_height.is_some()
+                || pm.fit_content_height.is_some()
+                || pm.required_size.is_some_and(|s| s.width.0.is_finite() && s.height.0.is_finite()))
+        } else {
+            if pm.offset_left.is_some() && pm.offset_right.is_some() {
+                return false;
+            }
+            !(pm.width.is_some_and(|v| v.0.is_finite())
+                || pm.fill_max_w.is_some()
+                || pm.fill_max.is_some()
+                || pm.size.is_some_and(|s| s.width.is_finite())
+                || pm.intrinsic_width.is_some()
+                || pm.fit_content_width.is_some()
+                || pm.required_size.is_some_and(|s| s.width.0.is_finite() && s.height.0.is_finite()))
+        }
+    }
+
+    fn has_forcing_ancestor(&self, node: &TreeNode, vertical: bool) -> bool {
+        let mut cur: &TreeNode = node;
+        let mut found = false;
+        while self.has_forcing_parent(cur, vertical) {
+            found = true;
+            let Some(pid) = cur.parent else {
+                break;
+            };
+            let Some(p) = self.tree.get(pid) else {
+                break;
+            };
+            cur = p;
+        }
+        found
+    }
+
     pub(crate) fn style_from_node(
         &self,
         node: &TreeNode,
@@ -627,7 +678,7 @@ impl LayoutEngine {
         // there, so content grows and scrolls instead of flex-shrinking to
         // fit the viewport (which squashes fixed-size children).
         let m = &node.modifier;
-        if self.inside_scroll_main_axis(node, true)
+        if (self.unbounded_height_measure || self.inside_scroll_main_axis(node, true))
             && (m.fill_max_h.is_some() || m.fill_max.is_some())
             && matches!(
                 s.size.height.expand(),
@@ -653,7 +704,10 @@ impl LayoutEngine {
             && node.children.iter().any(|child_id| {
                 self.tree
                     .get(*child_id)
-                    .is_some_and(|child| child.modifier.flex_grow.is_some())
+                    .is_some_and(|child| {
+                        child.modifier.weight_value.is_some()
+                            || child.modifier.flex_grow.is_some_and(|g| g > 0.0)
+                    })
             })
         {
             match s.flex_direction {
@@ -670,20 +724,60 @@ impl LayoutEngine {
                 _ => {}
             }
         }
+        if let Some(parent_id) = node.parent
+            && let Some(parent) = self.tree.get(parent_id)
+        {
+            let in_scroll_main = (matches!(parent.kind, ViewKind::Column)
+                && self.inside_scroll_main_axis(node, true))
+                || (matches!(parent.kind, ViewKind::Row)
+                    && self.inside_scroll_main_axis(node, false));
+            if in_scroll_main && s.flex_grow != 0.0 {
+                s.flex_grow = 0.0;
+                if s.flex_basis == length(0.0_f32) {
+                    s.flex_basis = Dimension::auto();
+                }
+            }
+            if parent.modifier.propagate_min {
+                if definite_axis(&parent.modifier, false) && s.min_size.width.is_auto() {
+                    s.min_size.width = percent(1.0_f32);
+                }
+                if definite_axis(&parent.modifier, true) && s.min_size.height.is_auto() {
+                    s.min_size.height = percent(1.0_f32);
+                }
+            }
+        }
         if node.children.len() == 1 && node.modifier.scroll.is_none() {
             let child = node.children[0];
             if s.size.height.is_auto()
                 && !(m.offset_top.is_some() && m.offset_bottom.is_some())
                 && let Some(f) = self.fill_fraction_below(child, true)
+                && !self.has_forcing_parent(node, true)
             {
                 s.size.height = percent(f);
             }
             if s.size.width.is_auto()
                 && !(m.offset_left.is_some() && m.offset_right.is_some())
                 && let Some(f) = self.fill_fraction_below(child, false)
+                && !self.has_forcing_parent(node, false)
             {
                 s.size.width = percent(f);
             }
+        }
+        if self.has_forcing_ancestor(node, true)
+            && matches!(
+                s.size.height.expand(),
+                taffy::style::ExpandedDimension::Percent(_)
+            )
+        {
+            s.size.height = percent(1.0);
+        }
+        if self.has_forcing_ancestor(node, false)
+            && matches!(
+                s.size.width.expand(),
+                taffy::style::ExpandedDimension::Percent(_)
+            )
+        {
+            s.size.width = percent(1.0);
         }
         s
     }
@@ -800,9 +894,19 @@ impl LayoutEngine {
                 | ViewKind::OverlayHost
         );
         if compose_container && m.grid.is_none() {
-            s.align_items = AlignItems::SAFE_START;
+            let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+            let horizontal_start = if rtl
+                && matches!(
+                    kind,
+                    ViewKind::Column | ViewKind::Box | ViewKind::ZStack | ViewKind::OverlayHost
+                ) {
+                AlignItems::SAFE_END
+            } else {
+                AlignItems::SAFE_START
+            };
+            s.align_items = horizontal_start;
             if matches!(kind, ViewKind::Box | ViewKind::ZStack) {
-                s.justify_items = AlignItems::SAFE_START;
+                s.justify_items = horizontal_start;
             }
         } else {
             s.align_items = AlignItems::STRETCH;
@@ -1031,6 +1135,35 @@ impl LayoutEngine {
             }
         }
 
+        if m.outer_pad_w > 0.0 {
+            let add = px(Dp(m.outer_pad_w));
+            if let taffy::style::ExpandedDimension::Length(v) = s.size.width.expand() {
+                s.size.width = length(v + add);
+            }
+            if m.required_size.is_some() {
+                if let taffy::style::ExpandedLengthPercentageAuto::Length(v) = s.min_size.width.expand() {
+                    s.min_size.width = length(v + add);
+                }
+                if let taffy::style::ExpandedLengthPercentageAuto::Length(v) = s.max_size.width.expand() {
+                    s.max_size.width = length(v + add);
+                }
+            }
+        }
+        if m.outer_pad_h > 0.0 {
+            let add = px(Dp(m.outer_pad_h));
+            if let taffy::style::ExpandedDimension::Length(v) = s.size.height.expand() {
+                s.size.height = length(v + add);
+            }
+            if m.required_size.is_some() {
+                if let taffy::style::ExpandedLengthPercentageAuto::Length(v) = s.min_size.height.expand() {
+                    s.min_size.height = length(v + add);
+                }
+                if let taffy::style::ExpandedLengthPercentageAuto::Length(v) = s.max_size.height.expand() {
+                    s.max_size.height = length(v + add);
+                }
+            }
+        }
+
         //NOTE: Don't force min-width: 0 globally. The Auto default (min-content)
         // is correct - it prevents content from shrinking below its natural
         // size, which is essential for scroll containers to overflow properly.
@@ -1117,7 +1250,7 @@ impl LayoutEngine {
             s.display = Display::None;
         }
 
-        if let Some((alignment, unbounded)) = m.wrap_content {
+        if let Some((alignment, unbounded, axis)) = m.wrap_content {
             // The wrapper takes the child's intrinsic size but never shrinks
             // below the incoming minimum; Taffy supplies the "at least min"
             // half through the resolved style size/min-size, so here we only
@@ -1129,17 +1262,55 @@ impl LayoutEngine {
             if s.display == Display::Grid {
                 // Grid: align-items is the block axis, justify-items the inline axis.
                 let (vertical, horizontal) = wrap_content_axes(alignment);
-                s.align_items = axis_align_items(vertical);
-                s.justify_items = axis_align_items(horizontal);
+                if matches!(axis, WrapContentAxis::Both | WrapContentAxis::Height) {
+                    s.align_items = axis_align_items(vertical);
+                }
+                if matches!(axis, WrapContentAxis::Both | WrapContentAxis::Width) {
+                    s.justify_items = axis_align_items(horizontal);
+                }
             } else {
                 let (cross, main) = wrap_content_alignment(alignment, column);
-                s.align_items = cross;
-                s.justify_content = main;
+                match axis {
+                    WrapContentAxis::Both => {
+                        s.align_items = cross;
+                        s.justify_content = main;
+                    }
+                    WrapContentAxis::Width => {
+                        if column {
+                            s.align_items = cross;
+                        } else {
+                            s.justify_content = main;
+                        }
+                    }
+                    WrapContentAxis::Height => {
+                        if column {
+                            s.justify_content = main;
+                        } else {
+                            s.align_items = cross;
+                        }
+                    }
+                }
             }
             if unbounded {
-                s.max_size.width = taffy::LengthPercentageAuto::auto();
-                s.max_size.height = taffy::LengthPercentageAuto::auto();
-                s.flex_shrink = 0.0;
+                match axis {
+                    WrapContentAxis::Both => {
+                        s.max_size.width = taffy::LengthPercentageAuto::auto();
+                        s.max_size.height = taffy::LengthPercentageAuto::auto();
+                        s.flex_shrink = 0.0;
+                    }
+                    WrapContentAxis::Width => {
+                        s.max_size.width = taffy::LengthPercentageAuto::auto();
+                        if !column {
+                            s.flex_shrink = 0.0;
+                        }
+                    }
+                    WrapContentAxis::Height => {
+                        s.max_size.height = taffy::LengthPercentageAuto::auto();
+                        if column {
+                            s.flex_shrink = 0.0;
+                        }
+                    }
+                }
             }
         }
 

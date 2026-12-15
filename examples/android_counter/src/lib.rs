@@ -13,7 +13,7 @@ fn app(_s: &mut Scheduler, _rc: &RenderContext) -> View {
         .background(theme().background))
     .child(
         Column(Modifier::new().padding(Dp(24.0)).fill_max_size()).with_children(vec![
-            Spacer(),
+            Spacer().modifier(Modifier::new().weight(1.0)),
             Text(format!("Count: {}", count.get())).modifier(Modifier::new().padding(Dp(12.0))),
             Button(
                 Modifier::new().padding(Dp(16.0)),
@@ -33,7 +33,7 @@ fn app(_s: &mut Scheduler, _rc: &RenderContext) -> View {
                 ButtonConfig::default(),
                 || Text("Decrement"),
             ),
-            Spacer(),
+            Spacer().modifier(Modifier::new().weight(1.0)),
         ]),
     )
 }

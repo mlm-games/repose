@@ -20,6 +20,11 @@ use super::*;
 /// by hand must offset by half of this to center the glyphs on a target y.
 pub const TEXT_LINE_LEADING_PX: f32 = 8.0;
 
+pub(super) fn natural_line_height(px: f32, family: Option<&str>, weight: u16) -> f32 {
+    let (ascent, descent) = repose_text::primary_font_vertical_metrics(family, weight, px);
+    (px + TEXT_LINE_LEADING_PX).max(ascent.ceil() + descent.ceil())
+}
+
 impl LayoutEngine {
     pub(crate) fn run_measure_pass(
         taffy: &mut TaffyTree<NodeContext>,
@@ -38,6 +43,7 @@ impl LayoutEngine {
         baseline_map: &mut FxHashMap<NodeId, TextBaselines>,
         taffy_map: &FxHashMap<NodeId, taffy::NodeId>,
         shifts_out: &mut FxHashMap<NodeId, f32>,
+        pad_map: &mut FxHashMap<NodeId, f32>,
     ) {
         // Fresh per layout pass (not per recompute: taffy may serve
         // unchanged leaves from cache without re-measuring, in which case
@@ -45,6 +51,7 @@ impl LayoutEngine {
         // attach_text_baselines only inserts, so entries for removed or
         // kind-changed nodes must not survive across passes.
         baseline_map.clear();
+        pad_map.clear();
         // Compute, then apply baseline alignment (Compose `alignBy`
         // semantics). Shifts can push children past the row's taffy height,
         // so overflowing rows grow via `min_size` and we recompute. Bounded:
@@ -160,13 +167,17 @@ impl LayoutEngine {
                 },
             );
             Self::apply_baseline_shifts(tree, taffy, taffy_map, baseline_map, shifts_out);
-            if !Self::grow_rows_for_baseline_overflow(
+            let mut changed = Self::grow_rows_for_baseline_overflow(
                 tree,
                 taffy,
                 taffy_map,
                 shifts_out,
                 baseline_map,
-            ) {
+            );
+            changed |= Self::resolve_weight_shares(tree, taffy, taffy_map);
+            changed |=
+                Self::resolve_baseline_padding(tree, taffy, taffy_map, baseline_map, pad_map);
+            if !changed {
                 break;
             }
         }
@@ -221,6 +232,7 @@ impl LayoutEngine {
         // Fresh per layout pass (see run_measure_pass): entries survive
         // recomputes within this loop, where they are still valid.
         st.baseline_map.clear();
+        st.baseline_pad_map.clear();
 
         // Same compute -> align -> grow loop as the main tree (see
         // run_measure_pass): rows inside scopes grow to fit shifted children.
@@ -296,13 +308,22 @@ impl LayoutEngine {
                 &st.baseline_map,
                 &mut st.baseline_shifts,
             );
-            if !Self::grow_rows_for_baseline_overflow(
+            let mut changed = Self::grow_rows_for_baseline_overflow(
                 tree,
                 &mut st_taffy,
                 &st.taffy_map,
                 &st.baseline_shifts,
                 &st.baseline_map,
-            ) {
+            );
+            changed |= Self::resolve_weight_shares(tree, &mut st_taffy, &st.taffy_map);
+            changed |= Self::resolve_baseline_padding(
+                tree,
+                &mut st_taffy,
+                &st.taffy_map,
+                &st.baseline_map,
+                &mut st.baseline_pad_map,
+            );
+            if !changed {
                 break;
             }
         }
@@ -462,6 +483,220 @@ impl LayoutEngine {
             }
         }
         grew
+    }
+
+    fn subtree_first_baseline(
+        tree: &ViewTree,
+        taffy: &TaffyTree<NodeContext>,
+        taffy_map: &FxHashMap<NodeId, taffy::NodeId>,
+        baseline_map: &FxHashMap<NodeId, TextBaselines>,
+        node_id: NodeId,
+    ) -> Option<f32> {
+        if let Some(tb) = baseline_map.get(&node_id) {
+            return Some(tb.first);
+        }
+        let node = tree.get(node_id)?;
+        let node_tid = *taffy_map.get(&node_id)?;
+        let nl = taffy.layout(node_tid).ok()?;
+        for &child in node.children.iter() {
+            if let Some(b) = Self::subtree_first_baseline(tree, taffy, taffy_map, baseline_map, child)
+                && let Some(&ctid) = taffy_map.get(&child)
+                && let Ok(cl) = taffy.layout(ctid)
+            {
+                return Some(b + (cl.location.y - nl.location.y));
+            }
+        }
+        None
+    }
+
+    pub(crate) fn resolve_baseline_padding(
+        tree: &ViewTree,
+        taffy: &mut TaffyTree<NodeContext>,
+        taffy_map: &FxHashMap<NodeId, taffy::NodeId>,
+        baseline_map: &FxHashMap<NodeId, TextBaselines>,
+        pad_map: &mut FxHashMap<NodeId, f32>,
+    ) -> bool {
+        let mut changed = false;
+        let ids: Vec<NodeId> = taffy_map.keys().copied().collect();
+        for nid in ids {
+            let Some(node) = tree.get(nid) else {
+                continue;
+            };
+            let (Some(p), None) = (
+                node.modifier.padding_from_baseline,
+                node.modifier.baseline_align,
+            ) else {
+                continue;
+            };
+            let p_px = p.to_px().0;
+            if !p_px.is_finite() || p_px <= 0.0 {
+                pad_map.insert(nid, 0.0);
+                continue;
+            }
+            let baseline = Self::subtree_first_baseline(tree, taffy, taffy_map, baseline_map, nid)
+                .unwrap_or(0.0);
+            let needed = (p_px - baseline).clamp(0.0, p_px);
+            let already = pad_map.get(&nid).copied().unwrap_or(0.0);
+            pad_map.insert(nid, needed);
+            let delta = needed - already;
+            if delta <= 0.01 {
+                continue;
+            }
+            let m = &node.modifier;
+            if m.weight_value.is_some()
+                || m.size.is_some()
+                || m.height.is_some()
+                || m.required_size.is_some()
+                || m.fill_max_h.is_some()
+                || m.fill_max.is_some()
+            {
+                continue;
+            }
+            let Some(&tid) = taffy_map.get(&nid) else {
+                continue;
+            };
+            let Ok(layout) = taffy.layout(tid) else {
+                continue;
+            };
+            let target = layout.size.height + delta;
+            let Ok(style) = taffy.style(tid) else {
+                continue;
+            };
+            let mut style = style.clone();
+            let cur_min = match style.min_size.height.expand() {
+                taffy::style::ExpandedLengthPercentageAuto::Length(v) => v,
+                _ => 0.0,
+            };
+            if target > cur_min + 0.01 {
+                style.min_size.height = length(target);
+                if let taffy::style::ExpandedLengthPercentageAuto::Length(v) =
+                    style.max_size.height.expand()
+                    && v < target
+                {
+                    style.max_size.height = length(target);
+                }
+                if taffy.set_style(tid, style).is_ok() {
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    pub(crate) fn resolve_weight_shares(
+        tree: &ViewTree,
+        taffy: &mut TaffyTree<NodeContext>,
+        taffy_map: &FxHashMap<NodeId, taffy::NodeId>,
+    ) -> bool {
+        fn margin_main(m: &repose_core::Modifier, vertical: bool) -> f32 {
+            if vertical {
+                m.margin_top.map(|v| v.to_px().0).unwrap_or(0.0)
+                    + m.margin_bottom.map(|v| v.to_px().0).unwrap_or(0.0)
+            } else {
+                m.margin_left.map(|v| v.to_px().0).unwrap_or(0.0)
+                    + m.margin_right.map(|v| v.to_px().0).unwrap_or(0.0)
+            }
+        }
+        let mut changed = false;
+        for (&parent_id, &parent_tid) in taffy_map.iter() {
+            let Some(parent) = tree.get(parent_id) else {
+                continue;
+            };
+            let vertical = match parent.kind {
+                ViewKind::Column => true,
+                ViewKind::Row => false,
+                _ => continue,
+            };
+            let weighted: Vec<(NodeId, f32, bool)> = parent
+                .children
+                .iter()
+                .filter_map(|&cid| {
+                    let c = tree.get(cid)?;
+                    let w = c.modifier.weight_value.filter(|w| *w > 0.0)?;
+                    Some((cid, w, c.modifier.weight_fill))
+                })
+                .collect();
+            if weighted.is_empty() {
+                continue;
+            }
+            let total_w: f32 = weighted.iter().map(|(_, w, _)| *w).sum();
+            if weighted.iter().all(|(_, _, f)| *f) && total_w >= 1.0 {
+                continue;
+            }
+            let Ok(pl) = taffy.layout(parent_tid) else {
+                continue;
+            };
+            let main = if vertical { pl.size.height } else { pl.size.width };
+            if main <= 0.0 || !main.is_finite() {
+                continue;
+            }
+            let gap_dp = if vertical {
+                parent.modifier.row_gap.or(parent.modifier.gap)
+            } else {
+                parent.modifier.column_gap.or(parent.modifier.gap)
+            };
+            let gap_px = gap_dp.map(|v| v.to_px().0).unwrap_or(0.0).max(0.0);
+            let gap_total = if parent.children.len() > 1 {
+                gap_px * (parent.children.len() - 1) as f32
+            } else {
+                0.0
+            };
+            let mut fixed = gap_total;
+            for &cid in parent.children.iter() {
+                let is_weighted = weighted.iter().any(|(id, _, _)| *id == cid);
+                if let Some(c) = tree.get(cid) {
+                    fixed += margin_main(&c.modifier, vertical);
+                }
+                if is_weighted {
+                    continue;
+                }
+                if let Some(&ctid) = taffy_map.get(&cid)
+                    && let Ok(cl) = taffy.layout(ctid)
+                {
+                    fixed += if vertical { cl.size.height } else { cl.size.width };
+                }
+            }
+            let avail = (main - fixed).max(0.0);
+            for &cid in parent.children.iter() {
+                let Some(&ctid) = taffy_map.get(&cid) else {
+                    continue;
+                };
+                let Ok(cl) = taffy.layout(ctid) else {
+                    continue;
+                };
+                let cur = if vertical { cl.size.height } else { cl.size.width };
+                let desired = match weighted.iter().find(|(id, _, _)| *id == cid) {
+                    Some((_, w, fill)) => {
+                        let share = avail * w / total_w;
+                        if *fill { share } else { cur.min(share) }
+                    }
+                    None => cur,
+                };
+                let Ok(orig) = taffy.style(ctid) else {
+                    continue;
+                };
+                let is_weighted = weighted.iter().any(|(id, _, _)| *id == cid);
+                if !is_weighted && orig.flex_grow <= 0.0 {
+                    continue;
+                }
+                let mut style = orig.clone();
+                style.flex_grow = 0.0;
+                style.flex_shrink = 0.0;
+                if vertical {
+                    style.flex_basis = length(desired);
+                    style.min_size.height = length(desired);
+                    style.max_size.height = length(desired);
+                } else {
+                    style.flex_basis = length(desired);
+                    style.min_size.width = length(desired);
+                    style.max_size.width = length(desired);
+                }
+                if style != *orig && taffy.set_style(ctid, style).is_ok() {
+                    changed = true;
+                }
+            }
+        }
+        changed
     }
 
     /// Identity key for baseline synthesis: (family, weight, font sp).
@@ -650,21 +885,10 @@ impl LayoutEngine {
                     _ => None,
                 });
                 let letter_spacing_px = font_px(*letter_spacing);
-                let lh = if line_height.0 > 0.0 {
+                let regular_line_h = if line_height.0 > 0.0 {
                     font_px(*line_height)
                 } else {
-                    size_px_val
-                };
-                let line_h_px_val = lh;
-                let regular_line_h = if line_height.0 > 0.0 {
-                    line_h_px_val
-                } else {
-                    let (ascent, descent) = repose_text::primary_font_vertical_metrics(
-                        *font_family,
-                        font_weight.0,
-                        size_px_val,
-                    );
-                    (line_h_px_val + TEXT_LINE_LEADING_PX).max(ascent + descent)
+                    natural_line_height(size_px_val, *font_family, font_weight.0)
                 };
                 if wrap_candidate.is_none()
                     && let Some(node_id) = reverse_map.get(&taffy_node)
@@ -1098,7 +1322,7 @@ impl LayoutEngine {
                         let (s, e) = line_ranges[idx];
                         let w = annotated_width(s, e);
                         widths.push(w);
-                        let mut max_h = line_h_px_val;
+                        let mut max_h = regular_line_h;
                         for span in annos.iter().filter(|sp| sp.start < e && sp.end > s) {
                             let seg_font_sp = span.style.font_size.unwrap_or(*font_sp);
                             let seg_px = font_px(seg_font_sp);
@@ -1123,11 +1347,14 @@ impl LayoutEngine {
                             } else {
                                 0.0
                             };
-                            let top = baseline.min(0.0) - stroke_expand - 2.0;
-                            let bottom = baseline.max(0.0) + seg_line_h + stroke_expand + 6.0;
-                            let seg_h = bottom - top;
-                            max_h = max_h.max(seg_h);
-                            max_h = max_h.max(seg_px + baseline.abs() + stroke_expand * 2.0 + 8.0);
+                            let natural = natural_line_height(
+                                seg_px,
+                                span.style.font_family.or(*font_family),
+                                span.style.font_weight.unwrap_or(font_weight.0),
+                            );
+                            let height =
+                                natural.max(seg_line_h) + 2.0 * (baseline.abs() + stroke_expand);
+                            max_h = max_h.max(height);
                         }
                         heights.push(max_h);
                     }
@@ -1272,11 +1499,13 @@ impl LayoutEngine {
                 letter_spacing,
                 font_variation_settings,
             }) => {
-                let font_px_value = if font_sp.0 > 0.0 {
-                    font_px(*font_sp)
-                } else {
-                    font_px(Sp(16.0))
-                };
+                let (font_px_value, line_height_px) = TextFieldMetrics::line_dimensions(
+                    *font_sp,
+                    *line_height,
+                    *font_family,
+                    font_weight.unwrap_or(400),
+                    font_px,
+                );
                 let metrics = TextFieldMetrics {
                     font_px: font_px_value,
                     font_family: *font_family,
@@ -1284,11 +1513,7 @@ impl LayoutEngine {
                     font_style: font_style.unwrap_or(0),
                     letter_spacing_px: font_px(*letter_spacing),
                     font_variation_settings: font_variation_settings.clone(),
-                    line_height_px: if line_height.0 > 0.0 {
-                        font_px(*line_height)
-                    } else {
-                        font_px_value
-                    },
+                    line_height_px,
                 };
                 let transformed;
                 let display: &str = if !value.is_empty() {
@@ -1348,12 +1573,7 @@ impl LayoutEngine {
                     1
                 }
                 .clamp(lo, hi);
-                let line_h = if *multiline {
-                    metrics.line_height_px
-                } else {
-                    metrics.font_px
-                };
-                let computed_h = lines as f32 * line_h;
+                let computed_h = lines as f32 * metrics.line_height_px;
                 let height = known.height.unwrap_or_else(|| match avail.height {
                     AvailableSpace::Definite(h) if h > 0.5 => computed_h.min(h),
                     _ => computed_h,

@@ -229,7 +229,7 @@ pub fn IconButton(icon: View, on_click: impl Fn() + 'static, config: IconButtonC
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: cc.with_alpha_f32(0.16),
+            dragged: Color::TRANSPARENT,
             disabled: Color::TRANSPARENT,
         },
         true,
@@ -241,7 +241,6 @@ pub fn FilledIconButton(
     on_click: impl Fn() + 'static,
     config: IconButtonConfig,
 ) -> View {
-    let th = theme();
     let colors = resolve_colors(&config, IconButtonDefaults::filled_colors());
     let is_enabled = config.enabled;
     let sz = config
@@ -262,8 +261,8 @@ pub fn FilledIconButton(
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: content_color.with_alpha_f32(0.16),
-            disabled: th.on_surface.with_alpha_f32(0.12),
+            dragged: Color::TRANSPARENT,
+            disabled: Color::TRANSPARENT,
         },
         true,
     )
@@ -274,7 +273,6 @@ pub fn FilledTonalIconButton(
     on_click: impl Fn() + 'static,
     config: IconButtonConfig,
 ) -> View {
-    let th = theme();
     let colors = resolve_colors(&config, IconButtonDefaults::filled_tonal_colors());
     let is_enabled = config.enabled;
     let sz = config
@@ -295,8 +293,8 @@ pub fn FilledTonalIconButton(
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: content_color.with_alpha_f32(0.16),
-            disabled: th.on_surface.with_alpha_f32(0.12),
+            dragged: Color::TRANSPARENT,
+            disabled: Color::TRANSPARENT,
         },
         true,
     )
@@ -330,7 +328,7 @@ pub fn OutlinedIconButton(
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: cc.with_alpha_f32(0.16),
+            dragged: Color::TRANSPARENT,
             disabled: Color::TRANSPARENT,
         },
         true,
@@ -477,7 +475,7 @@ pub fn OutlinedIconToggleButton(
                     hovered: Color::TRANSPARENT,
                     focused: Color::TRANSPARENT,
                     pressed: Color::TRANSPARENT,
-                    dragged: content_color.with_alpha_f32(0.16),
+                    dragged: Color::TRANSPARENT,
                     disabled: Color::TRANSPARENT,
                 },
                 true,

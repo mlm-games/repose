@@ -108,6 +108,17 @@ impl LayoutEngine {
                 Dp::ZERO,
                 Dp(max_h_dp),
             ));
+        if self.publish_window_locals {
+            let class = locals::calculate_window_size_class(
+                (max_w_dp * density_scale) as u32,
+                (max_h_dp * density_scale) as u32,
+                density_scale,
+            );
+            if class != locals::window_size_class() {
+                locals::set_window_size_class_default(class);
+            }
+            locals::set_window_container_size(max_w_dp, max_h_dp);
+        }
         let root_node_id = self.tree.update(root);
         let generated_viewports = self.produce_layout_content(root_node_id, size_px);
         self.stats.tree = self.tree.stats.clone();
@@ -145,18 +156,6 @@ impl LayoutEngine {
         }
 
         // 2. Determine layout need
-        // 2a. Publish the current window size class as a default local so that
-        if self.publish_window_locals {
-            let class = locals::calculate_window_size_class(
-                (max_w_dp * density_scale) as u32,
-                (max_h_dp * density_scale) as u32,
-                density_scale,
-            );
-            if class != locals::window_size_class() {
-                locals::set_window_size_class_default(class);
-            }
-            locals::set_window_container_size(max_w_dp, max_h_dp);
-        }
         let mut need_layout =
             size_changed || !self.layout_valid || has_tree_mutation || locals_changed;
 
@@ -283,6 +282,7 @@ impl LayoutEngine {
                     &mut self.baseline_map,
                     &self.taffy_map,
                     &mut self.baseline_shifts,
+                    &mut self.baseline_pad_map,
                 );
                 // 4a. Store Taffy-computed sizes for non-scope + scope-root nodes
                 for (&node_id, &taffy_id) in &self.taffy_map {
@@ -713,6 +713,8 @@ impl LayoutEngine {
     fn measure_height_at_width(view: &View, width_px: f32) -> f32 {
         let mut engine = LayoutEngine::new();
         engine.publish_window_locals = false;
+        engine.unbounded_height_measure = true;
+        engine.suppress_position_callbacks = true;
         let root = crate::Column(Modifier::new().fill_max_width()).child(view.clone());
         let _ = engine.layout_frame(
             &root,
@@ -759,6 +761,7 @@ impl LayoutEngine {
         // matching `temp_taffy`, so pass throwaways (no-ops, as today).
         let empty_map: FxHashMap<NodeId, taffy::NodeId> = FxHashMap::default();
         let mut dropped_shifts: FxHashMap<NodeId, f32> = FxHashMap::default();
+        let mut dropped_pads: FxHashMap<NodeId, f32> = FxHashMap::default();
 
         Self::run_measure_pass(
             &mut temp_taffy,
@@ -777,6 +780,7 @@ impl LayoutEngine {
             &mut baseline_map,
             &empty_map,
             &mut dropped_shifts,
+            &mut dropped_pads,
         );
 
         let layout = temp_taffy.layout(root_tid).ok();
@@ -811,6 +815,9 @@ impl LayoutEngine {
             wrap_keys: FxHashMap::default(),
             baseline_map: FxHashMap::default(),
             baseline_shifts: FxHashMap::default(),
+            baseline_pad_map: FxHashMap::default(),
+            unbounded_height_measure: false,
+            suppress_position_callbacks: false,
             last_size_px: None,
             layout_valid: false,
             paint_cache: FxHashMap::default(),
@@ -866,7 +873,9 @@ impl LayoutEngine {
             if let Some(p) = m.padding_from_baseline
                 && m.baseline_align.is_none()
             {
-                l.location.y += p.to_px().0;
+                l.location.y += self
+                    .baseline_pad_for(node_id)
+                    .unwrap_or_else(|| p.to_px().0);
             }
         }
         l
@@ -894,6 +903,28 @@ impl LayoutEngine {
             return Some(s);
         }
         self.baseline_shifts.get(&node_id).copied()
+    }
+
+    fn baseline_pad_for(&self, node_id: NodeId) -> Option<f32> {
+        if self.scope_root_map.contains_key(&node_id)
+            && let Some(&s) = self.baseline_pad_map.get(&node_id)
+        {
+            return Some(s);
+        }
+        if let Some(parent_id) = self.tree.get(node_id).and_then(|n| n.parent)
+            && let Some(outer_key) = self.node_to_scope.get(&parent_id)
+            && let Some(st) = self.scope_trees.get(outer_key)
+            && let Some(&s) = st.baseline_pad_map.get(&node_id)
+        {
+            return Some(s);
+        }
+        if let Some(key) = self.node_to_scope.get(&node_id)
+            && let Some(st) = self.scope_trees.get(key)
+            && let Some(&s) = st.baseline_pad_map.get(&node_id)
+        {
+            return Some(s);
+        }
+        self.baseline_pad_map.get(&node_id).copied()
     }
 
     fn raw_layout_for_node(&self, node_id: NodeId) -> taffy::prelude::Layout {

@@ -83,7 +83,7 @@ fn tab_cell(
             config.unselected_content_color
         },
         selected,
-        th.motion.color,
+        th.motion.default_effects,
         th.motion.fast_effects,
     );
     let cb = tab.on_click.clone();
@@ -102,16 +102,20 @@ fn tab_cell(
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.12),
+            dragged: Color::TRANSPARENT,
             disabled: Color::TRANSPARENT,
         })
         .on_size_changed({
             let width = width_state.clone();
             move |size| width.set_neq(size.x)
         })
-        .semantics(Semantics::new(Role::Tab).with_label(&tab.label));
+        .semantics(
+            Semantics::new(Role::Tab)
+                .with_label(&tab.label)
+                .with_selected(selected),
+        );
     if fill {
-        tab_m = tab_m.flex_grow(1.0);
+        tab_m = tab_m.weight(1.0);
     }
     if let Some(w) = min_width {
         tab_m = tab_m.min_width(w);
@@ -125,7 +129,12 @@ fn tab_cell(
         move || cb(),
     );
 
-    Column(tab_m.gap(Dp(4.0))).child((
+    let gap = if tab.icon.is_some() && !tab.label.is_empty() {
+        Dp(4.0)
+    } else {
+        Dp::ZERO
+    };
+    Column(tab_m.gap(gap)).child((
         tab.icon
             .map(|icon| tint_content(icon, color))
             .unwrap_or(Box(Modifier::new())),
@@ -136,20 +145,44 @@ fn tab_cell(
     ))
 }
 
-fn indicator_view(row_id: u64, left_px: f32, width_px: f32, height: Dp, color: Color) -> View {
+fn tab_divider() -> View {
+    Box(Modifier::new()
+        .absolute()
+        .inset(Some(Dp::ZERO), None, Some(Dp::ZERO), Some(Dp::ZERO))
+        .height(Dp(1.0))
+        .background(theme().outline_variant))
+}
+
+fn indicator_view(
+    row_id: u64,
+    left_px: f32,
+    width_px: f32,
+    config: &TabRowConfig,
+    mode: IndicatorWidth,
+) -> View {
     if width_px <= 1.0 {
         return Box(Modifier::new());
     }
     let spec = theme().motion.default_spatial;
     let left = animate_f32_from(format!("tab_ind_x_{row_id}"), left_px, left_px, spec);
     let width = animate_f32_from(format!("tab_ind_w_{row_id}"), width_px, width_px, spec);
-    Box(Modifier::new()
+    let offset = Some(Px(left).to_dp());
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+    let modifier = Modifier::new()
         .absolute()
-        .inset(Some(Px(left).to_dp()), None, None, Some(Dp::ZERO))
-        .width(Px(width).to_dp())
-        .height(height)
-        .clip_rounded(TabDefaults::INDICATOR_CORNER)
-        .background(color))
+        .inset(
+            if rtl { None } else { offset },
+            None,
+            if rtl { offset } else { None },
+            Some(Dp::ZERO),
+        )
+        .width(Px(width.max(0.0)).to_dp())
+        .height(config.indicator_height)
+        .background(config.indicator_color);
+    Box(match mode {
+        IndicatorWidth::Content => modifier.clip_rounded(TabDefaults::INDICATOR_CORNER),
+        IndicatorWidth::Tab => modifier,
+    })
 }
 
 fn indicator_geometry(
@@ -176,7 +209,7 @@ pub fn TabRow(selected_index: usize, tabs: Vec<Tab>, mut config: TabRowConfig) -
     if config.unselected_content_color == TabDefaults::unselected_content_color() {
         config.unselected_content_color = config.selected_content_color;
     }
-    fixed_tab_row(selected_index, tabs, config, IndicatorWidth::Content, false)
+    fixed_tab_row(selected_index, tabs, config, IndicatorWidth::Content)
 }
 
 fn fixed_tab_row(
@@ -184,7 +217,6 @@ fn fixed_tab_row(
     tabs: Vec<Tab>,
     config: TabRowConfig,
     mode: IndicatorWidth,
-    scrollable: bool,
 ) -> View {
     let th = theme();
     let id = remember(|| TABROW_COUNTER.fetch_add(1, Ordering::Relaxed));
@@ -224,43 +256,20 @@ fn fixed_tab_row(
             )
         })
         .collect();
-    children.push(indicator_view(
-        *id,
-        left,
-        width,
-        config.indicator_height,
-        config.indicator_color,
-    ));
+    children.push(tab_divider());
+    children.push(indicator_view(*id, left, width, &config, mode));
 
-    let row = Row(Modifier::new()
+    Row(Modifier::new()
         .fill_max_width()
         .height(row_height)
         .background(config.container_color)
+        .then(config.modifier)
         .semantics(Semantics::new(Role::Container).with_selectable_group()))
-    .with_children(children);
-
-    if scrollable {
-        return row;
-    }
-    Column(
-        Modifier::new()
-            .fill_max_width()
-            .then(config.modifier.clone()),
-    )
-    .child((
-        row,
-        Box(Modifier::new()
-            .fill_max_width()
-            .height(Dp(1.0))
-            .background(th.outline_variant)),
-    ))
+    .with_children(children)
 }
 
-pub fn PrimaryTabRow(selected_index: usize, tabs: Vec<Tab>, mut config: TabRowConfig) -> View {
-    if config.unselected_content_color == TabDefaults::unselected_content_color() {
-        config.unselected_content_color = config.selected_content_color;
-    }
-    fixed_tab_row(selected_index, tabs, config, IndicatorWidth::Content, false)
+pub fn PrimaryTabRow(selected_index: usize, tabs: Vec<Tab>, config: TabRowConfig) -> View {
+    TabRow(selected_index, tabs, config)
 }
 
 pub fn SecondaryTabRow(selected_index: usize, tabs: Vec<Tab>, mut config: TabRowConfig) -> View {
@@ -268,7 +277,7 @@ pub fn SecondaryTabRow(selected_index: usize, tabs: Vec<Tab>, mut config: TabRow
     if config.selected_content_color == TabDefaults::selected_content_color() {
         config.selected_content_color = th.on_surface;
     }
-    fixed_tab_row(selected_index, tabs, config, IndicatorWidth::Tab, false)
+    fixed_tab_row(selected_index, tabs, config, IndicatorWidth::Tab)
 }
 
 #[derive(Clone, Debug)]
@@ -297,6 +306,38 @@ impl Default for ScrollableTabRowConfig {
             min_tab_width: Dp(90.0),
             edge_padding: Dp(52.0),
         }
+    }
+}
+
+struct TabScroll {
+    selected: Option<usize>,
+    last_target: Option<f32>,
+    last_offset: f32,
+    motion: AnimatedValue<f32>,
+}
+
+impl TabScroll {
+    fn center(&mut self, scroll: &HorizontalScrollState, selected: usize, target: f32) {
+        let offset = scroll.get();
+        let manual = self.selected.is_some() && (offset - self.last_offset).abs() > 0.01;
+        if manual {
+            self.motion.snap_to(offset);
+            self.last_target = Some(target);
+        } else if self.selected != Some(selected) || self.last_target != Some(target) {
+            self.selected = Some(selected);
+            self.last_target = Some(target);
+            scroll.cancel_fling();
+            let velocity = self.motion.current_velocity();
+            self.motion.snap_to(offset);
+            self.motion.set_target_with_velocity_value(target, velocity);
+        }
+        if self.motion.is_animating() {
+            if self.motion.update() {
+                request_frame();
+            }
+            scroll.set_offset(*self.motion.get());
+        }
+        self.last_offset = scroll.get();
     }
 }
 
@@ -341,18 +382,23 @@ pub fn ScrollableTabRow(
 
     let total: f32 = cells.iter().sum::<f32>() + edge_px * 2.0;
     let vp = Dp(*viewport.get()).to_px().0;
-    if vp > 0.0 {
-        let center: f32 = edge_px
-            + cells.iter().take(selected_index).sum::<f32>()
-            + cells.get(selected_index).copied().unwrap_or(0.0) / 2.0;
+    let centering = remember_state_with_key(format!("stab_off_{id}"), || TabScroll {
+        selected: None,
+        last_target: None,
+        last_offset: 0.0,
+        motion: AnimatedValue::new(0.0, th.motion.default_spatial),
+    });
+    if vp > 0.0 && selected_index < cells.len() && cells.iter().all(|v| *v > 0.0) {
+        let center = edge_px + left + width * 0.5;
+        let center = if locals::text_direction() == locals::TextDirection::Rtl {
+            total - center
+        } else {
+            center
+        };
         let target = (center - vp / 2.0).clamp(0.0, (total - vp).max(0.0));
-        let animated = animate_f32_from(
-            format!("stab_off_{id}"),
-            0.0,
-            target,
-            th.motion.default_spatial,
-        );
-        scroll.set_offset(animated);
+        centering
+            .borrow_mut()
+            .center(&scroll, selected_index, target);
     }
 
     let base = TabRowConfig {
@@ -380,25 +426,14 @@ pub fn ScrollableTabRow(
             )
         })
         .collect();
-    if width <= 1.0 {
-        children.push(Box(Modifier::new()));
-    } else {
-        let spec = theme().motion.default_spatial;
-        let ind_left = animate_f32_from(
-            format!("stab_ind_x_{id}"),
-            left + edge_px,
-            left + edge_px,
-            spec,
-        );
-        let ind_width = animate_f32_from(format!("stab_ind_w_{id}"), width, width, spec);
-        children.push(Box(Modifier::new()
-            .absolute()
-            .inset(Some(Px(ind_left).to_dp()), None, None, Some(Dp::ZERO))
-            .width(Px(ind_width).to_dp())
-            .height(config.indicator_height)
-            .clip_rounded(TabDefaults::INDICATOR_CORNER)
-            .background(config.indicator_color)));
-    }
+    children.push(tab_divider());
+    children.push(indicator_view(
+        *id,
+        left + edge_px,
+        width,
+        &base,
+        IndicatorWidth::Content,
+    ));
 
     let row = Row(Modifier::new()
         .fill_max_height()
@@ -412,21 +447,16 @@ pub fn ScrollableTabRow(
         .semantics(Semantics::new(Role::Container).with_selectable_group()))
     .with_children(children);
 
-    Column(Modifier::new().fill_max_width().then(config.modifier)).child((
-        repose_ui::scroll::HorizontalScrollArea(
-            Modifier::new()
-                .fill_max_width()
-                .height(row_height)
-                .on_size_changed({
-                    let vp = viewport.clone();
-                    move |size| vp.set_neq(size.x)
-                }),
-            scroll,
-            row,
-        ),
-        Box(Modifier::new()
+    repose_ui::scroll::HorizontalScrollArea(
+        Modifier::new()
             .fill_max_width()
-            .height(Dp(1.0))
-            .background(th.outline_variant)),
-    ))
+            .height(row_height)
+            .then(config.modifier)
+            .on_size_changed({
+                let vp = viewport.clone();
+                move |size| vp.set_neq(size.x)
+            }),
+        scroll,
+        row,
+    )
 }

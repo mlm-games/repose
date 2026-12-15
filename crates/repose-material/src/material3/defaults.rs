@@ -71,14 +71,13 @@ impl ToggleButtonDefaults {
         theme().on_primary
     }
     pub fn state_colors_default() -> StateColors {
-        let th = theme();
         StateColors {
             default: Color::TRANSPARENT,
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.16),
-            disabled: th.on_surface.with_alpha_f32(0.12),
+            dragged: Color::TRANSPARENT,
+            disabled: Color::TRANSPARENT,
         }
     }
     pub fn state_elevation_default() -> StateElevation {
@@ -135,6 +134,8 @@ impl ProgressIndicatorDefaults {
     pub const CIRCULAR_WAVE_WAVELENGTH: Dp = Dp(15.0);
     pub const CIRCULAR_STROKE_WIDTH: Dp = Dp(4.0);
     pub const CIRCULAR_TRACK_ACTIVE_SPACE: Dp = Dp(4.0);
+    pub const LOADING_INDICATOR_SIZE: Dp = Dp(48.0);
+    pub const LOADING_ACTIVE_SIZE: Dp = Dp(38.0);
 
     /// M3 `ActiveHandleLeadingSpace` / `ActiveHandleTrailingSpace`
     pub const SLIDER_THUMB_TRACK_GAP: Dp = Dp(6.0);
@@ -170,8 +171,8 @@ impl ButtonDefaults {
     pub fn text_content_color() -> Color {
         theme().primary
     }
-    pub const HEIGHT: Dp = Dp(40.0);
-    pub const MIN_HEIGHT: Dp = Dp(40.0);
+    pub const HEIGHT: Dp = Dp(48.0);
+    pub const MIN_HEIGHT: Dp = Dp(48.0);
     pub const MIN_WIDTH: Dp = Dp(58.0);
     pub const HORIZONTAL_PADDING: Dp = Dp(24.0);
     pub const TEXT_HORIZONTAL_PADDING: Dp = Dp(12.0);
@@ -202,14 +203,13 @@ impl ButtonDefaults {
     pub const ICON_SPACING: Dp = Dp(8.0);
     pub const SHAPE_RADIUS: Dp = Dp(20.0);
     pub fn state_colors_default() -> StateColors {
-        let th = theme();
         StateColors {
             default: Color::TRANSPARENT,
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.16),
-            disabled: th.on_surface.with_alpha_f32(0.12),
+            dragged: Color::TRANSPARENT,
+            disabled: Color::TRANSPARENT,
         }
     }
     pub fn state_elevation_default() -> StateElevation {
@@ -386,13 +386,12 @@ impl IconButtonDefaults {
     }
 
     pub fn state_colors_default() -> StateColors {
-        let th = theme();
         StateColors {
             default: Color::TRANSPARENT,
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.16),
+            dragged: Color::TRANSPARENT,
             disabled: Color::TRANSPARENT,
         }
     }
@@ -402,7 +401,7 @@ pub struct CheckboxDefaults;
 
 impl CheckboxDefaults {
     pub const TOUCH_TARGET_SIZE: Dp = Dp(48.0);
-    pub const BOX_SIZE: Dp = Dp(18.0);
+    pub const BOX_SIZE: Dp = Dp(20.0);
     pub const STROKE_WIDTH: Dp = Dp(2.0);
     pub const CORNER_RADIUS: Dp = Dp(2.0);
     pub const CHECK_ICON_SIZE: Dp = Dp(14.0);
@@ -425,13 +424,12 @@ impl CheckboxDefaults {
         theme().on_surface.with_alpha_f32(0.38)
     }
     pub fn state_colors_default() -> StateColors {
-        let th = theme();
         StateColors {
             default: Color::TRANSPARENT,
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.16),
+            dragged: Color::TRANSPARENT,
             disabled: Color::TRANSPARENT,
         }
     }
@@ -457,13 +455,12 @@ impl RadioButtonDefaults {
         theme().on_surface.with_alpha_f32(0.38)
     }
     pub fn state_colors_default() -> StateColors {
-        let th = theme();
         StateColors {
             default: Color::TRANSPARENT,
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.16),
+            dragged: Color::TRANSPARENT,
             disabled: Color::TRANSPARENT,
         }
     }
@@ -537,13 +534,12 @@ impl SwitchDefaults {
             .composite_over(theme().surface)
     }
     pub fn state_colors_default() -> StateColors {
-        let th = theme();
         StateColors {
             default: Color::TRANSPARENT,
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.16),
+            dragged: Color::TRANSPARENT,
             disabled: Color::TRANSPARENT,
         }
     }
@@ -711,13 +707,12 @@ impl ListItemDefaults {
         theme().on_tertiary_container
     }
     pub fn state_colors_default() -> StateColors {
-        let th = theme();
         StateColors {
             default: Color::TRANSPARENT,
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.16),
+            dragged: Color::TRANSPARENT,
             disabled: Color::TRANSPARENT,
         }
     }
@@ -857,13 +852,12 @@ impl SegmentedButtonDefaults {
         theme().on_surface
     }
     pub fn state_colors_default() -> StateColors {
-        let th = theme();
         StateColors {
             default: Color::TRANSPARENT,
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.16),
+            dragged: Color::TRANSPARENT,
             disabled: Color::TRANSPARENT,
         }
     }
@@ -1173,7 +1167,7 @@ impl DropdownMenuDefaults {
     pub const MIN_WIDTH: Dp = Dp(112.0);
     pub const ITEM_HEIGHT: Dp = Dp(48.0);
     pub const VERTICAL_MARGIN: Dp = Dp(48.0);
-    pub const HORIZONTAL_MARGIN: Dp = Dp(0.0);
+    pub const HORIZONTAL_MARGIN: Dp = Dp(8.0);
     pub const MAX_WIDTH: Dp = Dp(280.0);
     pub fn container_color() -> Color {
         theme().surface_container
@@ -1440,28 +1434,28 @@ impl SplitButtonDefaults {
     pub const XSMALL_CONTAINER_HEIGHT: Dp = Dp(32.0);
     pub const SMALL_CONTAINER_HEIGHT: Dp = Dp(40.0); // SplitButtonSmallTokens.ContainerHeight
     pub const MEDIUM_CONTAINER_HEIGHT: Dp = Dp(56.0);
-    pub const LARGE_CONTAINER_HEIGHT: Dp = Dp(64.0); // estimate -> no LargeTokens in repo
-    pub const XLARGE_CONTAINER_HEIGHT: Dp = Dp(72.0); // estimate
+    pub const LARGE_CONTAINER_HEIGHT: Dp = Dp(96.0);
+    pub const XLARGE_CONTAINER_HEIGHT: Dp = Dp(136.0);
 
     pub const OUTER_CORNER_SIZE: Dp = Dp(f32::INFINITY); // ShapeDefaults.CornerFull equivalent
     pub const SMALL_INNER_CORNER_SIZE: Dp = Dp(4.0);
     pub const XSMALL_INNER_CORNER_SIZE: Dp = Dp(4.0);
     pub const MEDIUM_INNER_CORNER_SIZE: Dp = Dp(4.0);
-    pub const LARGE_INNER_CORNER_SIZE: Dp = Dp(4.0);
-    pub const XLARGE_INNER_CORNER_SIZE: Dp = Dp(4.0);
+    pub const LARGE_INNER_CORNER_SIZE: Dp = Dp(8.0);
+    pub const XLARGE_INNER_CORNER_SIZE: Dp = Dp(12.0);
 
-    pub const XSMALL_INNER_CORNER_SIZE_PRESSED: Dp = Dp(6.0);
-    pub const SMALL_INNER_CORNER_SIZE_PRESSED: Dp = Dp(6.0);
-    pub const MEDIUM_INNER_CORNER_SIZE_PRESSED: Dp = Dp(6.0);
-    pub const LARGE_INNER_CORNER_SIZE_PRESSED: Dp = Dp(6.0);
-    pub const XLARGE_INNER_CORNER_SIZE_PRESSED: Dp = Dp(6.0);
+    pub const XSMALL_INNER_CORNER_SIZE_PRESSED: Dp = Dp(8.0);
+    pub const SMALL_INNER_CORNER_SIZE_PRESSED: Dp = Dp(12.0);
+    pub const MEDIUM_INNER_CORNER_SIZE_PRESSED: Dp = Dp(12.0);
+    pub const LARGE_INNER_CORNER_SIZE_PRESSED: Dp = Dp(20.0);
+    pub const XLARGE_INNER_CORNER_SIZE_PRESSED: Dp = Dp(20.0);
 
     pub const LEADING_ICON_SIZE: Dp = Dp(18.0);
     pub const TRAILING_ICON_SIZE: Dp = Dp(22.0);
     pub const XSMALL_TRAILING_ICON_SIZE: Dp = Dp(22.0);
     pub const MEDIUM_TRAILING_ICON_SIZE: Dp = Dp(26.0);
-    pub const LARGE_TRAILING_ICON_SIZE: Dp = Dp(26.0);
-    pub const XLARGE_TRAILING_ICON_SIZE: Dp = Dp(26.0);
+    pub const LARGE_TRAILING_ICON_SIZE: Dp = Dp(38.0);
+    pub const XLARGE_TRAILING_ICON_SIZE: Dp = Dp(50.0);
 
     /// `LeadingButtonTrailingSpace` (12.0).
     pub fn small_leading_content_padding() -> PaddingValues {
@@ -1527,8 +1521,8 @@ impl SplitButtonDefaults {
 
     pub fn large_leading_content_padding() -> PaddingValues {
         PaddingValues {
-            left: Dp(32.0),
-            right: Dp(32.0),
+            left: Dp(48.0),
+            right: Dp(48.0),
             top: Dp(0.0),
             bottom: Dp(0.0),
         }
@@ -1536,28 +1530,26 @@ impl SplitButtonDefaults {
 
     pub fn large_trailing_content_padding() -> PaddingValues {
         PaddingValues {
-            left: Dp(24.0),
-            right: Dp(24.0),
+            left: Dp(29.0),
+            right: Dp(29.0),
             top: Dp(0.0),
             bottom: Dp(0.0),
         }
     }
 
-    /// Content padding for an extra-large leading button (estimate).
     pub fn xlarge_leading_content_padding() -> PaddingValues {
         PaddingValues {
-            left: Dp(32.0),
-            right: Dp(32.0),
+            left: Dp(64.0),
+            right: Dp(64.0),
             top: Dp(0.0),
             bottom: Dp(0.0),
         }
     }
 
-    /// Content padding for an extra-large trailing button (estimate).
     pub fn xlarge_trailing_content_padding() -> PaddingValues {
         PaddingValues {
-            left: Dp(24.0),
-            right: Dp(24.0),
+            left: Dp(43.0),
+            right: Dp(43.0),
             top: Dp(0.0),
             bottom: Dp(0.0),
         }

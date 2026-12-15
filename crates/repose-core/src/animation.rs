@@ -1234,12 +1234,14 @@ impl AnimatedValue<f32> {
             return;
         }
         self.set_target(target);
+        self.spring_value_space = false;
         self.spring_v0 = if velocity.is_finite() {
             velocity / distance
         } else {
             0.0
         };
         self.velocity = self.spring_v0;
+        self.spring_vel = velocity;
     }
 
     /// Retarget with a physical velocity in value-units per second, evaluated
@@ -1248,29 +1250,38 @@ impl AnimatedValue<f32> {
     /// which normalizes by distance). Intended for gesture hand-off.
     pub fn set_target_with_velocity_value(&mut self, target: f32, velocity: f32) {
         let disp = self.current - target;
+        let velocity = if velocity.is_finite() { velocity } else { 0.0 };
+        let normalized = if (target - self.current).abs() > f32::EPSILON {
+            velocity / (target - self.current)
+        } else {
+            0.0
+        };
         self.set_target(target);
         self.spring_value_space = true;
         self.spring_disp = disp;
-        self.spring_vel = if velocity.is_finite() { velocity } else { 0.0 };
-        self.spring_v0 = 0.0;
-        self.velocity = 0.0;
+        self.spring_vel = velocity;
+        self.spring_v0 = velocity;
+        self.velocity = normalized;
         self.progress = 0.0;
     }
 
     pub fn current_velocity(&self) -> f32 {
-        if self.spring_value_space {
-            return self.spring_vel;
-        }
         if self.start_time.is_none() {
             0.0
-        } else {
+        } else if self.spring_value_space {
+            self.spring_vel
+        } else if self.velocity != 0.0 {
             self.velocity * (self.target - self.start)
+        } else if self.target == self.start && self.spring_vel != 0.0 {
+            self.spring_vel
+        } else {
+            0.0
         }
     }
 
     /// Tick the decay animation. Returns `true` if still animating.
     pub fn update_decay(&mut self, friction: f32, stop_threshold: f32) -> bool {
-        let _start = match self.start_time {
+        let start_time = match self.start_time {
             Some(s) => s,
             None => return false,
         };
@@ -1278,7 +1289,7 @@ impl AnimatedValue<f32> {
         let now = now();
         let raw_dt = match self.last_update {
             Some(last) => now.saturating_duration_since(last),
-            None => Duration::ZERO,
+            None => now.saturating_duration_since(start_time),
         };
         self.last_update = Some(now);
 
@@ -1286,6 +1297,7 @@ impl AnimatedValue<f32> {
             Some(dt) => dt.as_secs_f32().min(0.05),
             None => {
                 self.velocity = 0.0;
+                self.spring_vel = 0.0;
                 self.start_time = None;
                 return false;
             }
@@ -1295,14 +1307,32 @@ impl AnimatedValue<f32> {
             return true;
         }
 
-        if self.velocity.abs() < stop_threshold {
+        let travel = self.target - self.start;
+        let physical = if self.spring_value_space {
+            self.spring_vel
+        } else {
+            self.velocity * travel
+        };
+        if physical.abs() < stop_threshold {
             self.velocity = 0.0;
+            self.spring_vel = 0.0;
             self.start_time = None;
             return false;
         }
 
-        self.velocity *= friction.powf(dt * 60.0);
-        let delta = self.velocity * dt;
+        let rate = (-60.0 * friction.clamp(0.0, 1.0).ln()).max(0.0);
+        let next = physical * (-rate * dt).exp();
+        let delta = if rate > f32::EPSILON {
+            physical * (1.0 - (-rate * dt).exp()) / rate
+        } else {
+            physical * dt
+        };
+        self.spring_vel = next;
+        self.velocity = if travel.abs() > f32::EPSILON {
+            next / travel
+        } else {
+            0.0
+        };
         // We store the "current value" as a single f32 offset
         // that accumulates. But AnimatedValue<f32> stores explicit
         // start/target. For decay we just accumulate the current.
@@ -1314,9 +1344,10 @@ impl AnimatedValue<f32> {
         // For decay, progress IS the value (starting from 0).
         // We repurpose: current = start + progress (progress is offset from start).
         // Since T = f32, we can just set current directly.
-        if self.progress.abs() < 0.001 && self.velocity.abs() < stop_threshold {
+        if self.progress.abs() < 0.001 && next.abs() < stop_threshold {
             self.progress = 0.0;
             self.velocity = 0.0;
+            self.spring_vel = 0.0;
             self.start_time = None;
             self.current = self.start;
             return false;
@@ -1505,7 +1536,6 @@ pub struct AnimatedValue<T: Interpolate + Clone> {
     spring_vel: f32,
     last_update: Option<Instant>,
     delay_until: Option<Instant>,
-    delay_applied: bool,
     reverse: bool,
 }
 
@@ -1527,7 +1557,6 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
             spring_vel: 0.0,
             last_update: None,
             delay_until: None,
-            delay_applied: false,
             reverse: false,
         }
     }
@@ -1543,14 +1572,7 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
             self.iteration = 0;
             self.reverse = false;
             if self.start_time.is_some() || self.delay_until.is_some() {
-                self.start = self.current.clone();
-                self.start_time = Some(now());
-                self.last_update = None;
-                self.delay_until = None;
-                self.delay_applied = false;
-                self.progress = 0.0;
-                self.spring_v0 = self.velocity;
-                self.spring_value_space = false;
+                self.restart_motion(self.target.clone());
             }
         }
     }
@@ -1570,7 +1592,6 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
         self.start_time = Some(now());
         self.last_update = None;
         self.delay_until = None;
-        self.delay_applied = false;
         self.iteration = 0;
         self.reverse = false;
         self.spring_value_space = false;
@@ -1582,20 +1603,41 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
         // tick() already advanced all animations before composition, so
         // self.current is already up to date.
         self.keyframes = None;
+        self.restart_motion(target);
+    }
+
+    fn restart_motion(&mut self, target: T) {
+        let scalar_velocity = if self.spring_value_space
+            || self.target.sub_f32(&self.start) == Some(0.0) && self.spring_vel != 0.0
+        {
+            Some(self.spring_vel)
+        } else {
+            self.target.sub_f32(&self.start).map(|d| self.velocity * d)
+        };
+        self.spring_value_space = false;
+        if self.spec.spring.is_some()
+            && self.start_time.is_some()
+            && let Some(v) = scalar_velocity.filter(|v| v.is_finite() && *v != 0.0)
+            && let Some(displacement) = self.current.sub_f32(&target)
+        {
+            self.spring_value_space = true;
+            self.spring_disp = displacement;
+            self.spring_vel = v;
+            self.spring_v0 = v;
+        } else {
+            if self.spec.spring.is_none() || scalar_velocity.is_some() {
+                self.velocity = 0.0;
+            }
+            self.spring_v0 = self.velocity;
+        }
+        self.progress = 0.0;
         self.start = self.current.clone();
         self.target = target;
         self.start_time = Some(now());
         self.last_update = None;
         self.delay_until = None;
-        self.delay_applied = false;
         self.iteration = 0;
         self.reverse = false;
-        self.spring_value_space = false;
-        if self.spec.spring.is_some() {
-            // Spring mode: start progress at 0 (the current value), carry velocity forward
-            self.progress = 0.0;
-            self.spring_v0 = self.velocity;
-        }
     }
 
     /// Snap immediately to a value without animating.
@@ -1611,7 +1653,6 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
         self.spring_value_space = false;
         self.last_update = None;
         self.delay_until = None;
-        self.delay_applied = true;
         self.iteration = 0;
         self.reverse = false;
     }
@@ -1623,42 +1664,56 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
         if self.waiting_for_repeat() {
             return true;
         }
-        let spring_spec = self.spec.spring;
-        let mut still = if let Some(spring) = spring_spec {
-            self.update_spring(&spring)
-        } else if self.keyframes.is_some() {
-            self.update_keyframes()
-        } else {
-            self.update_tween()
-        };
+        loop {
+            let start_time = self.start_time;
+            let spring_spec = self.spec.spring;
+            let mut still = if let Some(spring) = spring_spec {
+                self.update_spring(&spring)
+            } else if self.keyframes.is_some() {
+                self.update_keyframes()
+            } else {
+                self.update_tween()
+            };
 
-        if !still && let Some(repeat) = self.spec.repeat {
-            let maxed = repeat
-                .iterations
-                .is_some_and(|max| self.iteration + 1 >= max);
-            if !maxed {
-                self.iteration += 1;
-                self.start_time = None;
-                self.last_update = None;
-                self.progress = 0.0;
-                self.velocity = 0.0;
-                self.spring_v0 = 0.0;
-                self.delay_applied = true;
-                self.reverse = repeat.reverse && !self.reverse;
-                if self.keyframes.is_none() && repeat.reverse {
-                    std::mem::swap(&mut self.start, &mut self.target);
+            if !still && let Some(repeat) = self.spec.repeat {
+                let maxed = repeat
+                    .iterations
+                    .is_some_and(|max| self.iteration + 1 >= max);
+                if !maxed {
+                    let elapsed = start_time.map_or(Duration::ZERO, |start| {
+                        scaled_elapsed(now().saturating_duration_since(start)).unwrap_or_default()
+                    });
+                    let boundary = if self.iteration == 0 {
+                        self.spec.delay + self.spec.effective_duration()
+                    } else {
+                        self.spec.effective_duration()
+                    };
+                    let surplus = elapsed.saturating_sub(boundary);
+                    self.iteration += 1;
+                    self.start_time = None;
+                    self.last_update = None;
+                    self.progress = 0.0;
+                    self.velocity = 0.0;
+                    self.spring_v0 = 0.0;
+                    self.spring_value_space = false;
+                    self.reverse = repeat.reverse && !self.reverse;
+                    if self.keyframes.is_none() && repeat.reverse {
+                        std::mem::swap(&mut self.start, &mut self.target);
+                    }
+                    if repeat.delay_between.is_zero() {
+                        self.start_time = Some(now() - surplus);
+                        if surplus > Duration::ZERO {
+                            continue;
+                        }
+                    } else {
+                        self.delay_until = Some(now() - surplus + repeat.delay_between);
+                    }
+                    still = true;
                 }
-                let start = now();
-                if repeat.delay_between.is_zero() {
-                    self.start_time = Some(start);
-                } else {
-                    self.delay_until = Some(start + repeat.delay_between);
-                }
-                still = true;
             }
-        }
 
-        still
+            return still;
+        }
     }
 
     fn iteration_end_value(&self, iteration: u32, repeat: &RepeatableSpec) -> T {
@@ -1683,7 +1738,6 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
             }
             self.start_time = Some(now());
             self.iteration = 0;
-            self.delay_applied = false;
             self.reverse = false;
         }
         let epoch = self.start_time.expect("initialized above");
@@ -1734,7 +1788,6 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
         let iteration = (t.as_nanos() / cycle.as_nanos()) as u32;
         let local = t - cycle * iteration;
         self.iteration = iteration;
-        self.delay_applied = true;
         if local >= duration {
             self.current = self.iteration_end_value(iteration, &repeat);
             return true;
@@ -1762,7 +1815,6 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
         }
         self.delay_until = None;
         self.start_time = Some(until);
-        self.delay_applied = true;
         self.last_update = None;
         false
     }
@@ -1782,16 +1834,14 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
                 return false;
             }
         };
-        let delay = if self.delay_applied {
-            Duration::ZERO
-        } else {
+        let delay = if self.iteration == 0 {
             self.spec.delay
+        } else {
+            Duration::ZERO
         };
-        if elapsed < delay {
+        let Some(animation_time) = elapsed.checked_sub(delay) else {
             return true;
-        }
-        self.delay_applied = true;
-        let animation_time = elapsed - delay;
+        };
         let duration = self.spec.effective_duration();
         if animation_time >= duration || duration.is_zero() {
             if let Some(ref kf) = self.keyframes {
@@ -1828,15 +1878,14 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
             }
         };
 
-        let delay = if self.delay_applied {
-            Duration::ZERO
-        } else {
+        let delay = if self.iteration == 0 {
             self.spec.delay
+        } else {
+            Duration::ZERO
         };
         if elapsed < delay {
             return true;
         }
-        self.delay_applied = true;
 
         let t = (elapsed - delay).as_secs_f32().max(0.0);
         if self.spring_value_space {
@@ -1845,7 +1894,7 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
                 spring.stiffness,
                 t,
                 self.spring_disp,
-                self.spring_vel,
+                self.spring_v0,
             );
             if !disp.is_finite() || !vel.is_finite() {
                 self.progress = 1.0;
@@ -1928,18 +1977,9 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
                     return false;
                 }
             };
-            let delay = if self.delay_applied {
-                Duration::ZERO
-            } else {
-                self.spec.delay
-            };
-
-            if elapsed < delay {
+            let Some(animation_time) = elapsed.checked_sub(self.spec.delay) else {
                 return true;
-            }
-            self.delay_applied = true;
-
-            let animation_time = elapsed - delay;
+            };
 
             let duration = self.spec.effective_duration();
             if animation_time >= duration || duration.is_zero() {
@@ -1950,6 +1990,17 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
 
             let t = (animation_time.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0);
             let eased_t = self.spec.easing.interpolate(t);
+            self.progress = eased_t;
+            let duration_secs = duration.as_secs_f32();
+            if duration_secs > 0.0 {
+                let lo = (t - 0.001).clamp(0.0, 1.0);
+                let hi = (t + 0.001).clamp(0.0, 1.0);
+                if hi > lo {
+                    self.velocity = (self.spec.easing.interpolate(hi)
+                        - self.spec.easing.interpolate(lo))
+                        / ((hi - lo) * duration_secs);
+                }
+            }
 
             self.current = self.start.interpolate(&self.target, eased_t);
             true
@@ -2237,6 +2288,67 @@ mod tests {
             }
         }
         assert!((*v.get() - 100.0).abs() < 1e-3, "settled value {}", v.get());
+    }
+
+    #[test]
+    fn delayed_motion_and_spring_handoffs_are_frame_rate_independent() {
+        let clock = repeat_clock();
+        let mut spec = AnimationSpec::tween(Duration::from_millis(100), Easing::Linear);
+        spec.delay = Duration::from_millis(50);
+        let mut tween = AnimatedValue::new(0.0f32, spec);
+        tween.set_target(1.0);
+        let mut keyed = AnimatedValue::new(0.0f32, spec);
+        keyed.set_keyframes(KeyframesSpec::new(vec![(0.0, 0.0), (1.0, 1.0)]));
+        let mut spring = AnimationSpec::spring(SpringSpec::new(1.0, 100.0));
+        spring.delay = spec.delay;
+        let mut handoff = AnimatedValue::new(10.0f32, spring);
+        handoff.set_target_with_velocity_value(0.0, 40.0);
+        for _ in 0..10 {
+            clock.advance(Duration::from_millis(10));
+            assert!(tween.update() && keyed.update() && handoff.update());
+        }
+        assert!((*tween.get() - 0.5).abs() < 1e-5);
+        assert!((*keyed.get() - 0.5).abs() < 1e-5);
+        let e = (-0.5f32).exp();
+        assert!((*handoff.get() - 17.0 * e).abs() < 1e-4);
+        assert!((handoff.current_velocity() + 30.0 * e).abs() < 1e-4);
+        handoff.set_spec(AnimationSpec::spring(SpringSpec::new(0.9, 700.0)));
+        handoff.set_target(35.0);
+        handoff.update();
+        assert!((handoff.current_velocity() + 30.0 * e).abs() < 1e-4);
+        let mut repeated = AnimationSpec::tween(Duration::from_millis(100), Easing::Linear)
+            .repeated(RepeatableSpec::infinite().delay_between(Duration::from_millis(50)));
+        repeated.delay = Duration::from_millis(50);
+        let mut keyed_repeat = AnimatedValue::new(0.0f32, repeated);
+        keyed_repeat.set_keyframes(KeyframesSpec::new(vec![(0.0, 0.0), (1.0, 1.0)]));
+        for _ in 0..10 {
+            clock.advance(Duration::from_millis(10));
+            assert!(keyed_repeat.update());
+        }
+        assert!(
+            (*keyed_repeat.get() - 0.5).abs() < 1e-5,
+            "{}",
+            keyed_repeat.get()
+        );
+        let rate = -60.0f32 * 0.95f32.ln();
+        let decays = [(10, 10), (5, 20)].map(|(step, ticks)| {
+            let mut decay = AnimatedValue::new(0.0f32, AnimationSpec::spring_crit(40.0));
+            decay.set_target_with_velocity_value(100.0, 1000.0);
+            for _ in 0..ticks {
+                clock.advance(Duration::from_millis(step));
+                assert!(decay.update_decay(0.95, 0.5));
+            }
+            (*decay.get(), decay.current_velocity())
+        });
+        assert!((decays[0].0 - decays[1].0).abs() < 1e-3, "{decays:?}");
+        assert!(
+            (decays[0].0 - (1000.0 / rate * (1.0 - (-rate * 0.1).exp()))).abs() < 1e-3,
+            "{decays:?}"
+        );
+        assert!(
+            (decays[0].1 - 1000.0 * (-rate * 0.1).exp()).abs() < 1e-3,
+            "{decays:?}"
+        );
     }
 
     #[test]

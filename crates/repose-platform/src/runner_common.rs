@@ -153,11 +153,6 @@ pub fn handle_touch_raw(
     let tid = t.id;
     match t.phase {
         winit::event::TouchPhase::Started => {
-            // Sync before the gesture layer: `touch_started` reads
-            // the table for multi-finger detection (`len() >= 2`
-            // cancels the pending primary instead of dispatching a
-            // press), so the second finger must already be present.
-            touch_gestures.contact_down(tid, pos_px);
             touch_gestures.touch_started(rt, tid, pos_px);
             sync_touch_points(rt, touch_gestures);
             TouchResult {
@@ -170,7 +165,6 @@ pub fn handle_touch_raw(
             }
         }
         winit::event::TouchPhase::Moved => {
-            touch_gestures.contact_down(tid, pos_px);
             let (dirty, pinch, pan, rotation) = touch_gestures.touch_moved(rt, tid, pos_px, scale);
             sync_touch_points(rt, touch_gestures);
             TouchResult {
@@ -184,11 +178,7 @@ pub fn handle_touch_raw(
         }
         winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => {
             let cancelled = t.phase == winit::event::TouchPhase::Cancelled;
-            // Sync before the gesture layer: `touch_ended` derives
-            // tap-vs-multi from the table (`was_multi`), so the lifted
-            // finger must still be present.
             let ended = touch_gestures.touch_ended(rt, tid, pos_px, cancelled);
-            touch_gestures.contact_up(tid);
             sync_touch_points(rt, touch_gestures);
             TouchResult {
                 dirty: false,
@@ -276,7 +266,6 @@ pub fn on_touch_with_ime(
     let pos_px = (t.location.x as f32, t.location.y as f32);
     let tid = t.id;
     if t.phase == winit::event::TouchPhase::Started {
-        touch_gestures.contact_down(tid, pos_px);
         let focused = touch_gestures.touch_started(rt, tid, pos_px);
         sync_touch_points(rt, touch_gestures);
         #[cfg(not(target_arch = "wasm32"))]

@@ -153,30 +153,17 @@ fn card_clickable_elevation() -> StateElevation {
     }
 }
 
-fn card_state_colors(bg: Color) -> StateColors {
-    let th = theme();
-    StateColors {
-        default: Color::TRANSPARENT,
-        hovered: Color::TRANSPARENT,
-        focused: Color::TRANSPARENT,
-        pressed: Color::TRANSPARENT,
-        dragged: th.on_surface.with_alpha_f32(0.12).composite_over(bg),
-        disabled: th.on_surface.with_alpha_f32(0.12).composite_over(bg),
-    }
-}
-
 fn clickable_card_impl(
     on_click: impl Fn() + 'static,
     modifier: Modifier,
     bg: Color,
-    shape_radius: Dp,
     config: CardConfig,
     content: impl FnOnce() -> View,
 ) -> View {
     let mut m = modifier
-        .state_colors(card_state_colors(bg))
+        .then(config.modifier)
         .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
-            color: Some(theme().on_surface),
+            color: Some(config.content_color),
             bounded: true,
             ..Default::default()
         }));
@@ -188,16 +175,8 @@ fn clickable_card_impl(
     Card(
         CardConfig {
             modifier: m,
-            enabled: config.enabled,
             container_color: bg,
-            content_color: config.content_color,
-            disabled_container_color: config.disabled_container_color,
-            disabled_content_color: config.disabled_content_color,
-            shape_radius,
-            border: config.border,
-            state_elevation: config.state_elevation,
-            tonal_elevation: config.tonal_elevation,
-            interaction_source: config.interaction_source.clone(),
+            ..config
         },
         || Column(Modifier::new().fill_max_size()).child(content()),
     )
@@ -220,7 +199,7 @@ pub fn ClickableCard(
     if config.state_elevation.is_none() {
         config.state_elevation = Some(card_clickable_elevation());
     }
-    clickable_card_impl(on_click, modifier, bg, th.shapes.medium, config, content)
+    clickable_card_impl(on_click, modifier, bg, config, content)
 }
 
 /// M3 Clickable Elevated Card - interactive card with elevation.
@@ -250,7 +229,7 @@ pub fn ClickableElevatedCard(
     } else {
         config.container_color
     };
-    clickable_card_impl(on_click, modifier, bg, th.shapes.medium, config, content)
+    clickable_card_impl(on_click, modifier, bg, config, content)
 }
 
 /// M3 Clickable Outlined Card - interactive card with border.
@@ -280,5 +259,5 @@ pub fn ClickableOutlinedCard(
     } else {
         config.container_color
     };
-    clickable_card_impl(on_click, modifier, bg, th.shapes.medium, config, content)
+    clickable_card_impl(on_click, modifier, bg, config, content)
 }

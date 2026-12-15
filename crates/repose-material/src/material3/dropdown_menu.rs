@@ -295,7 +295,9 @@ pub fn DropdownMenu(
             *lt = anim_target;
         }
         drop(lt);
-        if a.update() || alpha_a.update() {
+        let scale_still = a.update();
+        let alpha_still = alpha_a.update();
+        if scale_still || alpha_still {
             request_frame();
         }
     }
@@ -587,7 +589,7 @@ fn render_dropdown_item(
                 hovered: Color::TRANSPARENT,
                 focused: Color::TRANSPARENT,
                 pressed: Color::TRANSPARENT,
-                dragged: th.on_surface.with_alpha_f32(0.12),
+                dragged: Color::TRANSPARENT,
                 disabled: Color::TRANSPARENT,
             })
             .interaction_source(&item_source)
@@ -753,7 +755,7 @@ fn render_dropdown_submenu(
                 hovered: Color::TRANSPARENT,
                 focused: Color::TRANSPARENT,
                 pressed: Color::TRANSPARENT,
-                dragged: th.on_surface.with_alpha_f32(0.12),
+                dragged: Color::TRANSPARENT,
                 disabled: Color::TRANSPARENT,
             })
             .interaction_source(&header_source)

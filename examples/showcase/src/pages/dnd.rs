@@ -57,7 +57,7 @@ fn task_card(task: Task) -> View {
                     .background(accent.with_alpha(36))
                     .clip_rounded(Dp(999.0)))
                 .child(Text(task.tag).size(Sp(10.0)).color(accent)),
-                Spacer(),
+                Spacer().modifier(Modifier::new().weight(1.0)),
                 Caption(format!("#{}", task.id)),
             )),
         )),

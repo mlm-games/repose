@@ -33,8 +33,6 @@ pub struct TouchGestureState {
     primary_touch_id: Option<u64>,
     prev_touch_px: Option<(f32, f32)>,
     touch_start: Option<(web_time::Instant, (f32, f32))>,
-    touch_scroll_accum_x_px: f32,
-    touch_scroll_accum_y_px: f32,
     touch_scrolled: bool,
     scroll_capture_id: Option<u64>,
     gesture_state: Option<GestureState>,
@@ -43,7 +41,6 @@ pub struct TouchGestureState {
     accum_pan: Vec2,
     accum_zoom: f32,
     accum_rotation: f32,
-    primary_press_focus: Option<Option<u64>>,
     pending_primary: Option<(Vec2, u64)>,
 }
 
@@ -63,8 +60,6 @@ impl Default for TouchGestureState {
             primary_touch_id: None,
             prev_touch_px: None,
             touch_start: None,
-            touch_scroll_accum_x_px: 0.0,
-            touch_scroll_accum_y_px: 0.0,
             touch_scrolled: false,
             scroll_capture_id: None,
             gesture_state: None,
@@ -73,7 +68,6 @@ impl Default for TouchGestureState {
             accum_pan: Vec2 { x: 0.0, y: 0.0 },
             accum_zoom: 1.0,
             accum_rotation: 0.0,
-            primary_press_focus: None,
             pending_primary: None,
         }
     }
@@ -109,7 +103,7 @@ impl TouchGestureState {
         }
         avg_distance *= n_recip;
         let first = self.active_touches.values().next().copied()?;
-        let heading = (avg_pos.x - first.0).atan2(avg_pos.y - first.1);
+        let heading = (avg_pos.y - first.1).atan2(avg_pos.x - first.0);
         Some(DynGestureState {
             avg_distance: avg_distance.max(1.0),
             avg_pos,
@@ -117,41 +111,23 @@ impl TouchGestureState {
         })
     }
 
-    fn update_gesture(&mut self, pointer_pos: Option<Vec2>, added_or_removed: bool) {
-        if let Some(dyn_state) = self.calc_dynamic_state() {
-            if let Some(state) = &mut self.gesture_state {
-                state.previous = Some(state.current);
-                state.current = dyn_state;
-                if added_or_removed {
-                    state.previous = None;
-                    self.past_touch_slop = false;
-                    self.gesture_kind = None;
-                    self.accum_pan = Vec2 { x: 0.0, y: 0.0 };
-                    self.accum_zoom = 1.0;
-                    self.accum_rotation = 0.0;
-                }
-            } else if pointer_pos.is_some() {
-                self.gesture_state = Some(GestureState {
-                    previous: None,
-                    current: dyn_state,
-                });
-                self.past_touch_slop = false;
-                self.gesture_kind = None;
-                self.accum_pan = Vec2 { x: 0.0, y: 0.0 };
-                self.accum_zoom = 1.0;
-                self.accum_rotation = 0.0;
-                if added_or_removed && let Some(s) = &mut self.gesture_state {
-                    s.previous = None;
-                }
-            }
-        } else {
+    fn reset_gesture_epoch(&mut self) {
+        self.past_touch_slop = false;
+        self.gesture_kind = None;
+        self.accum_pan = Vec2 { x: 0.0, y: 0.0 };
+        self.accum_zoom = 1.0;
+        self.accum_rotation = 0.0;
+    }
+
+    fn update_gesture(&mut self, added_or_removed: bool) {
+        if added_or_removed {
             self.gesture_state = None;
-            self.past_touch_slop = false;
-            self.gesture_kind = None;
-            self.accum_pan = Vec2 { x: 0.0, y: 0.0 };
-            self.accum_zoom = 1.0;
-            self.accum_rotation = 0.0;
+            self.reset_gesture_epoch();
         }
+        let previous = self.gesture_state.as_ref().map(|state| state.current);
+        self.gesture_state = self
+            .calc_dynamic_state()
+            .map(|current| GestureState { previous, current });
     }
 
     fn multi_touch_delta(&self) -> Option<(Vec2, f32, f32, Vec2)> {
@@ -174,47 +150,35 @@ impl TouchGestureState {
         tid: u64,
         pos_px: (f32, f32),
     ) -> Option<u64> {
-        rt.mouse_pos_px = pos_px;
         let pos = Vec2 {
             x: pos_px.0,
             y: pos_px.1,
         };
+        let was_empty = self.active_touches.is_empty();
         self.active_touches.insert(tid, pos_px);
         // Every finger dispatches its own press immediately: games stage
         // per-finger contacts off these events (GML `device_mouse_*`
         // parity).
         let press = rt.handle_touch_press(Self::touch_finger(tid), pos, PointerButton::Primary);
 
-        let is_primary = self.primary_touch_id.is_none();
+        let is_primary = was_empty;
         if is_primary {
-            if self.active_touches.len() >= 2 {
-                rt.suppress_touch_click(tid);
-                self.update_gesture(Some(pos), true);
-                return None;
-            }
             set_touch_gesture_active(true);
             self.primary_touch_id = Some(tid);
             self.touch_start = Some((web_time::Instant::now(), pos_px));
             self.touch_scrolled = false;
             self.scroll_capture_id = None;
-            self.touch_scroll_accum_x_px = 0.0;
-            self.touch_scroll_accum_y_px = 0.0;
             self.prev_touch_px = Some(pos_px);
             self.pending_primary = Some((pos, tid));
-            self.primary_press_focus = Some(press.focused);
             return press.focused;
         }
         if let Some(primary_tid) = self.primary_touch_id {
             rt.suppress_touch_click(primary_tid);
         }
+        rt.suppress_touch_click(tid);
         self.pending_primary = None;
-        if self.active_touches.len() >= 2 {
-            let pointer_pos = self
-                .primary_touch_id
-                .and_then(|pid| self.active_touches.get(&pid).copied())
-                .map(|(x, y)| Vec2 { x, y });
-            self.update_gesture(pointer_pos, true);
-        }
+        self.touch_start = None;
+        self.update_gesture(true);
         None
     }
 
@@ -230,7 +194,10 @@ impl TouchGestureState {
         Option<(Vec2, Vec2)>,
         Option<(f32, Vec2)>,
     ) {
-        rt.mouse_pos_px = pos_px;
+        let Some(contact) = self.active_touches.get_mut(&tid) else {
+            return (false, None, None, None);
+        };
+        *contact = pos_px;
         let pos = Vec2 {
             x: pos_px.0,
             y: pos_px.1,
@@ -239,23 +206,18 @@ impl TouchGestureState {
         let mut pinch: Option<(f32, Vec2)> = None;
         let mut pan: Option<(Vec2, Vec2)> = None;
         let mut rotation: Option<(f32, Vec2)> = None;
-        self.active_touches.insert(tid, pos_px);
         rt.handle_touch_move(Self::touch_finger(tid), pos);
         dirty = true;
 
         if self.active_touches.len() >= 2 {
-            let pointer_pos = self
-                .primary_touch_id
-                .and_then(|pid| self.active_touches.get(&pid).copied())
-                .map(|(x, y)| Vec2 { x, y });
-            self.update_gesture(pointer_pos, false);
+            self.update_gesture(false);
             if let Some((raw_pan, raw_zoom, raw_rot, center)) = self.multi_touch_delta() {
                 let centroid_size = self
                     .gesture_state
                     .as_ref()
                     .map(|s| s.current.avg_distance)
                     .unwrap_or(1.0);
-                let touch_slop = 18.0 * scale;
+                let touch_slop = TAP_SLOP_DP * scale;
                 if !self.past_touch_slop {
                     self.accum_pan.x += raw_pan.x;
                     self.accum_pan.y += raw_pan.y;
@@ -293,7 +255,8 @@ impl TouchGestureState {
                             rotation = Some((raw_rot, center));
                         }
                     }
-                    _ => pan = Some((raw_pan, center)),
+                    Some(GestureKind::Pan) => pan = Some((raw_pan, center)),
+                    None => {}
                 }
                 if self.past_touch_slop {
                     self.touch_scrolled = true;
@@ -331,42 +294,33 @@ impl TouchGestureState {
             // slop as the first drag delta. Without this a single large move
             // event that jumps past slop makes the list lurch on frame one.
             let dist = (dx * dx + dy * dy).sqrt();
-            let excess = ((dist - slop) / dist).max(0.0);
-            self.prev_touch_px = Some((pending_pos.x + dx * excess, pending_pos.y + dy * excess));
+            let fraction = slop / dist;
+            self.prev_touch_px =
+                Some((pending_pos.x + dx * fraction, pending_pos.y + dy * fraction));
         }
 
         if let Some(prev) = self.prev_touch_px {
             let dx_px = pos_px.0 - prev.0;
             let dy_px = pos_px.1 - prev.1;
 
-            if (dx_px.abs() > 0.0 || dy_px.abs() > 0.0) && !rt.touch_owns_drag(tid) {
-                self.touch_scroll_accum_x_px += dx_px;
-                self.touch_scroll_accum_y_px += dy_px;
-
-                let is_scroll = self.touch_scrolled
-                    || self.touch_scroll_accum_x_px.abs() > 6.0 * scale
-                    || self.touch_scroll_accum_y_px.abs() > 6.0 * scale;
-
-                if is_scroll {
+            if (dx_px != 0.0 || dy_px != 0.0) && !rt.touch_owns_drag(tid) {
+                if !self.touch_scrolled {
+                    cancel_flings();
+                }
+                let (consumed, cap) = rt.handle_scroll_at(
+                    pos,
+                    Vec2 {
+                        x: -dx_px,
+                        y: -dy_px,
+                    },
+                    self.scroll_capture_id,
+                );
+                self.scroll_capture_id = cap;
+                if consumed {
                     if !self.touch_scrolled {
-                        cancel_flings();
+                        rt.cancel_touch_press(tid);
                     }
-                    let (consumed, cap) = rt.handle_scroll_at(
-                        pos,
-                        Vec2 {
-                            x: -dx_px,
-                            y: -dy_px,
-                        },
-                        self.scroll_capture_id,
-                    );
-                    self.scroll_capture_id = cap;
-
-                    if consumed {
-                        if !self.touch_scrolled {
-                            rt.cancel_touch_press(tid);
-                        }
-                        self.touch_scrolled = true;
-                    }
+                    self.touch_scrolled = true;
                 }
             }
             dirty = true;
@@ -383,61 +337,66 @@ impl TouchGestureState {
         pos_px: (f32, f32),
         cancelled: bool,
     ) -> TouchEnded {
-        rt.mouse_pos_px = pos_px;
+        if self.active_touches.remove(&tid).is_none() {
+            return TouchEnded {
+                swipe_right: None,
+                press: None,
+            };
+        }
         let pos = Vec2 {
             x: pos_px.0,
             y: pos_px.1,
         };
 
         let is_primary = self.primary_touch_id == Some(tid);
-        if cancelled {
+        let dragging = rt.touch_owns_drag(tid);
+        let press = if cancelled {
             rt.handle_touch_cancel_at(tid, pos);
-        } else {
-            rt.handle_touch_release(Self::touch_finger(tid), pos, PointerButton::Primary);
-        }
-        let press = if is_primary && !cancelled {
-            self.pending_primary.take();
-            self.primary_press_focus.take()
-        } else {
-            if is_primary && cancelled {
-                self.pending_primary = None;
-                self.primary_press_focus = None;
-            }
             None
-        };
-
-        self.active_touches.remove(&tid);
-        if self.active_touches.len() >= 2 {
-            let pointer_pos = self
-                .primary_touch_id
-                .and_then(|pid| self.active_touches.get(&pid).copied())
-                .map(|(x, y)| Vec2 { x, y });
-            self.update_gesture(pointer_pos, true);
         } else {
-            self.gesture_state = None;
-            self.past_touch_slop = false;
-            self.gesture_kind = None;
-            self.accum_pan = Vec2 { x: 0.0, y: 0.0 };
-            self.accum_zoom = 1.0;
-            self.accum_rotation = 0.0;
-        }
-
+            let release =
+                rt.handle_touch_release(Self::touch_finger(tid), pos, PointerButton::Primary);
+            let tap = is_primary
+                && !dragging
+                && self.pending_primary.is_some_and(|(start, _)| {
+                    let dx = pos.x - start.x;
+                    let dy = pos.y - start.y;
+                    dx * dx + dy * dy <= (TAP_SLOP_DP * rt.scale).powi(2)
+                });
+            tap.then_some(release.focused)
+        };
+        let resumed = is_primary && self.active_touches.len() == 1;
         let mut swipe_right = None;
-        if is_primary {
+        if is_primary
+            && !cancelled
+            && !dragging
+            && !self.touch_scrolled
+            && let Some((t0, p0)) = self.touch_start
+        {
+            let dt = (web_time::Instant::now() - t0).as_secs_f32();
+            let dx = pos_px.0 - p0.0;
+            let dy = pos_px.1 - p0.1;
+            if dt < 0.35 && dy.abs() < 40.0 && dx.abs() > 80.0 {
+                swipe_right = Some(dx > 0.0);
+            }
+        }
+        if resumed {
+            let (&remaining_tid, &remaining_pos) = self.active_touches.first_key_value().unwrap();
+            self.primary_touch_id = Some(remaining_tid);
+            self.touch_start = None;
+            self.pending_primary = None;
+            self.prev_touch_px = Some(remaining_pos);
+            self.touch_scrolled = false;
+            self.scroll_capture_id = None;
+        } else if is_primary {
             set_touch_gesture_active(false);
             self.primary_touch_id = None;
-            if let Some((t0, p0)) = self.touch_start.take() {
-                let dt = (web_time::Instant::now() - t0).as_secs_f32();
-                let dx = pos_px.0 - p0.0;
-                let dy = pos_px.1 - p0.1;
-
-                if dt < 0.35 && dy.abs() < 40.0 && dx.abs() > 80.0 && !self.touch_scrolled {
-                    swipe_right = Some(dx > 0.0);
-                }
-            }
+            self.pending_primary = None;
+            self.touch_start = None;
             self.scroll_capture_id = None;
             self.prev_touch_px = None;
         }
+        self.update_gesture(!resumed);
         TouchEnded { swipe_right, press }
     }
 
@@ -454,34 +413,13 @@ impl TouchGestureState {
         &self.active_touches
     }
 
-    /// Record a live contact (Started/Moved). Called from
-    /// `handle_touch_raw` before the gesture layer runs.
-    pub fn contact_down(&mut self, tid: u64, pos_px: (f32, f32)) {
-        self.active_touches.insert(tid, pos_px);
-    }
-
-    /// Drop a live contact (Ended/Cancelled). Called from
-    /// `handle_touch_raw` before the gesture layer runs.
-    pub fn contact_up(&mut self, tid: u64) {
-        self.active_touches.remove(&tid);
-    }
-
     pub fn multi_touch_info(&self) -> Option<MultiTouchDelta> {
-        let state = self.gesture_state.as_ref()?;
-        let prev = state.previous.unwrap_or(state.current);
-        let curr = state.current;
-        let zoom = curr.avg_distance / prev.avg_distance;
-        let translation = Vec2 {
-            x: curr.avg_pos.x - prev.avg_pos.x,
-            y: curr.avg_pos.y - prev.avg_pos.y,
-        };
-        let rotation = curr.heading - prev.heading;
-        let rotation = rotation.sin().atan2(rotation.cos());
+        let (translation, zoom, rotation, center) = self.multi_touch_delta()?;
         Some(MultiTouchDelta {
             zoom,
             translation,
             rotation,
-            center: curr.avg_pos,
+            center,
             num_touches: self.active_touches.len(),
         })
     }
@@ -503,8 +441,8 @@ mod tests {
         let mut g = TouchGestureState::default();
         g.touch_started(&mut rt, 0, (0.0, 0.0));
         g.touch_started(&mut rt, 1, (100.0, 0.0));
-        let (_, _, _, rotation) = g.touch_moved(&mut rt, 1, (100.0, 20.0), 1.0);
-        let _ = rotation;
+        let (_, pinch, pan, rotation) = g.touch_moved(&mut rt, 1, (100.0, 20.0), 1.0);
+        assert!(pinch.is_none() && pan.is_none() && rotation.is_none());
         let (_, _, _, _) = g.touch_moved(&mut rt, 1, (50.0, 80.0), 1.0);
         let (dirty, pinch, pan, rotation) = g.touch_moved(&mut rt, 1, (0.0, 100.0), 1.0);
         assert!(dirty, "twist past slop must mark dirty");
@@ -512,7 +450,7 @@ mod tests {
         assert!(pan.is_none(), "a twist must not also pan");
         let (delta_rot, center) = rotation.expect("rotation must be propagated, not dropped");
         assert!(
-            delta_rot.abs() > 0.1,
+            delta_rot > 0.1,
             "expected non-trivial twist, got {delta_rot}"
         );
         assert!(center.x.is_finite() && center.y.is_finite());
@@ -530,11 +468,29 @@ mod tests {
         g.touch_started(&mut rt, 1, (60.0, 50.0));
         // Spread the fingers to 3x their separation while the centroid holds.
         let (dirty, pinch, pan, _) = g.touch_moved(&mut rt, 1, (70.0, 50.0), 1.0);
+        assert!(!dirty && pinch.is_none() && pan.is_none());
         g.touch_moved(&mut rt, 0, (30.0, 50.0), 1.0);
         let (dirty, pinch, pan, _) = g.touch_moved(&mut rt, 1, (90.0, 50.0), 1.0);
         assert!(dirty, "pinch past slop must mark dirty");
         assert!(pinch.is_some(), "pinch must report zoom");
         assert!(pan.is_none(), "a pinch must not also pan");
+    }
+
+    #[test]
+    fn cancel_and_multiple_contacts_cannot_swipe_or_recreate_a_contact() {
+        let mut rt = ReposeRuntime::new();
+        let mut g = TouchGestureState::default();
+        for cancel in [true, false] {
+            g.touch_started(&mut rt, 0, (10.0, 10.0));
+            if !cancel {
+                g.touch_started(&mut rt, 1, (50.0, 10.0));
+                g.touch_ended(&mut rt, 1, (50.0, 10.0), false);
+            }
+            let ended = g.touch_ended(&mut rt, 0, (120.0, 10.0), cancel);
+            assert!(ended.swipe_right.is_none() && ended.press.is_none());
+            g.touch_moved(&mut rt, 0, (150.0, 10.0), 1.0);
+            assert!(g.active_touches().is_empty());
+        }
     }
 
     #[test]
@@ -557,9 +513,7 @@ mod tests {
     fn second_finger_down_registers_before_any_move() {
         let mut rt = ReposeRuntime::new();
         let mut g = TouchGestureState::default();
-        g.contact_down(1, (10.0, 10.0));
         g.touch_started(&mut rt, 1, (10.0, 10.0));
-        g.contact_down(2, (200.0, 200.0));
         g.touch_started(&mut rt, 2, (200.0, 200.0));
         assert_eq!(
             g.active_touches().len(),

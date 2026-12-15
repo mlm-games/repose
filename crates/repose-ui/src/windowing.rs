@@ -666,7 +666,7 @@ pub fn WindowHost(
                         .color(title_fg)
                         .single_line()
                         .overflow_ellipsize(),
-                    Spacer(),
+                    Spacer().modifier(Modifier::new().weight(1.0)),
                     Row(Modifier::new().align_items(AlignItems::CENTER))
                         .with_children(action_views),
                 ));

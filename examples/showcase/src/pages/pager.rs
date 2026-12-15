@@ -90,11 +90,11 @@ fn controls(state: Rc<PagerState>, current: usize) -> View {
         Button(Modifier::new(), prev, ButtonConfig::default(), || {
             Text("Prev")
         }),
-        Spacer(),
+        Spacer().modifier(Modifier::new().weight(1.0)),
         Text(format!("Page {} of {}", current + 1, PAGES))
             .size(Sp(14.0))
             .color(theme().on_surface),
-        Spacer(),
+        Spacer().modifier(Modifier::new().weight(1.0)),
         Button(Modifier::new(), next, ButtonConfig::default(), || {
             Text("Next")
         }),

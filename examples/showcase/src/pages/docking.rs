@@ -28,7 +28,7 @@ fn inspector_panel() -> View {
             Text(label.to_string())
                 .size(Sp(12.0))
                 .color(th.on_surface_variant),
-            Spacer(),
+            Spacer().modifier(Modifier::new().weight(1.0)),
             Text(value.to_string()).size(Sp(12.0)).color(th.on_surface),
         ))
     };
@@ -130,7 +130,7 @@ fn assets_panel() -> View {
                         Text(asset.name.to_string())
                             .size(Sp(12.0))
                             .color(th.on_surface),
-                        Spacer(),
+                        Spacer().modifier(Modifier::new().weight(1.0)),
                         Text(format!("{} KB", 12 + i * 47))
                             .size(Sp(11.0))
                             .color(th.on_surface_variant),
@@ -161,7 +161,7 @@ fn scene_panel() -> View {
                 Text("scene / main")
                     .size(Sp(12.0))
                     .color(th.on_surface_variant),
-                Spacer(),
+                Spacer().modifier(Modifier::new().weight(1.0)),
                 Text("1920 × 1080")
                     .size(Sp(11.0))
                     .color(th.on_surface_variant),

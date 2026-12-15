@@ -256,7 +256,7 @@ pub fn TopBar(current: Route, vm: SettingsVm, compact: bool) -> View {
             .gap(sp::MD))
         .child((
             BrandBlock(current, compact),
-            Spacer(),
+            Spacer().modifier(Modifier::new().weight(1.0)),
             IconButton(
                 Icon(Symbols::settings)
                     .size(Sp(20.0))
@@ -526,7 +526,7 @@ pub fn LabeledSwitch(label: &str, checked: bool, on_change: impl Fn(bool) + 'sta
         .gap(sp::SM))
     .child((
         Text(label).size(Sp(14.0)).color(theme().on_surface_variant),
-        Spacer(),
+        Spacer().modifier(Modifier::new().weight(1.0)),
         Switch(checked, on_change, SwitchConfig::default()),
     ))
 }
@@ -550,7 +550,7 @@ pub fn LabeledSlider(
             .align_items(AlignItems::CENTER))
         .child((
             Text(label).size(Sp(14.0)).color(theme().on_surface_variant),
-            Spacer(),
+            Spacer().modifier(Modifier::new().weight(1.0)),
             Text(format!("{value:.2}"))
                 .size(Sp(13.0))
                 .color(theme().on_surface_variant),

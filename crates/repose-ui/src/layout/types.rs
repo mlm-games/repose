@@ -42,6 +42,7 @@ pub(crate) struct ScopeLayoutTree {
     /// Vertical px shifts from baseline alignment, applied in
     /// `layout_for_node`. Overwritten every layout of this tree.
     pub(crate) baseline_shifts: FxHashMap<NodeId, f32>,
+    pub(crate) baseline_pad_map: FxHashMap<NodeId, f32>,
 }
 
 impl ScopeLayoutTree {
@@ -61,6 +62,7 @@ impl ScopeLayoutTree {
             valid: false,
             baseline_map: FxHashMap::default(),
             baseline_shifts: FxHashMap::default(),
+            baseline_pad_map: FxHashMap::default(),
         }
     }
 }
@@ -108,6 +110,9 @@ pub struct LayoutEngine {
     /// Vertical px shifts from baseline alignment, applied in
     /// `layout_for_node`. Overwritten every root layout.
     pub(crate) baseline_shifts: FxHashMap<NodeId, f32>,
+    pub(crate) baseline_pad_map: FxHashMap<NodeId, f32>,
+    pub(crate) unbounded_height_measure: bool,
+    pub(crate) suppress_position_callbacks: bool,
 
     /// Last window size used for layout.
     pub(crate) last_size_px: Option<(u32, u32)>,

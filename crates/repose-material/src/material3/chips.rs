@@ -8,9 +8,11 @@ use repose_core::*;
 use repose_ui::anim_ext::{
     AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition, fadeIn, fadeOut,
 };
-use repose_ui::{Box, FlowRow, FlowRowConfig, Row, ViewExt, anim::animate_color};
+use repose_ui::{Box, FlowRow, FlowRowConfig, Row, ViewExt};
 
-use super::util::{FILTERCHIP_COUNTER, apply_m3_clickable, with_button_semantics};
+use super::util::{
+    FILTERCHIP_COUNTER, apply_m3_clickable, icon_content_with_color, with_button_semantics,
+};
 use super::*;
 
 /// Color slots for chips (both non-selectable and selectable).
@@ -70,7 +72,7 @@ impl ChipColors {
 }
 
 /// Elevation levels for chips.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChipElevation {
     pub default: Dp,
     pub hovered: Dp,
@@ -169,10 +171,6 @@ enum ChipStyle {
     Elevated,
 }
 
-/// Selectable chips tween their colors, keyed by a per-instance id drawn from
-/// [`FILTERCHIP_COUNTER`]. Non-selectable chips pass `None` and resolve colors
-/// directly. The `id` is allocated by each public wrapper (not here) so that
-/// chips of different kinds rendered in the same scope keep distinct slots.
 #[derive(Clone, Copy)]
 struct ChipAnim {
     prefix: &'static str,
@@ -200,7 +198,7 @@ fn chip_icon_slot(view: View, color: Color, gap: Dp, leading: bool) -> View {
         top: Dp(0.0),
         bottom: Dp(0.0),
     }))
-    .child(with_content_color(color, move || view))
+    .child(icon_content_with_color(color, view))
 }
 
 fn chip_impl(
@@ -219,40 +217,13 @@ fn chip_impl(
         trailing_gap,
     } = content;
     let th = theme();
-    let spec = th.motion.color;
     let is_enabled = config.enabled;
     let colors = &config.colors;
 
-    let (bg, label_color, leading_color, trailing_color) = match anim {
-        Some(ChipAnim { prefix, id, .. }) => (
-            animate_color(
-                format!("{prefix}_bg_{id}"),
-                colors.container(is_enabled, selected),
-                spec,
-            ),
-            animate_color(
-                format!("{prefix}_lc_{id}"),
-                colors.label(is_enabled, selected),
-                spec,
-            ),
-            animate_color(
-                format!("{prefix}_lic_{id}"),
-                colors.leading_icon(is_enabled, selected),
-                spec,
-            ),
-            animate_color(
-                format!("{prefix}_tic_{id}"),
-                colors.trailing_icon(is_enabled, selected),
-                spec,
-            ),
-        ),
-        None => (
-            colors.container(is_enabled, selected),
-            colors.label(is_enabled, selected),
-            colors.leading_icon(is_enabled, selected),
-            colors.trailing_icon(is_enabled, selected),
-        ),
-    };
+    let bg = colors.container(is_enabled, selected);
+    let label_color = colors.label(is_enabled, selected);
+    let leading_color = colors.leading_icon(is_enabled, selected);
+    let trailing_color = colors.trailing_icon(is_enabled, selected);
 
     let shape = config.shape_radius;
     let ch_source: Rc<MutableInteractionSource> = config
@@ -269,7 +240,7 @@ fn chip_impl(
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: th.on_surface.with_alpha_f32(0.12),
+            dragged: Color::TRANSPARENT,
             disabled: Color::TRANSPARENT,
         });
 
@@ -296,11 +267,6 @@ fn chip_impl(
             (true, false) => config.border_color,
             (false, true) => config.disabled_selected_border_color,
             (false, false) => config.disabled_border_color,
-        };
-        let border = if let Some(ChipAnim { prefix, id, .. }) = anim {
-            animate_color(format!("{prefix}_border_{id}"), border, spec)
-        } else {
-            border
         };
         if config.border_width.0 > 0.0 && border != Color::TRANSPARENT {
             m = m.border(config.border_width, border, shape);
@@ -388,7 +354,16 @@ fn chip_impl(
         ),
     };
     let row = Row(Modifier::new().align_items(AlignItems::CENTER));
-    Box(m).child(row.child((lead, with_content_color(label_color, move || label), trail)))
+    Box(m).child(row.child((lead, icon_content_with_color(label_color, label), trail)))
+}
+
+fn apply_assist_chip_defaults(colors: &mut ChipColors) {
+    if colors.label_color == ChipDefaults::label_color() {
+        colors.label_color = theme().on_surface;
+    }
+    if colors.trailing_icon_color == ChipDefaults::trailing_icon_color() {
+        colors.trailing_icon_color = theme().primary;
+    }
 }
 
 /// M3 Assist Chip - a chip for triggering actions.
@@ -399,8 +374,7 @@ pub fn AssistChip(
     trailing_icon: Option<View>,
     mut config: ChipConfig,
 ) -> View {
-    config.colors.label_color = theme().on_surface;
-    config.colors.trailing_icon_color = theme().primary;
+    apply_assist_chip_defaults(&mut config.colors);
     chip_impl(
         ChipStyle::Bordered,
         false,
@@ -419,9 +393,18 @@ pub fn AssistChip(
 
 /// M3 Elevated Assist Chip - like [`AssistChip`] but with elevated container.
 fn apply_elevated_chip_defaults(config: &mut ChipConfig) {
-    config.colors.container_color = ChipDefaults::elevated_container_color();
-    config.colors.selected_container_color = ChipDefaults::elevated_selected_container_color();
-    config.colors.disabled_container_color = ChipDefaults::disabled_elevated_container_color();
+    if config.colors.container_color == ChipDefaults::container_color() {
+        config.colors.container_color = ChipDefaults::elevated_container_color();
+    }
+    if config.colors.selected_container_color == ChipDefaults::selected_container_color() {
+        config.colors.selected_container_color = ChipDefaults::elevated_selected_container_color();
+    }
+    if config.colors.disabled_container_color == ChipDefaults::disabled_container_color() {
+        config.colors.disabled_container_color = ChipDefaults::disabled_elevated_container_color();
+    }
+    if config.elevation != ChipElevation::default() {
+        return;
+    }
     config.elevation = ChipElevation {
         default: ChipDefaults::elevated_elevation_default(),
         hovered: ChipDefaults::elevated_elevation_hovered(),
@@ -439,8 +422,7 @@ pub fn ElevatedAssistChip(
     trailing_icon: Option<View>,
     mut config: ChipConfig,
 ) -> View {
-    config.colors.label_color = theme().on_surface;
-    config.colors.trailing_icon_color = theme().primary;
+    apply_assist_chip_defaults(&mut config.colors);
     apply_elevated_chip_defaults(&mut config);
     chip_impl(
         ChipStyle::Elevated,
@@ -581,18 +563,26 @@ pub fn InputChip(
     trailing_icon: Option<View>,
     mut config: ChipConfig,
 ) -> View {
-    config.colors.leading_icon_color = theme().on_surface_variant;
-    config.colors.selected_leading_icon_color = theme().primary;
-    config.start_padding = Some(if avatar.is_some() || leading_icon.is_none() {
-        Dp(4.0)
-    } else {
-        Dp(8.0)
-    });
-    config.end_padding = Some(if trailing_icon.is_some() {
-        Dp(8.0)
-    } else {
-        Dp(4.0)
-    });
+    if config.colors.leading_icon_color == ChipDefaults::leading_icon_color() {
+        config.colors.leading_icon_color = theme().on_surface_variant;
+    }
+    if config.colors.selected_leading_icon_color == ChipDefaults::selected_leading_icon_color() {
+        config.colors.selected_leading_icon_color = theme().primary;
+    }
+    config
+        .start_padding
+        .get_or_insert(if avatar.is_some() || leading_icon.is_none() {
+            Dp(4.0)
+        } else {
+            Dp(8.0)
+        });
+    config
+        .end_padding
+        .get_or_insert(if trailing_icon.is_some() {
+            Dp(8.0)
+        } else {
+            Dp(4.0)
+        });
     let id = remember(|| FILTERCHIP_COUNTER.fetch_add(1, Ordering::Relaxed));
     chip_impl(
         ChipStyle::Bordered,

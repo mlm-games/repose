@@ -3,13 +3,8 @@
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use repose_core::animation::AnimationSpec;
 use repose_core::*;
-use repose_ui::{
-    Box, Column, Row, Text, TextStyle, ViewExt,
-    anim::{animate_color, animate_f32, animate_f32_from},
-    tint_content,
-};
+use repose_ui::{Box, Column, Row, Text, TextStyle, ViewExt, anim::animate_color, tint_content};
 
 use crate::ripple::{RippleConfig, ripple};
 
@@ -148,7 +143,7 @@ pub fn NavigationRail(
 ) -> View {
     let th = theme();
     let id = remember(|| NAVRAIL_COUNTER.fetch_add(1, Ordering::Relaxed));
-    let default_effects = AnimationSpec::spring_crit(40.0);
+    let default_effects = th.motion.default_effects;
 
     let top_children = rail_top_children(header, fab, Dp(12.0), true);
     let mut item_views: Vec<View> = Vec::new();
@@ -160,34 +155,14 @@ pub fn NavigationRail(
         let (icon_target, label_target) = rail_item_colors(&config, selected, is_enabled);
         let fg = animate_color(format!("nr_fg_{}_{}", id, i), icon_target, default_effects);
         let fg_label = animate_color(format!("nr_fl_{}_{}", id, i), label_target, default_effects);
-        let bg = animate_color(
-            format!("nr_bg_{}_{}", id, i),
-            if selected {
-                config.indicator_color
-            } else {
-                Color::TRANSPARENT
-            },
-            default_effects,
+        let indicator = super::nav_bar::navigation_indicator(
+            &format!("nr_{id}_{i}"),
+            selected,
+            config.always_show_label,
+            config.indicator_width,
+            config.indicator_height,
         );
-        let label_alpha = animate_f32(
-            format!("nr_la_{}_{}", id, i),
-            if config.always_show_label || selected {
-                1.0
-            } else {
-                0.0
-            },
-            default_effects,
-        );
-        let indicator_w = Dp(animate_f32_from(
-            format!("nr_iw_{}_{}", id, i),
-            0.0,
-            if selected {
-                config.indicator_width.0
-            } else {
-                0.0
-            },
-            th.motion.fast_spatial,
-        ));
+        let indicator_w = indicator.width;
 
         let cb = item.on_click.clone();
         let nr_source: Rc<MutableInteractionSource> = item
@@ -213,7 +188,11 @@ pub fn NavigationRail(
                 let w = item_width.clone();
                 move |size| w.set_neq(size.x)
             })
-            .semantics(Semantics::new(Role::Tab).with_label(&item.label));
+            .semantics(
+                Semantics::new(Role::Tab)
+                    .with_label(&item.label)
+                    .with_selected(selected),
+            );
 
         item_m = apply_m3_clickable_without_indication(item_m, &nr_source, is_enabled, {
             let cb = cb.clone();
@@ -231,7 +210,8 @@ pub fn NavigationRail(
             )
             .width(indicator_w)
             .height(config.indicator_height)
-            .background(bg)
+            .background(config.indicator_color)
+            .alpha(indicator.alpha)
             .clip_rounded(config.item_radius);
 
         let dx = (Dp(measured_width) - config.indicator_width) / 2.0;
@@ -263,7 +243,7 @@ pub fn NavigationRail(
 
         item_views.push(
             Column(item_m).child((
-                Column(Modifier::new()).child((
+                Column(Modifier::new().translate(0.0, indicator.offset)).child((
                     Box(Modifier::new().size(Dp(24.0), Dp(24.0))).child((
                         Box(bg_m),
                         tint_content(item.icon, fg),
@@ -278,20 +258,17 @@ pub fn NavigationRail(
                         })
                         .unwrap_or(Box(Modifier::new())),
                 )),
-                Box(Modifier::new()
-                    .fill_max_width()
-                    .height(Dp(20.0 * label_alpha))
-                    .clip_rounded(Dp::ZERO))
-                .child(
-                    Column(Modifier::new()).child((
-                        Box(Modifier::new().fill_max_width().height(Dp(4.0))),
-                        Text(item.label)
-                            .color(fg_label)
-                            .size(th.typography.label_medium)
-                            .single_line()
-                            .modifier(Modifier::new().alpha(label_alpha)),
-                    )),
-                ),
+                Box(Modifier::new().height(indicator.gap)),
+                Text(item.label)
+                    .color(fg_label)
+                    .size(th.typography.label_medium)
+                    .line_height(Sp(16.0))
+                    .single_line()
+                    .modifier(
+                        Modifier::new()
+                            .translate(0.0, indicator.offset)
+                            .alpha(indicator.label_alpha),
+                    ),
             )),
         );
     }
@@ -332,7 +309,7 @@ fn wide_expanded_rail(
 ) -> View {
     let th = theme();
     let id = remember(|| NAVRAIL_COUNTER.fetch_add(1, Ordering::Relaxed));
-    let default_effects = AnimationSpec::spring_crit(40.0);
+    let default_effects = th.motion.default_effects;
     let width = Dp(config.width.0.clamp(220.0, 360.0));
 
     let top_children = rail_top_children(header, fab, Dp(16.0), false);
@@ -365,7 +342,11 @@ fn wide_expanded_rail(
             .fill_max_width()
             .min_height(Dp(56.0))
             .clip_rounded(Dp(28.0))
-            .semantics(Semantics::new(Role::Tab).with_label(&label));
+            .semantics(
+                Semantics::new(Role::Tab)
+                    .with_label(&label)
+                    .with_selected(selected),
+            );
         item_m =
             super::util::apply_m3_clickable(item_m, &wr_source, fg_icon, is_enabled, move || cb());
         let row_children: View = Row(Modifier::new()

@@ -103,6 +103,25 @@ fn dragging_a_drag_surface_does_not_scroll_the_parent() {
 }
 
 #[test]
+fn first_scroll_delta_is_only_the_distance_beyond_slop_in_both_directions() {
+    for travel in [-21.0, 21.0, -100.0, 100.0] {
+        let scrolled = Rc::new(RefCell::new(0.0));
+        let mut rt = ReposeRuntime::new();
+        rt.cache_frame(frame(vec![scroll_region(
+            1,
+            rect(0.0, 0.0, 400.0, 900.0),
+            scrolled.clone(),
+        )]));
+        let mut g = TouchGestureState::default();
+        g.touch_started(&mut rt, 0, (100.0, 400.0));
+        g.touch_moved(&mut rt, 0, (100.0, 400.0 + travel), 1.0);
+        let expected = travel.signum() * 18.0 - travel;
+        assert!((*scrolled.borrow() - expected).abs() < 0.001);
+        g.touch_ended(&mut rt, 0, (100.0, 400.0 + travel), false);
+    }
+}
+
+#[test]
 fn dragging_the_page_scrolls() {
     let scrolled = Rc::new(RefCell::new(0.0f32));
     let s = scrolled.clone();

@@ -82,11 +82,12 @@ fn start_horizontal_snap(
     snap_anim: Rc<RefCell<Option<AnimatedValue<f32>>>>,
     id: u64,
     target_offset: f32,
+    velocity: f32,
 ) {
     state.cancel_fling();
     let current = state.get();
     let mut anim = AnimatedValue::new(current, carousel_snap_spec());
-    anim.set_target(target_offset);
+    anim.set_target_with_velocity_value(target_offset, velocity);
     *snap_anim.borrow_mut() = Some(anim);
     let tick_snap = snap_anim.clone();
     let tick_state = state.clone();
@@ -193,8 +194,7 @@ where
         repose_core::animation_driver::register_tracked(
             key,
             Rc::new(RefCell::new(move || {
-                st.cancel_fling();
-                st.animate_scroll_to_item(target, 0.0);
+                st.animate_scroll_to_item_with_velocity(target, 0.0, offset_velocity);
                 false
             })),
         );
@@ -306,8 +306,7 @@ where
         repose_core::animation_driver::register_tracked(
             key,
             Rc::new(RefCell::new(move || {
-                st.cancel_fling();
-                st.animate_scroll_to_item(target, 0.0);
+                st.animate_scroll_to_item_with_velocity(target, 0.0, offset_velocity);
                 false
             })),
         );
@@ -1250,7 +1249,13 @@ where
             let offset_velocity = -average_velocity(&drag_first, drag_vel.get(), e.position.x);
             let target =
                 snap_target_index(current, &boundaries, offset_velocity, Dp(125.0).to_px().0);
-            start_horizontal_snap(state.clone(), snap_anim.clone(), id, boundaries[target]);
+            start_horizontal_snap(
+                state.clone(),
+                snap_anim.clone(),
+                id,
+                boundaries[target],
+                offset_velocity,
+            );
         }
     };
     let on_cancel = {

@@ -363,13 +363,9 @@ impl LazyAxis {
         self.offset.get() + self.overscroll.get()
     }
 
-    fn scroll_position(&self, reverse: bool) -> f32 {
+    fn scroll_position(&self, _reverse: bool) -> f32 {
         let max = (self.content.get() - self.viewport.get()).max(0.0);
-        if reverse {
-            max - self.paint_offset()
-        } else {
-            self.paint_offset()
-        }
+        self.paint_offset().clamp(0.0, max)
     }
 
     pub(crate) fn can_scroll_forward(&self, reverse: bool) -> bool {
@@ -615,7 +611,7 @@ impl LazyScrollCore {
     }
 
     pub(crate) fn set_item_metrics(&self, spacing_px: f32, uniform_px: f32) {
-        self.spacing_main.set(spacing_px.max(0.0));
+        self.spacing_main.set(spacing_px);
         self.uniform_main.set(uniform_px.max(0.0));
     }
 
@@ -672,6 +668,15 @@ impl LazyScrollCore {
     }
 
     pub(crate) fn animate_offset_to(&self, target_px: f32, content_px: f32) {
+        self.animate_offset_to_with_velocity(target_px, content_px, 0.0);
+    }
+
+    pub(crate) fn animate_offset_to_with_velocity(
+        &self,
+        target_px: f32,
+        content_px: f32,
+        velocity: f32,
+    ) {
         self.clear_anchor();
         let max = (content_px - self.axis.viewport.get()).max(0.0);
         let target = target_px.clamp(0.0, max);
@@ -679,7 +684,7 @@ impl LazyScrollCore {
             self.axis.offset.get(),
             repose_core::animation::AnimationSpec::spring_gentle(),
         );
-        anim.set_target(target);
+        anim.set_target_with_velocity_value(target, velocity);
         *self.anim.borrow_mut() = Some(anim);
         repose_core::request_frame();
     }
@@ -1119,11 +1124,23 @@ impl LazyColumnState {
     }
 
     pub fn animate_scroll_to_item(&self, index: usize, scroll_offset_px: f32) {
+        self.animate_scroll_to_item_with_velocity(index, scroll_offset_px, 0.0);
+    }
+
+    pub fn animate_scroll_to_item_with_velocity(
+        &self,
+        index: usize,
+        scroll_offset_px: f32,
+        velocity: f32,
+    ) {
         self.core.cancel_fling();
         self.core.pending_fling.set(0.0);
         if let Some(target) = self.scroll_target(index, scroll_offset_px) {
-            self.core
-                .animate_offset_to(target, self.core.axis.content.get());
+            self.core.animate_offset_to_with_velocity(
+                target,
+                self.core.axis.content.get(),
+                velocity,
+            );
             if self.measured_layout.get() {
                 self.pending_item_scroll
                     .set(Some((index, scroll_offset_px, true)));
@@ -1349,11 +1366,23 @@ impl LazyRowState {
     }
 
     pub fn animate_scroll_to_item(&self, index: usize, extra_offset_px: f32) {
+        self.animate_scroll_to_item_with_velocity(index, extra_offset_px, 0.0);
+    }
+
+    pub fn animate_scroll_to_item_with_velocity(
+        &self,
+        index: usize,
+        extra_offset_px: f32,
+        velocity: f32,
+    ) {
         self.core.cancel_fling();
         self.core.pending_fling.set(0.0);
         if let Some(left) = self.offset_for_index(index) {
-            self.core
-                .animate_offset_to(left + extra_offset_px, self.core.axis.content.get());
+            self.core.animate_offset_to_with_velocity(
+                left + extra_offset_px,
+                self.core.axis.content.get(),
+                velocity,
+            );
         }
     }
 }
@@ -1615,13 +1644,13 @@ mod tests {
         reversed.set_reverse_layout(true, 0.0);
         reversed.core.axis.offset.set(0.0);
         assert!(
-            !reversed.can_scroll_forward(),
-            "reversed list at the newest item cannot scroll forward"
+            reversed.can_scroll_forward(),
+            "reversed list at the newest item can scroll toward older items"
         );
-        assert!(reversed.can_scroll_backward());
-        reversed.core.axis.offset.set(3900.0);
-        assert!(reversed.can_scroll_forward());
         assert!(!reversed.can_scroll_backward());
+        reversed.core.axis.offset.set(3900.0);
+        assert!(!reversed.can_scroll_forward());
+        assert!(reversed.can_scroll_backward());
     }
 
     #[test]

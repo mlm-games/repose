@@ -79,7 +79,7 @@ pub fn animate_f32_snapping(
     animation_driver::touch(&anim_key);
     let should_set = {
         let last = last.borrow();
-        last.is_nan() || (*last - target).abs() > 1e-6
+        last.is_nan() || (*last - target).abs() > 1e-6 || (snap && anim.borrow().is_animating())
     };
     if should_set {
         *last.borrow_mut() = target;

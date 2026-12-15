@@ -475,8 +475,25 @@ fn search_content_enter_spec() -> AnimationSpec {
 fn search_content_exit_spec() -> AnimationSpec {
     AnimationSpec::tween(
         Duration::from_millis(100),
-        Easing::Custom(repose_core::animation::CubicBezier::new(0.2, 0.0, 0.0, 1.0)),
+        Easing::Custom(repose_core::animation::CubicBezier::new(0.0, 0.0, 0.0, 1.0)),
     )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum SearchMotion {
+    Standard,
+    Contained,
+    WithGap,
+}
+
+impl SearchMotion {
+    fn spec(self, expanded: bool, motion: MotionScheme) -> AnimationSpec {
+        match (self, expanded) {
+            (Self::Standard, true) => motion.slow_spatial,
+            (Self::Standard, false) | (Self::WithGap, true) => motion.default_spatial,
+            _ => motion.fast_spatial,
+        }
+    }
 }
 
 /// State for `SearchBar` -> manages expanded/collapsed progress, query text,
@@ -500,6 +517,7 @@ pub struct SearchBarState {
     content_key: String,
     anim_target: Cell<f32>,
     content_target: Cell<f32>,
+    motion: Cell<(SearchMotion, MotionScheme)>,
     overlay_focus: Rc<RefCell<Option<(u64, FocusRequester)>>>,
     restore_focus: Rc<RefCell<Option<FocusRequester>>>,
 }
@@ -545,6 +563,7 @@ impl SearchBarState {
             content_key: format!("search:{id}:content"),
             anim_target: Cell::new(0.0),
             content_target: Cell::new(0.0),
+            motion: Cell::new((SearchMotion::Standard, theme().motion)),
             overlay_focus: Rc::new(RefCell::new(None)),
             restore_focus: Rc::new(RefCell::new(None)),
         }
@@ -611,21 +630,37 @@ impl SearchBarState {
 
     pub fn expand(&self) {
         self.expanded.set_neq(true);
+        self.transition(true);
+    }
+
+    fn transition(&self, expanded: bool) {
+        let (variant, motion) = self.motion.get();
+        let target = if expanded { 1.0 } else { 0.0 };
         self.set_animation_target(
             &self.anim_key,
             &self.anim,
             &self.anim_signal,
             &self.anim_target,
-            1.0,
-            search_enter_spec(),
+            target,
+            variant.spec(expanded, motion),
         );
+        if variant == SearchMotion::Standard {
+            self.content_anim.borrow_mut().snap_to(target);
+            self.content_signal.set_neq(target);
+            self.content_target.set(target);
+            return;
+        }
         self.set_animation_target(
             &self.content_key,
             &self.content_anim,
             &self.content_signal,
             &self.content_target,
-            1.0,
-            search_content_enter_spec(),
+            target,
+            if expanded {
+                search_content_enter_spec()
+            } else {
+                search_content_exit_spec()
+            },
         );
     }
 
@@ -654,22 +689,7 @@ impl SearchBarState {
     pub fn collapse(&self) {
         self.expanded.set_neq(false);
         self.active.set_neq(false);
-        self.set_animation_target(
-            &self.content_key,
-            &self.content_anim,
-            &self.content_signal,
-            &self.content_target,
-            0.0,
-            search_content_exit_spec(),
-        );
-        self.set_animation_target(
-            &self.anim_key,
-            &self.anim,
-            &self.anim_signal,
-            &self.anim_target,
-            0.0,
-            search_exit_spec(),
-        );
+        self.transition(false);
         self.close_focus();
     }
 
@@ -679,23 +699,7 @@ impl SearchBarState {
 
     pub fn activate(&self) {
         self.active.set_neq(true);
-        self.expanded.set_neq(true);
-        self.set_animation_target(
-            &self.anim_key,
-            &self.anim,
-            &self.anim_signal,
-            &self.anim_target,
-            1.0,
-            search_enter_spec(),
-        );
-        self.set_animation_target(
-            &self.content_key,
-            &self.content_anim,
-            &self.content_signal,
-            &self.content_target,
-            1.0,
-            search_content_enter_spec(),
-        );
+        self.expand();
     }
 
     pub fn deactivate(&self) {
@@ -1061,17 +1065,15 @@ pub fn SearchBarWithContent(
         search_exit_spec()
     };
     let insets = config.window_insets;
-    let width_target = if expanded {
-        config.expanded_width.0
-    } else {
-        config.collapsed_width.0
-    };
-    let width = animate_search_value(
-        format!("{animation_identity}:width"),
-        width_target,
-        width_target,
+    let target = if expanded { 1.0 } else { 0.0 };
+    let content_alpha = animate_search_value(
+        format!("{animation_identity}:progress"),
+        target,
+        target,
         anim_spec,
     );
+    let width = config.collapsed_width.0
+        + (config.expanded_width.0 - config.collapsed_width.0) * content_alpha;
 
     let bar_bg = if expanded {
         config.colors.active_container_color
@@ -1106,18 +1108,6 @@ pub fn SearchBarWithContent(
         .clip_rounded(shape);
 
     bar_m = apply_tonal_elevation(bar_m, config.tonal_elevation, bar_bg);
-
-    // Content fades with separate alpha so content can fade before collapse
-    let content_alpha = animate_search_value(
-        format!("{animation_identity}:content-alpha"),
-        if expanded { 1.0 } else { 0.0 },
-        if expanded { 1.0 } else { 0.0 },
-        if expanded {
-            search_content_enter_spec()
-        } else {
-            search_content_exit_spec()
-        },
-    );
 
     let mut bar_children: Vec<View> = Vec::new();
     if let Some(icon) = leading_icon {
@@ -1188,13 +1178,9 @@ pub fn DockedSearchBar(
     let active = expanded;
     let colors = config.colors;
 
-    let content_target = if expanded {
-        get_window_container_height() * 2.0 / 3.0
-    } else {
-        0.0
-    };
-    let content_height = animate_search_value(
-        format!("{animation_identity}:height"),
+    let content_target = if expanded { 1.0 } else { 0.0 };
+    let content_alpha = animate_search_value(
+        format!("{animation_identity}:progress"),
         content_target,
         content_target,
         if expanded {
@@ -1203,16 +1189,7 @@ pub fn DockedSearchBar(
             search_exit_spec()
         },
     );
-    let content_alpha = animate_search_value(
-        format!("{animation_identity}:alpha"),
-        if expanded { 1.0 } else { 0.0 },
-        if expanded { 1.0 } else { 0.0 },
-        if expanded {
-            search_content_enter_spec()
-        } else {
-            search_content_exit_spec()
-        },
-    );
+    let content_height = get_window_container_height() * 2.0 / 3.0 * content_alpha;
     let bar_bg = if active {
         colors.active_container_color
     } else {
@@ -1463,6 +1440,14 @@ fn expanded_full_screen_search_bar(
     let overlay = ambient_overlay();
     // Mark as full-screen so AppBarWithSearch can hide the collapsed bar
     state.expands_to_full_screen.set_neq(true);
+    state.motion.set((
+        if contained {
+            SearchMotion::Contained
+        } else {
+            SearchMotion::Standard
+        },
+        theme().motion,
+    ));
 
     let overlay_instance = remember(unique_component_id);
     let efs_id = format!("{}_{}", state.key("expanded-full"), overlay_instance);
@@ -1773,6 +1758,14 @@ fn expanded_docked_search_bar(
     let overlay = ambient_overlay();
     // Docked search bar does NOT expand to full-screen
     state.expands_to_full_screen.set_neq(false);
+    state.motion.set((
+        if with_gap {
+            SearchMotion::WithGap
+        } else {
+            SearchMotion::Standard
+        },
+        theme().motion,
+    ));
 
     let overlay_instance = remember(unique_component_id);
     let variant = if with_gap { "gap" } else { "plain" };
@@ -1893,10 +1886,22 @@ fn expanded_docked_search_bar(
                             .shadow(config.shadow_elevation, Dp::ZERO))
                         .child(inp);
 
-                        if state.is_expanded() && alpha > 0.1 {
+                        let shown = state.target_expanded() && alpha > 0.1;
+                        let (variant, motion) = state.motion.get();
+                        let slide = repose_ui::anim::animate_f32_from(
+                            state.key("gap-slide"),
+                            0.0,
+                            if shown { 1.0 } else { 0.0 },
+                            variant.spec(shown, motion),
+                        );
+                        let height = remember_mutable_with_key(state.key("gap-height"), || 0.0f32);
+                        if shown || (slide > 0.0 && c_alpha > 0.0) {
                             let gap = config.dropdown_gap_size;
+                            let shift = Dp(*height.get() * (slide - 1.0) * 0.5).to_px().0;
                             let dropdown = Box(Modifier::new()
                                 .fill_max_width()
+                                .on_size_changed(move |size| height.set_neq(size.y))
+                                .translate(0.0, shift)
                                 .fit_content_height(Dp((upper - gap.0).max(0.0)))
                                 .min_height(Dp((lower - gap.0).max(0.0)))
                                 .alpha(c_alpha)
@@ -2170,7 +2175,7 @@ pub fn AppBarWithSearch(
             .child(collapsed_bar),
         );
         if let Some(acts) = actions {
-            children.push(Spacer());
+            children.push(Spacer().modifier(Modifier::new().weight(1.0)));
             for a in acts {
                 children.push(with_content_color(
                     config.colors.action_icon_content_color,

@@ -83,8 +83,8 @@ fn fab_impl(icon: View, on_click: impl Fn() + 'static, config: FABConfig) -> Vie
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: config.content_color.with_alpha_f32(0.12),
-            disabled: th.on_surface.with_alpha_f32(0.12),
+            dragged: Color::TRANSPARENT,
+            disabled: Color::TRANSPARENT,
         })
         .state_elevation(elev)
         .clip_rounded(config.shape_radius)
@@ -218,8 +218,8 @@ fn extended_fab_impl(
             hovered: Color::TRANSPARENT,
             focused: Color::TRANSPARENT,
             pressed: Color::TRANSPARENT,
-            dragged: config.content_color.with_alpha_f32(0.16),
-            disabled: theme().on_surface.with_alpha_f32(0.12),
+            dragged: Color::TRANSPARENT,
+            disabled: Color::TRANSPARENT,
         })
         .state_elevation(elev)
         .clip_rounded(config.shape_radius)

@@ -478,29 +478,58 @@ impl Default for TextFieldMetrics {
 }
 
 impl TextFieldMetrics {
+    pub fn line_height_for_font(
+        font_px: f32,
+        requested: f32,
+        family: Option<&str>,
+        weight: u16,
+    ) -> f32 {
+        let (ascent, descent) = repose_text::primary_font_vertical_metrics(family, weight, font_px);
+        requested
+            .max(ascent.ceil() + descent.ceil())
+            .max(font_px)
+            .ceil()
+    }
+
+    pub(crate) fn line_dimensions(
+        size: Sp,
+        height: Sp,
+        family: Option<&str>,
+        weight: u16,
+        to_px: &dyn Fn(Sp) -> f32,
+    ) -> (f32, f32) {
+        let font_px = to_px(if size.0 > 0.0 { size } else { TF_FONT_SP });
+        let requested = if height.0 > 0.0 {
+            to_px(height)
+        } else if size.0 > 0.0 {
+            font_px
+        } else {
+            to_px(Sp(24.0))
+        };
+        (
+            font_px,
+            Self::line_height_for_font(font_px, requested, family, weight),
+        )
+    }
+
     pub(crate) fn from_config(config: &TextInputConfig) -> Self {
         let style = config.text_style.clone().unwrap_or_default();
-        let font_px = if style.font_size == Sp::ZERO {
-            TF_FONT_SP.to_px().0
-        } else {
-            style.font_size.to_px().0
-        };
+        let font_weight = style.font_weight.unwrap_or(400);
+        let (font_px, line_height_px) = Self::line_dimensions(
+            style.font_size,
+            style.line_height,
+            style.font_family,
+            font_weight,
+            &|sp| sp.to_px().0,
+        );
         Self {
             font_px,
             font_family: style.font_family,
-            font_weight: style.font_weight.unwrap_or(400),
+            font_weight,
             font_style: style.font_style.unwrap_or(0),
             letter_spacing_px: style.letter_spacing.to_px().0,
             font_variation_settings: style.font_variation_settings.clone(),
-            line_height_px: if style.line_height == Sp::ZERO {
-                if style.font_size == Sp::ZERO {
-                    Sp(24.0).to_px().0
-                } else {
-                    font_px
-                }
-            } else {
-                style.line_height.to_px().0
-            },
+            line_height_px,
         }
     }
 
@@ -2479,7 +2508,12 @@ pub fn layout_text_area(
             font_style,
             letter_spacing_px: letter_spacing,
             font_variation_settings: font_variation_settings.map(str::to_string),
-            line_height_px: font_px,
+            line_height_px: TextFieldMetrics::line_height_for_font(
+                font_px,
+                font_px,
+                None,
+                font_weight,
+            ),
             ..TextFieldMetrics::default()
         },
     )
@@ -2533,7 +2567,7 @@ pub fn caret_xy_for_byte(
         byte,
         &TextFieldMetrics {
             font_px,
-            line_height_px: font_px,
+            line_height_px: TextFieldMetrics::line_height_for_font(font_px, font_px, None, 400),
             ..TextFieldMetrics::default()
         },
     )
@@ -2586,7 +2620,7 @@ pub fn index_for_xy_bytes(text: &str, font_px: f32, wrap_w_px: f32, x_px: f32, y
         y_px,
         &TextFieldMetrics {
             font_px,
-            line_height_px: font_px,
+            line_height_px: TextFieldMetrics::line_height_for_font(font_px, font_px, None, 400),
             ..TextFieldMetrics::default()
         },
     )
@@ -2628,7 +2662,7 @@ pub fn move_caret_vertical(
         preferred_x,
         &TextFieldMetrics {
             font_px,
-            line_height_px: font_px,
+            line_height_px: TextFieldMetrics::line_height_for_font(font_px, font_px, None, 400),
             ..TextFieldMetrics::default()
         },
     )
@@ -2673,7 +2707,7 @@ pub fn line_home_end(
         to_end,
         &TextFieldMetrics {
             font_px,
-            line_height_px: font_px,
+            line_height_px: TextFieldMetrics::line_height_for_font(font_px, font_px, None, 400),
             ..TextFieldMetrics::default()
         },
     )
@@ -2783,24 +2817,8 @@ pub(crate) fn paint_text_field(
     let ts = text_input.text_style.clone().unwrap_or_default();
     let metrics = TextFieldMetrics::from_config(text_input);
     let font_val = metrics.font_px;
-    let line_h = if text_input.multiline {
-        metrics.line_height_px
-    } else {
-        font_val
-    };
-    let mut rect = rect;
-    if text_input.multiline && text_input.center_content_vertically {
-        let (ascent, descent) = repose_text::primary_font_vertical_metrics(
-            metrics.font_family,
-            metrics.font_weight,
-            font_val,
-        );
-        let glyph_box = (ascent + descent).max(line_h);
-        if rect.h < glyph_box {
-            rect.h = glyph_box;
-        }
-    }
-    let text_off_y = (rect.h - line_h.max(font_val)) / 2.0;
+    let line_h = metrics.line_height_px;
+    let text_off_y = (rect.h - line_h) / 2.0;
     let hint_align_factor = if text_input.value.is_empty() && !is_focused {
         match ts.text_align {
             repose_core::TextAlign::Center => 0.5,
@@ -2910,7 +2928,7 @@ pub(crate) fn paint_text_field(
                         x: rect.x + vis_x,
                         y: rect.y + text_off_y,
                         w: (vis_ex - vis_x).max(0.0),
-                        h: line_h.max(font_val),
+                        h: line_h,
                     },
                     brush: Brush::Solid(selection),
                     radius: [Px::ZERO; 4],
@@ -2951,7 +2969,7 @@ pub(crate) fn paint_text_field(
                     .copied()
                     .unwrap_or(sx)
                     - st.scroll_offset;
-                let y = rect.y + text_off_y + line_h.max(font_val) - Dp(2.0).to_px().0;
+                let y = rect.y + text_off_y + line_h - Dp(2.0).to_px().0;
                 scene.nodes.push(SceneNode::Rect {
                     rect: repose_core::Rect {
                         x: rect.x + (sx + align_x).max(0.0),
@@ -3041,13 +3059,12 @@ pub(crate) fn paint_text_field(
                     .copied()
                     .unwrap_or(0.0)
                     - st.scroll_offset;
-                let cursor_y = rect.y + text_off_y + (line_h.max(font_val) - font_val) / 2.0;
                 scene.nodes.push(SceneNode::Rect {
                     rect: repose_core::Rect {
                         x: rect.x + (cx + align_x).max(0.0),
-                        y: cursor_y,
+                        y: rect.y + text_off_y,
                         w: Dp(1.0).to_px().0,
-                        h: font_val,
+                        h: line_h,
                     },
                     brush: Brush::Solid(cursor_color),
                     radius: [Px::ZERO; 4],
@@ -3065,8 +3082,7 @@ pub(crate) fn paint_text_field(
             };
             let layout = layout_text_area_with_metrics(&render_text, rect.w.max(1.0), &metrics);
             let lh = layout.line_h_px;
-            let max_line_count = text_input.max_lines.unwrap_or(usize::MAX);
-            let visible_line_count = layout.ranges.len().min(max_line_count);
+            let visible_line_count = layout.ranges.len();
             let line_step = if lh.is_finite() && lh > 0.0 { lh } else { 1.0 };
             let first_visible_line = ((((st.scroll_offset_y - 1.0) / line_step).floor().max(0.0)
                 as usize)
@@ -3294,9 +3310,9 @@ pub(crate) fn paint_text_field(
                 scene.nodes.push(SceneNode::Rect {
                     rect: repose_core::Rect {
                         x: draw_x,
-                        y: draw_y + (lh - font_val) / 2.0,
+                        y: draw_y,
                         w: Dp(1.0).to_px().0,
-                        h: font_val,
+                        h: lh,
                     },
                     brush: Brush::Solid(cursor_color),
                     radius: [Px::ZERO; 4],
@@ -3424,6 +3440,12 @@ pub(crate) fn paint_text_field(
 
     // Fire on_text_layout callback with computed layout info
     if let Some(ref cb) = text_input.on_text_layout {
+        let (ascent, descent) = repose_text::primary_font_vertical_metrics(
+            metrics.font_family,
+            metrics.font_weight,
+            font_val,
+        );
+        let baseline = ascent.round() + ((line_h - ascent.round() - descent.round()) * 0.5).floor();
         let (
             line_count,
             content_w,
@@ -3433,15 +3455,13 @@ pub(crate) fn paint_text_field(
             did_overflow_w,
             did_overflow_h,
             lines,
-        ) = if let Some(state_rc) = state {
-            let st = state_rc.borrow();
-            let display = if st.text.is_empty() {
+        ) = {
+            let st = state.map(|s| s.borrow());
+            let value = st.as_ref().map_or(&text_input.value, |st| &st.text);
+            let display = if value.is_empty() {
                 hint_line(text_input, &metrics, font_val, rect.w)
-            } else if let Some(ref vt) = text_input.visual_transformation {
-                let annotated = repose_core::AnnotatedString::new(st.text.clone(), vec![]);
-                vt.filter(&annotated).text.text
             } else {
-                st.text.clone()
+                rendered_by_vt(value)
             };
             if text_input.multiline {
                 let l = layout_text_area_with_metrics(&display, rect.w.max(1.0), &metrics);
@@ -3462,7 +3482,7 @@ pub(crate) fn paint_text_field(
                             start: s,
                             end: e,
                             top,
-                            baseline: top + l.line_h_px * 0.8,
+                            baseline: top + baseline,
                             bottom,
                             left: 0.0,
                             right: line_w,
@@ -3477,8 +3497,7 @@ pub(crate) fn paint_text_field(
                 let m = measure_text(&display, font_val, metrics.measure_config());
                 let w = m.content_width();
                 let top = 0.0;
-                let bottom = line_h.max(font_val);
-                let baseline = bottom * 0.8;
+                let bottom = line_h;
                 let line_info = TextLineInfo {
                     start: 0,
                     end: display.len(),
@@ -3500,8 +3519,6 @@ pub(crate) fn paint_text_field(
                     vec![line_info],
                 )
             }
-        } else {
-            (0, 0.0, 0.0, 0.0, 0.0, false, false, vec![])
         };
         cb(&repose_core::TextLayoutResult {
             line_count,

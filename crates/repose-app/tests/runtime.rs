@@ -183,6 +183,112 @@ fn button_frame(
 }
 
 #[test]
+fn button_chords_keep_one_capture_and_release_each_button_once() {
+    use PointerButton::{Primary, Secondary, Tertiary};
+    use repose_core::input::{PointerEvent, PointerEventKind};
+    let mut rt = ReposeRuntime::new();
+    let mut frame = button_frame(BTN_ID, Some(Rc::new(|| {})), None, None);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let events = log.clone();
+    let record = Rc::new(move |event: PointerEvent| match event.event {
+        PointerEventKind::Down(b) => events.borrow_mut().push((b, true)),
+        PointerEventKind::Up(b) => events.borrow_mut().push((b, false)),
+        _ => panic!("unexpected event {:?}", event.event),
+    });
+    let hit = &mut frame.hit_regions[0];
+    hit.on_pointer_down = Some(record.clone());
+    hit.on_pointer_up = Some(record.clone());
+    hit.on_pointer_cancel = Some(record);
+    rt.cache_frame(frame);
+    let pos = Vec2 { x: 10.0, y: 10.0 };
+    rt.handle_pointer_press(pos, Primary);
+    rt.handle_pointer_press(pos, Secondary);
+    rt.handle_pointer_press(pos, Secondary);
+    rt.handle_pointer_release(pos, Tertiary);
+    assert!(rt.sched.mouse_primary && rt.sched.mouse_secondary);
+    assert_eq!(
+        rt.handle_pointer_release(pos, Primary).clicked_id,
+        Some(BTN_ID)
+    );
+    assert_eq!(rt.capture_id, Some(BTN_ID));
+    assert!(rt.pressed_ids.contains(&BTN_ID));
+    assert!(!rt.sched.mouse_primary && rt.sched.mouse_secondary);
+    assert_eq!(rt.handle_pointer_release(pos, Secondary).clicked_id, None);
+    assert!(rt.capture_id.is_none() && rt.pressed_ids.is_empty());
+    assert_eq!(
+        &*log.borrow(),
+        &[
+            (Primary, true),
+            (Secondary, true),
+            (Primary, false),
+            (Secondary, false)
+        ]
+    );
+}
+
+#[test]
+fn mouse_and_touch_own_their_taps_even_with_the_same_pointer_id() {
+    let mut rt = ReposeRuntime::new();
+    let clicks = Rc::new(RefCell::new(0));
+    let c = clicks.clone();
+    rt.cache_frame(button_frame(
+        BTN_ID,
+        Some(Rc::new(move || *c.borrow_mut() += 1)),
+        None,
+        None,
+    ));
+    let pos = Vec2 { x: 10.0, y: 10.0 };
+    let far = Vec2 { x: 80.0, y: 10.0 };
+    for drag in [None, Some(0)] {
+        let tap = if drag.is_some() { None } else { Some(0) };
+        rt.handle_touch_press(tap, pos, PointerButton::Primary);
+        rt.handle_touch_press(drag, pos, PointerButton::Primary);
+        rt.handle_touch_move(drag, far);
+        rt.handle_touch_move(drag, pos);
+        let up = rt.handle_touch_release(drag, pos, PointerButton::Primary);
+        assert_eq!(up.clicked_id, None);
+        assert!(rt.pressed_ids.contains(&BTN_ID));
+        let up = rt.handle_touch_release(tap, pos, PointerButton::Primary);
+        assert_eq!(up.clicked_id, Some(BTN_ID));
+        assert!(rt.pressed_ids.is_empty());
+    }
+    assert_eq!(*clicks.borrow(), 2);
+}
+
+#[test]
+fn delayed_clicks_are_independent_of_other_widgets_and_secondary_buttons() {
+    let mut rt = ReposeRuntime::new();
+    let clicks = Rc::new(RefCell::new(Vec::new()));
+    let make = |id| {
+        let log = clicks.clone();
+        button_frame(
+            id,
+            Some(Rc::new(move || log.borrow_mut().push(id))),
+            Some(Rc::new(|| panic!("unexpected double click"))),
+            None,
+        )
+    };
+    let mut frame = make(1);
+    let mut other = make(2);
+    other.hit_regions[0].rect.x = 200.0;
+    frame.hit_regions.extend(other.hit_regions);
+    rt.cache_frame(frame);
+    let pos = Vec2 { x: 10.0, y: 10.0 };
+    rt.handle_pointer_press(pos, PointerButton::Primary);
+    rt.handle_pointer_release(pos, PointerButton::Primary);
+    std::thread::sleep(web_time::Duration::from_millis(50));
+    rt.handle_pointer_press(pos, PointerButton::Secondary);
+    rt.handle_pointer_release(pos, PointerButton::Secondary);
+    let other = Vec2 { x: 210.0, y: 10.0 };
+    rt.handle_pointer_press(other, PointerButton::Primary);
+    rt.handle_pointer_release(other, PointerButton::Primary);
+    assert!(clicks.borrow().is_empty());
+    std::thread::sleep(web_time::Duration::from_millis(350));
+    rt.poll_gesture_timers();
+    assert_eq!(&*clicks.borrow(), &[1, 2]);
+}
+
+#[test]
 fn combined_clickable_delays_single_click_when_double_configured() {
     let mut rt = ReposeRuntime::new();
     let clicks = Rc::new(RefCell::new(0u32));
@@ -328,8 +434,8 @@ fn drag_past_slop_does_not_fire_click() {
 }
 
 #[test]
-fn drag_past_slop_cancels_click() {
-    for drag in [25.0f32, 60.0, 90.0] {
+fn drag_inside_bounds_clicks_beyond_slop() {
+    for drag in [25.0f32, 60.0, 80.0] {
         let mut rt = ReposeRuntime::new();
         let clicks = Rc::new(RefCell::new(0u32));
         let c = clicks.clone();
@@ -340,9 +446,8 @@ fn drag_past_slop_cancels_click() {
             None,
         ));
         let start = Vec2 { x: 10.0, y: 10.0 };
-        // Stay inside the 100x50 hit region so only slop can cancel the tap.
         let end = Vec2 {
-            x: 10.0 + drag.min(80.0),
+            x: 10.0 + drag,
             y: 10.0,
         };
         rt.handle_pointer_press(start, PointerButton::Primary);
@@ -351,16 +456,32 @@ fn drag_past_slop_cancels_click() {
         rt.poll_gesture_timers();
         std::thread::sleep(web_time::Duration::from_millis(350));
         rt.poll_gesture_timers();
-        assert_eq!(*clicks.borrow(), 0, "a {drag}px drag must not click");
-        assert_eq!(result.clicked_id, None);
-        assert!(!result.needs_a11y_announce);
+        assert_eq!(*clicks.borrow(), 1, "a {drag}px drag inside bounds still clicks");
+        assert_eq!(result.clicked_id, Some(BTN_ID));
     }
+    let mut rt = ReposeRuntime::new();
+    let clicks = Rc::new(RefCell::new(0u32));
+    let c = clicks.clone();
+    rt.cache_frame(button_frame(
+        BTN_ID,
+        Some(Rc::new(move || *c.borrow_mut() += 1)),
+        None,
+        None,
+    ));
+    let start = Vec2 { x: 10.0, y: 10.0 };
+    let end = Vec2 { x: 140.0, y: 10.0 };
+    rt.handle_pointer_press(start, PointerButton::Primary);
+    rt.handle_pointer_move(end);
+    let result = rt.handle_pointer_release(end, PointerButton::Primary);
+    assert_eq!(*clicks.borrow(), 0, "leaving the bounds cancels the tap");
+    assert_eq!(result.clicked_id, None);
+    assert!(!result.needs_a11y_announce);
 }
 
-/// Compose requires the two taps of a double tap to land within touch slop of
-/// each other; taps far apart are two independent taps.
+/// Compose's clickable node gates the second tap on timing only, not on
+/// distance from the first tap.
 #[test]
-fn double_tap_beyond_slop_is_not_a_double_tap() {
+fn double_tap_beyond_slop_is_a_double_tap() {
     let mut rt = ReposeRuntime::new();
     let clicks = Rc::new(RefCell::new(0u32));
     let doubles = Rc::new(RefCell::new(0u32));
@@ -382,14 +503,14 @@ fn double_tap_beyond_slop_is_not_a_double_tap() {
     rt.poll_gesture_timers();
     std::thread::sleep(web_time::Duration::from_millis(350));
     rt.poll_gesture_timers();
-    assert_eq!(*doubles.borrow(), 0, "taps 80px apart are not a double tap");
-    assert_eq!(*clicks.borrow(), 2, "each distant tap is its own click");
+    assert_eq!(*doubles.borrow(), 1, "taps 80px apart still form a double tap");
+    assert_eq!(*clicks.borrow(), 0, "the double tap replaces both single clicks");
 }
 
-/// A drag that ends on the element must not be able to manufacture a double
-/// tap, even when both halves fall inside the timing window.
+/// Drags that stay inside the bounds do not cancel the tap in Compose, so
+/// two of them inside the timing window compose into a double tap.
 #[test]
-fn dragging_twice_is_not_a_double_tap() {
+fn dragging_twice_inside_bounds_is_a_double_tap() {
     let mut rt = ReposeRuntime::new();
     let clicks = Rc::new(RefCell::new(0u32));
     let doubles = Rc::new(RefCell::new(0u32));
@@ -413,10 +534,10 @@ fn dragging_twice_is_not_a_double_tap() {
     rt.poll_gesture_timers();
     assert_eq!(
         *doubles.borrow(),
-        0,
-        "drags must not compose into a double tap"
+        1,
+        "in-bounds drags compose into a double tap like plain taps"
     );
-    assert_eq!(*clicks.borrow(), 0, "drags must not click either");
+    assert_eq!(*clicks.borrow(), 0, "the double tap replaces both single clicks");
 }
 
 #[test]
@@ -494,6 +615,30 @@ fn stale_capture_dispatches_one_cancel_before_pruning() {
     rt.handle_pointer_move(pos);
     rt.handle_pointer_release(pos, PointerButton::Primary);
     assert_eq!(*cancels.borrow(), 1);
+}
+
+#[test]
+fn removing_a_captured_child_cancels_its_surviving_parent_too() {
+    let mut rt = ReposeRuntime::new();
+    let cancels = Rc::new(RefCell::new(0));
+    let counter = cancels.clone();
+    let mut parent = button_frame(1, None, None, None);
+    parent.hit_regions[0].on_pointer_cancel = Some(Rc::new(move |_| *counter.borrow_mut() += 1));
+    parent.hit_regions[0].on_pointer_up = Some(Rc::new(|_| panic!("up after cancel")));
+    let mut both = parent.clone();
+    let mut child = button_frame(2, None, None, None);
+    child.hit_regions[0].parent = Some(1);
+    child.hit_regions[0].z_index = 1.0;
+    both.hit_regions.extend(child.hit_regions);
+    rt.cache_frame(both);
+    let pos = Vec2 { x: 10.0, y: 10.0 };
+    rt.handle_pointer_press(pos, PointerButton::Primary);
+    rt.handle_touch_press(Some(4), pos, PointerButton::Primary);
+    rt.cache_frame(parent);
+    rt.handle_touch_release(Some(4), pos, PointerButton::Primary);
+    rt.handle_pointer_release(pos, PointerButton::Primary);
+    assert_eq!(*cancels.borrow(), 2);
+    assert!(rt.pressed_ids.is_empty());
 }
 
 #[test]

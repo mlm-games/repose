@@ -148,13 +148,8 @@ pub fn SegmentedButton(
                     .justify_content(JustifyContent::CENTER)
                     .padding_values(config.content_padding);
 
-                let content_modifier = apply_m3_clickable(
-                    content_modifier,
-                    &seg_source,
-                    theme().on_surface,
-                    is_enabled,
-                    move || cb(),
-                );
+                let content_modifier =
+                    apply_m3_clickable(content_modifier, &seg_source, fg, is_enabled, move || cb());
 
                 let check_view = Box(Modifier::new()
                     .size(Dp(18.0), Dp(18.0))
@@ -223,18 +218,20 @@ pub fn SegmentedButton(
                     if rtl { -v } else { v }
                 };
                 Row(Modifier::new().flex_grow(1.0).fill_max_height()).child((
-                    Row(content_modifier.translate(label_offset_px, 0.0)).child((
+                    Row(content_modifier).child((
                         icon_view,
                         Box(Modifier::new().width(Dp(8.0))),
-                        Text(seg.label)
-                            .color(fg)
-                            .size(th.typography.label_large)
-                            .single_line(),
+                        Box(Modifier::new().translate(label_offset_px, 0.0)).child(
+                            Text(seg.label)
+                                .color(fg)
+                                .size(th.typography.label_large)
+                                .single_line(),
+                        ),
                     )),
                     if i < count - 1 {
                         Box(Modifier::new().width(Dp(1.0)).fill_max_height().background(
                             if is_enabled {
-                                th.outline
+                                config.border_color
                             } else {
                                 th.outline.with_alpha_f32(0.12)
                             },

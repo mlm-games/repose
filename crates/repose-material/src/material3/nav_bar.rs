@@ -3,11 +3,10 @@
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use repose_core::animation::AnimationSpec;
 use repose_core::*;
 use repose_ui::{
     Box, Column, Row, Text, TextStyle, ViewExt,
-    anim::{animate_color, animate_f32, animate_f32_from},
+    anim::{animate_color, animate_f32},
     tint_content,
 };
 
@@ -17,6 +16,40 @@ use super::util::apply_m3_clickable_without_indication;
 use super::*;
 
 static NAVBAR_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub(super) struct NavigationIndicator {
+    pub width: Dp,
+    pub alpha: f32,
+    pub label_alpha: f32,
+    pub offset: f32,
+    pub gap: Dp,
+}
+
+pub(super) fn navigation_indicator(
+    key: &str,
+    selected: bool,
+    show_label: bool,
+    width: Dp,
+    height: Dp,
+) -> NavigationIndicator {
+    let motion = theme().motion;
+    let target = if selected { 1.0 } else { 0.0 };
+    let alpha = animate_f32(format!("{key}:alpha"), target, motion.default_effects).clamp(0.0, 1.0);
+    let size = animate_f32(format!("{key}:size"), target, motion.fast_spatial).max(0.0);
+    let gap = (height - Dp(24.0)) * 0.5 + Dp(4.0);
+    let offset = if show_label {
+        0.0
+    } else {
+        (gap + Sp(16.0).to_dp()).to_px().0 * 0.5 * (1.0 - size)
+    };
+    NavigationIndicator {
+        width: width * size,
+        alpha,
+        label_alpha: if show_label { 1.0 } else { alpha },
+        offset,
+        gap,
+    }
+}
 
 /// Configuration for [`NavigationBar`].
 #[derive(Clone, Debug)]
@@ -123,7 +156,7 @@ pub fn NavigationBar(
                 .map(|(i, item)| {
                     let selected = i == selected_index;
                     let is_enabled = item.enabled;
-                    let default_effects = AnimationSpec::spring_crit(40.0);
+                    let default_effects = th.motion.default_effects;
                     let disabled_icon = config.unselected_icon_color.with_alpha_f32(0.38);
                     let disabled_text = config.unselected_text_color.with_alpha_f32(0.38);
                     let icon_target = if !is_enabled {
@@ -144,33 +177,20 @@ pub fn NavigationBar(
                         animate_color(format!("nb_fi_{}_{}", id, i), icon_target, default_effects);
                     let fg_label =
                         animate_color(format!("nb_fl_{}_{}", id, i), label_target, default_effects);
-                    let label_alpha = animate_f32(
-                        format!("nb_la_{}_{}", id, i),
-                        if config.always_show_label || selected {
-                            1.0
-                        } else {
-                            0.0
-                        },
-                        default_effects,
+                    let indicator = navigation_indicator(
+                        &format!("nb_{id}_{i}"),
+                        selected,
+                        config.always_show_label,
+                        config.indicator_width,
+                        config.indicator_height,
                     );
-                    let bg_alpha = animate_f32(
-                        format!("nb_bg_{}_{}", id, i),
-                        if selected { 1.0 } else { 0.0 },
-                        default_effects,
+                    let indicator_w = indicator.width;
+                    let indicator_bg = config.indicator_color.with_alpha_f32(
+                        indicator.alpha
+                            * config.indicator_opacity
+                            * config.indicator_color.3 as f32
+                            / 255.0,
                     );
-                    let indicator_w = Dp(animate_f32_from(
-                        format!("nb_iw_{}_{}", id, i),
-                        0.0,
-                        if selected {
-                            config.indicator_width.0
-                        } else {
-                            0.0
-                        },
-                        th.motion.fast_spatial,
-                    ));
-                    let indicator_bg = config
-                        .indicator_color
-                        .with_alpha_f32(bg_alpha * config.indicator_opacity);
                     let cb = item.on_click.clone();
                     let nb_source: Rc<MutableInteractionSource> = item
                         .interaction_source
@@ -186,14 +206,18 @@ pub fn NavigationBar(
                     let item_width =
                         remember_mutable_with_key(format!("nb_w_{}_{}", id, i), || 0.0f32);
                     let mut item_m = Modifier::new()
-                        .flex_grow(1.0)
+                        .weight(1.0)
                         .fill_max_height()
                         .propagate_min_constraints(true)
                         .on_size_changed({
                             let w = item_width.clone();
                             move |size| w.set_neq(size.x)
                         })
-                        .semantics(Semantics::new(Role::Tab).with_label(&item.label));
+                        .semantics(
+                            Semantics::new(Role::Tab)
+                                .with_label(&item.label)
+                                .with_selected(selected),
+                        );
 
                     item_m =
                         apply_m3_clickable_without_indication(item_m, &nb_source, is_enabled, {
@@ -217,7 +241,7 @@ pub fn NavigationBar(
                         .clip_rounded(config.indicator_radius)
                         .interaction_source(&nb_source)
                         .indication(ripple(RippleConfig {
-                            color: Some(theme().on_surface_variant),
+                            color: Some(config.content_color),
                             bounded: true,
                             press_offset: if measured_width > 0.0 {
                                 Some(Vec2 {
@@ -246,7 +270,7 @@ pub fn NavigationBar(
                             hovered: Color::TRANSPARENT,
                             focused: Color::TRANSPARENT,
                             pressed: Color::TRANSPARENT,
-                            dragged: th.on_surface.with_alpha_f32(0.12),
+                            dragged: Color::TRANSPARENT,
                             disabled: Color::TRANSPARENT,
                         });
 
@@ -254,12 +278,14 @@ pub fn NavigationBar(
                         Column(
                             Modifier::new()
                                 .fill_max_size()
+                                .translate(0.0, indicator.offset)
                                 .align_items(AlignItems::CENTER)
                                 .justify_content(JustifyContent::CENTER),
                         )
                         .child((
                             Column(
                                 Modifier::new()
+                                    .size(Dp(24.0), Dp(24.0))
                                     .align_items(AlignItems::CENTER)
                                     .justify_content(JustifyContent::CENTER),
                             )
@@ -268,19 +294,13 @@ pub fn NavigationBar(
                                 tint_content(item.icon, fg_icon),
                                 Box(pill_m),
                             )),
-                            Box(Modifier::new()
-                                .height(Dp(24.0 * label_alpha))
-                                .clip_rounded(Dp::ZERO))
-                            .child(
-                                Column(Modifier::new()).child((
-                                    Box(Modifier::new().height(Dp(8.0))),
-                                    Text(item.label)
-                                        .color(fg_label)
-                                        .size(th.typography.label_medium)
-                                        .single_line()
-                                        .modifier(Modifier::new().alpha(label_alpha)),
-                                )),
-                            ),
+                            Box(Modifier::new().height(indicator.gap)),
+                            Text(item.label)
+                                .color(fg_label)
+                                .size(th.typography.label_medium)
+                                .line_height(Sp(16.0))
+                                .single_line()
+                                .modifier(Modifier::new().alpha(indicator.label_alpha)),
                         )),
                     );
                     with_content_color(config.content_color, move || view)

@@ -60,7 +60,7 @@ pub fn screen() -> View {
                     let items = items.clone();
                     move || items.update(|v| { v.pop(); })
                 }, ButtonConfig::default(), || Text("Remove")),
-                Spacer(),
+                Spacer().modifier(Modifier::new().weight(1.0)),
                 Text(format!("{} tiles", items.get().len()))
                     .size(Sp(13.0))
                     .color(theme().on_surface_variant),

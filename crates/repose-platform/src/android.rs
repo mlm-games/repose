@@ -192,8 +192,6 @@ impl accesskit::ActionHandler for AndroidActionHandler {
     }
 }
 
-
-
 fn create_android_a11y_adapter(
     el: &winit::event_loop::ActiveEventLoop,
     actions: Arc<Mutex<Vec<accesskit::ActionRequest>>>,
@@ -223,20 +221,32 @@ fn create_android_a11y_adapter(
     let activity = unsafe {
         accesskit_android::jni::objects::JObject::from_raw(app.activity_as_ptr() as *mut _)
     };
-    let loader = try_step!(env, "getClassLoader", env.call_method(
-        &activity,
+    let loader = try_step!(
+        env,
         "getClassLoader",
-        "()Ljava/lang/ClassLoader;",
-        &[],
-    ));
+        env.call_method(
+            &activity,
+            "getClassLoader",
+            "()Ljava/lang/ClassLoader;",
+            &[],
+        )
+    );
     let loader = try_step!(env, "loader object", loader.l());
-    let class_name = try_step!(env, "new_string", env.new_string("rust.rlobkit.RlobKitMainActivity"));
-    let cls_obj = try_step!(env, "loadClass", env.call_method(
-        &loader,
+    let class_name = try_step!(
+        env,
+        "new_string",
+        env.new_string("rust.rlobkit.RlobKitMainActivity")
+    );
+    let cls_obj = try_step!(
+        env,
         "loadClass",
-        "(Ljava/lang/String;)Ljava/lang/Class;",
-        &[(&class_name).into()],
-    ));
+        env.call_method(
+            &loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[(&class_name).into()],
+        )
+    );
     let cls_obj = try_step!(env, "class object", cls_obj.l());
     let cls: accesskit_android::jni::objects::JClass = cls_obj.into();
     let view_val = try_step!(
@@ -462,7 +472,6 @@ pub fn run_android_app_with_options(
             for (touch_id, pos) in active_touches {
                 self.touch_gestures
                     .touch_ended(&mut self.rt, touch_id, pos, true);
-                self.touch_gestures.contact_up(touch_id);
             }
             self.touch_gestures = rc::TouchGestureState::default();
             repose_core::scroll::set_touch_gesture_active(false);
@@ -477,11 +486,8 @@ pub fn run_android_app_with_options(
             self.rt.sched.pointer_pos_px = None;
             self.rt.sched.held_keys.clear();
             self.rt.sched.touch_points.clear();
-            self.rt.sched.mouse_primary = false;
-            self.rt.sched.mouse_secondary = false;
-            self.rt.sched.mouse_middle = false;
+            self.rt.release_all_mouse_buttons();
             self.rt.held_keys.clear();
-            self.rt.held_mouse.clear();
             self.rt.pressed_ids.clear();
             self.rt.key_pressed_active = None;
             self.rt.ime_preedit = false;
@@ -890,9 +896,13 @@ pub fn run_android_app_with_options(
                             self.a11y_needs_full.clone(),
                         );
                         if self.a11y_adapter.is_some() {
-                            log::info!("repose_platform::android: accessibility adapter attached to host view");
+                            log::info!(
+                                "repose_platform::android: accessibility adapter attached to host view"
+                            );
                         } else {
-                            log::warn!("repose_platform::android: accessibility adapter unavailable");
+                            log::warn!(
+                                "repose_platform::android: accessibility adapter unavailable"
+                            );
                         }
                     }
 
@@ -1006,7 +1016,6 @@ pub fn run_android_app_with_options(
                     t.location.y *= k;
                     if t.phase == winit::event::TouchPhase::Started {
                         let pos_px = (t.location.x as f32, t.location.y as f32);
-                        self.touch_gestures.contact_down(t.id, pos_px);
                         self.touch_gestures
                             .touch_started(&mut self.rt, t.id, pos_px);
                         crate::runner_common::sync_touch_points(&mut self.rt, &self.touch_gestures);
@@ -1227,7 +1236,7 @@ pub fn run_android_app_with_options(
                         if let Some(adapter) = &mut self.a11y_adapter {
                             if let Some(update) = self.a11y_tree.update(
                                 &frame.semantics_nodes,
-                                1.0,
+                                scale,
                                 self.rt.sched.focused,
                             ) {
                                 adapter.update_if_active(|| update);
@@ -1292,7 +1301,9 @@ pub fn run_android_app_with_options(
                         self.a11y_needs_full.clone(),
                     );
                     if self.a11y_adapter.is_some() {
-                        log::info!("repose_platform::android: accessibility adapter attached to host view");
+                        log::info!(
+                            "repose_platform::android: accessibility adapter attached to host view"
+                        );
                     }
                 }
             }

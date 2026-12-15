@@ -331,9 +331,7 @@ impl App {
         self.rt.sched.pointer_pos_px = None;
         self.rt.modifiers = Default::default();
         self.rt.sched.held_keys.clear();
-        self.rt.sched.mouse_primary = false;
-        self.rt.sched.mouse_secondary = false;
-        self.rt.sched.mouse_middle = false;
+        self.rt.release_all_mouse_buttons();
         self.rt.pressed_ids.clear();
         self.rt.key_pressed_active = None;
         self.paste_requests.borrow_mut().clear();
@@ -1523,31 +1521,7 @@ impl ApplicationHandler<()> for App {
                     // Forward/Back/other buttons are not dispatched by the runtime.
                     _ => return,
                 };
-                match (mapped, state) {
-                    (PointerButton::Primary, ElementState::Pressed) => {
-                        self.rt.sched.mouse_primary = true;
-                    }
-                    (PointerButton::Primary, ElementState::Released) => {
-                        self.rt.sched.mouse_primary = false;
-                    }
-                    (PointerButton::Secondary, ElementState::Pressed) => {
-                        self.rt.sched.mouse_secondary = true;
-                    }
-                    (PointerButton::Secondary, ElementState::Released) => {
-                        self.rt.sched.mouse_secondary = false;
-                    }
-                    (PointerButton::Tertiary, ElementState::Pressed) => {
-                        self.rt.sched.mouse_middle = true;
-                    }
-                    (PointerButton::Tertiary, ElementState::Released) => {
-                        self.rt.sched.mouse_middle = false;
-                    }
-                }
-
-                let pos = Vec2 {
-                    x: self.rt.mouse_pos_px.0,
-                    y: self.rt.mouse_pos_px.1,
-                };
+                let pos = self.rt.mouse_position();
 
                 match state {
                     ElementState::Pressed => {
@@ -1580,7 +1554,6 @@ impl ApplicationHandler<()> for App {
                 t.location.y *= k;
                 if t.phase == TouchPhase::Started {
                     let pos_px = (t.location.x as f32, t.location.y as f32);
-                    self.touch_gestures.contact_down(t.id, pos_px);
                     self.touch_gestures
                         .touch_started(&mut self.rt, t.id, pos_px);
                     crate::runner_common::sync_touch_points(&mut self.rt, &self.touch_gestures);

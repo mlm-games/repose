@@ -1,4 +1,4 @@
-use crate::animation::{AnimatedValue, AnimationSpec};
+use crate::animation::{AnimatedValue, AnimationSpec, DecayAnimationSpec};
 use crate::frame_clock::request_frame;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -65,6 +65,7 @@ impl Default for SwipeableConfig {
 /// ```
 pub struct SwipeableState<T: Clone + PartialEq + 'static> {
     anim: Rc<RefCell<AnimatedValue<f32>>>,
+    decay: Rc<RefCell<Option<(AnimatedValue<f32>, f32)>>>,
     anchors: Rc<Vec<(f32, T)>>,
     config: Rc<SwipeableConfig>,
     drag_start: Rc<Cell<Option<f32>>>,
@@ -90,6 +91,7 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
                 initial_offset,
                 config.animation_spec,
             ))),
+            decay: Rc::new(RefCell::new(None)),
             anchors: Rc::new(anchors),
             config: Rc::new(config),
             drag_start: Rc::new(Cell::new(None)),
@@ -103,6 +105,27 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
     /// Current animated offset in pixels. Call every frame that needs the value.
     /// Requests a re-draw while the spring is still running.
     pub fn offset(&self) -> f32 {
+        let mut decay = self.decay.borrow_mut();
+        if decay.is_some() {
+            let (active, target) = decay.as_mut().unwrap();
+            let still = active.update_decay(0.95, 0.5);
+            let value = *active.get();
+            let velocity = active.current_velocity();
+            let target = *target;
+            let crossed =
+                (velocity > 0.0 && value >= target) || (velocity < 0.0 && value <= target);
+            let next = if crossed { target } else { value };
+            drop(decay);
+            self.anim.borrow_mut().snap_to(next);
+            if crossed || !still {
+                *self.decay.borrow_mut() = None;
+                self.anim
+                    .borrow_mut()
+                    .set_target_with_velocity_value(target, velocity);
+            }
+            request_frame();
+            return next;
+        }
         let mut anim = self.anim.borrow_mut();
         if anim.update() {
             request_frame();
@@ -136,6 +159,7 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
 
     /// Snap to an absolute offset instantly (used during active drag).
     pub fn snap_to(&self, off: f32) {
+        *self.decay.borrow_mut() = None;
         let clamped = self.clamp_offset(off);
         self.anim.borrow_mut().snap_to(clamped);
         request_frame();
@@ -143,6 +167,7 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
 
     /// Animate to the offset corresponding to a target value.
     pub fn animate_to(&self, value: &T) {
+        *self.decay.borrow_mut() = None;
         if let Some((offset, _)) = self.anchors.iter().find(|(_, v)| v == value) {
             self.anim.borrow_mut().set_target(*offset);
             request_frame();
@@ -151,11 +176,13 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
 
     /// Returns true if the spring is still running.
     pub fn is_animating(&self) -> bool {
-        self.anim.borrow().is_animating()
+        self.decay.borrow().is_some() || self.anim.borrow().is_animating()
     }
 
     /// Call from `on_pointer_down` with the position along the drag axis.
     pub fn on_pointer_down(&self, axis_pos: f32) {
+        self.offset();
+        *self.decay.borrow_mut() = None;
         self.drag_start.set(Some(axis_pos));
         self.drag_base.set(*self.anim.borrow().get());
         self.last_move_time.set(Some(Instant::now()));
@@ -193,22 +220,27 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
         let vel = self.release_velocity.get();
         let config = &*self.config;
 
-        // If velocity exceeds threshold, snap in the direction of movement.
-        if vel.abs() > config.velocity_threshold {
-            let target_off = if vel < 0.0 {
+        let target_off = if vel.abs() > config.velocity_threshold {
+            if vel < 0.0 {
                 self.next_anchor_down(off)
             } else {
                 self.next_anchor_up(off)
-            };
-            self.anim.borrow_mut().set_target(target_off);
-            request_frame();
-            return;
+            }
+        } else {
+            self.snap_target(off, config.positional_threshold)
+        };
+        let projected = off + DecayAnimationSpec::new(0.95).predicted_displacement(vel);
+        let reaches = vel * (target_off - off) >= 0.0
+            && (vel > 0.0 && projected >= target_off || vel < 0.0 && projected <= target_off);
+        if reaches && vel != 0.0 {
+            let mut decay = AnimatedValue::new(off, config.animation_spec);
+            decay.set_target_with_velocity_value(off + 1.0, vel);
+            *self.decay.borrow_mut() = Some((decay, target_off));
+        } else {
+            self.anim
+                .borrow_mut()
+                .set_target_with_velocity_value(target_off, vel);
         }
-
-        // Otherwise, find the anchor pair surrounding the current offset and
-        // check the fractional threshold.
-        let target_off = self.snap_target(off, config.positional_threshold);
-        self.anim.borrow_mut().set_target(target_off);
         request_frame();
     }
 
@@ -244,7 +276,7 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
             .rev()
             .find(|(a, _)| *a < off)
             .map(|(o, _)| *o)
-            .unwrap_or_else(|| self.anchors.last().map(|(o, _)| *o).unwrap_or(off))
+            .unwrap_or_else(|| self.anchors.first().map(|(o, _)| *o).unwrap_or(off))
     }
 
     /// Next anchor to the right (more positive).
@@ -253,7 +285,7 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
             .iter()
             .find(|(a, _)| *a > off)
             .map(|(o, _)| *o)
-            .unwrap_or_else(|| self.anchors.first().map(|(o, _)| *o).unwrap_or(off))
+            .unwrap_or_else(|| self.anchors.last().map(|(o, _)| *o).unwrap_or(off))
     }
 
     /// Determine the snap target based on positional fraction between anchors.
@@ -520,6 +552,7 @@ impl<T: Clone + PartialEq + 'static> Clone for SwipeableState<T> {
     fn clone(&self) -> Self {
         Self {
             anim: self.anim.clone(),
+            decay: self.decay.clone(),
             anchors: self.anchors.clone(),
             config: self.config.clone(),
             drag_start: self.drag_start.clone(),

@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use repose_core::dnd;
 use repose_core::input::{
-    GamepadAxis, GamepadButton, GamepadEvent, GamepadId, ImeEvent, Key, KeyEvent, KeyEventType,
-    Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerKind, SensorKind,
+    GamepadButton, GamepadEvent, GamepadId, ImeEvent, Key, KeyEvent, KeyEventType, Modifiers,
+    PointerButton, PointerEvent, PointerEventKind, PointerId, PointerKind, SensorKind,
     SensorSample,
 };
 use repose_core::locals::{Density, set_density_default, with_density};
@@ -17,6 +17,9 @@ use repose_core::{
 };
 use repose_ui::textfield::TextFieldState;
 use repose_ui::{Interactions, layout_and_paint};
+
+mod tap;
+use tap::TapState;
 
 fn ensure_tf_state(
     map: &mut HashMap<u64, Rc<RefCell<TextFieldState>>>,
@@ -173,7 +176,6 @@ fn moved_past_slop(x0: f32, y0: f32, pos: Vec2, slop_dp: f32, scale: f32) -> boo
 
 struct TouchPressState {
     capture_id: u64,
-    pressed_ids: HashSet<u64>,
 }
 
 struct DndPointerCapture {
@@ -220,13 +222,13 @@ pub struct ReposeRuntime {
     /// this only routes the per-finger event stream.
     pub touch_paths: HashMap<u64, Vec<u64>>,
     mouse_targets: Option<Vec<repose_ui::HitRegionSnapshot>>,
+    captured_buttons: HashSet<PointerButton>,
     touch_targets: HashMap<u64, Vec<repose_ui::HitRegionSnapshot>>,
     touch_positions: HashMap<u64, Vec2>,
     touch_presses: HashMap<u64, TouchPressState>,
     touch_move_consumers: HashSet<u64>,
     dnd_capture: Option<DndPointerCapture>,
     touch_primary: Option<u64>,
-    suppressed_touch_clicks: HashSet<u64>,
     /// Which scroll consumer currently owns the wheel gesture.
     pub scroll_capture_id: Option<u64>,
     last_scroll_at: Option<web_time::Instant>,
@@ -253,34 +255,10 @@ pub struct ReposeRuntime {
     /// press/release edges themselves.
     pub held_mouse: HashSet<PointerButton>,
 
-    last_up: Option<(u64, web_time::Instant, f32, f32)>,
-    /// Position/time of the most recent pointer-down, used to time the second
-    /// tap of a double click (Compose: window + min time measured to the
-    /// second DOWN, not its up).
-    last_down: Option<(u64, web_time::Instant)>,
-    /// Origin of the press that produced the current capture, so release can
-    /// tell a tap from a drag (Compose `detectTapGestures` cancels the tap once
-    /// the pointer moves past touch slop).
-    press_origin: Option<(u64, f32, f32)>,
-    /// Set when the second tap of a double-click qualifies (within
-    /// [DOUBLE_TAP_MIN_MS, DOUBLE_CLICK_MS] of the first tap's up, and within
-    /// tap slop of it). Its up confirms the double click. A canceled second tap
-    /// falls back to the first tap's onClick.
-    double_candidate: Option<u64>,
-    long_press: Option<(u64, web_time::Instant, f32, f32)>,
-    long_press_touch: Option<u64>,
+    taps: TapState,
     /// Keyboard long-press (Compose combinedClickable: holding Space/Enter
     /// past LONG_PRESS_MS fires on_long_click). `bool` = already fired.
     key_long_press: HashMap<Key, (u64, web_time::Instant, bool)>,
-    suppress_next_click: bool,
-    pending_click: Option<(u64, web_time::Instant, Rc<dyn Fn()>)>,
-    /// Focus candidate from a press on a non-text focusable. Compose moves
-    /// focus to a clickable on click (pointer-up), not on pointer-down: doing
-    /// it on down steals focus from a focused TextField the moment the gesture
-    /// might become a scroll, hiding the soft keyboard. Applied on release
-    /// only when the press was a tap, dropped when it became a drag.
-    pending_focus_on_click: Option<u64>,
-
     pub frame_cache: Option<Rc<Frame>>,
 
     cursor: Option<CursorIcon>,
@@ -329,13 +307,13 @@ impl ReposeRuntime {
             hit_path: None,
             touch_paths: HashMap::new(),
             mouse_targets: None,
+            captured_buttons: HashSet::new(),
             touch_targets: HashMap::new(),
             touch_positions: HashMap::new(),
             touch_presses: HashMap::new(),
             touch_move_consumers: HashSet::new(),
             dnd_capture: None,
             touch_primary: None,
-            suppressed_touch_clicks: HashSet::new(),
             scroll_capture_id: None,
             last_scroll_at: None,
             pressed_ids: HashSet::new(),
@@ -347,16 +325,8 @@ impl ReposeRuntime {
             last_focused_bounds: None,
             held_keys: HashSet::new(),
             held_mouse: HashSet::new(),
-            last_up: None,
-            last_down: None,
-            press_origin: None,
-            double_candidate: None,
-            long_press: None,
-            long_press_touch: None,
+            taps: TapState::default(),
             key_long_press: HashMap::new(),
-            suppress_next_click: false,
-            pending_click: None,
-            pending_focus_on_click: None,
             frame_cache: None,
             cursor: None,
             frame_cursor_override: None,
@@ -444,8 +414,7 @@ impl ReposeRuntime {
     }
 
     pub fn poll_gesture_timers(&mut self) {
-        self.poll_long_press();
-        self.flush_pending_click();
+        self.poll_taps();
         self.poll_key_long_press();
         repose_ui::scrollbar_repeat::poll_track_repeat();
     }
@@ -476,10 +445,7 @@ impl ReposeRuntime {
         let _dnd_guard = self.dnd_context.enter();
         let _event_scope = crate::lifecycle::enter_dispatchers(self.event_dispatchers());
         self.process_bring_into_view_requests();
-        self.poll_long_press();
-        self.flush_pending_click();
-        self.poll_key_long_press();
-        repose_ui::scrollbar_repeat::poll_track_repeat();
+        self.poll_gesture_timers();
 
         let pads: Vec<GamepadPad> = self.gamepads.values().cloned().collect();
         self.sched.gamepads = pads;
@@ -668,6 +634,7 @@ impl ReposeRuntime {
         for key in &stale_keys {
             self.cancel_key_press(key);
         }
+        self.taps.retain_live(&frame);
         self.hover_leave.clear();
         for hit in &frame.hit_regions {
             if hit.on_pointer_leave.is_some() {
@@ -914,6 +881,8 @@ impl ReposeRuntime {
                 .any(|hit| hit.id == target.id() && !hit.disabled)
             {
                 live.push(target.clone());
+            } else if live.is_empty() {
+                return (Vec::new(), targets.to_vec());
             } else {
                 stale.push(target.clone());
             }
@@ -940,11 +909,13 @@ impl ReposeRuntime {
         dnd::handle_drag_action(&DragAction::Cancel)
     }
 
+    pub fn mouse_position(&self) -> Vec2 {
+        let (x, y) = self.sched.pointer_pos_px.unwrap_or(self.mouse_pos_px);
+        Vec2 { x, y }
+    }
+
     fn reconcile_cached_targets(&mut self) {
-        let mouse_pos = Vec2 {
-            x: self.mouse_pos_px.0,
-            y: self.mouse_pos_px.1,
-        };
+        let mouse_pos = self.mouse_position();
         if let Some(targets) = self.mouse_targets.take() {
             let capture_id = targets.first().map(|target| target.id());
             let capture_key = targets.first().and_then(|target| target.hit().tf_state_key);
@@ -955,18 +926,17 @@ impl ReposeRuntime {
             let capture_stale =
                 capture_id.is_some_and(|id| stale.iter().any(|target| target.id() == id));
             if capture_stale {
-                self.pressed_ids.remove(&capture_id.unwrap_or_default());
+                if let Some(id) = capture_id {
+                    self.end_textfield_drag(id);
+                }
                 self.capture_id = None;
                 self.hit_path = None;
+                self.captured_buttons.clear();
+                self.taps.cancel(None);
+                self.rebuild_pressed_ids();
+                repose_ui::scrollbar_repeat::cancel_track_repeat_for_touch(None);
                 if let Some(key) = capture_key {
                     self.end_textfield_drag_key(key);
-                }
-                if self
-                    .long_press
-                    .is_some_and(|(id, _, _, _)| Some(id) == capture_id)
-                {
-                    self.long_press = None;
-                    self.long_press_touch = None;
                 }
                 self.cancel_dnd_capture(None, capture_id.unwrap_or_default());
             } else {
@@ -999,49 +969,35 @@ impl ReposeRuntime {
             let capture_stale =
                 old_capture.is_some_and(|id| stale.iter().any(|target| target.id() == id));
             if capture_stale {
-                self.touch_targets.remove(&tid);
                 self.touch_paths.remove(&tid);
                 self.touch_presses.remove(&tid);
                 self.touch_move_consumers.remove(&tid);
-                self.suppressed_touch_clicks.remove(&tid);
+                self.taps.cancel(Some(tid));
+                repose_ui::scrollbar_repeat::cancel_track_repeat_for_touch(Some(tid));
+                if let Some(source_id) = old_capture {
+                    self.end_textfield_drag(source_id);
+                    self.cancel_dnd_capture(Some(tid), source_id);
+                }
                 if let Some(key) = old_capture_key {
                     self.end_textfield_drag_key(key);
                 }
-                if self.long_press_touch == Some(tid)
-                    && old_capture.is_some_and(|id| {
-                        self.long_press
-                            .is_some_and(|(long_id, _, _, _)| long_id == id)
-                    })
-                {
-                    self.long_press = None;
-                    self.long_press_touch = None;
-                }
-                if self.touch_primary == Some(tid) {
-                    set_touch_gesture_active(false);
-                    self.long_press = None;
-                    self.long_press_touch = None;
-                    self.touch_primary = None;
-                    self.double_candidate = None;
-                    self.pending_click = None;
-                    self.pending_focus_on_click = None;
-                    self.last_up = None;
-                    self.last_down = None;
-                    self.press_origin = None;
-                    self.suppress_next_click = false;
-                    self.scroll_capture_id = None;
-                    if let Some(source_id) = old_capture {
-                        self.cancel_dnd_capture(Some(tid), source_id);
-                    }
-                }
             } else if live.is_empty() {
+                if let Some(source_id) = old_capture {
+                    self.end_textfield_drag(source_id);
+                    self.cancel_dnd_capture(Some(tid), source_id);
+                }
                 self.touch_paths.remove(&tid);
                 self.touch_presses.remove(&tid);
                 self.touch_move_consumers.remove(&tid);
-                self.suppressed_touch_clicks.remove(&tid);
+                self.taps.cancel(Some(tid));
+                repose_ui::scrollbar_repeat::cancel_track_repeat_for_touch(Some(tid));
+                if let Some(key) = old_capture_key {
+                    self.end_textfield_drag_key(key);
+                }
             } else {
-                self.touch_targets.insert(tid, live.clone());
                 self.touch_paths
                     .insert(tid, live.iter().map(|target| target.id()).collect());
+                self.touch_targets.insert(tid, live);
             }
         }
         if changed {
@@ -1085,6 +1041,7 @@ impl ReposeRuntime {
                 modifiers: self.modifiers,
             });
         if dnd_move_consumed {
+            self.taps.cancel(touch);
             self.cancel_keyboard_press();
             request_frame();
         }
@@ -1096,44 +1053,16 @@ impl ReposeRuntime {
             };
         };
 
-        let active_long_press_matches = match (touch, self.long_press_touch) {
-            (Some(tid), Some(active)) => tid == active,
-            (None, None) => true,
-            _ => false,
-        };
-        if active_long_press_matches && let Some((_, _, x0, y0)) = self.long_press {
-            let slop_dp = if touch.is_none() {
-                MOUSE_TAP_SLOP_DP
-            } else {
-                LONG_PRESS_SLOP_DP
-            };
-            let slop = slop_dp * self.scale;
-            let dx = pos.x - x0;
-            let dy = pos.y - y0;
-            if dx * dx + dy * dy > slop * slop {
-                self.long_press = None;
-                self.long_press_touch = None;
-            }
-        }
-
-        // Cancel the long press once the pointer leaves the element's bounds
-        if active_long_press_matches
-            && self.long_press.is_some()
-            && let Some(lid) = self.long_press.map(|(id, _, _, _)| id)
-            && f.hit_regions
-                .iter()
-                .find(|h| h.id == lid)
-                .is_none_or(|h| !repose_ui::hit_region_contains(h, pos))
-        {
-            self.long_press = None;
-            self.long_press_touch = None;
-        }
+        self.taps.moved(touch, pos, self.scale, f);
 
         let text_capture = match touch {
             Some(tid) => self.touch_presses.get(&tid).map(|state| state.capture_id),
             None => self.capture_id,
         };
-        let owns_text_drag = touch.is_none() || self.touch_primary == touch;
+        let owns_text_drag = match touch {
+            None => self.captured_buttons.contains(&PointerButton::Primary),
+            Some(tid) => self.touch_primary == Some(tid),
+        };
         if owns_text_drag
             && let Some(cid) = text_capture
             && is_tf_hit(f, cid)
@@ -1202,6 +1131,7 @@ impl ReposeRuntime {
             };
             if move_consumed {
                 self.touch_move_consumers.insert(tid);
+                self.taps.cancel(touch);
             }
             return PointerMoveResult {
                 cursor: self.move_cursor_suggestion(),
@@ -1217,13 +1147,7 @@ impl ReposeRuntime {
             false
         };
         if move_consumed {
-            self.suppress_next_click = true;
-            self.pending_click = None;
-            self.pending_focus_on_click = None;
-            self.double_candidate = None;
-            self.last_up = None;
-            self.long_press = None;
-            self.long_press_touch = None;
+            self.taps.cancel(None);
         }
         if self.hit_path.is_none()
             && let Some(h) = top
@@ -1256,6 +1180,29 @@ impl ReposeRuntime {
         self.handle_touch_press(None, pos, button)
     }
 
+    fn set_mouse_button(&mut self, button: PointerButton, down: bool) {
+        match button {
+            PointerButton::Primary => self.sched.mouse_primary = down,
+            PointerButton::Secondary => self.sched.mouse_secondary = down,
+            PointerButton::Tertiary => self.sched.mouse_middle = down,
+        }
+        if down {
+            self.held_mouse.insert(button);
+        } else {
+            self.held_mouse.remove(&button);
+        }
+    }
+
+    pub fn release_all_mouse_buttons(&mut self) {
+        for button in [
+            PointerButton::Primary,
+            PointerButton::Secondary,
+            PointerButton::Tertiary,
+        ] {
+            self.set_mouse_button(button, false);
+        }
+    }
+
     /// Touch press with a stable finger id: same hit-path dispatch as
     /// the mouse press, but the event carries `PointerKind::Touch` +
     /// the finger id, so game viewports stage per-finger contacts
@@ -1269,23 +1216,25 @@ impl ReposeRuntime {
         let _event_scope = crate::lifecycle::enter_dispatchers(self.event_dispatchers());
         let _dnd_guard = self.dnd_context.enter();
         self.mouse_pos_px = (pos.x, pos.y);
-        if let Some(tid) = touch {
-            self.touch_positions.insert(tid, pos);
-        }
+        let continuing_capture = touch.is_none() && self.mouse_targets.is_some();
         if touch.is_none() {
             self.sched.pointer_pos_px = Some((pos.x, pos.y));
-        }
-        if touch.is_none() {
-            self.held_mouse.insert(button);
+            self.set_mouse_button(button, true);
+            if continuing_capture && self.captured_buttons.contains(&button) {
+                return PointerButtonResult {
+                    focused: self.sched.focused,
+                    capture_id: self.capture_id,
+                    consumed: true,
+                    needs_a11y_announce: false,
+                    clicked_id: None,
+                };
+            }
         }
         let _ = repose_core::request_input_mode(repose_core::InputMode::Touch);
 
-        if touch.is_none() && (self.capture_id.is_some() || self.hit_path.is_some()) {
-            self.handle_pointer_cancel();
+        if !continuing_capture {
+            repose_ui::scrollbar_repeat::cancel_track_repeat_for_touch(touch);
         }
-        // A new press supersedes any held track-press repeat for this pointer;
-        // the dispatch below may begin a fresh one.
-        repose_ui::scrollbar_repeat::cancel_track_repeat_for_touch(touch);
         if let Some(tid) = touch
             && self.touch_presses.contains_key(&tid)
         {
@@ -1307,7 +1256,7 @@ impl ReposeRuntime {
         let f = &frame;
 
         let mut result = PointerButtonResult {
-            focused: None,
+            focused: self.sched.focused,
             capture_id: None,
             consumed: false,
             needs_a11y_announce: false,
@@ -1320,22 +1269,28 @@ impl ReposeRuntime {
                 }
                 self.touch_primary == Some(tid)
             }
-            None => true,
+            None => !continuing_capture || button == PointerButton::Primary,
         };
 
         if primary_pointer {
             self.cancel_keyboard_press();
         }
 
-        let path = repose_ui::hit_test_frame_path(f, pos);
+        let path = if continuing_capture {
+            self.hit_path.clone().unwrap_or_default()
+        } else {
+            repose_ui::hit_test_frame_path(f, pos)
+        };
         if let Some(&capture_id) = path.first()
             && let Some(hit) = f.hit_regions.iter().find(|hit| hit.id == capture_id)
         {
-            if touch.is_none() {
-                self.hit_path = Some(path.clone());
-            }
-
-            if touch.is_none() || primary_pointer {
+            let primary_pointer = primary_pointer
+                && (!continuing_capture || repose_ui::hit_region_contains(hit, pos));
+            if primary_pointer
+                && button == PointerButton::Primary
+                && hit.on_drag_start.is_some()
+                && self.dnd_capture.is_none()
+            {
                 dnd::handle_drag_action(&DragAction::Press {
                     position: pos,
                     capture_id: hit.id,
@@ -1353,85 +1308,33 @@ impl ReposeRuntime {
 
             if touch.is_none() {
                 self.capture_id = Some(hit.id);
+                self.captured_buttons.insert(button);
             }
             result.capture_id = Some(hit.id);
             result.consumed = true;
-            let targets: Vec<_> = path
-                .iter()
-                .filter_map(|id| f.hit_regions.iter().find(|hit| hit.id == *id))
-                .map(repose_ui::HitRegionSnapshot::new)
-                .collect();
-            if let Some(tid) = touch {
-                self.touch_paths.insert(tid, path.clone());
-                self.touch_targets.insert(tid, targets);
-                self.touch_move_consumers.remove(&tid);
-                self.touch_presses.insert(
-                    tid,
-                    TouchPressState {
-                        capture_id: hit.id,
-                        pressed_ids: HashSet::from([hit.id]),
-                    },
-                );
-            } else {
-                self.mouse_targets = Some(targets);
+            if !continuing_capture {
+                let targets = path
+                    .iter()
+                    .filter_map(|id| f.hit_regions.iter().find(|hit| hit.id == *id))
+                    .map(repose_ui::HitRegionSnapshot::new)
+                    .collect();
+                if let Some(tid) = touch {
+                    self.touch_paths.insert(tid, path);
+                    self.touch_targets.insert(tid, targets);
+                    self.touch_move_consumers.remove(&tid);
+                    self.touch_presses
+                        .insert(tid, TouchPressState { capture_id: hit.id });
+                } else {
+                    self.hit_path = Some(path);
+                    self.mouse_targets = Some(targets);
+                }
             }
 
-            // A new press cancels a still-pending delayed single click only
-            // when it qualifies as the second tap of a double click on the
-            // same element (Compose detectTapGestures).
-            if primary_pointer {
-                self.last_down = Some((hit.id, web_time::Instant::now()));
-                self.press_origin = Some((hit.id, pos.x, pos.y));
-                // The second DOWN must land within
-                // [doubleTapMinTimeMillis, doubleTapTimeoutMillis] after the first
-                // tap's UP, and within tap slop of it. Compose requires both: two
-                // taps far apart are two taps, not a double tap.
-                self.double_candidate = if hit.on_double_click.is_some()
-                    && self.last_up.is_some_and(|(pid, t0, ux, uy)| {
-                        pid == hit.id
-                            && !moved_past_slop(
-                                ux,
-                                uy,
-                                pos,
-                                repose_ui::textfield::TAP_SLOP_DP,
-                                self.scale,
-                            )
-                            && self.last_down.is_some_and(|(did, dt)| {
-                                did == hit.id
-                                    && dt.duration_since(t0).as_millis() >= DOUBLE_TAP_MIN_MS
-                                    && dt.duration_since(t0).as_millis() <= DOUBLE_CLICK_MS
-                            })
-                    }) {
-                    Some(hit.id)
-                } else {
-                    None
-                };
-                if self.double_candidate.is_some() {
-                    // The pair is a double tap: drop the deferred first click.
-                    self.pending_click = None;
-                } else if self
-                    .pending_click
-                    .as_ref()
-                    .is_some_and(|(pid, ..)| *pid == hit.id)
-                {
-                    // A new press on the same element that cannot be the second
-                    // half of a double tap settles the deferred click. It has to
-                    // fire now, or this press would overwrite it in the single
-                    // pending slot and the tap would be lost.
-                    if let Some((_, _, cb)) = self.pending_click.take() {
-                        cb();
-                    }
-                }
-
-                if let PointerButton::Primary = button {
-                    self.long_press = if hit.on_long_click.is_some() {
-                        Some((hit.id, web_time::Instant::now(), pos.x, pos.y))
-                    } else {
-                        None
-                    };
-                    self.long_press_touch = touch;
-                    self.suppress_next_click = false;
-                }
+            if primary_pointer
+                && button == PointerButton::Primary
+                && !repose_ui::hit_test_disabled_clickable_above(f, pos, hit.id)
+            {
+                self.taps.begin(touch, hit, pos, self.scale, f);
             }
 
             if primary_pointer
@@ -1479,7 +1382,7 @@ impl ReposeRuntime {
                 }
             }
 
-            self.pressed_ids.insert(hit.id);
+            self.rebuild_pressed_ids();
 
             if primary_pointer && hit.focusable {
                 if hit.tf_state_key.is_some() || is_textfield_in_frame(f, hit.id) {
@@ -1500,21 +1403,19 @@ impl ReposeRuntime {
                     // Buttons and other clickables receive focus on click, not
                     // on pointer-down. Deferring keeps focus on a previously
                     // focused TextField when the press turns into a scroll.
-                    self.pending_focus_on_click = Some(hit.id);
                     result.focused = self.sched.focused;
                 }
             }
 
-            let targets = if touch.is_some() {
-                self.touch_targets.get(&touch.unwrap()).cloned()
-            } else {
-                self.mouse_targets.clone()
+            let targets = match touch {
+                Some(tid) => self.touch_targets.get(&tid),
+                None => self.mouse_targets.as_ref(),
             };
             if let Some(targets) = targets {
                 self.dispatch_pointer_to_targets(
                     PointerEventKind::Down(button),
                     pos,
-                    &targets,
+                    targets,
                     touch,
                 );
             }
@@ -1525,7 +1426,7 @@ impl ReposeRuntime {
                 self.hit_path = None;
                 self.mouse_targets = None;
                 self.capture_id = None;
-                self.pressed_ids.clear();
+                self.rebuild_pressed_ids();
             } else if let Some(tid) = touch {
                 self.touch_paths.remove(&tid);
                 self.touch_targets.remove(&tid);
@@ -1533,6 +1434,7 @@ impl ReposeRuntime {
             }
             self.finish_compositions();
             self.sched.focused = None;
+            result.focused = None;
             request_frame();
         }
 
@@ -1563,11 +1465,8 @@ impl ReposeRuntime {
             self.touch_positions.insert(tid, pos);
         } else {
             self.sched.pointer_pos_px = Some((pos.x, pos.y));
-            self.held_mouse.remove(&button);
+            self.set_mouse_button(button, false);
         }
-        // The pointer is up: any track-press repeat it drove ends here even if
-        // the track hit itself is gone (recomposed away) and never sees Up.
-        repose_ui::scrollbar_repeat::cancel_track_repeat_for_touch(touch);
         let mut result = PointerButtonResult {
             focused: self.sched.focused,
             capture_id: self.capture_id,
@@ -1576,12 +1475,20 @@ impl ReposeRuntime {
             clicked_id: None,
         };
         if let Some(tid) = touch {
+            repose_ui::scrollbar_repeat::cancel_track_repeat_for_touch(touch);
             return self.finish_touch_release(tid, pos, button, result);
         }
+        if !self.captured_buttons.remove(&button) {
+            return result;
+        }
+        if button == PointerButton::Primary || self.captured_buttons.is_empty() {
+            repose_ui::scrollbar_repeat::cancel_track_repeat_for_touch(None);
+        }
 
-        let owns_dnd_release = self.dnd_capture.as_ref().is_some_and(|capture| {
-            capture.touch.is_none() && Some(capture.source_id) == self.capture_id
-        });
+        let owns_dnd_release = button == PointerButton::Primary
+            && self.dnd_capture.as_ref().is_some_and(|capture| {
+                capture.touch.is_none() && Some(capture.source_id) == self.capture_id
+            });
         let drag_consumed = if owns_dnd_release {
             self.dnd_capture = None;
             dnd::handle_drag_action(&DragAction::Release {
@@ -1598,131 +1505,23 @@ impl ReposeRuntime {
             self.dispatch_pointer_to_path(PointerEventKind::Up(button), pos, path, None);
             result.consumed = true;
         }
-        if let Some(cid) = self.capture_id {
-            self.pressed_ids.remove(&cid);
+        if (button == PointerButton::Primary || self.captured_buttons.is_empty())
+            && let Some(cid) = self.capture_id
+        {
             self.end_textfield_drag(cid);
         }
         if drag_consumed {
+            self.taps.cancel(None);
+            result.consumed = true;
+        } else if button == PointerButton::Primary {
+            self.finish_tap(None, pos, &mut result);
+        }
+        if self.captured_buttons.is_empty() {
             self.capture_id = None;
             self.hit_path = None;
             self.mouse_targets = None;
-            request_frame();
-            result.consumed = true;
-            return result;
+            self.rebuild_pressed_ids();
         }
-
-        let f = match &self.frame_cache {
-            Some(f) => f.clone(),
-            None => {
-                self.capture_id = None;
-                self.hit_path = None;
-                self.mouse_targets = None;
-                self.pressed_ids.clear();
-                return result;
-            }
-        };
-
-        // Long-press resolution: `poll_long_press` normally fires on timeout when held.
-        if self.long_press_touch.is_none()
-            && let Some((lid, t0, _, _)) = self.long_press.take()
-            && Some(lid) == self.capture_id
-            && t0.elapsed().as_millis() >= LONG_PRESS_MS
-            && let Some(hit) = f.hit_regions.iter().find(|h| h.id == lid && !h.disabled)
-            && let Some(cb) = &hit.on_long_click
-        {
-            cb();
-            self.suppress_next_click = true;
-            self.pending_click = None;
-            result.clicked_id = Some(lid);
-            result.needs_a11y_announce = true;
-            result.consumed = true;
-        }
-
-        // A press that travelled past tap slop is a drag, not a tap, so nothing
-        // below may activate the element. Compose `detectTapGestures` drops the
-        // tap on the same condition; without this, releasing after a drag fires
-        // onClick anyway.
-        let dragged = self.drag_cancelled_tap(self.capture_id, pos, true);
-        if dragged {
-            self.pending_click = None;
-            self.pending_focus_on_click = None;
-        }
-
-        if button == PointerButton::Primary
-            && self.double_candidate.is_none()
-            && !dragged
-            && !self.suppress_next_click
-            && let Some(cid) = self.capture_id
-            && let Some(hit) = f.hit_regions.iter().find(|h| h.id == cid && !h.disabled)
-            && repose_ui::hit_region_contains(hit, pos)
-        {
-            if self.pending_focus_on_click.take() == Some(cid) {
-                if self.sched.focused != Some(cid) {
-                    self.finish_compositions();
-                }
-                self.sched.focused = Some(cid);
-                result.focused = Some(cid);
-            }
-            let now = web_time::Instant::now();
-            // With onDoubleTap present, single
-            // clicks are delayed until the double-tap window elapses.
-            if hit.on_double_click.is_some() {
-                if let Some(cb) = hit.on_click.clone() {
-                    self.pending_click = Some((cid, now, cb));
-                }
-                self.last_up = Some((cid, now, pos.x, pos.y));
-                result.consumed = true;
-                request_frame(); // need another frame to flush pending
-            } else {
-                if let Some(cb) = &hit.on_click {
-                    cb();
-                }
-                self.last_up = Some((cid, now, pos.x, pos.y));
-                result.clicked_id = Some(cid);
-                result.needs_a11y_announce = true;
-                result.consumed = true;
-            }
-        }
-        self.suppress_next_click = false;
-
-        // Double-click resolution. The second DOWN (handle_pointer_down)
-        // qualifies the pair; the second UP confirms it. A canceled second tap
-        // (moved out of bounds, or dragged) falls back to the first tap's
-        // onClick, unless it dragged in which case nothing activates.
-        if let Some(dc) = self.double_candidate.take() {
-            self.pending_click = None;
-            self.last_up = None;
-            self.last_down = None;
-            if dragged {
-                // The second press turned into a drag: the pair is not a double
-                // tap and the deferred first click is dropped with it.
-            } else if self.capture_id == Some(dc)
-                && let Some(hit) = f.hit_regions.iter().find(|h| h.id == dc && !h.disabled)
-                && repose_ui::hit_region_contains(hit, pos)
-            {
-                if let Some(cb) = &hit.on_double_click {
-                    cb();
-                }
-                result.clicked_id = Some(dc);
-                result.needs_a11y_announce = true;
-                result.consumed = true;
-            } else if self.capture_id == Some(dc)
-                && let Some(hit) = f.hit_regions.iter().find(|h| h.id == dc && !h.disabled)
-            {
-                // Second tap canceled -> the first tap counts as a click.
-                if let Some(cb) = &hit.on_click {
-                    cb();
-                }
-                result.clicked_id = Some(dc);
-                result.needs_a11y_announce = true;
-                result.consumed = true;
-            }
-        }
-
-        self.capture_id = None;
-        self.hit_path = None;
-        self.mouse_targets = None;
-        self.press_origin = None;
         request_frame();
         result
     }
@@ -1751,7 +1550,7 @@ impl ReposeRuntime {
         self.touch_paths.remove(&tid);
         self.touch_positions.remove(&tid);
         let primary = self.touch_primary == Some(tid);
-        if let Some(cid) = capture_id {
+        if primary && let Some(cid) = capture_id {
             self.end_textfield_drag(cid);
         }
         let owns_dnd_release = self.dnd_capture.as_ref().is_some_and(|capture| {
@@ -1766,103 +1565,10 @@ impl ReposeRuntime {
         } else {
             false
         };
-        let suppressed = self.suppressed_touch_clicks.remove(&tid);
-        if primary
-            && !drag_consumed
-            && !suppressed
-            && let Some(frame) = self.frame_cache.clone()
-            && let Some(cid) = capture_id
-        {
-            if self.long_press_touch == Some(tid)
-                && let Some((lid, t0, _, _)) = self.long_press.take()
-                && lid == cid
-                && t0.elapsed().as_millis() >= LONG_PRESS_MS
-                && let Some(hit) = frame
-                    .hit_regions
-                    .iter()
-                    .find(|hit| hit.id == lid && !hit.disabled)
-                && let Some(callback) = &hit.on_long_click
-            {
-                callback();
-                self.suppress_next_click = true;
-                self.pending_click = None;
-                result.clicked_id = Some(lid);
-                result.needs_a11y_announce = true;
-                result.consumed = true;
-            }
-
-            // Same drag-cancels-tap rule as the mouse path.
-            let dragged = self.drag_cancelled_tap(capture_id, pos, false);
-            if dragged {
-                self.pending_click = None;
-                self.pending_focus_on_click = None;
-            }
-
-            if self.double_candidate.is_none()
-                && !dragged
-                && !self.suppress_next_click
-                && let Some(hit) = frame
-                    .hit_regions
-                    .iter()
-                    .find(|hit| hit.id == cid && !hit.disabled)
-                && repose_ui::hit_region_contains(hit, pos)
-            {
-                if self.pending_focus_on_click.take() == Some(cid) {
-                    if self.sched.focused != Some(cid) {
-                        self.finish_compositions();
-                    }
-                    self.sched.focused = Some(cid);
-                    result.focused = Some(cid);
-                }
-                let now = web_time::Instant::now();
-                if hit.on_double_click.is_some() {
-                    if let Some(callback) = hit.on_click.clone() {
-                        self.pending_click = Some((cid, now, callback));
-                    }
-                    self.last_up = Some((cid, now, pos.x, pos.y));
-                    result.consumed = true;
-                    request_frame();
-                } else {
-                    if let Some(callback) = &hit.on_click {
-                        callback();
-                    }
-                    self.last_up = Some((cid, now, pos.x, pos.y));
-                    result.clicked_id = Some(cid);
-                    result.needs_a11y_announce = true;
-                    result.consumed = true;
-                }
-            }
-            self.suppress_next_click = false;
-
-            if let Some(double_id) = self.double_candidate.take() {
-                self.pending_click = None;
-                self.last_up = None;
-                self.last_down = None;
-                if let Some(hit) = frame
-                    .hit_regions
-                    .iter()
-                    .find(|hit| hit.id == double_id && !hit.disabled)
-                    && !dragged
-                {
-                    if repose_ui::hit_region_contains(hit, pos) {
-                        if let Some(callback) = &hit.on_double_click {
-                            callback();
-                        }
-                    } else if let Some(callback) = &hit.on_click {
-                        callback();
-                    }
-                    result.clicked_id = Some(double_id);
-                    result.needs_a11y_announce = true;
-                    result.consumed = true;
-                }
-            }
-        }
-        if self.long_press_touch == Some(tid) {
-            self.long_press = None;
-            self.long_press_touch = None;
-        }
-        if primary {
-            self.press_origin = None;
+        if primary && !drag_consumed && button == PointerButton::Primary {
+            self.finish_tap(Some(tid), pos, &mut result);
+        } else {
+            self.taps.cancel(Some(tid));
         }
         self.rebuild_pressed_ids();
         if primary {
@@ -1870,29 +1576,6 @@ impl ReposeRuntime {
         }
         request_frame();
         result
-    }
-
-    /// Did the press behind `capture_id` travel past tap slop? When it did, the
-    /// release is a drag and must not activate the element (Compose
-    /// `detectTapGestures`).
-    fn drag_cancelled_tap(&self, capture_id: Option<u64>, pos: Vec2, mouse: bool) -> bool {
-        let Some(cid) = capture_id else {
-            return false;
-        };
-        if self.press_origin.is_some_and(|(oid, x0, y0)| {
-            oid == cid
-                && moved_past_slop(x0, y0, pos, repose_ui::textfield::TAP_SLOP_DP, self.scale)
-        }) {
-            return true;
-        }
-        mouse
-            && self.frame_cache.as_ref().is_some_and(|frame| {
-                frame
-                    .hit_regions
-                    .iter()
-                    .find(|hit| hit.id == cid)
-                    .is_some_and(|hit| !repose_ui::hit_region_contains(hit, pos))
-            })
     }
 
     fn sync_key_pressed_mirror(&mut self) {
@@ -1904,7 +1587,7 @@ impl ReposeRuntime {
             return;
         };
         self.key_long_press.remove(key);
-        self.pressed_ids.remove(&id);
+        self.rebuild_pressed_ids();
         self.sync_key_pressed_mirror();
         let hit = self
             .frame_cache
@@ -1927,24 +1610,15 @@ impl ReposeRuntime {
     }
 
     fn rebuild_pressed_ids(&mut self) {
-        self.pressed_ids = self
-            .touch_presses
-            .values()
-            .flat_map(|state| state.pressed_ids.iter().copied())
-            .collect();
-        for id in self.key_pressed.values() {
-            self.pressed_ids.insert(*id);
-        }
+        self.pressed_ids.clear();
+        self.pressed_ids.extend(self.capture_id);
+        self.pressed_ids
+            .extend(self.touch_presses.values().map(|state| state.capture_id));
+        self.pressed_ids.extend(self.key_pressed.values().copied());
     }
 
     pub fn suppress_touch_click(&mut self, tid: u64) {
-        self.suppressed_touch_clicks.insert(tid);
-        if self.touch_primary == Some(tid) {
-            self.suppress_next_click = true;
-            self.long_press = None;
-            self.pending_click = None;
-            self.double_candidate = None;
-        }
+        self.taps.cancel(Some(tid));
     }
 
     /// Cancel the press captured by `tid`, for when scroll takes over the
@@ -1980,7 +1654,13 @@ impl ReposeRuntime {
     /// that consumes the position change wins over the parent `scrollable`;
     /// merely having an `on_pointer_move` handler is not enough.
     pub fn touch_owns_drag(&self, tid: u64) -> bool {
-        if dnd::is_dragging() {
+        let _dnd_guard = self.dnd_context.enter();
+        if self
+            .dnd_capture
+            .as_ref()
+            .is_some_and(|capture| capture.touch == Some(tid))
+            && dnd::is_dragging()
+        {
             return true;
         }
         // Ownership comes from actual consumption only (Compose parity):
@@ -1998,10 +1678,11 @@ impl ReposeRuntime {
     /// full-reset behavior for the single mouse path.
     pub fn handle_touch_cancel(&mut self, touch: Option<u64>) {
         if let Some(tid) = touch {
-            let pos = self.touch_positions.get(&tid).copied().unwrap_or(Vec2 {
-                x: self.mouse_pos_px.0,
-                y: self.mouse_pos_px.1,
-            });
+            let pos = self
+                .touch_positions
+                .get(&tid)
+                .copied()
+                .unwrap_or_else(|| self.mouse_position());
             self.handle_touch_cancel_at(tid, pos);
         } else {
             self.handle_pointer_cancel();
@@ -2029,21 +1710,10 @@ impl ReposeRuntime {
         if let Some(cid) = capture_id {
             self.end_textfield_drag(cid);
         }
-        self.suppressed_touch_clicks.remove(&tid);
+        self.taps.cancel(Some(tid));
         if was_primary {
             set_touch_gesture_active(false);
             self.touch_primary = None;
-            self.double_candidate = None;
-            self.pending_click = None;
-            self.pending_focus_on_click = None;
-            self.last_up = None;
-            self.last_down = None;
-            self.suppress_next_click = false;
-            self.scroll_capture_id = None;
-        }
-        if self.long_press_touch == Some(tid) {
-            self.long_press = None;
-            self.long_press_touch = None;
         }
         self.rebuild_pressed_ids();
         if let Some(source_id) = capture_id {
@@ -2056,11 +1726,10 @@ impl ReposeRuntime {
         let _event_scope = crate::lifecycle::enter_dispatchers(self.event_dispatchers());
         let _dnd_guard = self.dnd_context.enter();
         repose_ui::scrollbar_repeat::cancel_all_track_repeats();
+        let pos = self.mouse_position();
         self.sched.pointer_pos_px = None;
-        self.held_mouse.clear();
-        self.sched.mouse_primary = false;
-        self.sched.mouse_secondary = false;
-        self.sched.mouse_middle = false;
+        self.sched.touch_points.clear();
+        self.release_all_mouse_buttons();
         self.scroll_capture_id = None;
         self.last_scroll_at = None;
         if let Some(cid) = self.capture_id {
@@ -2092,23 +1761,10 @@ impl ReposeRuntime {
             self.cancel_dnd_capture(Some(*tid), source_id);
             self.end_textfield_drag(source_id);
         }
-        self.touch_primary = None;
-        self.suppressed_touch_clicks.clear();
         self.cancel_keyboard_press();
-        self.long_press = None;
-        self.long_press_touch = None;
-        self.last_up = None;
-        self.last_down = None;
-        self.press_origin = None;
-        self.double_candidate = None;
-        self.suppress_next_click = false;
         if self.dnd_capture.is_some() {
             self.cancel_active_dnd();
         }
-        let pos = Vec2 {
-            x: self.mouse_pos_px.0,
-            y: self.mouse_pos_px.1,
-        };
         dispatch_hover_change_bubbled(
             self.frame_cache.as_deref(),
             &self.hover_leave,
@@ -2132,10 +1788,7 @@ impl ReposeRuntime {
         if self.hover_id.is_none() && self.hover_ancestors.is_empty() {
             return;
         }
-        let pos = Vec2 {
-            x: self.mouse_pos_px.0,
-            y: self.mouse_pos_px.1,
-        };
+        let pos = self.mouse_position();
         dispatch_hover_change_bubbled(
             self.frame_cache.as_deref(),
             &self.hover_leave,
@@ -2149,10 +1802,7 @@ impl ReposeRuntime {
 
     /// Reconcile hover state when the composed frame changes.
     pub fn reconcile_hover_from_mouse_pos(&mut self, new_frame: &Frame) {
-        let pos = Vec2 {
-            x: self.mouse_pos_px.0,
-            y: self.mouse_pos_px.1,
-        };
+        let pos = self.mouse_position();
 
         // If the previous hover target vanished from the new frame, deliver
         // Leave via the retained map (which survives tree removal), then clear.
@@ -2220,6 +1870,7 @@ impl ReposeRuntime {
         self.capture_id = None;
         self.hit_path = None;
         self.mouse_targets = None;
+        self.captured_buttons.clear();
         self.touch_paths.clear();
         self.touch_targets.clear();
         self.touch_positions.clear();
@@ -2227,77 +1878,11 @@ impl ReposeRuntime {
         self.touch_move_consumers.clear();
         self.dnd_capture = None;
         self.touch_primary = None;
-        self.suppressed_touch_clicks.clear();
         self.pressed_ids.clear();
-        self.pending_click = None;
-        self.pending_focus_on_click = None;
-        self.last_down = None;
-        self.press_origin = None;
-        self.double_candidate = None;
+        self.taps = TapState::default();
         self.key_pressed.clear();
         self.key_long_press.clear();
         self.key_pressed_active = None;
-        self.last_up = None;
-        self.last_down = None;
-        self.double_candidate = None;
-        self.suppress_next_click = false;
-    }
-
-    fn flush_pending_click(&mut self) {
-        let Some((id, t0, cb)) = self.pending_click.take() else {
-            return;
-        };
-        if t0.elapsed().as_millis() >= DOUBLE_CLICK_MS {
-            cb();
-            request_frame();
-        } else {
-            self.pending_click = Some((id, t0, cb));
-        }
-    }
-
-    fn poll_long_press(&mut self) {
-        let Some((lid, t0, _, _)) = self.long_press else {
-            return;
-        };
-        if t0.elapsed().as_millis() < LONG_PRESS_MS {
-            return;
-        }
-        let Some(f) = self.frame_cache.clone() else {
-            return;
-        };
-        // Still captured and within the element bounds? (Compose cancels the
-        // long press when the pointer leaves the element.)
-        let captured = self
-            .long_press_touch
-            .and_then(|tid| self.touch_presses.get(&tid).map(|state| state.capture_id))
-            .or(self.capture_id);
-        if captured != Some(lid) {
-            self.long_press = None;
-            self.long_press_touch = None;
-            return;
-        }
-        let (mx, my) = self.mouse_pos_px;
-        let in_bounds = f
-            .hit_regions
-            .iter()
-            .find(|h| h.id == lid)
-            .is_some_and(|h| repose_ui::hit_region_contains(h, Vec2 { x: mx, y: my }));
-        if !in_bounds {
-            self.long_press = None;
-            return;
-        }
-        if let Some(hit) = f.hit_regions.iter().find(|h| h.id == lid && !h.disabled)
-            && let Some(cb) = &hit.on_long_click
-        {
-            self.long_press = None;
-            self.suppress_next_click = true;
-            self.pending_click = None;
-            self.last_up = None;
-            cb();
-            request_frame();
-        } else {
-            self.long_press = None;
-        }
     }
 
     /// Holding Space/Enter past LONG_PRESS_MS fires long-click. The following KeyUp must not fire onClick.
@@ -2344,10 +1929,7 @@ impl ReposeRuntime {
         }
         self.last_scroll_at = Some(now);
 
-        let pos = Vec2 {
-            x: self.mouse_pos_px.0,
-            y: self.mouse_pos_px.1,
-        };
+        let pos = self.mouse_position();
         let (consumed, cap) = dispatch_scroll(
             f,
             pos,
@@ -2507,7 +2089,7 @@ impl ReposeRuntime {
                 } else if event.event_type == KeyEventType::Up
                     && let Some(active_id) = self.key_pressed.remove(&event.key)
                 {
-                    self.pressed_ids.remove(&active_id);
+                    self.rebuild_pressed_ids();
                     self.sync_key_pressed_mirror();
 
                     let long_fired = self
@@ -3156,23 +2738,14 @@ impl ReposeRuntime {
         self.sched.window_focused = false;
         self.handle_pointer_cancel();
         self.held_keys.clear();
-        self.held_mouse.clear();
         self.sched.held_keys.clear();
-        self.sched.mouse_primary = false;
-        self.sched.mouse_secondary = false;
-        self.sched.mouse_middle = false;
+        self.release_all_mouse_buttons();
         self.sched.touch_points.clear();
         self.key_pressed.clear();
         self.key_long_press.clear();
         self.down_keys.clear();
         self.key_pressed_active = None;
         self.pressed_ids.clear();
-        self.pending_click = None;
-        self.pending_focus_on_click = None;
-        self.last_down = None;
-        self.press_origin = None;
-        self.last_up = None;
-        self.double_candidate = None;
         self.scroll_capture_id = None;
         self.last_scroll_at = None;
         self.finish_compositions();
@@ -3706,12 +3279,7 @@ impl ReposeRuntime {
 
     fn next_gesture_deadline(&self) -> Option<web_time::Instant> {
         [
-            self.pending_click
-                .as_ref()
-                .map(|(_, at, _)| *at + web_time::Duration::from_millis(DOUBLE_CLICK_MS as u64)),
-            self.long_press
-                .as_ref()
-                .map(|(_, at, _, _)| *at + web_time::Duration::from_millis(LONG_PRESS_MS as u64)),
+            self.taps.deadline(),
             self.key_long_press
                 .values()
                 .filter(|(_, _, fired)| !*fired)
@@ -4797,7 +4365,8 @@ mod focus_click_tests {
             Some(1),
             "a press that became a drag must leave the field focused"
         );
-        assert_eq!(rt.pending_focus_on_click, None);
+        rt.handle_touch_release(Some(10), Vec2 { x: 50.0, y: 80.0 }, PointerButton::Primary);
+        assert_eq!(rt.sched.focused, Some(1));
     }
 
     #[test]

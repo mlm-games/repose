@@ -172,7 +172,7 @@ fn scaffold_inner(
         measured_bar(
             bar,
             top_height,
-            Modifier::new().key(*key).absolute().inset(
+            Modifier::new().key(*key).z_index(1.0).absolute().inset(
                 Some(Dp::ZERO),
                 Some(Dp::ZERO),
                 Some(Dp::ZERO),
@@ -185,7 +185,7 @@ fn scaffold_inner(
         measured_bar(
             bar,
             bottom_height,
-            Modifier::new().key(*key).absolute().inset(
+            Modifier::new().key(*key).z_index(3.0).absolute().inset(
                 Some(Dp::ZERO),
                 None,
                 Some(Dp::ZERO),
@@ -199,33 +199,28 @@ fn scaffold_inner(
             content(content_padding)
         }));
 
+    let fab_bottom = if config.fab_position == FabPosition::EndOverlay {
+        ibottom
+    } else {
+        bottom_reserved
+    } + ScaffoldDefaults::FAB_MARGIN;
     let fab = config.floating_action_button.map(|fab| {
         let key = remember_with_key(format!("{identity}:fab-view"), unique_component_id);
-        let bottom = bottom_reserved + ScaffoldDefaults::FAB_MARGIN;
-        let modifier = match config.fab_position {
-            FabPosition::End => Modifier::new().absolute().inset(
-                None,
-                None,
-                Some(ScaffoldDefaults::FAB_MARGIN + iright),
-                Some(bottom),
-            ),
-            FabPosition::Start => Modifier::new().absolute().inset(
-                Some(ScaffoldDefaults::FAB_MARGIN + ileft),
-                None,
-                None,
-                Some(bottom),
-            ),
-            FabPosition::EndOverlay => Modifier::new().absolute().inset(
-                None,
-                None,
-                Some(ScaffoldDefaults::FAB_MARGIN + iright),
-                Some(ibottom + ScaffoldDefaults::FAB_MARGIN),
-            ),
-            FabPosition::Center => Modifier::new()
-                .absolute()
+        let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+        let modifier = Modifier::new().absolute().z_index(4.0);
+        let modifier = if config.fab_position == FabPosition::Center {
+            modifier
                 .fill_max_width()
-                .align_self(AlignSelf::CENTER)
-                .inset(None, None, None, Some(bottom)),
+                .content_alignment(Alignment::Center)
+                .inset(None, None, None, Some(fab_bottom))
+        } else {
+            let left = (config.fab_position == FabPosition::Start) != rtl;
+            modifier.inset(
+                left.then_some(ScaffoldDefaults::FAB_MARGIN + ileft),
+                None,
+                (!left).then_some(ScaffoldDefaults::FAB_MARGIN + iright),
+                Some(fab_bottom),
+            )
         };
         Box(modifier.key(*key).on_size_changed({
             let measured = fab_height.clone();
@@ -241,8 +236,12 @@ fn scaffold_inner(
         .child(fab)
     });
     let snackbar_bottom = if has_fab {
-        let fab_height = measured_fab.max(config.floating_action_button_fallback_height.0);
-        bottom_reserved + Dp(fab_height) + ScaffoldDefaults::FAB_MARGIN
+        let height = if measured_fab > 0.0 {
+            Dp(measured_fab)
+        } else {
+            config.floating_action_button_fallback_height
+        };
+        fab_bottom + height
     } else {
         bottom_reserved
     };

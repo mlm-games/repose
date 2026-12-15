@@ -3,6 +3,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use crate::{Box, ViewExt, ZStack};
+use repose_core::animation::Easing;
 use repose_core::*;
 
 use crate::anim::animate_f32_from;
@@ -59,7 +60,7 @@ pub enum EnterTransition {
 
 impl Default for EnterTransition {
     fn default() -> Self {
-        Self::fade_in().and(Self::expand_vertically())
+        Self::fade_in().and(Self::expand_in())
     }
 }
 
@@ -185,7 +186,7 @@ pub enum ExitTransition {
 
 impl Default for ExitTransition {
     fn default() -> Self {
-        Self::fade_out().and(Self::shrink_vertically())
+        Self::fade_out().and(Self::shrink_out())
     }
 }
 
@@ -403,11 +404,37 @@ pub struct AnimatedContentConfig {
 
 impl Default for AnimatedContentConfig {
     fn default() -> Self {
+        let enter_spec = AnimationSpec {
+            duration: std::time::Duration::from_millis(220),
+            easing: Easing::FastOutSlowIn,
+            delay: std::time::Duration::from_millis(90),
+            spring: None,
+            repeat: None,
+        };
         Self {
             key: "anim_content".into(),
             spec: AnimationSpec::default(),
-            enter: EnterTransition::fade_in(),
-            exit: ExitTransition::fade_out(),
+            enter: EnterTransition::Composite(vec![
+                EnterTransition::FadeIn {
+                    spec: Some(enter_spec),
+                    initial_alpha: 0.0,
+                },
+                EnterTransition::ScaleIn {
+                    initial: 0.92,
+                    origin_x: 0.5,
+                    origin_y: 0.5,
+                    spec: Some(enter_spec),
+                },
+            ]),
+            exit: ExitTransition::FadeOut {
+                spec: Some(AnimationSpec {
+                    duration: std::time::Duration::from_millis(90),
+                    easing: Easing::FastOutSlowIn,
+                    delay: std::time::Duration::ZERO,
+                    spring: None,
+                    repeat: None,
+                }),
+            },
         }
     }
 }
@@ -459,8 +486,17 @@ fn animated_flow_mod(mut content: View) -> (Modifier, View) {
 
 /// Hit tests must pass through so a closing overlay can never steal clicks
 /// from content that appears beneath it.
-fn exit_mod_fill() -> Modifier {
-    Modifier::new().fill_max_size().hit_passthrough()
+fn fill_wrapper_mod(content: &View) -> Modifier {
+    let m = &content.modifier;
+    if m.fill_max.is_some() || m.fill_max_w.is_some() || m.fill_max_h.is_some() {
+        Modifier::new().fill_max_size()
+    } else {
+        Modifier::new()
+    }
+}
+
+fn exit_mod_fill(content: &View) -> Modifier {
+    fill_wrapper_mod(content).hit_passthrough()
 }
 
 /// In-flow variant for exiting content in a Column/Row.
@@ -716,7 +752,7 @@ fn apply_enter(
                 spec_or(*vspec, spec),
             );
             if fill {
-                Box(Modifier::new().fill_max_size().alpha(val)).child(view)
+                Box(fill_wrapper_mod(&view).alpha(val)).child(view)
             } else {
                 let (m, view) = animated_flow_mod(view);
                 Box(m.alpha(val)).child(view)
@@ -737,7 +773,7 @@ fn apply_enter(
                 spec_or(*vspec, spec),
             );
             if fill {
-                Box(Modifier::new().fill_max_size().translate_vec2(offset)).child(view)
+                Box(fill_wrapper_mod(&view).translate_vec2(offset)).child(view)
             } else {
                 let (m, view) = animated_flow_mod(view);
                 Box(m.translate_vec2(offset)).child(view)
@@ -757,8 +793,7 @@ fn apply_enter(
                 animate_f32_from(format!("{key}:v{version}:enter:fade"), 0.0, 1.0, s)
             };
             if fill {
-                Box(Modifier::new()
-                    .fill_max_size()
+                Box(fill_wrapper_mod(&view)
                     .transform_origin(*origin_x, *origin_y)
                     .scale(scale)
                     .alpha(fade))
@@ -842,7 +877,7 @@ fn apply_exit(
                 spec_or(*vspec, spec),
             );
             if fill {
-                Box(exit_mod_fill().alpha(val)).child(view)
+                Box(exit_mod_fill(&view).alpha(val)).child(view)
             } else {
                 let (m, view) = exit_mod_flow(view);
                 Box(m.alpha(val)).child(view)
@@ -863,7 +898,7 @@ fn apply_exit(
                 spec_or(*vspec, spec),
             );
             if fill {
-                Box(exit_mod_fill().translate_vec2(offset)).child(view)
+                Box(exit_mod_fill(&view).translate_vec2(offset)).child(view)
             } else {
                 let (m, view) = exit_mod_flow(view);
                 Box(m.translate_vec2(offset)).child(view)
@@ -883,7 +918,7 @@ fn apply_exit(
                 animate_f32_from(format!("{key}:v{version}:exit:fade"), 1.0, 0.0, s)
             };
             if fill {
-                Box(exit_mod_fill()
+                Box(exit_mod_fill(&view)
                     .transform_origin(*origin_x, *origin_y)
                     .scale(scale)
                     .alpha(fade))

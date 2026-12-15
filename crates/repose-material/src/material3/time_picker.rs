@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use repose_core::*;
 use repose_ui::anim_ext::{Crossfade, CrossfadeConfig};
-use repose_ui::{Box, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack, anim::animate_f32};
+use repose_ui::{Box, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack};
 
 use super::l10n::{self, MaterialString};
 use super::*;
@@ -280,6 +280,11 @@ fn period_toggle(
     let mut halves: Vec<View> = Vec::new();
     for seg_am in [true, false] {
         let selected = seg_am == is_am;
+        let fg = if selected {
+            colors.period_selector_selected_content_color
+        } else {
+            colors.period_selector_unselected_content_color
+        };
         let st = state.clone();
         let label = l10n::get(if seg_am {
             MaterialString::TimePickerAM
@@ -292,12 +297,12 @@ fn period_toggle(
                 .background(if selected {
                     colors.period_selector_selected_container_color
                 } else {
-                    Color::TRANSPARENT
+                    colors.period_selector_unselected_container_color
                 })
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER)
                 .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
-                    color: Some(theme().on_surface),
+                    color: Some(fg),
                     bounded: true,
                     ..Default::default()
                 }))
@@ -314,11 +319,7 @@ fn period_toggle(
             .child(
                 Text(label)
                     .size(theme().typography.title_medium)
-                    .color(if selected {
-                        colors.period_selector_selected_content_color
-                    } else {
-                        colors.period_selector_unselected_content_color
-                    })
+                    .color(fg)
                     .single_line(),
             ),
         );
@@ -371,8 +372,85 @@ enum DialMode {
     Minute,
 }
 
-fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> View {
-    let colors = TimePickerColors::default();
+struct DialHand {
+    angle: AnimatedValue<f32>,
+    target: Option<f32>,
+    tapped_hour: Option<u32>,
+    advance: Option<timer::TimerHandle>,
+}
+
+impl DialHand {
+    fn new(turns: f32, spec: AnimationSpec) -> Self {
+        Self {
+            angle: AnimatedValue::new(turns, spec),
+            target: Some(turns),
+            tapped_hour: None,
+            advance: None,
+        }
+    }
+
+    fn interrupt(&mut self) {
+        self.tapped_hour = None;
+        self.advance = None;
+    }
+
+    fn drag(&mut self, turns: f32) {
+        self.angle.snap_to(turns);
+        self.target = None;
+        request_frame();
+    }
+
+    fn tap(&mut self, turns: f32) {
+        let turns = turns.rem_euclid(1.0);
+        let current = *self.angle.get();
+        let delta = (turns - current + 0.5).rem_euclid(1.0) - 0.5;
+        self.angle.set_spec(theme().motion.default_spatial);
+        self.angle
+            .set_target_with_velocity_value(current + delta, self.angle.current_velocity());
+        self.target = Some(turns);
+        request_frame();
+    }
+
+    fn frame(&mut self, turns: f32, dragging: bool, state: &Rc<TimePickerState>) -> f32 {
+        if dragging {
+            return *self.angle.get();
+        }
+        if self.target != Some(turns) {
+            let current = *self.angle.get();
+            let delta = (turns - current + 0.5).rem_euclid(1.0) - 0.5;
+            self.angle.set_spec(theme().motion.default_spatial);
+            self.angle
+                .set_target_with_velocity_value(current + delta, self.angle.current_velocity());
+            self.target = Some(turns);
+        }
+        if self.angle.update() {
+            request_frame();
+        } else if let Some(hour) = self.tapped_hour.take() {
+            let weak = Rc::downgrade(state);
+            self.advance = Some(timer::delay(
+                std::time::Duration::from_millis(100),
+                move || {
+                    if let Some(state) = weak.upgrade()
+                        && state.selected_field.get() == TimePickerField::Hour
+                        && state.selected_time().0 == hour
+                        && state.display_mode.get() == TimePickerDisplayMode::Dial
+                    {
+                        state.selected_field.set_neq(TimePickerField::Minute);
+                        request_frame();
+                    }
+                },
+            ));
+        }
+        *self.angle.get()
+    }
+}
+
+fn clock_face(
+    state: Rc<TimePickerState>,
+    mode: DialMode,
+    dial_size: f32,
+    colors: &TimePickerColors,
+) -> View {
     let (hour24, minute) = state.selected_time();
     let display_hour_val = state.display_hour();
     let selecting_hour = mode != DialMode::Minute;
@@ -386,39 +464,20 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
         DialMode::Minute => (minute, outer),
     };
     let target_turns = sel_value as f32 / divisions as f32;
-    let mode_key = match mode {
-        DialMode::Hour12 => "h12",
-        DialMode::Hour24 => "h24",
-        DialMode::Minute => "min",
-    };
-    let unwrapped =
-        remember_mutable_with_key(state.key(&format!("dial-unwrap-{mode_key}")), || {
-            target_turns
-        });
-    let prev_turns = *unwrapped.get();
-    let mut delta_turns = (target_turns - prev_turns).rem_euclid(1.0);
-    if delta_turns > 0.5 {
-        delta_turns -= 1.0;
-    }
-    let adjusted_turns = prev_turns + delta_turns;
-    if (adjusted_turns - prev_turns).abs() > f32::EPSILON {
-        unwrapped.set(adjusted_turns);
-    }
-    let hand_spec = theme().motion.default_spatial;
-    let animated_turns = animate_f32(
-        state.key(&format!("dial-angle-{mode_key}")),
-        adjusted_turns,
-        hand_spec.clone(),
-    );
-    let animated_radius = animate_f32(
-        state.key(&format!("dial-radius-{mode_key}")),
-        sel_radius,
-        hand_spec,
-    );
+    let active_pointer = remember_with_key(state.key("dial-pointer"), || {
+        Cell::new(None::<(PointerId, Vec2, bool)>)
+    });
+    let hand = remember_state_with_key(state.key("dial-hand"), || {
+        DialHand::new(target_turns, theme().motion.default_spatial)
+    });
+    let dragging = active_pointer
+        .get()
+        .is_some_and(|(_, _, dragging)| dragging);
+    let animated_turns = hand.borrow_mut().frame(target_turns, dragging, &state);
     let hand_angle = animated_turns * std::f32::consts::TAU;
     let (x, y) = (
-        hand_angle.sin() * animated_radius,
-        -hand_angle.cos() * animated_radius,
+        hand_angle.sin() * sel_radius,
+        -hand_angle.cos() * sel_radius,
     );
     let circle = |diameter: f32, cx: f32, cy: f32, color: Color| {
         let c = dial_size / 2.0;
@@ -435,11 +494,18 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
             .background(color)
     };
     let center = dial_size / 2.0;
-    let (normal_x, normal_y) = (-y / animated_radius, x / animated_radius);
+    let (normal_x, normal_y) = (-y / sel_radius, x / sel_radius);
+    let track_fraction = 1.0 - 24.0 * scale / sel_radius;
     let track = ShapePath::new()
         .move_to(Dp(center + normal_x), Dp(center + normal_y))
-        .line_to(Dp(center + x + normal_x), Dp(center + y + normal_y))
-        .line_to(Dp(center + x - normal_x), Dp(center + y - normal_y))
+        .line_to(
+            Dp(center + x * track_fraction + normal_x),
+            Dp(center + y * track_fraction + normal_y),
+        )
+        .line_to(
+            Dp(center + x * track_fraction - normal_x),
+            Dp(center + y * track_fraction - normal_y),
+        )
         .line_to(Dp(center - normal_x), Dp(center - normal_y))
         .close();
     let mut face = vec![
@@ -447,7 +513,7 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
             .size(Dp(dial_size), Dp(dial_size))
             .background_shape_color(colors.selector_color, Shape::path(track))),
         Box(circle(48.0 * scale, x, y, colors.selector_color)),
-        Box(circle(8.0 * scale, 0.0, 0.0, colors.selector_color)),
+        Box(circle(8.0, 0.0, 0.0, colors.selector_color)),
     ];
 
     struct DialLabel {
@@ -459,6 +525,7 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
     }
     let cf_state = state.clone();
     let cf_colors = colors.clone();
+    let cf_hand = hand.clone();
     let labels_layer = move |m: DialMode| -> View {
         let st = cf_state.clone();
         let colors = cf_colors.clone();
@@ -482,7 +549,7 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
             DialMode::Hour24 => (0..24)
                 .map(|v| DialLabel {
                     pos: v % 12,
-                    text: if v == 0 { "12".into() } else { v.to_string() },
+                    text: v.to_string(),
                     radius: if v >= 12 { inner } else { outer },
                     tick_selected: v == hour24,
                     logic: v,
@@ -494,7 +561,7 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
                     pos: v,
                     text: v.to_string(),
                     radius: outer,
-                    tick_selected: ((minute + 2) / 5 * 5) % 60 == v,
+                    tick_selected: minute == v,
                     logic: v,
                 })
                 .collect(),
@@ -503,6 +570,7 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
         for label in labels {
             let (lx, ly) = point(label.pos, label.radius);
             let st = st.clone();
+            let hand = cf_hand.clone();
             let logic = label.logic;
             layer.push(
                 Box(Modifier::new()
@@ -522,17 +590,21 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
                         ..Default::default()
                     }))
                     .clickable()
-                    .on_click(move || match m {
-                        DialMode::Hour12 => {
-                            st.set_hour(logic);
-                            st.selected_field.set_neq(TimePickerField::Minute);
+                    .on_click(move || {
+                        {
+                            let mut hand = hand.borrow_mut();
+                            hand.interrupt();
+                            hand.tap(logic as f32 / divisions as f32);
                         }
-                        DialMode::Hour24 => {
-                            st.set_period(logic < 12);
+                        if m == DialMode::Minute {
+                            st.set_minute(logic);
+                        } else {
+                            if m == DialMode::Hour24 {
+                                st.set_period(logic < 12);
+                            }
                             st.set_hour(logic);
-                            st.selected_field.set_neq(TimePickerField::Minute);
+                            hand.borrow_mut().tapped_hour = Some(st.selected_time().0);
                         }
-                        DialMode::Minute => st.set_minute(logic),
                     })
                     .semantics(Semantics {
                         role: Role::Button,
@@ -543,7 +615,7 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
                     }))
                 .child(
                     Text(label.text).size(theme().typography.body_large).color(
-                        if label.tick_selected {
+                        if (lx - x).hypot(ly - y) <= 24.0 * scale {
                             colors.clock_dial_selected_content_color
                         } else {
                             colors.clock_dial_unselected_content_color
@@ -563,33 +635,31 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
         labels_layer,
     ));
 
-    let active_pointer = remember(|| Cell::new(None::<(PointerId, Vec2, bool)>));
     let center_px = Dp(dial_size / 2.0).to_px().0;
     let drag_slop = Dp(4.0).to_px().0;
     let inner_threshold = Dp(74.0 * scale).to_px().0;
     let select = {
         let st = state.clone();
+        let hand = hand.clone();
         move |position: Vec2, dragged: bool, finished: bool| {
             let dx = position.x - center_px;
             let dy = position.y - center_px;
             let turns = dx.atan2(-dy) / std::f32::consts::TAU;
+            if dragged {
+                hand.borrow_mut().drag(turns);
+            }
             match mode {
-                DialMode::Hour12 => {
+                DialMode::Hour12 | DialMode::Hour24 => {
                     let hour = (turns * 12.0).round() as i32;
                     batch(|| {
-                        st.set_hour(hour.rem_euclid(12) as u32);
-                        if finished {
-                            st.selected_field.set_neq(TimePickerField::Minute);
+                        if mode == DialMode::Hour24 {
+                            st.set_period(dx.hypot(dy) >= inner_threshold);
                         }
-                    });
-                }
-                DialMode::Hour24 => {
-                    let hour = (turns * 12.0).round() as i32;
-                    let inner = dx.hypot(dy) < inner_threshold;
-                    batch(|| {
-                        st.set_period(!inner);
                         st.set_hour(hour.rem_euclid(12) as u32);
-                        if finished {
+                        if !dragged {
+                            hand.borrow_mut().tapped_hour = Some(st.selected_time().0);
+                            request_frame();
+                        } else if finished {
                             st.selected_field.set_neq(TimePickerField::Minute);
                         }
                     });
@@ -613,6 +683,7 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
                     if active_pointer.get().is_none()
                         && matches!(event.event, PointerEventKind::Down(PointerButton::Primary))
                     {
+                        hand.borrow_mut().interrupt();
                         active_pointer.set(Some((event.id, event.position, false)));
                     }
                 }
@@ -646,7 +717,15 @@ fn clock_face(state: Rc<TimePickerState>, mode: DialMode, dial_size: f32) -> Vie
                     }
                 }
             })
-            .on_pointer_cancel(move |_| active_pointer.set(None)),
+            .on_pointer_cancel(move |event| {
+                if active_pointer
+                    .get()
+                    .is_some_and(|(id, _, _)| id == event.id)
+                {
+                    active_pointer.set(None);
+                    request_frame();
+                }
+            }),
     )
     .with_children(face)
 }
@@ -702,7 +781,7 @@ pub fn TimePicker(
         DialMode::Minute
     };
     let content: View = if state.display_mode.get() == TimePickerDisplayMode::Input {
-        TimeInput(state.clone(), TimeInputConfig::default())
+        time_input(state.clone(), TimeInputConfig::default(), &colors)
     } else {
         match config.layout_type {
             TimePickerLayoutType::Vertical => Column(
@@ -716,7 +795,7 @@ pub fn TimePicker(
                     Box(Modifier::new().width(Dp(4.0))),
                     period_toggle(&state, &colors, false, 80.0),
                 )),
-                clock_face(state.clone(), dial_mode, dial_size_for_height()),
+                clock_face(state.clone(), dial_mode, dial_size_for_height(), &colors),
             )),
             TimePickerLayoutType::Horizontal => {
                 let dial_size = dial_size_for_height();
@@ -731,7 +810,10 @@ pub fn TimePicker(
                 Row(Modifier::new()
                     .align_items(AlignItems::CENTER)
                     .gap(Dp(36.0)))
-                .child((left, clock_face(state.clone(), dial_mode, dial_size)))
+                .child((
+                    left,
+                    clock_face(state.clone(), dial_mode, dial_size, &colors),
+                ))
             }
         }
     };
@@ -803,7 +885,7 @@ pub fn TimePicker(
             } else {
                 Box(Modifier::new())
             },
-            Spacer(),
+            Spacer().modifier(Modifier::new().weight(1.0)),
             TextButton(
                 Modifier::new(),
                 {
@@ -859,6 +941,7 @@ pub fn TimePicker24Hour(state: Rc<TimePickerState>, layout: TimePickerLayoutType
             DialMode::Minute
         },
         dial_size,
+        &colors,
     );
 
     match layout {
@@ -1133,6 +1216,14 @@ fn time_input_field(
 }
 
 pub fn TimeInput(state: Rc<TimePickerState>, config: TimeInputConfig) -> View {
+    time_input(state, config, &TimePickerColors::default())
+}
+
+fn time_input(
+    state: Rc<TimePickerState>,
+    config: TimeInputConfig,
+    colors: &TimePickerColors,
+) -> View {
     let cur_hour = state.display_hour();
     let cur_minute = state.minute.get().min(59);
     let formatted_hour = format!("{cur_hour:02}");
@@ -1163,7 +1254,6 @@ pub fn TimeInput(state: Rc<TimePickerState>, config: TimeInputConfig) -> View {
     let minute_raw_text = raw_minute.get().clone();
     let hour_valid = parse_hour_input(&hour_raw_text).is_some();
     let minute_valid = parse_minute_input(&minute_raw_text).is_some();
-    let colors = TimePickerColors::default();
     let hour_focus = remember_with_key(state.key("input-hour-focus"), || Cell::new(false));
     let minute_focus = remember_with_key(state.key("input-minute-focus"), || Cell::new(false));
     let any_focused = hour_focus.get() || minute_focus.get();

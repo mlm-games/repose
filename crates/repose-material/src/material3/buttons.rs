@@ -4,7 +4,10 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use repose_core::*;
-use repose_ui::{Box, ViewExt, anim::animate_f32};
+use repose_ui::{
+    Box, ViewExt,
+    anim::{animate_color, animate_f32},
+};
 
 use super::util::{apply_m3_clickable, with_button_semantics};
 use super::*;
@@ -19,6 +22,26 @@ pub struct ButtonColors {
 }
 
 impl ButtonColors {
+    pub(super) fn filled() -> Self {
+        let th = theme();
+        Self {
+            container_color: ButtonDefaults::container_color(),
+            content_color: ButtonDefaults::content_color(),
+            disabled_container_color: th.on_surface.with_alpha_f32(0.10),
+            disabled_content_color: th.on_surface_variant.with_alpha_f32(0.38),
+        }
+    }
+
+    pub(super) fn tonal() -> Self {
+        let th = theme();
+        Self {
+            container_color: ButtonDefaults::tonal_container_color(),
+            content_color: ButtonDefaults::tonal_content_color(),
+            disabled_container_color: th.on_surface.with_alpha_f32(0.12),
+            disabled_content_color: th.on_surface.with_alpha_f32(0.38),
+        }
+    }
+
     pub fn container(&self, enabled: bool) -> Color {
         if enabled {
             self.container_color
@@ -163,7 +186,7 @@ impl ButtonConfig {
 
 /// Resolve effective button colors from config, given the variant's default colors.
 /// When `config.colors` is set, it takes priority over individual fields.
-fn resolve_button_colors(
+pub(super) fn resolve_button_colors(
     config: &ButtonConfig,
     def: ButtonColors,
 ) -> (Color, Option<Color>, StateColors, Option<StateElevation>) {
@@ -178,11 +201,7 @@ fn resolve_button_colors(
     let cc = colors.content(config.enabled);
 
     let sc = if config.enabled {
-        let mut sc = config.state_colors;
-        if sc.dragged.3 == 0 {
-            sc.dragged = colors.content_color.with_alpha_f32(0.16);
-        }
-        sc
+        config.state_colors
     } else {
         StateColors {
             default: Color::TRANSPARENT,
@@ -231,18 +250,7 @@ fn button_impl(
     if let Some(bg) = container_color {
         m = m.background(bg);
     }
-    m = m.state_colors(if enabled {
-        state_colors
-    } else {
-        StateColors {
-            default: Color::TRANSPARENT,
-            hovered: Color::TRANSPARENT,
-            focused: Color::TRANSPARENT,
-            pressed: Color::TRANSPARENT,
-            dragged: Color::TRANSPARENT,
-            disabled: state_colors.disabled,
-        }
-    });
+    m = m.state_colors(state_colors);
     if let Some(se) = state_elevation {
         m = m.state_elevation(se);
     }
@@ -270,7 +278,15 @@ fn button_impl(
     m = with_button_semantics(m, enabled);
     m = m.then(outer_modifier);
     let content = with_content_color(content_color, || {
-        with_text_size(theme().typography.label_large, content)
+        repose_core::locals::with_text_style(
+            super::util::role_text_style(
+                theme().typography.label_large,
+                500,
+                Sp(20.0),
+                Sp(0.1),
+            ),
+            content,
+        )
     });
     Box(m).child(content)
 }
@@ -283,14 +299,7 @@ pub fn Button(
     config: ButtonConfig,
     content: impl FnOnce() -> View,
 ) -> View {
-    let th = theme();
-    let def = ButtonColors {
-        container_color: ButtonDefaults::container_color(),
-        content_color: ButtonDefaults::content_color(),
-        disabled_container_color: th.on_surface.with_alpha_f32(0.10),
-        disabled_content_color: th.on_surface_variant.with_alpha_f32(0.38),
-    };
-    let (cc, bg, sc, se) = resolve_button_colors(&config, def);
+    let (cc, bg, sc, se) = resolve_button_colors(&config, ButtonColors::filled());
     let pad = config.content_padding.unwrap_or(if config.leading_icon {
         ButtonDefaults::ICON_CONTENT_PADDING
     } else {
@@ -329,14 +338,7 @@ pub fn FilledTonalButton(
     config: ButtonConfig,
     content: impl FnOnce() -> View,
 ) -> View {
-    let th = theme();
-    let def = ButtonColors {
-        container_color: ButtonDefaults::tonal_container_color(),
-        content_color: ButtonDefaults::tonal_content_color(),
-        disabled_container_color: th.on_surface.with_alpha_f32(0.12),
-        disabled_content_color: th.on_surface.with_alpha_f32(0.38),
-    };
-    let (cc, bg, sc, se) = resolve_button_colors(&config, def);
+    let (cc, bg, sc, se) = resolve_button_colors(&config, ButtonColors::tonal());
     let pad = config.content_padding.unwrap_or(if config.leading_icon {
         ButtonDefaults::ICON_CONTENT_PADDING
     } else {
@@ -552,7 +554,7 @@ fn toggle_button_impl(
     let animated_radius = Dp(animate_f32(
         format!("tb_r_{}", toggle_id),
         radius_target.0,
-        th.motion.shape,
+        th.motion.fast_spatial,
     ));
     let disabled_bg = {
         let enabled_bg = if checked {
@@ -586,13 +588,20 @@ fn toggle_button_impl(
     } else {
         content_color
     };
-    let border = border.map(|(w, c, _r)| {
-        if !enabled {
-            (w, th.on_surface.with_alpha_f32(0.12), animated_radius)
-        } else {
-            (w, c, animated_radius)
-        }
-    });
+    let border_width = animate_f32(
+        format!("tb_width_{toggle_id}"),
+        border.map_or(0.0, |(width, _, _)| width.0),
+        th.motion.fast_spatial,
+    );
+    let border_color = animate_color(
+        format!("tb_border_{toggle_id}"),
+        match border {
+            None => Color::TRANSPARENT,
+            Some(_) if !enabled => th.on_surface.with_alpha_f32(0.12),
+            Some((_, color, _)) => color,
+        },
+        th.motion.default_effects,
+    );
     let se = if enabled {
         state_elevation
     } else {
@@ -619,8 +628,8 @@ fn toggle_button_impl(
         .justify_content(JustifyContent::CENTER)
         .state_colors(state_colors)
         .state_elevation(se);
-    if let Some((w, c, r)) = border {
-        m = m.border(w, c, r);
+    if border_width > 0.0 {
+        m = m.border(Dp(border_width), border_color, animated_radius);
     }
     let cb = on_checked_change;
     m = apply_m3_clickable(m, &tg_source, fg, enabled, move || cb(!checked));
@@ -631,7 +640,14 @@ fn toggle_button_impl(
         ..Default::default()
     });
     with_content_color(fg, || {
-        with_text_size(theme().typography.label_large, || {
+        repose_core::locals::with_text_style(
+            super::util::role_text_style(
+                theme().typography.label_large,
+                500,
+                Sp(20.0),
+                Sp(0.1),
+            ),
+            || {
             Box(m).child(content(checked))
         })
     })

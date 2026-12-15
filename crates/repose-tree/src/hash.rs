@@ -335,12 +335,23 @@ fn facet_hash_modifier(modifier: &Modifier, hashers: &mut FacetHashers) {
     hash_opt_dp_value!(FACET_LAYOUT, modifier.width);
     hash_opt_dp_value!(FACET_LAYOUT, modifier.height);
     hashers.hash(FACET_LAYOUT, |h| match modifier.wrap_content {
-        Some((align, unbounded)) => {
+        Some((align, unbounded, axis)) => {
             1u8.hash(h);
             std::mem::discriminant(&align).hash(h);
             unbounded.hash(h);
+            std::mem::discriminant(&axis).hash(h);
         }
         None => 0u8.hash(h),
+    });
+    hashers.hash(FACET_LAYOUT, |h| {
+        modifier.size_lock_w.hash(h);
+        modifier.size_lock_h.hash(h);
+        modifier.fill_lock_w.hash(h);
+        modifier.fill_lock_h.hash(h);
+        modifier.outer_pad_w.to_bits().hash(h);
+        modifier.outer_pad_h.to_bits().hash(h);
+        modifier.weight_value.map(|v| v.to_bits()).hash(h);
+        modifier.weight_fill.hash(h);
     });
     match modifier.required_size {
         Some(size) => hashers.hash(FACET_LAYOUT, |h| {
@@ -1620,13 +1631,22 @@ fn hash_modifier(m: &Modifier, hasher: &mut impl Hasher) {
     hash_opt_dp(m.width, hasher);
     hash_opt_dp(m.height, hasher);
     match m.wrap_content {
-        Some((align, unbounded)) => {
+        Some((align, unbounded, axis)) => {
             1u8.hash(hasher);
             std::mem::discriminant(&align).hash(hasher);
             unbounded.hash(hasher);
+            std::mem::discriminant(&axis).hash(hasher);
         }
         None => 0u8.hash(hasher),
     }
+    m.size_lock_w.hash(hasher);
+    m.size_lock_h.hash(hasher);
+    m.fill_lock_w.hash(hasher);
+    m.fill_lock_h.hash(hasher);
+    m.outer_pad_w.to_bits().hash(hasher);
+    m.outer_pad_h.to_bits().hash(hasher);
+    m.weight_value.map(|v| v.to_bits()).hash(hasher);
+    m.weight_fill.hash(hasher);
     match m.required_size {
         Some(size) => {
             1u8.hash(hasher);
