@@ -1518,10 +1518,21 @@ impl LayoutEngine {
         if let Some(cr) = modifier.clip_rect
             && overflow_clip
         {
+            let (x, w) = if cr.from_end {
+                (
+                    rect.x + rect.w - cr.right.to_px().0,
+                    (cr.right.to_px().0 - cr.left.to_px().0).max(0.0),
+                )
+            } else {
+                (
+                    rect.x + cr.left.to_px().0,
+                    (cr.right.to_px().0 - cr.left.to_px().0).max(0.0),
+                )
+            };
             let clip_rect = repose_core::Rect {
-                x: rect.x + cr.left.to_px().0,
+                x,
                 y: rect.y + cr.top.to_px().0,
-                w: (cr.right.to_px().0 - cr.left.to_px().0).max(0.0),
+                w,
                 h: (cr.bottom.to_px().0 - cr.top.to_px().0).max(0.0),
             };
             node_hit_context = node_hit_context.with_clip(clip_rect, cr.op);

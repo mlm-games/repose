@@ -263,6 +263,9 @@ pub struct ClipRect {
     pub right: Dp,
     pub bottom: Dp,
     pub op: ClipOp,
+    /// When true, `left`/`right` are measured inward from the element's end
+    /// (right) edge.
+    pub from_end: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1944,6 +1947,27 @@ impl Modifier {
             right,
             bottom,
             op,
+            from_end: false,
+        });
+        self
+    }
+    /// Clip a rectangle measured from the element's end (right) edge:
+    /// `edge` is the gap from the right edge to the rect, `width` its width.
+    pub fn clip_rect_from_end(
+        mut self,
+        edge: Dp,
+        top: Dp,
+        width: Dp,
+        bottom: Dp,
+        op: ClipOp,
+    ) -> Self {
+        self.clip_rect = Some(ClipRect {
+            left: edge,
+            top,
+            right: edge + width,
+            bottom,
+            op,
+            from_end: true,
         });
         self
     }

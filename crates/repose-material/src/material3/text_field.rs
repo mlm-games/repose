@@ -998,7 +998,11 @@ fn outlined_field_decoration(
                     radius,
                 );
                 if let Some((l, t, w, b)) = label_cutout {
-                    bm = bm.clip_rect(l, t, l + w, b, ClipOp::Difference);
+                    bm = if is_rtl {
+                        bm.clip_rect_from_end(l, t, w, b, ClipOp::Difference)
+                    } else {
+                        bm.clip_rect(l, t, l + w, b, ClipOp::Difference)
+                    };
                 }
                 Box(bm)
             } else {
