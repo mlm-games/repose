@@ -109,10 +109,10 @@ pub fn ElevatedCard(config: CardConfig, content: impl FnOnce() -> View) -> View 
     if config.state_elevation.is_none() {
         config.state_elevation = Some(StateElevation {
             default: th.elevation.level1,
-            hovered: th.elevation.level2,
+            hovered: th.elevation.level1,
             focused: th.elevation.level1,
             pressed: th.elevation.level1,
-            dragged: th.elevation.level4,
+            dragged: th.elevation.level1,
             disabled: th.elevation.level1,
         });
     }
