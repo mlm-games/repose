@@ -607,15 +607,10 @@ impl LayoutEngine {
                 let on_axis = if vertical {
                     matches!(axis, ScrollAxis::Vertical | ScrollAxis::Both)
                 } else {
-                    matches!(axis, ScrollAxis::Horizontal)
+                    matches!(axis, ScrollAxis::Horizontal | ScrollAxis::Both)
                 };
                 if on_axis {
-                    let definite = if vertical {
-                        Self::vertical_viewport_is_definite(&p.modifier)
-                    } else {
-                        Self::horizontal_viewport_is_definite(&p.modifier)
-                    };
-                    return !definite;
+                    return true;
                 }
             }
             let m = &p.modifier;
