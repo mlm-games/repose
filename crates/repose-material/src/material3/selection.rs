@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use repose_core::*;
 use repose_ui::{
-    Box, TextStyle, ViewExt,
+    Box, ViewExt,
     anim::{animate_color, animate_f32, animate_f32_snapping},
 };
 use web_time::Duration;

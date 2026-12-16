@@ -183,6 +183,9 @@ pub enum DropdownMenuEntry {
     Item(DropdownMenuItem),
     Divider,
     Submenu(DropdownMenuSubmenu),
+    /// Arbitrary menu content, e.g. a `ButtonGroup` overflow entry or a
+    /// custom `DropdownMenuItem`-shaped row.
+    Custom(View),
 }
 
 /// A labelled group of entries rendered in a cascading popup anchored to
@@ -510,6 +513,12 @@ fn estimate_dropdown_height(items: &[DropdownMenuEntry], config: &DropdownMenuCo
             DropdownMenuEntry::Item(_) | DropdownMenuEntry::Submenu(_) => {
                 h += config.item_height.max(DDM_ITEM_MIN_HEIGHT).0;
             }
+            DropdownMenuEntry::Custom(view) => {
+                let mut engine = repose_ui::layout::LayoutEngine::new();
+                let (_, h_px) =
+                    engine.intrinsic_size(view, repose_ui::layout::IntrinsicSizeMode::MaxContent);
+                h += Px(h_px).to_dp().0.max(DDM_ITEM_MIN_HEIGHT.0);
+            }
             DropdownMenuEntry::Divider => h += 1.0 + 2.0 * 2.0,
         }
     }
@@ -557,7 +566,7 @@ fn place_submenu_popup(
     (x, y, available_height)
 }
 
-fn render_dropdown_item(
+pub(crate) fn render_dropdown_item(
     th: &Theme,
     item: &DropdownMenuItem,
     state: Rc<MenuState>,
@@ -933,6 +942,7 @@ fn render_dropdown_submenu(
                             render_dropdown_submenu(&th, nested, &parent, &config, ddm_id)
                         }
                         DropdownMenuEntry::Divider => render_dropdown_divider(&config),
+                        DropdownMenuEntry::Custom(view) => view.clone(),
                     })
                     .collect();
                 let scroll_state: Rc<ScrollState> =
@@ -1107,6 +1117,7 @@ fn render_dropdown_menu_content(
                 render_dropdown_submenu(th, sub, &host, config, ddm_id)
             }
             DropdownMenuEntry::Divider => render_dropdown_divider(config),
+            DropdownMenuEntry::Custom(view) => view.clone(),
         })
         .collect();
 

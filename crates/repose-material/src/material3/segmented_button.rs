@@ -10,7 +10,7 @@ use repose_ui::anim::animate_f32;
 use repose_ui::anim_ext::{
     AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition, fadeIn,
 };
-use repose_ui::{Box, Row, Text, TextStyle, ViewExt, ZStack};
+use repose_ui::{Box, Row, Text, TextStyle, ViewExt, ZStack, tint_content};
 
 use super::util::apply_m3_clickable;
 use super::*;
@@ -89,14 +89,24 @@ pub fn SegmentedButton(
         config.border_color
     };
 
-    // corner order: [BL, BR, TR, TL]
+    // corner order: [TL, TR, BR, BL]; mirrored in RTL so the rounded ends
+    // stay on the group's outer edges (Compose shapes start/end, not left/right).
+    let rtl = repose_core::locals::text_direction() == repose_core::locals::TextDirection::Rtl;
     let segment_radii = |i: usize| -> [Dp; 4] {
         if count == 1 {
             [shape_r, shape_r, shape_r, shape_r]
         } else if i == 0 {
-            [shape_r, Dp::ZERO, Dp::ZERO, Dp::ZERO]
+            if rtl {
+                [Dp::ZERO, Dp::ZERO, shape_r, shape_r]
+            } else {
+                [shape_r, Dp::ZERO, Dp::ZERO, Dp::ZERO]
+            }
         } else if i == count - 1 {
-            [Dp::ZERO, Dp::ZERO, shape_r, shape_r]
+            if rtl {
+                [shape_r, Dp::ZERO, Dp::ZERO, Dp::ZERO]
+            } else {
+                [Dp::ZERO, Dp::ZERO, shape_r, shape_r]
+            }
         } else {
             [Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp::ZERO]
         }
@@ -116,7 +126,11 @@ pub fn SegmentedButton(
                 let is_enabled = seg.enabled;
 
                 let bg = if is_selected {
-                    config.selected_container_color
+                    if is_enabled {
+                        config.selected_container_color
+                    } else {
+                        th.on_surface.with_alpha_f32(0.12)
+                    }
                 } else {
                     Color::TRANSPARENT
                 };
@@ -139,6 +153,7 @@ pub fn SegmentedButton(
                 let state_colors = config.state_colors;
                 let content_modifier = Modifier::new()
                     .min_width(Dp(58.0))
+                    .flex_basis(Dp::ZERO)
                     .flex_grow(1.0)
                     .fill_max_height()
                     .clip_rounded_radii(radii)
@@ -174,7 +189,7 @@ pub fn SegmentedButton(
                         (
                             ZStack(Modifier::new()).child((
                                 Box(Modifier::new().alpha(fade_out).hit_passthrough())
-                                    .child(custom),
+                                    .child(tint_content(custom, fg)),
                                 Box(Modifier::new().alpha(fade_in)).child(check_view),
                             )),
                             0.0,
@@ -212,8 +227,6 @@ pub fn SegmentedButton(
                     }
                 };
                 let label_offset_px = {
-                    let rtl = repose_core::locals::text_direction()
-                        == repose_core::locals::TextDirection::Rtl;
                     let v = Dp(label_offset_dp.abs()).to_px().0 * label_offset_dp.signum();
                     if rtl { -v } else { v }
                 };

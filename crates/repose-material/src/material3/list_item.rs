@@ -264,9 +264,10 @@ pub fn ListItem(
         let max_w = (Dp(locals::get_window_container_width())
             - config.horizontal_padding
             - config.trailing_padding)
+            .to_px()
             .0
-            .max(0.0);
-        let (_, h) = measurer.intrinsic_size(
+            .max(1.0);
+        let (natural_w, _) = measurer.intrinsic_size(
             &Text(st.clone())
                 .size(
                     config
@@ -276,17 +277,7 @@ pub fn ListItem(
                 .single_line(),
             repose_ui::layout::IntrinsicSizeMode::MaxContent,
         );
-        let (_, wrap_h) = measurer.intrinsic_size(
-            &Text(st.clone())
-                .size(
-                    config
-                        .supporting_font_size
-                        .unwrap_or(th.typography.body_medium),
-                )
-                .max_width(Dp(max_w)),
-            repose_ui::layout::IntrinsicSizeMode::MinContent,
-        );
-        wrap_h > h + 0.5
+        natural_w > max_w + 0.5
     });
     let supporting_extra =
         supporting_multiline || config.supporting_max_lines.is_some_and(|n| n > 1);

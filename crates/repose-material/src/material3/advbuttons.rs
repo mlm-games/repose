@@ -288,17 +288,37 @@ pub fn SplitButtonTonalTrailingToggleButton(
     )
 }
 
-/// State for the overflow menu in [`ButtonGroup`].
+/// State for the overflow menu in [`ButtonGroup`] (Compose
+/// `ButtonGroupMenuState`). Cloning shares the same open state, so menu
+/// content can dismiss the popup from its click handlers.
+#[derive(Clone)]
 pub struct ButtonGroupMenuState {
-    pub is_showing: bool,
+    menu: Rc<super::MenuState>,
+}
+
+impl Default for ButtonGroupMenuState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ButtonGroupMenuState {
+    pub fn new() -> Self {
+        Self {
+            menu: Rc::new(super::MenuState::new()),
+        }
+    }
+    pub fn is_showing(&self) -> bool {
+        self.menu.is_open()
+    }
     pub fn dismiss(&mut self) {
-        self.is_showing = false;
+        self.menu.dismiss();
     }
     pub fn show(&mut self) {
-        self.is_showing = true;
+        self.menu.open();
+    }
+    pub(crate) fn menu(&self) -> Rc<super::MenuState> {
+        self.menu.clone()
     }
 }
 
@@ -308,7 +328,6 @@ pub struct ButtonGroupScope {
 }
 
 /// Internal item held by `ButtonGroupScope`.
-#[allow(dead_code)] // `menu_content` is populated via the public API (WIP overflow menus).
 struct ButtonGroupItem {
     button_group_content: Box<dyn FnOnce() -> View>,
     menu_content: Option<Box<dyn FnOnce(&mut ButtonGroupMenuState) -> View>>,
@@ -328,6 +347,8 @@ impl ButtonGroupScope {
     ) {
         let cb = Rc::new(on_click);
         let cb2 = cb.clone();
+        let menu_cb = cb.clone();
+        let menu_label = label.clone();
         self.items.push(ButtonGroupItem {
             button_group_content: Box::new(move || {
                 let cb = cb2.clone();
@@ -349,7 +370,17 @@ impl ButtonGroupScope {
                     },
                 )
             }),
-            menu_content: None,
+            menu_content: Some(Box::new(move |state| {
+                let item = super::DropdownMenuItem::new(menu_label.clone(), move || {
+                    (menu_cb)();
+                });
+                super::dropdown_menu::render_dropdown_item(
+                    &theme(),
+                    &item,
+                    state.menu(),
+                    &super::DropdownMenuConfig::default(),
+                )
+            })),
         });
     }
 
@@ -363,6 +394,8 @@ impl ButtonGroupScope {
     ) {
         let cb = Rc::new(on_checked_change);
         let cb2 = cb.clone();
+        let menu_cb = cb.clone();
+        let menu_label = label.clone();
         self.items.push(ButtonGroupItem {
             button_group_content: Box::new(move || {
                 let cb = cb2.clone();
@@ -384,7 +417,18 @@ impl ButtonGroupScope {
                     },
                 )
             }),
-            menu_content: None,
+            menu_content: Some(Box::new(move |state| {
+                let mut item = super::DropdownMenuItem::new(menu_label.clone(), move || {
+                    (menu_cb)(!checked);
+                });
+                item.selected = checked;
+                super::dropdown_menu::render_dropdown_item(
+                    &theme(),
+                    &item,
+                    state.menu(),
+                    &super::DropdownMenuConfig::default(),
+                )
+            })),
         });
     }
 
@@ -406,8 +450,11 @@ impl ButtonGroupScope {
 
 /// M3 ButtonGroup -> a horizontal sequence of related action items.
 ///
-/// Items are added via [`ButtonGroupScope::clickable_item`] and
-/// [`ButtonGroupScope::toggleable_item`].
+/// Items are added via [`ButtonGroupScope::clickable_item`],
+/// [`ButtonGroupScope::toggleable_item`], and
+/// [`ButtonGroupScope::custom_item`]. When the row runs out of width, the
+/// trailing items collapse into an overflow button that opens them as a menu
+/// (Compose's `ButtonGroup` overflow behaviour).
 pub fn ButtonGroup(
     modifier: Modifier,
     gap: Dp,
@@ -415,11 +462,106 @@ pub fn ButtonGroup(
 ) -> View {
     let mut scope = ButtonGroupScope::new();
     content(&mut scope);
-    Row(modifier.gap(gap).align_items(AlignItems::CENTER)).with_children(
-        scope
-            .items
-            .into_iter()
-            .map(|item| (item.button_group_content)())
-            .collect::<Vec<View>>(),
-    )
+    let menu_state: Rc<super::MenuState> = remember(super::MenuState::new);
+    let mut bg_state = ButtonGroupMenuState {
+        menu: menu_state.clone(),
+    };
+
+    let mut item_views: Vec<View> = Vec::new();
+    let mut menu_views: Vec<Option<View>> = Vec::new();
+    for item in scope.items {
+        item_views.push((item.button_group_content)());
+        menu_views.push(item.menu_content.map(|f| f(&mut bg_state)));
+    }
+    let count = item_views.len();
+
+    let item_widths: Vec<f32> = item_views
+        .iter()
+        .map(|v| {
+            let mut engine = repose_ui::layout::LayoutEngine::new();
+            engine
+                .intrinsic_size(v, repose_ui::layout::IntrinsicSizeMode::MaxContent)
+                .0
+        })
+        .collect();
+
+    let overflow_trigger = super::IconButton(
+        super::Icon(Symbol::new("more_horiz", '\u{E5D3}')),
+        {
+            let menu = menu_state.clone();
+            move || menu.open()
+        },
+        super::IconButtonConfig::default(),
+    );
+    let overflow_width = {
+        let mut engine = repose_ui::layout::LayoutEngine::new();
+        engine
+            .intrinsic_size(
+                &overflow_trigger,
+                repose_ui::layout::IntrinsicSizeMode::MaxContent,
+            )
+            .0
+            .max(40.0)
+    };
+
+    // Visible count from the last layout pass; updated by the layout closure
+    // below so the overflow menu opens with the items actually hidden.
+    let visible_cell = remember(|| std::cell::Cell::new(usize::MAX));
+    let visible_now = visible_cell.get().min(count);
+    let entries: Vec<super::DropdownMenuEntry> = menu_views
+        .get(visible_now..)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|v| v.clone().map(super::DropdownMenuEntry::Custom))
+        .collect();
+    let overflow_view: Option<View> = if visible_now < count && !entries.is_empty() {
+        Some(super::DropdownMenu(
+            menu_state.clone(),
+            Modifier::new(),
+            overflow_trigger.clone(),
+            entries,
+            super::DropdownMenuConfig::default(),
+        ))
+    } else {
+        None
+    };
+
+    let gap_px = gap.to_px().0;
+    let mut row_modifier = modifier.gap(gap).align_items(AlignItems::CENTER);
+    row_modifier.layout_content = Some(Rc::new(move |viewport, _measure| {
+        let mut visible = 0usize;
+        let mut used = 0.0f32;
+        for (i, &w) in item_widths.iter().enumerate() {
+            let lead = if i == 0 { 0.0 } else { gap_px };
+            let more = i + 1 < count;
+            let reserve = if more { gap_px + overflow_width } else { 0.0 };
+            if visible == 0 || used + lead + w + reserve <= viewport.x + 0.5 {
+                used += lead + w;
+                visible = i + 1;
+            } else {
+                break;
+            }
+        }
+        let has_menu_for_hidden = count > visible
+            && menu_views
+                .get(visible..)
+                .is_some_and(|rest| rest.iter().any(|v| v.is_some()));
+        let visible = if count > visible && !has_menu_for_hidden {
+            count
+        } else {
+            visible
+        };
+        if visible_cell.get() != visible {
+            visible_cell.set(visible);
+            request_frame();
+        }
+        let mut children: Vec<View> = item_views[..visible].to_vec();
+        if visible < count
+            && let Some(overflow) = &overflow_view
+        {
+            children.push(overflow.clone());
+        }
+        children
+    }));
+    Row(row_modifier)
 }
