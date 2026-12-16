@@ -1183,6 +1183,7 @@ fn time_input_field(
                     center_hint_when_empty: false,
                     hint_alpha: 1.0,
                     center_content_vertically: true,
+                    selection_color: None,
                 }),
         )
         .semantics(Semantics {

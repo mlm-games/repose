@@ -140,14 +140,52 @@ pub fn ModalNavigationDrawer(
     } else {
         scrim_m = scrim_m.hit_passthrough();
     }
+    let drag_x = remember_mutable_with_key(drawer_state.key("drag-x"), || 0.0f32);
+    let drag_dirty = remember_mutable_with_key(drawer_state.key("drag-dirty"), || false);
+    let on_drag = {
+        let drag_x = drag_x.clone();
+        let drag_dirty = drag_dirty.clone();
+        move |delta: Vec2| {
+            if is_open {
+                drag_dirty.set(true);
+                drag_x.update(|x| *x += delta.x);
+            }
+        }
+    };
+    let on_drag_end = {
+        let drag_x = drag_x.clone();
+        let drag_dirty = drag_dirty.clone();
+        let ds = drawer_state.clone();
+        move || {
+            if !*drag_dirty.get() {
+                return;
+            }
+            drag_dirty.set(false);
+            let dx = *drag_x.get();
+            drag_x.set(0.0);
+            let closing = if rtl { dx } else { -dx };
+            if closing > config.width.0 * 0.3 {
+                ds.dismiss();
+            }
+        }
+    };
     let mut children: Vec<View> = vec![
         Box(Modifier::new().fill_max_size()).child(content),
-        Box(scrim_m).child(Box(Modifier::new())),
+        Box(scrim_m.draggable_with_end(on_drag, on_drag_end)).child(Box(Modifier::new())),
     ];
     if let Some(drawer) = drawer {
         children.push(drawer);
     }
-    ZStack(Modifier::new().fill_max_size()).with_children(children)
+    let key_state = drawer_state.clone();
+    ZStack(Modifier::new().fill_max_size().on_key_event(move |ev| {
+        if ev.key == Key::Escape && key_state.is_open() {
+            key_state.dismiss();
+            true
+        } else {
+            false
+        }
+    }))
+    .with_children(children)
 }
 
 /// M3 Dismissible Navigation Drawer - slides alongside content without scrim.

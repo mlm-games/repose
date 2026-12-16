@@ -1610,13 +1610,13 @@ pub fn DateInput(state: Rc<DatePickerState>, modifier: Modifier, label: Option<S
         label,
         single_line: true,
         is_error: error.get().is_some(),
-        supporting_text: error.get(),
+        supporting_text: (*error.get()).clone(),
         ..Default::default()
     };
     config.placeholder = Some("YYYY-MM-DD".into());
     OutlinedTextField(
         modifier,
-        draft.get(),
+        (*draft.get()).clone(),
         move |v| {
             draft.set(v.clone());
             if v.trim().is_empty() {
@@ -1670,7 +1670,7 @@ pub fn DateRangeInput(
     Row(modifier.align_items(AlignItems::CENTER).gap(Dp(8.0))).child((
         OutlinedTextField(
             Modifier::new().flex_grow(1.0),
-            start_draft.get(),
+            (*start_draft.get()).clone(),
             {
                 let start_draft = start_draft.clone();
                 move |v| {
@@ -1693,7 +1693,7 @@ pub fn DateRangeInput(
                 label: start_label,
                 single_line: true,
                 is_error: start_err.get().is_some(),
-                supporting_text: start_err.get(),
+                supporting_text: (*start_err.get()).clone(),
                 placeholder: Some("YYYY-MM-DD".into()),
                 ..Default::default()
             },
@@ -1701,7 +1701,7 @@ pub fn DateRangeInput(
         Text("–").size(theme().typography.title_medium),
         OutlinedTextField(
             Modifier::new().flex_grow(1.0),
-            end_draft.get(),
+            (*end_draft.get()).clone(),
             {
                 let end_draft = end_draft.clone();
                 move |v| {
@@ -1724,7 +1724,7 @@ pub fn DateRangeInput(
                 label: end_label,
                 single_line: true,
                 is_error: end_err.get().is_some(),
-                supporting_text: end_err.get(),
+                supporting_text: (*end_err.get()).clone(),
                 placeholder: Some("YYYY-MM-DD".into()),
                 ..Default::default()
             },

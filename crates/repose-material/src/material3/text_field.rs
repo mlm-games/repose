@@ -475,6 +475,8 @@ pub struct OutlinedTextFieldConfig {
     /// Transforms the displayed text without changing the underlying value
     /// (e.g. password masking). Passed through to the lower-level text field.
     pub visual_transformation: Option<Rc<dyn VisualTransformation>>,
+    /// Obfuscation mode used by `SecureTextField`/`OutlinedSecureTextField`.
+    pub text_obfuscation_mode: TextObfuscationMode,
     /// Supporting text shown below the field.
     pub supporting_text: Option<String>,
     /// Static text prefix inside the field, before the input.
@@ -512,6 +514,7 @@ impl Default for OutlinedTextFieldConfig {
             read_only: false,
             sensitive: false,
             visual_transformation: None,
+            text_obfuscation_mode: TextObfuscationMode::default(),
             supporting_text: None,
             prefix: None,
             suffix: None,
@@ -1071,6 +1074,8 @@ pub struct TextFieldConfig {
     /// Transforms the displayed text without changing the underlying value
     /// (e.g. password masking). Passed through to the lower-level text field.
     pub visual_transformation: Option<Rc<dyn VisualTransformation>>,
+    /// Obfuscation mode used by `SecureTextField`/`OutlinedSecureTextField`.
+    pub text_obfuscation_mode: TextObfuscationMode,
     /// Supporting text shown below the field.
     pub supporting_text: Option<String>,
     /// Static text prefix inside the field, before the input.
@@ -1097,6 +1102,7 @@ impl Default for TextFieldConfig {
             read_only: false,
             sensitive: false,
             visual_transformation: None,
+            text_obfuscation_mode: TextObfuscationMode::default(),
             supporting_text: None,
             prefix: None,
             suffix: None,
@@ -1757,7 +1763,13 @@ pub fn SecureTextField(
     config.single_line = true;
     config.sensitive = true;
     if config.visual_transformation.is_none() {
-        config.visual_transformation = Some(Rc::new(PasswordVisualTransformation::default()));
+        config.visual_transformation = match config.text_obfuscation_mode {
+            TextObfuscationMode::Visible => None,
+            TextObfuscationMode::RevealLastTyped => {
+                Some(Rc::new(RevealLastTypedVisualTransformation::default()))
+            }
+            TextObfuscationMode::Hide => Some(Rc::new(PasswordVisualTransformation::default())),
+        };
     }
     TextField(modifier, value, on_value_change, config)
 }
@@ -1772,7 +1784,13 @@ pub fn OutlinedSecureTextField(
     config.single_line = true;
     config.sensitive = true;
     if config.visual_transformation.is_none() {
-        config.visual_transformation = Some(Rc::new(PasswordVisualTransformation::default()));
+        config.visual_transformation = match config.text_obfuscation_mode {
+            TextObfuscationMode::Visible => None,
+            TextObfuscationMode::RevealLastTyped => {
+                Some(Rc::new(RevealLastTypedVisualTransformation::default()))
+            }
+            TextObfuscationMode::Hide => Some(Rc::new(PasswordVisualTransformation::default())),
+        };
     }
     OutlinedTextField(modifier, value, on_value_change, config)
 }

@@ -536,6 +536,49 @@ impl Default for PasswordVisualTransformation {
     }
 }
 
+/// Compose `TextObfuscationMode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TextObfuscationMode {
+    /// Show the content in the clear.
+    Visible,
+    /// Mask every character except the last typed one.
+    RevealLastTyped,
+    /// Mask every character.
+    #[default]
+    Hide,
+}
+
+/// Masks all characters except the trailing one (`RevealLastTyped`).
+#[derive(Clone, Debug)]
+pub struct RevealLastTypedVisualTransformation {
+    pub mask: char,
+}
+
+impl Default for RevealLastTypedVisualTransformation {
+    fn default() -> Self {
+        Self { mask: '\u{2022}' }
+    }
+}
+
+impl VisualTransformation for RevealLastTypedVisualTransformation {
+    fn filter(&self, text: &AnnotatedString) -> TransformedText {
+        let count = text.text.chars().count();
+        let mut out = String::new();
+        for (i, ch) in text.text.chars().enumerate() {
+            if i + 1 == count {
+                out.push(ch);
+            } else {
+                out.push(self.mask);
+            }
+        }
+        let mapping = PasswordOffsetMapping::new(&text.text, self.mask, &out);
+        TransformedText {
+            text: AnnotatedString::new(out),
+            offset_mapping: Box::new(mapping),
+        }
+    }
+}
+
 /// Char-index offset mapping for masked text: the Nth original char maps to
 /// the Nth mask char (byte offsets differ when widths differ, e.g. `a\U0001F44D`
 /// (5B) masked to `\u{2022}\u{2022}` (6B)). Identity mapping here silently

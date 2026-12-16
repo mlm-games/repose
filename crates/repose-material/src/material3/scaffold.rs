@@ -142,9 +142,20 @@ fn scaffold_inner(
     if !has_fab {
         fab_height.set_neq(0.0);
     }
-    let measured_top = top_height.get();
-    let measured_bottom = bottom_height.get();
-    let measured_fab: f32 = fab_height.get();
+    // Measure synchronously so the content's padding is right on the first
+    // frame instead of lagging one frame behind the size callbacks.
+    let measure_h_dp = |v: &View| {
+        let mut engine = repose_ui::layout::LayoutEngine::new();
+        let (_, h_px) = engine.intrinsic_size(v, repose_ui::layout::IntrinsicSizeMode::MaxContent);
+        Px(h_px).to_dp().0
+    };
+    let measured_top = config.top_bar.as_ref().map(measure_h_dp).unwrap_or(0.0);
+    let measured_bottom = config.bottom_bar.as_ref().map(measure_h_dp).unwrap_or(0.0);
+    let measured_fab = config
+        .floating_action_button
+        .as_ref()
+        .map(measure_h_dp)
+        .unwrap_or(0.0);
     let top_reserved = if has_top { Dp(measured_top) } else { itop };
     let bottom_reserved = if has_bottom {
         Dp(measured_bottom)
