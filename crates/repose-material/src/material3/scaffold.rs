@@ -63,6 +63,9 @@ pub struct ScaffoldConfig {
     /// screens pass [`WindowInsetsSides::TOP`] like Mages' RoomScreen.
     pub content_insets_sides: WindowInsetsSides,
     pub floating_action_button_fallback_height: Dp,
+    /// Explicit window insets override (including IME); `None` reads the
+    /// current window insets.
+    pub window_insets: Option<WindowInsets>,
 }
 
 impl Default for ScaffoldConfig {
@@ -79,6 +82,7 @@ impl Default for ScaffoldConfig {
             owns_window_insets: true,
             content_insets_sides: WindowInsetsSides::ALL,
             floating_action_button_fallback_height: FABDefaults::SIZE,
+            window_insets: None,
         }
     }
 }
@@ -114,7 +118,7 @@ fn scaffold_inner(
     config: ScaffoldConfig,
     instance_id: u64,
 ) -> View {
-    let insets = window_insets();
+    let insets = config.window_insets.unwrap_or_else(window_insets);
     let (itop, ibottom, iime, ileft, iright) = if config.owns_window_insets {
         (
             Px(insets.top).to_dp(),
