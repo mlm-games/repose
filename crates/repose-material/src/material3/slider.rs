@@ -119,6 +119,8 @@ pub struct SliderConfig {
     pub state_colors: StateColors,
     pub on_value_change_finished: Option<Rc<dyn Fn()>>,
     pub interaction_source: Option<MutableInteractionSource>,
+    /// Interaction source for the end thumb of `RangeSlider`.
+    pub end_interaction_source: Option<MutableInteractionSource>,
 }
 
 impl std::fmt::Debug for SliderConfig {
@@ -195,6 +197,7 @@ impl Default for SliderConfig {
             state_colors: SliderDefaults::state_colors_default(),
             on_value_change_finished: None,
             interaction_source: None,
+            end_interaction_source: None,
         }
     }
 }
@@ -466,8 +469,7 @@ pub fn Slider(
                     brush: Brush::Solid(mul_c(if on_active { act_tick } else { inact_tick })),
                 });
             }
-            let tw = if resize_thumb_on_drag && (da || visual_state.pressed || visual_state.focused)
-            {
+            let tw = if resize_thumb_on_drag && (da || visual_state.pressed) {
                 thumb_w * 0.5
             } else {
                 thumb_w
@@ -719,6 +721,11 @@ pub fn RangeSlider(
         .clone()
         .map(Rc::new)
         .unwrap_or_else(|| remember(MutableInteractionSource::new));
+    let end_source: Rc<MutableInteractionSource> = config
+        .end_interaction_source
+        .clone()
+        .map(Rc::new)
+        .unwrap_or_else(|| remember(MutableInteractionSource::new));
     let visual_source = sl_source.source();
     let track_height = config.track_height;
     let thumb_width = config.thumb_width;
@@ -752,8 +759,14 @@ pub fn RangeSlider(
         let active = active_thumb.clone();
         let oc = oc.clone();
         let finished = config.on_value_change_finished.clone();
+        let thumb_source = if is_end {
+            end_source.clone()
+        } else {
+            sl_source.clone()
+        };
         Box(Modifier::new()
             .width(thumb_width)
+            .interaction_source(&thumb_source)
             .fill_max_height()
             .enabled(is_enabled)
             .focusable(is_enabled)
@@ -956,7 +969,7 @@ pub fn RangeSlider(
             for (idx, &kx) in thumbs.iter().enumerate() {
                 let is_active = da && (if idx == 0 { !at } else { at });
                 let is_focused_thumb = *focused_thumb_p.get() == Some(idx == 1);
-                let tw = if resize_thumb_on_drag && (is_active || is_focused_thumb) {
+                let tw = if resize_thumb_on_drag && is_active {
                     thumb_w * 0.5
                 } else {
                     thumb_w

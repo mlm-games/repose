@@ -536,18 +536,6 @@ impl Default for PasswordVisualTransformation {
     }
 }
 
-/// Compose `TextObfuscationMode`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum TextObfuscationMode {
-    /// Show the content in the clear.
-    Visible,
-    /// Mask every character except the last typed one.
-    RevealLastTyped,
-    /// Mask every character.
-    #[default]
-    Hide,
-}
-
 /// Masks all characters except the trailing one (`RevealLastTyped`).
 #[derive(Clone, Debug)]
 pub struct RevealLastTypedVisualTransformation {

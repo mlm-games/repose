@@ -18,6 +18,8 @@ pub struct SurfaceConfig {
     /// which falls back to the ambient `LocalContentColor`.
     pub content_color: Option<Color>,
     pub shape_radius: Dp,
+    /// Per-corner radii `[TL, TR, BR, BL]`; overrides `shape_radius`.
+    pub shape_radii: Option<[Dp; 4]>,
     pub tonal_elevation: Dp,
     pub shadow_elevation: Dp,
     pub border: Option<(Dp, Color)>,
@@ -32,6 +34,7 @@ impl Default for SurfaceConfig {
             color: SurfaceDefaults::color(),
             content_color: None,
             shape_radius: SurfaceDefaults::SHAPE_RADIUS,
+            shape_radii: None,
             tonal_elevation: SurfaceDefaults::TONAL_ELEVATION,
             shadow_elevation: SurfaceDefaults::SHADOW_ELEVATION,
             border: None,
@@ -46,14 +49,18 @@ fn surface_modifier(config: SurfaceConfig, source: &Rc<MutableInteractionSource>
         m = apply_tonal_elevation(m, config.tonal_elevation, config.color);
     }
     if config.shadow_elevation.0 > 0.0 {
-        m = m
-            .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
-            .shadow_rounded(config.shape_radius);
+        m = m.shadow(config.shadow_elevation, config.shadow_elevation * 0.5);
+        m = match config.shape_radii {
+            Some(r) => m.shadow_rounded_radii(r),
+            None => m.shadow_rounded(config.shape_radius),
+        };
     }
-    m = m
-        .clip_rounded(config.shape_radius)
-        .interaction_source(source)
-        .then(config.modifier);
+    m = match config.shape_radii {
+        Some(r) => m.clip_rounded_radii(r),
+        None => m.clip_rounded(config.shape_radius),
+    }
+    .interaction_source(source)
+    .then(config.modifier);
     if let Some((w, c)) = config.border {
         m = m.border(w, c, config.shape_radius);
     }
@@ -109,14 +116,18 @@ pub fn ClickableSurface(
         m = apply_tonal_elevation(m, config.tonal_elevation, config.color);
     }
     if config.shadow_elevation.0 > 0.0 {
-        m = m
-            .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
-            .shadow_rounded(config.shape_radius);
+        m = m.shadow(config.shadow_elevation, config.shadow_elevation * 0.5);
+        m = match config.shape_radii {
+            Some(r) => m.shadow_rounded_radii(r),
+            None => m.shadow_rounded(config.shape_radius),
+        };
     }
-    m = m
-        .clip_rounded(config.shape_radius)
-        .interaction_source(&sf_source)
-        .then(config.modifier);
+    m = match config.shape_radii {
+        Some(r) => m.clip_rounded_radii(r),
+        None => m.clip_rounded(config.shape_radius),
+    }
+    .interaction_source(&sf_source)
+    .then(config.modifier);
     if let Some((w, c)) = config.border {
         m = m.border(w, c, config.shape_radius);
     }

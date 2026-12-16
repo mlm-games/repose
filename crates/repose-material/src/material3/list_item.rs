@@ -423,8 +423,8 @@ pub fn ListItem(
         leading
             .map(|v| {
                 Box(Modifier::new().padding_values(PaddingValues {
-                    left: Dp(0.0),
-                    right: between_padding,
+                    left: if rtl { between_padding } else { Dp(0.0) },
+                    right: if rtl { Dp(0.0) } else { between_padding },
                     top: Dp(0.0),
                     bottom: Dp(0.0),
                 }))
@@ -468,8 +468,8 @@ pub fn ListItem(
         trailing
             .map(|v| {
                 Box(Modifier::new().padding_values(PaddingValues {
-                    left: between_padding,
-                    right: Dp(0.0),
+                    left: if rtl { Dp(0.0) } else { between_padding },
+                    right: if rtl { between_padding } else { Dp(0.0) },
                     top: Dp(0.0),
                     bottom: Dp(0.0),
                 }))

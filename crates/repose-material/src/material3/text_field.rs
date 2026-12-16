@@ -1768,7 +1768,9 @@ pub fn SecureTextField(
             TextObfuscationMode::RevealLastTyped => {
                 Some(Rc::new(RevealLastTypedVisualTransformation::default()))
             }
-            TextObfuscationMode::Hide => Some(Rc::new(PasswordVisualTransformation::default())),
+            TextObfuscationMode::Hidden | TextObfuscationMode::System => {
+                Some(Rc::new(PasswordVisualTransformation::default()))
+            }
         };
     }
     TextField(modifier, value, on_value_change, config)
@@ -1789,7 +1791,9 @@ pub fn OutlinedSecureTextField(
             TextObfuscationMode::RevealLastTyped => {
                 Some(Rc::new(RevealLastTypedVisualTransformation::default()))
             }
-            TextObfuscationMode::Hide => Some(Rc::new(PasswordVisualTransformation::default())),
+            TextObfuscationMode::Hidden | TextObfuscationMode::System => {
+                Some(Rc::new(PasswordVisualTransformation::default()))
+            }
         };
     }
     OutlinedTextField(modifier, value, on_value_change, config)
