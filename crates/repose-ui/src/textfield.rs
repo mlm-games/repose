@@ -3601,6 +3601,7 @@ fn text_field_view(
         keyboard_actions: Some(keyboard_actions),
         interaction_source: interaction_source.as_ref().map(|s| s.source()),
         line_limits,
+        selection_color: None,
     });
 
     // `enabled=false` => not focusable and inert;

@@ -34,6 +34,10 @@ pub struct BottomSheetConfig {
     pub should_dismiss_on_back_press: bool,
     pub should_dismiss_on_click_outside: bool,
     pub show_drag_handle: bool,
+    /// Optional top bar shown by [`BottomSheetScaffold`].
+    pub top_bar: Option<View>,
+    /// Optional snackbar host shown above the sheet by [`BottomSheetScaffold`].
+    pub snackbar_host: Option<View>,
 }
 
 impl Default for BottomSheetConfig {
@@ -54,6 +58,8 @@ impl Default for BottomSheetConfig {
             should_dismiss_on_back_press: true,
             should_dismiss_on_click_outside: true,
             show_drag_handle: true,
+            top_bar: None,
+            snackbar_host: None,
         }
     }
 }
@@ -1570,20 +1576,105 @@ pub fn BottomSheetScaffold(
     sheet_content: View,
     content: View,
     modifier: Modifier,
-    config: BottomSheetConfig,
+    mut config: BottomSheetConfig,
 ) -> View {
     let peek = Dp(sheet_state.peek_height.get().max(config.peek_height.0));
-    let mut sheet_config = config;
-    sheet_config.peek_height = peek;
+    config.peek_height = peek;
+    let top_bar = config.top_bar.take();
+    let snackbar_host = config.snackbar_host.take();
     let state = sheet_state.clone();
-    Column(modifier.fill_max_size()).child((
-        Box(Modifier::new().flex_grow(1.0).fill_max_width()).child(content),
-        BottomSheet(
-            sheet_state.is_visible(),
-            move || state.dismiss(),
-            Modifier::new(),
-            sheet_content,
-            sheet_config,
-        ),
-    ))
+    let drag_y = remember_mutable_with_key(state.key("scaffold-drag"), || 0.0f32);
+    let drag_dirty = remember_mutable_with_key(state.key("scaffold-drag-dirty"), || false);
+    let sheet = BottomSheet(
+        sheet_state.is_visible(),
+        {
+            let state = state.clone();
+            move || state.dismiss()
+        },
+        Modifier::new(),
+        sheet_content,
+        config,
+    );
+    let sheet_wrapped = Box(Modifier::new()
+        .fill_max_width()
+        .translate(0.0, *drag_y.get())
+        .draggable_with_end(
+            {
+                let drag_y = drag_y.clone();
+                let drag_dirty = drag_dirty.clone();
+                move |delta| {
+                    drag_dirty.set(true);
+                    drag_y.update(|y| *y = (*y + delta.y).max(-200.0));
+                }
+            },
+            {
+                let drag_y = drag_y.clone();
+                let drag_dirty = drag_dirty.clone();
+                let state = state.clone();
+                move || {
+                    if !*drag_dirty.get() {
+                        return;
+                    }
+                    drag_dirty.set(false);
+                    let dy = *drag_y.get();
+                    drag_y.set(0.0);
+                    if dy > 40.0 {
+                        state.dismiss();
+                    } else if dy < -40.0 {
+                        state.expand();
+                    }
+                }
+            },
+        ))
+    .child(sheet);
+    let mut children: Vec<View> = Vec::new();
+    if let Some(top) = top_bar {
+        children.push(
+            Box(Modifier::new()
+                .absolute()
+                .inset(Some(Dp::ZERO), Some(Dp::ZERO), Some(Dp::ZERO), None)
+                .z_index(2.0))
+            .child(top),
+        );
+    }
+    children.push(
+        Box(Modifier::new()
+            .fill_max_size()
+            .padding_values(PaddingValues {
+                left: Dp::ZERO,
+                right: Dp::ZERO,
+                top: Dp::ZERO,
+                bottom: peek,
+            }))
+        .child(content),
+    );
+    children.push(
+        Column(
+            Modifier::new()
+                .fill_max_size()
+                .z_index(1.0)
+                .justify_content(repose_core::JustifyContent::FLEX_END),
+        )
+        .child(sheet_wrapped),
+    );
+    if let Some(host) = snackbar_host {
+        children.push(
+            Column(
+                Modifier::new()
+                    .absolute()
+                    .fill_max_size()
+                    .z_index(3.0)
+                    .padding_values(PaddingValues {
+                        left: Dp::ZERO,
+                        right: Dp::ZERO,
+                        top: Dp::ZERO,
+                        bottom: peek + Dp(16.0),
+                    })
+                    .justify_content(repose_core::JustifyContent::FLEX_END)
+                    .align_items(repose_core::AlignItems::CENTER),
+            )
+            .child(host),
+        );
+    }
+    ZStack(modifier.fill_max_size()).with_children(children)
 }
