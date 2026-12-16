@@ -44,6 +44,148 @@ impl repose_text::unresolved::UnresolvedListener for FontWakeListener {
 }
 
 thread_local! {
+    static WAKE_LOCK_SENTINEL: RefCell<Option<JsValue>> = const { RefCell::new(None) };
+    static WAKE_LOCK_WANTED: Cell<bool> = const { Cell::new(false) };
+    static PREFETCH_QUEUE: RefCell<std::collections::VecDeque<Box<dyn FnOnce()>>> =
+        const { RefCell::new(std::collections::VecDeque::new()) };
+    static PREFETCH_SCHEDULED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Keep the screen on while `on` is true (web wake lock, secure contexts only).
+pub fn set_keep_screen_on(on: bool) {
+    WAKE_LOCK_WANTED.with(|w| w.set(on));
+    if on {
+        request_wake_lock();
+    } else {
+        release_wake_lock();
+    }
+}
+
+fn request_wake_lock() {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    if !window.is_secure_context() {
+        return;
+    }
+    let Ok(wake_lock) = js_sys::Reflect::get(&window.navigator(), &JsValue::from_str("wakeLock"))
+    else {
+        return;
+    };
+    if wake_lock.is_undefined() || wake_lock.is_null() {
+        return;
+    }
+    let Ok(request) = js_sys::Reflect::get(&wake_lock, &JsValue::from_str("request")) else {
+        return;
+    };
+    let Ok(promise) = request
+        .dyn_into::<js_sys::Function>()
+        .map(|f| f.call1(&wake_lock, &JsValue::from_str("screen")))
+    else {
+        return;
+    };
+    let Ok(promise) = promise else {
+        return;
+    };
+    spawn_local(async move {
+        if let Ok(sentinel) = JsFuture::from(promise).await {
+            if WAKE_LOCK_WANTED.with(|w| w.get()) {
+                WAKE_LOCK_SENTINEL.with(|s| *s.borrow_mut() = Some(sentinel));
+            } else if let Ok(release) =
+                js_sys::Reflect::get(&sentinel, &JsValue::from_str("release"))
+                && let Ok(f) = release.dyn_into::<js_sys::Function>()
+            {
+                let _ = f.call0(&sentinel);
+            }
+        }
+    });
+}
+
+fn release_wake_lock() {
+    let sentinel = WAKE_LOCK_SENTINEL.with(|s| s.borrow_mut().take());
+    if let Some(sentinel) = sentinel
+        && let Ok(release) = js_sys::Reflect::get(&sentinel, &JsValue::from_str("release"))
+        && let Ok(f) = release.dyn_into::<js_sys::Function>()
+    {
+        let _ = f.call0(&sentinel);
+    }
+}
+
+fn install_wake_lock_observer() {
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+    let cb = Closure::wrap(Box::new(move |_e: web_sys::Event| {
+        let visible = web_sys::window()
+            .and_then(|w| w.document())
+            .is_some_and(|d| !d.hidden());
+        if visible {
+            if WAKE_LOCK_WANTED.with(|w| w.get()) {
+                request_wake_lock();
+            }
+        } else {
+            WAKE_LOCK_SENTINEL.with(|s| *s.borrow_mut() = None);
+        }
+    }) as Box<dyn FnMut(_)>);
+    let _ = doc.add_event_listener_with_callback("visibilitychange", cb.as_ref().unchecked_ref());
+    std::mem::forget(cb);
+}
+
+/// Schedule `task` to run when the browser is idle.
+pub fn schedule_prefetch(task: impl FnOnce() + 'static) {
+    PREFETCH_QUEUE.with(|q| q.borrow_mut().push_back(Box::new(task)));
+    schedule_prefetch_drain();
+}
+
+fn schedule_prefetch_drain() {
+    if PREFETCH_SCHEDULED.with(|s| s.replace(true)) {
+        return;
+    }
+    let Some(window) = web_sys::window() else {
+        PREFETCH_SCHEDULED.with(|s| s.set(false));
+        process_prefetch_queue(None);
+        return;
+    };
+    let cb = Closure::wrap(Box::new(move |deadline: web_sys::IdleDeadline| {
+        PREFETCH_SCHEDULED.with(|s| s.set(false));
+        process_prefetch_queue(Some(deadline));
+    }) as Box<dyn FnMut(_)>);
+    if window
+        .request_idle_callback(cb.as_ref().unchecked_ref())
+        .is_err()
+    {
+        let fallback = Closure::wrap(Box::new(move |_e: web_sys::Event| {
+            PREFETCH_SCHEDULED.with(|s| s.set(false));
+            process_prefetch_queue(None);
+        }) as Box<dyn FnMut(_)>);
+        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+            fallback.as_ref().unchecked_ref(),
+            16,
+        );
+        std::mem::forget(fallback);
+    }
+    std::mem::forget(cb);
+}
+
+fn process_prefetch_queue(deadline: Option<web_sys::IdleDeadline>) {
+    loop {
+        let task = PREFETCH_QUEUE.with(|q| q.borrow_mut().pop_front());
+        let Some(task) = task else {
+            break;
+        };
+        task();
+        if let Some(deadline) = &deadline
+            && deadline.time_remaining() < 5.0
+        {
+            break;
+        }
+    }
+    if PREFETCH_QUEUE.with(|q| !q.borrow().is_empty()) {
+        schedule_prefetch_drain();
+    }
+}
+
+thread_local! {
     static SYSTEM_DARK: Cell<bool> = const { Cell::new(false) };
     static SYSTEM_REDUCED_MOTION: Cell<bool> = const { Cell::new(false) };
     static SYSTEM_THEME_HANDLER: RefCell<Option<Box<dyn Fn(bool, bool)>>> =
@@ -331,6 +473,21 @@ pub fn run_web_app(
     let _ = console_log::init_with_level(log::Level::Info);
     repose_text::ensure_web_fallback_initialized();
     install_system_theme_observer();
+    install_wake_lock_observer();
+    schedule_prefetch(|| {
+        let mut codepoints: Vec<u32> = Vec::new();
+        for range in [
+            0x20..0x7F,
+            0xA0..0x250,
+            0x2010..0x2028,
+            0x2600..0x27C0,
+            0x1F300..0x1F600,
+            0x1F600..0x1F650,
+        ] {
+            codepoints.extend(range);
+        }
+        repose_text::fallback::wasm_fallback::submit_unresolved(codepoints);
+    });
     {
         static FONT_WAKE_LISTENER: std::sync::OnceLock<
             Arc<dyn repose_text::unresolved::UnresolvedListener>,
@@ -413,6 +570,8 @@ fn install_local_font_retry() {
 }
 
 struct WebDropListeners {
+    _insets_vv: Option<Closure<dyn FnMut(web_sys::Event)>>,
+    _insets_vk: Option<Closure<dyn FnMut(web_sys::Event)>>,
     _drag_enter: Closure<dyn FnMut(DragEvent)>,
     _drag_leave: Closure<dyn FnMut(DragEvent)>,
     _drag_over: Closure<dyn FnMut(DragEvent)>,
@@ -469,6 +628,7 @@ struct App {
 
     external_drop_actions: Rc<RefCell<Vec<ExternalDropAction>>>,
     external_hover: Rc<Cell<i32>>,
+    insets_dirty: Rc<Cell<bool>>,
 
     // keep DOM listener closures alive
     drop_listeners: Option<WebDropListeners>,
@@ -582,6 +742,7 @@ impl App {
 
             external_drop_actions: Rc::new(RefCell::new(Vec::new())),
             external_hover: Rc::new(Cell::new(0)),
+            insets_dirty: Rc::new(Cell::new(false)),
             drop_listeners: None,
             deeplink_listener: None,
             pending_deeplinks: Rc::new(RefCell::new(Vec::new())),
@@ -894,6 +1055,9 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
     }
 
     fn sync_size_from_window(&mut self, window: &Window) {
+        if self.insets_dirty.replace(false) {
+            self.update_web_window_insets(window);
+        }
         let size = window.inner_size();
         let scale = self.density(window);
         let mut backend = self.backend.borrow_mut();
@@ -903,6 +1067,150 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
         }
         self.viewport_key = Some(key);
         rc::sync_viewport(&mut self.rt, &mut *backend, size, scale);
+        drop(backend);
+        self.update_web_window_insets(window);
+    }
+
+    fn install_window_insets_observer(
+        &mut self,
+        window: &Window,
+    ) -> (
+        Option<Closure<dyn FnMut(web_sys::Event)>>,
+        Option<Closure<dyn FnMut(web_sys::Event)>>,
+    ) {
+        // CSS custom properties mirroring env(safe-area-inset-*) on the root
+        // element (WebKit returns 0 for env() inside canvas shadow roots).
+        if let Some(doc) = web_sys::window().and_then(|w| w.document())
+            && let Some(el) = doc.document_element()
+        {
+            let style = el.style();
+            for (side, var) in [
+                ("top", "--repose-safe-top"),
+                ("right", "--repose-safe-right"),
+                ("bottom", "--repose-safe-bottom"),
+                ("left", "--repose-safe-left"),
+            ] {
+                let _ = style.set_property(var, &format!("env(safe-area-inset-{side}, 0px)"));
+            }
+        }
+        self.insets_dirty.set(true);
+
+        let vv_cb = web_sys::window()
+            .and_then(|w| w.visual_viewport())
+            .map(|vv| {
+                let dirty = self.insets_dirty.clone();
+                let win = self.window.clone();
+                let cb = Closure::wrap(Box::new(move |_e: web_sys::Event| {
+                    dirty.set(true);
+                    repose_core::request_frame();
+                    if let Some(w) = win.as_ref() {
+                        w.request_redraw();
+                    }
+                }) as Box<dyn FnMut(_)>);
+                let _ = vv.add_event_listener_with_callback("resize", cb.as_ref().unchecked_ref());
+                cb
+            });
+
+        let vk_cb = web_sys::window().and_then(|w| {
+            let vk =
+                js_sys::Reflect::get(&w.navigator(), &JsValue::from_str("virtualKeyboard")).ok()?;
+            if vk.is_undefined() || vk.is_null() {
+                return None;
+            }
+            let _ =
+                js_sys::Reflect::set(&vk, &JsValue::from_str("overlaysContent"), &JsValue::TRUE);
+            let dirty = self.insets_dirty.clone();
+            let win = self.window.clone();
+            let cb = Closure::wrap(Box::new(move |_e: web_sys::Event| {
+                dirty.set(true);
+                repose_core::request_frame();
+                if let Some(w) = win.as_ref() {
+                    w.request_redraw();
+                }
+            }) as Box<dyn FnMut(_)>);
+            let add = js_sys::Reflect::get(&vk, &JsValue::from_str("addEventListener")).ok()?;
+            let f = add.dyn_into::<js_sys::Function>().ok()?;
+            f.call2(&vk, &JsValue::from_str("geometrychange"), cb.as_ref())
+                .ok()?;
+            Some(cb)
+        });
+
+        let _ = window;
+        (vv_cb, vk_cb)
+    }
+
+    fn update_web_window_insets(&mut self, window: &Window) {
+        let Some(browser_window) = web_sys::window() else {
+            return;
+        };
+        let Some(doc) = browser_window.document() else {
+            return;
+        };
+        let Some(el) = doc.document_element() else {
+            return;
+        };
+        let Ok(Some(style)) = browser_window.get_computed_style(&el) else {
+            return;
+        };
+        let read_var = |name: &str| -> f32 {
+            style
+                .get_property_value(name)
+                .ok()
+                .and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok())
+                .unwrap_or(0.0)
+        };
+        let Some(canvas) = window.canvas() else {
+            return;
+        };
+        let rect = canvas.get_bounding_client_rect();
+        let vw = browser_window
+            .inner_width()
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0) as f32;
+        let vh = browser_window
+            .inner_height()
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0) as f32;
+        let raw_top = read_var("--repose-safe-top");
+        let raw_right = read_var("--repose-safe-right");
+        let raw_bottom = read_var("--repose-safe-bottom");
+        let raw_left = read_var("--repose-safe-left");
+        let adj_top = (raw_top - rect.top() as f32).max(0.0);
+        let adj_left = (raw_left - rect.left() as f32).max(0.0);
+        let adj_right = (raw_right - (vw - rect.right() as f32)).max(0.0);
+        let adj_bottom = (raw_bottom - (vh - rect.bottom() as f32)).max(0.0);
+
+        let vk_height = js_sys::Reflect::get(
+            &browser_window.navigator(),
+            &JsValue::from_str("virtualKeyboard"),
+        )
+        .ok()
+        .filter(|vk| !vk.is_undefined() && !vk.is_null())
+        .and_then(|vk| {
+            let rect_obj = js_sys::Reflect::get(&vk, &JsValue::from_str("boundingRect")).ok()?;
+            js_sys::Reflect::get(&rect_obj, &JsValue::from_str("height"))
+                .ok()
+                .and_then(|h| h.as_f64())
+        });
+        let raw_ime = match vk_height {
+            Some(h) => h as f32,
+            None => browser_window.visual_viewport().map_or(0.0, |vv| {
+                (vh - vv.height() as f32 - vv.offset_top() as f32).max(0.0)
+            }),
+        };
+        let adj_ime_bottom = (raw_ime - (vh - rect.bottom() as f32)).max(0.0);
+
+        let density = self.density(window);
+        repose_core::locals::set_window_insets_default(repose_core::locals::WindowInsets {
+            top: adj_top * density,
+            bottom: adj_bottom * density,
+            left: adj_left * density,
+            right: adj_right * density,
+            ime_bottom: adj_ime_bottom * density,
+            corner_radius: repose_core::locals::window_insets().corner_radius,
+        });
     }
 
     fn handle_size_change(&mut self, window: &Window) {
@@ -1524,7 +1832,10 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
         let _ = canvas
             .add_event_listener_with_callback("dragstart", drag_start.as_ref().unchecked_ref());
 
+        let (insets_vv, insets_vk) = self.install_window_insets_observer(window);
         self.drop_listeners = Some(WebDropListeners {
+            _insets_vv: insets_vv,
+            _insets_vk: insets_vk,
             _drag_enter: drag_enter,
             _drag_leave: drag_leave,
             _drag_over: drag_over,
@@ -1587,6 +1898,7 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
             platform.ime_cursor_area,
             platform.ime_purpose,
             platform.ime_auto_correct,
+            platform.ime_spellcheck,
             platform.ime_capitalization,
             platform.keyboard_type,
             action,

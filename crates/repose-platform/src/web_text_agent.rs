@@ -61,6 +61,7 @@ pub struct DomKey {
 struct Keyboard {
     input_mode: &'static str,
     auto_correct: bool,
+    spellcheck: bool,
     capitalization: &'static str,
     enter_key_hint: &'static str,
 }
@@ -250,6 +251,7 @@ impl TextAgent {
         caret: Option<(f64, f64, f64, f64)>,
         purpose: ImePurposeHint,
         auto_correct: bool,
+        spellcheck: bool,
         capitalization: KeyboardCapitalization,
         keyboard_type: KeyboardType,
         action: ImeAction,
@@ -259,14 +261,24 @@ impl TextAgent {
             self.focused_field = focused;
         }
 
-        let keyboard =
-            keyboard_attributes(purpose, auto_correct, capitalization, keyboard_type, action);
+        let keyboard = keyboard_attributes(
+            purpose,
+            auto_correct,
+            spellcheck,
+            capitalization,
+            keyboard_type,
+            action,
+        );
         if self.keyboard != Some(keyboard) {
             self.keyboard = Some(keyboard);
             let _ = self.editor.set_attribute("inputmode", keyboard.input_mode);
             let _ = self.editor.set_attribute(
                 "autocorrect",
                 if keyboard.auto_correct { "on" } else { "off" },
+            );
+            let _ = self.editor.set_attribute(
+                "spellcheck",
+                if keyboard.spellcheck { "true" } else { "false" },
             );
             let _ = self
                 .editor
@@ -831,6 +843,7 @@ fn char_byte_offset(text: &str, char_index: usize) -> usize {
 fn keyboard_attributes(
     purpose: ImePurposeHint,
     auto_correct: bool,
+    spellcheck: bool,
     capitalization: KeyboardCapitalization,
     keyboard_type: KeyboardType,
     action: ImeAction,
@@ -873,6 +886,7 @@ fn keyboard_attributes(
     Keyboard {
         input_mode,
         auto_correct,
+        spellcheck,
         capitalization,
         enter_key_hint,
     }

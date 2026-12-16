@@ -327,6 +327,24 @@ pub fn set_system_theme_handler(handler: Box<dyn Fn(bool, bool) + 'static>) {
     let _ = handler;
 }
 
+/// Keep the screen on while `on` is set (web wake lock). No-op elsewhere.
+pub fn set_keep_screen_on(on: bool) {
+    #[cfg(target_arch = "wasm32")]
+    crate::web::set_keep_screen_on(on);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = on;
+}
+
+/// Schedule `task` to run when the browser is idle (web). Dropped on
+/// other platforms: prefetching there is left to the app's own scheduling.
+#[cfg(target_arch = "wasm32")]
+pub fn schedule_prefetch(task: impl FnOnce() + 'static) {
+    crate::web::schedule_prefetch(task);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn schedule_prefetch(_task: impl FnOnce() + 'static) {}
+
 /// Configure wgpu surface and scale for a window size change (shared).
 ///
 /// `scale` is the host's pixels-per-point for the requested `size`. The
