@@ -1598,30 +1598,41 @@ fn parse_calendar_date(text: &str) -> Option<CalendarDate> {
 
 pub fn DateInput(state: Rc<DatePickerState>, modifier: Modifier, label: Option<String>) -> View {
     let (y, m, d) = state.selected_date();
-    let text = format!("{y:04}-{m:02}-{d:02}");
-    let invalid = remember_state_with_key(state.key("input-error"), || false);
-    let invalid_get = || *invalid.borrow();
+    let formatted = format!("{y:04}-{m:02}-{d:02}");
+    let draft = remember_mutable_with_key(state.key("input-draft"), || formatted.clone());
+    let last_synced = remember_mutable_with_key(state.key("input-synced"), || formatted.clone());
+    if *last_synced.get() != formatted {
+        last_synced.set(formatted.clone());
+        draft.set(formatted);
+    }
+    let error = remember_mutable_with_key(state.key("input-error-msg"), || Option::<String>::None);
     let mut config = OutlinedTextFieldConfig {
         label,
         single_line: true,
-        is_error: invalid_get(),
+        is_error: error.get().is_some(),
+        supporting_text: error.get(),
         ..Default::default()
     };
     config.placeholder = Some("YYYY-MM-DD".into());
     OutlinedTextField(
         modifier,
-        text,
+        draft.get(),
         move |v| {
+            draft.set(v.clone());
             if v.trim().is_empty() {
-                *invalid.borrow_mut() = false;
+                error.set(None);
                 return;
             }
             match parse_calendar_date(&v) {
                 Some((y, m, d)) => {
-                    *invalid.borrow_mut() = false;
-                    state.set_date(y, m, d);
+                    error.set(None);
+                    if state.set_date(y, m, d) {
+                        last_synced.set(format!("{y:04}-{m:02}-{d:02}"));
+                    } else {
+                        error.set(Some("Date is not selectable".into()));
+                    }
                 }
-                None => *invalid.borrow_mut() = true,
+                None => error.set(Some("Invalid date".into())),
             }
         },
         config,
@@ -1635,23 +1646,54 @@ pub fn DateRangeInput(
     end_label: Option<String>,
 ) -> View {
     let fmt = |d: CalendarDate| format!("{:04}-{:02}-{:02}", d.0, d.1, d.2);
-    let start_text = state.start.get().map(&fmt).unwrap_or_default();
-    let end_text = state.end.get().map(&fmt).unwrap_or_default();
+    let start_fmt = state.start.get().map(&fmt).unwrap_or_default();
+    let end_fmt = state.end.get().map(&fmt).unwrap_or_default();
+    let start_draft =
+        remember_mutable_with_key(state.key("range-start-draft"), || start_fmt.clone());
+    let end_draft = remember_mutable_with_key(state.key("range-end-draft"), || end_fmt.clone());
+    let start_synced =
+        remember_mutable_with_key(state.key("range-start-synced"), || start_fmt.clone());
+    let end_synced = remember_mutable_with_key(state.key("range-end-synced"), || end_fmt.clone());
+    if *start_synced.get() != start_fmt {
+        start_synced.set(start_fmt.clone());
+        start_draft.set(start_fmt);
+    }
+    if *end_synced.get() != end_fmt {
+        end_synced.set(end_fmt.clone());
+        end_draft.set(end_fmt);
+    }
+    let start_err =
+        remember_mutable_with_key(state.key("range-start-err"), || Option::<String>::None);
+    let end_err = remember_mutable_with_key(state.key("range-end-err"), || Option::<String>::None);
     let st_start = state.clone();
     let st_end = state.clone();
     Row(modifier.align_items(AlignItems::CENTER).gap(Dp(8.0))).child((
         OutlinedTextField(
             Modifier::new().flex_grow(1.0),
-            start_text,
-            move |v| {
-                if let Some(date) = parse_calendar_date(&v) {
-                    st_start.start.set(Some(date));
-                    st_start.selecting_end.set(true);
+            start_draft.get(),
+            {
+                let start_draft = start_draft.clone();
+                move |v| {
+                    start_draft.set(v.clone());
+                    if v.trim().is_empty() {
+                        start_err.set(None);
+                        return;
+                    }
+                    match parse_calendar_date(&v) {
+                        Some(date) => {
+                            start_err.set(None);
+                            st_start.start.set(Some(date));
+                            st_start.selecting_end.set(true);
+                        }
+                        None => start_err.set(Some("Invalid date".into())),
+                    }
                 }
             },
             OutlinedTextFieldConfig {
                 label: start_label,
                 single_line: true,
+                is_error: start_err.get().is_some(),
+                supporting_text: start_err.get(),
                 placeholder: Some("YYYY-MM-DD".into()),
                 ..Default::default()
             },
@@ -1659,16 +1701,30 @@ pub fn DateRangeInput(
         Text("–").size(theme().typography.title_medium),
         OutlinedTextField(
             Modifier::new().flex_grow(1.0),
-            end_text,
-            move |v| {
-                if let Some(date) = parse_calendar_date(&v) {
-                    st_end.end.set(Some(date));
-                    st_end.selecting_end.set(false);
+            end_draft.get(),
+            {
+                let end_draft = end_draft.clone();
+                move |v| {
+                    end_draft.set(v.clone());
+                    if v.trim().is_empty() {
+                        end_err.set(None);
+                        return;
+                    }
+                    match parse_calendar_date(&v) {
+                        Some(date) => {
+                            end_err.set(None);
+                            st_end.end.set(Some(date));
+                            st_end.selecting_end.set(false);
+                        }
+                        None => end_err.set(Some("Invalid date".into())),
+                    }
                 }
             },
             OutlinedTextFieldConfig {
                 label: end_label,
                 single_line: true,
+                is_error: end_err.get().is_some(),
+                supporting_text: end_err.get(),
                 placeholder: Some("YYYY-MM-DD".into()),
                 ..Default::default()
             },

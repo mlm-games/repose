@@ -52,7 +52,7 @@ pub(super) fn navigation_indicator(
 }
 
 /// Configuration for [`NavigationBar`].
-#[derive(Clone, Debug, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ShortNavigationBarArrangement {
     #[default]
     EqualWeight,

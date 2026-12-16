@@ -3,6 +3,7 @@
 use std::sync::atomic::AtomicU64;
 
 use repose_core::*;
+use repose_ui::Box;
 
 use crate::ripple::{RippleConfig, ripple};
 

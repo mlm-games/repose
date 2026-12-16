@@ -248,7 +248,9 @@ fn fixed_tab_row(
     let widths: Vec<Mutable<f32>> = (0..tabs.len())
         .map(|i| remember_mutable_with_key(format!("tab_w_{}_{}", id, i), || 0.0f32))
         .collect();
-    let fallback_cell = (repose_core::locals::get_window_container_width().to_px().0
+    let fallback_cell = (Dp(repose_core::locals::get_window_container_width())
+        .to_px()
+        .0
         / (content_widths.len().max(1) as f32))
         .max(1.0);
     let cells: Vec<f32> = widths

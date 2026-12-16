@@ -3284,7 +3284,7 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
         Some(v) if v <= 0.1 || v >= 0.95 => 0.0,
         _ => 1.0,
     };
-    let amp_scale = animate_f32(
+    let amp_scale = repose_ui::anim::animate_f32(
         format!("{identity}:wavy-amp"),
         amp_target,
         theme().motion.default_effects,
