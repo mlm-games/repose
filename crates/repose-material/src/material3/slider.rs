@@ -647,6 +647,45 @@ pub fn Slider(
     })
 }
 
+/// M3 `VerticalSlider`: a slider whose track runs bottom-to-top.
+///
+/// `length` is the track length (Compose callers pass it through the modifier
+/// height). The horizontal slider is rotated around its centre inside a
+/// vertical footprint, so drag, keyboard and wheel handling stay shared.
+pub fn VerticalSlider(
+    value: f32,
+    range: (f32, f32),
+    step: Option<f32>,
+    on_change: impl Fn(f32) + 'static,
+    length: Dp,
+    config: SliderConfig,
+) -> View {
+    let cross = config.thumb_height;
+    let slider = Slider(
+        value,
+        range,
+        step,
+        on_change,
+        SliderConfig {
+            modifier: Modifier::new().width(length).height(cross),
+            ..config
+        },
+    );
+    Box(Modifier::new()
+        .width(cross)
+        .height(length)
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::CENTER)
+        .overflow(Overflow::Visible))
+    .child(
+        Box(Modifier::new()
+            .width(length)
+            .height(cross)
+            .rotate(-std::f32::consts::FRAC_PI_2))
+        .child(slider),
+    )
+}
+
 pub fn RangeSlider(
     start: f32,
     end: f32,
