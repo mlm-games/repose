@@ -43,6 +43,7 @@ pub struct SegmentedButtonConfig {
     pub modifier: Modifier,
     pub border_color: Color,
     pub selected_container_color: Color,
+    pub disabled_active_container_color: Color,
     pub selected_content_color: Color,
     pub unselected_content_color: Color,
     pub state_colors: StateColors,
@@ -57,6 +58,7 @@ impl Default for SegmentedButtonConfig {
             modifier: Modifier::new(),
             border_color: SegmentedButtonDefaults::border_color(),
             selected_container_color: SegmentedButtonDefaults::selected_container_color(),
+            disabled_active_container_color: theme().on_surface.with_alpha_f32(0.12),
             selected_content_color: SegmentedButtonDefaults::selected_content_color(),
             unselected_content_color: SegmentedButtonDefaults::unselected_content_color(),
             state_colors: SegmentedButtonDefaults::state_colors_default(),
@@ -83,6 +85,7 @@ pub fn SegmentedButton(
     let _id = remember(|| SEGBUTTON_COUNTER.fetch_add(1, Ordering::Relaxed));
     let shape_r = config.shape_radius;
     let all_disabled = segments.iter().all(|seg| !seg.enabled);
+    let segment_enabled: Vec<bool> = segments.iter().map(|s| s.enabled).collect();
     let border_color = if all_disabled {
         th.outline.with_alpha_f32(0.12)
     } else {
@@ -130,7 +133,7 @@ pub fn SegmentedButton(
                         if is_enabled {
                             config.selected_container_color
                         } else {
-                            th.on_surface.with_alpha_f32(0.12)
+                            config.disabled_active_container_color
                         }
                     } else {
                         Color::TRANSPARENT
@@ -170,7 +173,14 @@ pub fn SegmentedButton(
                         fg,
                         is_enabled,
                         move || cb(),
-                    );
+                    )
+                    .semantics(Semantics {
+                        role: Role::RadioButton,
+                        label: Some(seg.label.clone()),
+                        selected: Some(is_selected),
+                        enabled: is_enabled,
+                        ..Default::default()
+                    });
 
                     let check_view = Box(Modifier::new()
                         .size(Dp(18.0), Dp(18.0))
@@ -249,7 +259,8 @@ pub fn SegmentedButton(
                         )),
                         if i < count - 1 {
                             Box(Modifier::new().width(Dp(1.0)).fill_max_height().background(
-                                if is_enabled {
+                                if is_enabled && segment_enabled.get(i + 1).copied().unwrap_or(true)
+                                {
                                     config.border_color
                                 } else {
                                     th.outline.with_alpha_f32(0.12)
