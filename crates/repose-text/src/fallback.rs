@@ -1,5 +1,6 @@
 // Ported from Compose
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::fallback_data::{
@@ -17,9 +18,34 @@ const RANGE_VALUE_DIGIT_0: u32 = 65; // 'A'
 const RANGE_VALUE_RADIX: u32 = 26;
 const MAX_CODE_POINT: u32 = 0x10FFFF;
 
+const DEFAULT_FONT_FALLBACK_BASE_URL: &str = "https://fonts.gstatic.com/s/";
+
+thread_local! {
+    static FONT_FALLBACK_BASE_URL: RefCell<Option<String>> =
+        RefCell::new(Some(DEFAULT_FONT_FALLBACK_BASE_URL.to_string()));
+}
+
+/// Point fallback-font downloads at a different base URL (paths in the
+/// font data are relative to it), or disable them entirely with `None`
+/// (offline/self-hosted deployments). A trailing `/` is added if missing.
+pub fn set_fallback_font_base_url(base: Option<&str>) {
+    let normalized = base.map(|b| {
+        if b.is_empty() || b.ends_with('/') {
+            b.to_string()
+        } else {
+            format!("{b}/")
+        }
+    });
+    FONT_FALLBACK_BASE_URL.with(|slot| *slot.borrow_mut() = normalized);
+}
+
 #[cfg(target_arch = "wasm32")]
-fn direct_font_url(font: &NotoFont) -> &'static str {
-    font.url
+fn direct_font_url(font: &NotoFont) -> Option<String> {
+    FONT_FALLBACK_BASE_URL.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|base| format!("{base}{}", font.url))
+    })
 }
 
 pub struct IndexedNotoFont {
@@ -618,10 +644,12 @@ pub mod wasm_fallback {
 
             let mut any_success = false;
             let mut failed = false;
-            let mut seen_urls: HashSet<&'static str> = HashSet::new();
+            let mut seen_urls: HashSet<String> = HashSet::new();
             for font in &fonts_to_download {
-                let url = direct_font_url(font);
-                if !seen_urls.insert(url) {
+                let Some(url) = direct_font_url(font) else {
+                    continue;
+                };
+                if !seen_urls.insert(url.clone()) {
                     continue;
                 }
                 let needs_fetch = global.borrow().progress.needs_fetch(&url);
@@ -631,7 +659,7 @@ pub mod wasm_fallback {
                 match fetch_bytes(&url).await {
                     Ok(bytes) => {
                         if crate::register_font_data_if_usable(&bytes) {
-                            global.borrow_mut().progress.record_success(url.to_owned());
+                            global.borrow_mut().progress.record_success(url);
                             any_success = true;
                         } else {
                             failed = true;

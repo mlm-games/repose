@@ -1214,6 +1214,13 @@ pub fn ensure_web_fallback_initialized() {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn ensure_web_fallback_initialized() {}
 
+/// Set the base URL fallback-font downloads resolve against, or `None`
+/// to disable wasm fallback downloads entirely. Defaults to Google
+/// Fonts' CDN (`https://fonts.gstatic.com/s/`), mirroring Compose.
+pub fn set_fallback_font_base_url(base: Option<&str>) {
+    crate::fallback::set_fallback_font_base_url(base);
+}
+
 /// Load a font from a file path and register it into the global font system.
 ///
 /// Returns an error if the file cannot be read.
