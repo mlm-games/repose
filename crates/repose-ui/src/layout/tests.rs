@@ -4102,9 +4102,8 @@ fn vertical_scroll_definite_viewport_fills_flex_body() {
     let page = RBox(Modifier::new().fill_max_size().vertical_scroll(binding)).child(
         Column(Modifier::new().fill_max_size()).child((
             RBox(Modifier::new().fill_max_width().height(Dp(50.0))),
-            RBox(Modifier::new().fill_max_width().flex_grow(1.0)).child(
-                RBox(Modifier::new().fill_max_size().background(panel)),
-            ),
+            RBox(Modifier::new().fill_max_width().flex_grow(1.0))
+                .child(RBox(Modifier::new().fill_max_size().background(panel))),
             RBox(Modifier::new().fill_max_width().height(Dp(30.0))),
         )),
     );
