@@ -336,12 +336,33 @@ impl Default for DatePickerColors {
 
 /// Configuration for [`DatePicker`].
 #[derive(Clone)]
+/// Compose `SelectableDates`: decides which days can be picked.
+pub trait SelectableDates {
+    fn is_selectable_date(&self, year: i32, month: u32, day: u32) -> bool {
+        let _ = (year, month, day);
+        true
+    }
+}
+
+/// Function-backed [`SelectableDates`] for simple closures.
+pub struct SelectableDateFn<F>(pub F);
+
+impl<F: Fn(i32, u32, u32) -> bool> SelectableDates for SelectableDateFn<F> {
+    fn is_selectable_date(&self, year: i32, month: u32, day: u32) -> bool {
+        (self.0)(year, month, day)
+    }
+}
+
 pub struct DatePickerConfig {
     pub modifier: Modifier,
     pub colors: DatePickerColors,
     pub show_mode_toggle: bool,
     pub confirm_label: String,
     pub dismiss_label: String,
+    /// Optional date selectability rules (Compose `selectableDates`).
+    pub selectable_dates: Option<Rc<dyn SelectableDates>>,
+    /// Optional selectable year window (Compose `yearRange`).
+    pub year_range: Option<(i32, i32)>,
 }
 
 impl Default for DatePickerConfig {
@@ -352,6 +373,8 @@ impl Default for DatePickerConfig {
             show_mode_toggle: true,
             confirm_label: DatePickerDefaults::CONFIRM_LABEL.to_string(),
             dismiss_label: DatePickerDefaults::DISMISS_LABEL.to_string(),
+            selectable_dates: None,
+            year_range: None,
         }
     }
 }
@@ -401,6 +424,9 @@ pub fn DatePicker(
 ) -> View {
     let th = theme();
     let instance_key = state.key("navigation");
+    let (range_start, range_end) = config
+        .year_range
+        .unwrap_or((YEAR_RANGE_FIRST, YEAR_RANGE_LAST));
     let (sel_year, sel_month, day) = state.selected_date();
     let (year, month) = state.displayed_month_date();
     let dim = days_in_month(year, month);
@@ -469,8 +495,8 @@ pub fn DatePicker(
             let threshold = calendar_slot(get_window_container_width()).0 * 7.0 * 0.5;
             let vel_threshold = 125.0f32;
             let (y, m) = st.displayed_month_date();
-            let next_available = y <= YEAR_RANGE_LAST && !(y == YEAR_RANGE_LAST && m == 12);
-            let prev_available = y >= YEAR_RANGE_FIRST && !(y == YEAR_RANGE_FIRST && m == 1);
+            let next_available = y <= range_end && !(y == range_end && m == 12);
+            let prev_available = y >= range_start && !(y == range_start && m == 1);
             let advance_next = allow_advance
                 && next_available
                 && (delta_dp <= -threshold || (vel_dp <= -vel_threshold && delta_dp < 0.0));
@@ -565,8 +591,8 @@ pub fn DatePicker(
             s.navigate_displayed_month(1);
         }
     };
-    let prev_enabled = year >= YEAR_RANGE_FIRST && !(year == YEAR_RANGE_FIRST && month == 1);
-    let next_enabled = year <= YEAR_RANGE_LAST && !(year == YEAR_RANGE_LAST && month == 12);
+    let prev_enabled = year >= range_start && !(year == range_start && month == 1);
+    let next_enabled = year <= range_end && !(year == range_end && month == 12);
 
     let today = today_date();
     let selected_value = format!("{sel_year:04}-{sel_month:02}-{day:02}");
@@ -1007,6 +1033,21 @@ pub fn DatePicker(
                                         day_color,
                                         th.motion.color,
                                     );
+                                    let is_selectable =
+                                        config.selectable_dates.as_ref().is_none_or(|rules| {
+                                            rules.is_selectable_date(year, month, day_num as u32)
+                                        }) && year >= range_start
+                                            && year <= range_end;
+                                    let day_color = if is_selectable {
+                                        day_color
+                                    } else {
+                                        config.colors.day_color.with_alpha_f32(0.38)
+                                    };
+                                    let cell_fg = animate_color(
+                                        s.key(&format!("fg-{}-{}-{}", year, month, day_num)),
+                                        day_color,
+                                        th.motion.color,
+                                    );
                                     let mut cell_mod = Modifier::new()
                                         .size(cell, cell)
                                         .background(cell_bg)
@@ -1020,6 +1061,7 @@ pub fn DatePicker(
                                         ))
                                         .align_items(AlignItems::CENTER)
                                         .justify_content(JustifyContent::CENTER)
+                                        .enabled(is_selectable)
                                         .clickable()
                                         .on_click(move || {
                                             let (y, m) = s.displayed_month_date();
@@ -1028,7 +1070,7 @@ pub fn DatePicker(
                                         .semantics(Semantics {
                                             role: Role::Button,
                                             label: Some(day_label),
-                                            enabled: true,
+                                            enabled: is_selectable,
                                             selected: Some(is_selected),
                                             value: Some(day_value),
                                             ..Default::default()
