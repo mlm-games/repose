@@ -445,6 +445,8 @@ pub struct TextInputConfig {
     pub hint_alpha: f32,
     /// Vertically center multiline content while every line fits in the viewport.
     pub center_content_vertically: bool,
+    /// Selection highlight color override (`LocalTextSelectionColors.background`).
+    pub selection_color: Option<Color>,
 }
 
 impl Default for TextInputConfig {
@@ -476,6 +478,7 @@ impl Default for TextInputConfig {
             center_hint_when_empty: false,
             hint_alpha: 1.0,
             center_content_vertically: false,
+            selection_color: None,
         }
     }
 }

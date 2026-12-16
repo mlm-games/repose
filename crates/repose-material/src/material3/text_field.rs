@@ -245,6 +245,8 @@ pub struct TextFieldColors {
     pub unfocused_suffix_color: Color,
     pub disabled_suffix_color: Color,
     pub error_suffix_color: Color,
+    /// Text selection highlight/handle colors override.
+    pub text_selection_colors: Option<repose_core::locals::TextSelectionColors>,
 }
 
 #[allow(dead_code)]
@@ -422,6 +424,7 @@ impl TextFieldDefaults {
             unfocused_suffix_color: th.on_surface_variant,
             disabled_suffix_color: th.on_surface_variant.with_alpha_f32(0.38),
             error_suffix_color: th.on_surface_variant,
+            text_selection_colors: None,
         }
     }
 }
@@ -582,39 +585,48 @@ pub fn OutlinedTextField(
         } => (min_height_in_lines, max_height_in_lines),
     };
     let text_input = View::new(0, ViewKind::Box)
-        .modifier(input_modifier.text_input(TextInputConfig {
-            hint: tf_placeholder,
-            multiline: !config.single_line,
-            line_limits: Some(limits),
-            min_lines: limits_min,
-            max_lines: Some(limits_max),
-            on_change: Some(Rc::new(on_value_change) as _),
-            on_submit: config.on_submit.clone().map(|f| {
-                let f = f.clone();
-                Rc::new(move |s| f(s)) as Rc<dyn Fn(String)>
-            }),
-            focus_tracker: Some(focus_tracker),
-            value: value.clone(),
-            center_hint_when_empty: config.center_placeholder_when_empty,
-            hint_alpha: placeholder_alpha(&anim_key, is_focused, value.is_empty(), has_label),
-            center_content_vertically: config.center_content_vertically,
-            visual_transformation: config.visual_transformation.clone(),
-            enabled: config.enabled,
-            read_only: config.read_only,
-            sensitive: config.sensitive,
-            cursor_color: Some(resolved_cursor_color(&config.colors, config.is_error)),
-            text_style: Some(repose_core::TextStyle {
-                color: Some(resolved_field_text_color(
-                    &config.colors,
-                    config.enabled,
-                    config.is_error,
-                    is_focused,
-                    value.is_empty(),
-                )),
+        .modifier(
+            input_modifier.text_input(TextInputConfig {
+                hint: tf_placeholder,
+                multiline: !config.single_line,
+                line_limits: Some(limits),
+                min_lines: limits_min,
+                max_lines: Some(limits_max),
+                on_change: Some(Rc::new(on_value_change) as _),
+                on_submit: config.on_submit.clone().map(|f| {
+                    let f = f.clone();
+                    Rc::new(move |s| f(s)) as Rc<dyn Fn(String)>
+                }),
+                focus_tracker: Some(focus_tracker),
+                value: value.clone(),
+                center_hint_when_empty: config.center_placeholder_when_empty,
+                hint_alpha: placeholder_alpha(&anim_key, is_focused, value.is_empty(), has_label),
+                center_content_vertically: config.center_content_vertically,
+                visual_transformation: config.visual_transformation.clone(),
+                enabled: config.enabled,
+                read_only: config.read_only,
+                sensitive: config.sensitive,
+                cursor_color: Some(resolved_cursor_color(&config.colors, config.is_error)),
+                selection_color: Some(
+                    config
+                        .colors
+                        .text_selection_colors
+                        .unwrap_or_else(repose_core::locals::text_selection_colors)
+                        .background,
+                ),
+                text_style: Some(repose_core::TextStyle {
+                    color: Some(resolved_field_text_color(
+                        &config.colors,
+                        config.enabled,
+                        config.is_error,
+                        is_focused,
+                        value.is_empty(),
+                    )),
+                    ..Default::default()
+                }),
                 ..Default::default()
             }),
-            ..Default::default()
-        }))
+        )
         .semantics(Semantics {
             role: Role::TextField,
             label: config
@@ -1299,38 +1311,47 @@ pub fn TextField(
         } => (min_height_in_lines, max_height_in_lines),
     };
     let text_input = View::new(0, ViewKind::Box)
-        .modifier(Modifier::new().flex_grow(1.0).text_input(TextInputConfig {
-            hint: tf_placeholder,
-            multiline: !config.single_line,
-            line_limits: Some(limits),
-            min_lines: limits_min,
-            max_lines: Some(limits_max),
-            on_change: Some(Rc::new(on_value_change) as _),
-            on_submit: config.on_submit.clone().map(|f| {
-                let f = f.clone();
-                Rc::new(move |s| f(s)) as Rc<dyn Fn(String)>
-            }),
-            focus_tracker: Some(focus_tracker),
-            value: value.clone(),
-            center_hint_when_empty: config.center_placeholder_when_empty,
-            hint_alpha: placeholder_alpha(&anim_key, is_focused, value.is_empty(), has_label),
-            visual_transformation: config.visual_transformation.clone(),
-            enabled: config.enabled,
-            read_only: config.read_only,
-            sensitive: config.sensitive,
-            cursor_color: Some(resolved_cursor_color(&config.colors, config.is_error)),
-            text_style: Some(repose_core::TextStyle {
-                color: Some(resolved_field_text_color(
-                    &config.colors,
-                    config.enabled,
-                    config.is_error,
-                    is_focused,
-                    value.is_empty(),
-                )),
+        .modifier(
+            Modifier::new().flex_grow(1.0).text_input(TextInputConfig {
+                hint: tf_placeholder,
+                multiline: !config.single_line,
+                line_limits: Some(limits),
+                min_lines: limits_min,
+                max_lines: Some(limits_max),
+                on_change: Some(Rc::new(on_value_change) as _),
+                on_submit: config.on_submit.clone().map(|f| {
+                    let f = f.clone();
+                    Rc::new(move |s| f(s)) as Rc<dyn Fn(String)>
+                }),
+                focus_tracker: Some(focus_tracker),
+                value: value.clone(),
+                center_hint_when_empty: config.center_placeholder_when_empty,
+                hint_alpha: placeholder_alpha(&anim_key, is_focused, value.is_empty(), has_label),
+                visual_transformation: config.visual_transformation.clone(),
+                enabled: config.enabled,
+                read_only: config.read_only,
+                sensitive: config.sensitive,
+                cursor_color: Some(resolved_cursor_color(&config.colors, config.is_error)),
+                selection_color: Some(
+                    config
+                        .colors
+                        .text_selection_colors
+                        .unwrap_or_else(repose_core::locals::text_selection_colors)
+                        .background,
+                ),
+                text_style: Some(repose_core::TextStyle {
+                    color: Some(resolved_field_text_color(
+                        &config.colors,
+                        config.enabled,
+                        config.is_error,
+                        is_focused,
+                        value.is_empty(),
+                    )),
+                    ..Default::default()
+                }),
                 ..Default::default()
             }),
-            ..Default::default()
-        }))
+        )
         .semantics(Semantics {
             role: Role::TextField,
             label: config

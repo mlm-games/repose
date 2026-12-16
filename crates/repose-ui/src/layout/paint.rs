@@ -2130,7 +2130,16 @@ impl LayoutEngine {
                         push_selection(
                             scene,
                             rects,
-                            mul_alpha_brush(selection_brush(locals::theme().primary), alpha_accum),
+                            mul_alpha_brush(
+                                selection_brush(
+                                    modifier
+                                        .text_input
+                                        .as_ref()
+                                        .and_then(|c| c.selection_color)
+                                        .unwrap_or_else(|| locals::theme().primary),
+                                ),
+                                alpha_accum,
+                            ),
                         );
                     }
                 }

@@ -57,6 +57,41 @@ pub fn Icon(symbol: Symbol) -> View {
         .semantics(repose_core::Semantics::new(repose_core::Role::Image).with_hidden())
 }
 
+/// A Material Symbol that mirrors horizontally in RTL layouts when
+/// `auto_mirror` is set (Compose `Icon`'s `autoMirror`).
+#[allow(non_snake_case)]
+pub fn IconAutoMirror(symbol: Symbol, auto_mirror: bool) -> View {
+    let view = Icon(symbol);
+    let rtl = repose_core::locals::text_direction() == repose_core::locals::TextDirection::Rtl;
+    if auto_mirror && rtl {
+        view.modifier(repose_core::Modifier::new().scale2(-1.0, 1.0))
+    } else {
+        view
+    }
+}
+
+/// Image-based icon content with optional accessibility description and tint
+/// (the Repose equivalent of Compose's painter-backed `Icon`).
+#[allow(non_snake_case)]
+pub fn ImageIcon(
+    image: View,
+    description: Option<String>,
+    tint: Option<repose_core::Color>,
+) -> View {
+    let image = match tint {
+        Some(tint) => repose_ui::tint_content(image, tint),
+        None => image,
+    };
+    match description {
+        Some(description) => image.semantics(
+            repose_core::Semantics::new(repose_core::Role::Image).with_label(description),
+        ),
+        None => {
+            image.semantics(repose_core::Semantics::new(repose_core::Role::Image).with_hidden())
+        }
+    }
+}
+
 /// A Material Symbol whose screen-reader name is `description` (Compose
 /// `Icon(painter, contentDescription, ...)`).
 #[allow(non_snake_case)]
