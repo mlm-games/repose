@@ -1433,6 +1433,9 @@ pub struct HitRegion {
     /// Whether auto-correct is enabled. `None` = follow platform default;
     /// password keyboards always resolve to `false` in the layout engine.
     pub auto_correct: Option<bool>,
+    /// Whether spellcheck is enabled. `None` = follow platform default;
+    /// password keyboards always resolve to `false` in the layout engine.
+    pub spellcheck: Option<bool>,
 
     /// Shared interaction source auto-wired by the layout engine
     /// (press/hover/focus/drag). Used by keyboard activation and focus

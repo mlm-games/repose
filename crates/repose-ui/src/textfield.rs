@@ -2440,6 +2440,7 @@ pub fn BasicTextField(
         config.keyboard_options.capitalization,
         config.keyboard_options.ime_action,
         config.keyboard_options.auto_correct_enabled,
+        config.keyboard_options.spellcheck_enabled,
         config.enabled,
         config.read_only,
         Some(max_lines),
@@ -3550,6 +3551,7 @@ fn text_field_view(
     capitalization: repose_core::KeyboardCapitalization,
     ime_action: repose_core::ImeAction,
     auto_correct_enabled: Option<bool>,
+    spellcheck_enabled: Option<bool>,
     enabled: bool,
     read_only: bool,
     max_lines: Option<usize>,
@@ -3577,6 +3579,7 @@ fn text_field_view(
         capitalization,
         ime_action,
         auto_correct_enabled,
+        spellcheck_enabled,
         enabled,
         read_only,
         sensitive: matches!(

@@ -2847,6 +2847,18 @@ impl LayoutEngine {
                             )
                             .then_some(false)
                         }),
+                        spellcheck: ti.spellcheck_enabled.or_else(|| {
+                            use repose_core::text::KeyboardType::*;
+                            matches!(
+                                ti.keyboard_type,
+                                Password
+                                    | NumberPassword
+                                    | DecimalPassword
+                                    | NumberPasswordSigned
+                                    | DecimalPasswordSigned
+                            )
+                            .then_some(false)
+                        }),
                         focus_group_id: if modifier.focus_group {
                             Some(view_id)
                         } else {

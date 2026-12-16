@@ -414,6 +414,7 @@ pub struct TextInputConfig {
     /// Platform keyboard auto-correct hint. `None` = follow platform default
     /// (except password keyboards, which never auto-correct).
     pub auto_correct_enabled: Option<bool>,
+    pub spellcheck_enabled: Option<bool>,
     /// When false, the text field is not editable, not focusable, and input is not selectable.
     pub enabled: bool,
     /// When true, the text field can be focused and text can be selected/copied, but not modified.
@@ -460,6 +461,7 @@ impl Default for TextInputConfig {
             capitalization: crate::text::KeyboardCapitalization::default(),
             ime_action: crate::text::ImeAction::default(),
             auto_correct_enabled: None,
+            spellcheck_enabled: None,
             enabled: true,
             read_only: false,
             sensitive: false,

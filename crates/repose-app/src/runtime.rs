@@ -79,6 +79,7 @@ pub struct PlatformOutput {
     /// apply these to the OS keyboard and to `set_ime_purpose` / web attrs.
     pub ime_purpose: repose_core::ImePurposeHint,
     pub ime_auto_correct: bool,
+    pub ime_spellcheck: bool,
     pub ime_capitalization: repose_core::KeyboardCapitalization,
     pub keyboard_type: repose_core::KeyboardType,
 
@@ -576,16 +577,18 @@ impl ReposeRuntime {
             });
         let wants_keyboard = focused_is_textfield || self.ime_preedit;
 
-        let (ime_purpose, ime_auto_correct, ime_capitalization, keyboard_type) =
+        let (ime_purpose, ime_auto_correct, ime_spellcheck, ime_capitalization, keyboard_type) =
             match (ime_allowed, focused_hit) {
                 (true, Some(hit)) => (
                     hit.keyboard_type.ime_purpose_hint(),
                     hit.auto_correct.unwrap_or(true),
+                    hit.spellcheck.unwrap_or(true),
                     hit.capitalization,
                     hit.keyboard_type,
                 ),
                 _ => (
                     repose_core::ImePurposeHint::Normal,
+                    true,
                     true,
                     repose_core::KeyboardCapitalization::Unspecified,
                     repose_core::KeyboardType::Unspecified,
@@ -603,6 +606,7 @@ impl ReposeRuntime {
             clipboard_text,
             ime_purpose,
             ime_auto_correct,
+            ime_spellcheck,
             ime_capitalization,
             keyboard_type,
             window_theme_dark: Some(repose_core::locals::theme().is_dark()),
