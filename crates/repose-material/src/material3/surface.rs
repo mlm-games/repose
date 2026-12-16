@@ -14,7 +14,9 @@ pub struct SurfaceConfig {
     pub modifier: Modifier,
     pub enabled: bool,
     pub color: Color,
-    pub content_color: Color,
+    /// Compose `contentColor`. `None` resolves to `contentColorFor(color)`,
+    /// which falls back to the ambient `LocalContentColor`.
+    pub content_color: Option<Color>,
     pub shape_radius: Dp,
     pub tonal_elevation: Dp,
     pub shadow_elevation: Dp,
@@ -28,7 +30,7 @@ impl Default for SurfaceConfig {
             modifier: Modifier::new(),
             enabled: true,
             color: SurfaceDefaults::color(),
-            content_color: SurfaceDefaults::content_color(),
+            content_color: None,
             shape_radius: SurfaceDefaults::SHAPE_RADIUS,
             tonal_elevation: SurfaceDefaults::TONAL_ELEVATION,
             shadow_elevation: SurfaceDefaults::SHADOW_ELEVATION,
@@ -38,32 +40,49 @@ impl Default for SurfaceConfig {
     }
 }
 
-/// M3 Surface - a basic container with shape, color, elevation, and border.
-/// Sets the ContentColor local for children based on the surface color.
-pub fn Surface(config: SurfaceConfig, content: impl FnOnce() -> View) -> View {
-    let sf_source: Rc<MutableInteractionSource> = config
-        .interaction_source
-        .clone()
-        .map(Rc::new)
-        .unwrap_or_else(|| remember(MutableInteractionSource::new));
+fn surface_modifier(config: &SurfaceConfig, source: &Rc<MutableInteractionSource>) -> Modifier {
     let mut m = Modifier::new().background(config.color);
-    m = apply_tonal_elevation(m, config.tonal_elevation, config.color);
+    if config.tonal_elevation.0 > 0.0 {
+        m = apply_tonal_elevation(m, config.tonal_elevation, config.color);
+    }
+    if config.shadow_elevation.0 > 0.0 {
+        m = m
+            .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
+            .shadow_rounded(config.shape_radius);
+    }
     m = m
         .clip_rounded(config.shape_radius)
-        .interaction_source(&sf_source)
+        .interaction_source(source)
         .then(config.modifier);
-    if config.shadow_elevation.0 > 0.0 {
-        m = m.shadow(config.shadow_elevation, Dp::ZERO);
-    }
     if let Some((w, c)) = config.border {
         m = m.border(w, c, config.shape_radius);
     }
     if !config.enabled {
         m = m.enabled(false);
     }
+    m
+}
+
+/// M3 Surface - a basic container with shape, color, elevation, and border.
+/// Sets the ContentColor and absolute tonal elevation locals for children.
+pub fn Surface(config: SurfaceConfig, content: impl FnOnce() -> View) -> View {
+    let sf_source: Rc<MutableInteractionSource> = config
+        .interaction_source
+        .clone()
+        .map(Rc::new)
+        .unwrap_or_else(|| remember(MutableInteractionSource::new));
+    let content_color = config
+        .content_color
+        .unwrap_or_else(|| locals::content_color_for(config.color));
+    let absolute = locals::absolute_tonal_elevation() + config.tonal_elevation;
+    let m = surface_modifier(&config, &sf_source)
+        .input_blocker()
+        .semantics(Semantics::new(Role::Container));
     Box(m)
-        .color(config.content_color)
-        .child(with_content_color(config.content_color, content))
+        .color(content_color)
+        .child(locals::with_absolute_tonal_elevation(absolute, || {
+            with_content_color(content_color, content)
+        }))
 }
 
 /// M3 Clickable Surface - Compose `Surface(onClick = ...)` equivalent.
@@ -77,29 +96,33 @@ pub fn ClickableSurface(
         .clone()
         .map(Rc::new)
         .unwrap_or_else(|| remember(MutableInteractionSource::new));
+    let content_color = config
+        .content_color
+        .unwrap_or_else(|| locals::content_color_for(config.color));
+    let absolute = locals::absolute_tonal_elevation() + config.tonal_elevation;
     let mut m = Modifier::new()
         .min_width(Dp(48.0))
         .min_height(Dp(48.0))
         .background(config.color);
-    m = apply_tonal_elevation(m, config.tonal_elevation, config.color);
+    if config.tonal_elevation.0 > 0.0 {
+        m = apply_tonal_elevation(m, config.tonal_elevation, config.color);
+    }
+    if config.shadow_elevation.0 > 0.0 {
+        m = m
+            .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
+            .shadow_rounded(config.shape_radius);
+    }
     m = m
         .clip_rounded(config.shape_radius)
         .interaction_source(&sf_source)
         .then(config.modifier);
-    if config.shadow_elevation.0 > 0.0 {
-        m = m.shadow(config.shadow_elevation, Dp::ZERO);
-    }
     if let Some((w, c)) = config.border {
         m = m.border(w, c, config.shape_radius);
     }
-    m = apply_m3_clickable(
-        m,
-        &sf_source,
-        config.content_color,
-        config.enabled,
-        on_click,
-    );
+    m = apply_m3_clickable(m, &sf_source, content_color, config.enabled, on_click);
     Box(m)
-        .color(config.content_color)
-        .child(with_content_color(config.content_color, content))
+        .color(content_color)
+        .child(locals::with_absolute_tonal_elevation(absolute, || {
+            with_content_color(content_color, content)
+        }))
 }

@@ -238,11 +238,17 @@ fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxCon
             config.enabled,
             move || on_click(),
         )
-        .semantics(Semantics {
-            role: Role::Checkbox,
-            enabled: config.enabled,
-            checked: (state != TriState::Indeterminate).then_some(filled),
-            ..Default::default()
+        .semantics({
+            let mut sem = Semantics {
+                role: Role::Checkbox,
+                enabled: config.enabled,
+                checked: (state != TriState::Indeterminate).then_some(filled),
+                ..Default::default()
+            };
+            if state == TriState::Indeterminate {
+                sem.mixed = true;
+            }
+            sem
         });
     }
     let mut box_mod = Modifier::new()
@@ -428,12 +434,16 @@ fn radio_button(
             }
         });
     }
-    m = m.semantics(Semantics {
-        role: Role::RadioButton,
-        enabled: config.enabled,
-        selected: Some(selected),
-        ..Default::default()
-    });
+    // Compose only marks a radio button as such when it can actually be
+    // selected; a bare indicator stays a plain container.
+    if interactive {
+        m = m.semantics(Semantics {
+            role: Role::RadioButton,
+            enabled: config.enabled,
+            selected: Some(selected),
+            ..Default::default()
+        });
+    }
     let circle = Box(Modifier::new()
         .size(d, d)
         .border(RadioButtonDefaults::STROKE_WIDTH, ring_col, d * 0.5)
@@ -550,23 +560,34 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         .map(Rc::new)
         .unwrap_or_else(|| remember(MutableInteractionSource::new));
 
-    // Thumb: spring-animated position and size. Compose keys the unchecked
-    // thumb size off the content's intrinsic size, not mere presence.
     let has_content = config.thumb_content.as_ref().is_some_and(|v| {
         let mut engine = repose_ui::layout::LayoutEngine::new();
         let (w, h) = engine.intrinsic_size(v, repose_ui::layout::IntrinsicSizeMode::MaxContent);
         w > 0.5 && h > 0.5
     });
+    // Compose grows the handle while pressed or dragged, and both the size
+    // and the offset animate, so a press never snaps the thumb.
     let pressed = config.enabled && sw_source.source().collect_is_pressed();
+    let drag_offset = remember_mutable_with_key(format!("sw_drag_{}", id), || 0.0f32);
+    let drag_dirty = remember_mutable_with_key(format!("sw_drag0_{}", id), || false);
+
     let max_bound = (track_w - SwitchDefaults::THUMB_CHECKED_SIZE - Dp(4.0)).0;
     let min_bound = if has_content { 4.0 } else { 8.0 };
-    let thumb_target_pos = if pressed {
+    let rest_pos = if pressed {
         if checked { max_bound - 2.0 } else { 2.0 }
     } else if checked {
         max_bound
     } else {
         min_bound
     };
+    let is_rtl = locals::text_direction() == locals::TextDirection::Rtl;
+    let logical_pos = animate_f32_snapping(
+        format!("sw_pos_{}", id),
+        rest_pos,
+        false,
+        th.motion.fast_spatial,
+    ) + *drag_offset.borrow();
+    let logical_pos = logical_pos.clamp(0.0, track_w.0);
     let thumb_target_d = if pressed {
         28.0
     } else if checked || has_content {
@@ -574,11 +595,17 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
     } else {
         SwitchDefaults::THUMB_UNCHECKED_SIZE.0
     };
-    let spring = th.motion.fast_spatial;
-
-    let thumb_left =
-        animate_f32_snapping(format!("sw_pos_{}", id), thumb_target_pos, pressed, spring);
-    let thumb_d = animate_f32_snapping(format!("sw_d_{}", id), thumb_target_d, pressed, spring);
+    let thumb_d = animate_f32_snapping(
+        format!("sw_d_{}", id),
+        thumb_target_d,
+        false,
+        th.motion.fast_spatial,
+    );
+    let thumb_left = if is_rtl {
+        track_w.0 - logical_pos - thumb_d
+    } else {
+        logical_pos
+    };
     let thumb_top = (track_h - Dp(thumb_d)) * 0.5;
 
     let is_enabled = config.enabled;
@@ -616,35 +643,81 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         config.unchecked_border_color
     };
 
-    // Compose reserves a 48dp minimum interactive size while the visual
-    // pill stays 32dp tall, centred inside the touch host.
     let track_visual = Modifier::new()
         .size(track_w, track_h)
-        .padding(Dp(0.0))
         .clip_rounded(track_h * 0.5)
         .overflow(Overflow::Visible)
         .background(track_bg)
         .border(Dp(2.0), border_color, track_h * 0.5);
 
-    let host = if let Some(on_change) = on_change {
-        let local = locals::minimum_interactive_component_size().0;
-        apply_enabled_click(
-            Modifier::new()
-                .size(track_w.max(local.width), track_h.max(local.height))
-                .align_items(AlignItems::CENTER)
-                .interaction_source(&sw_source),
-            is_enabled,
-            move || on_change(!checked),
-        )
-        .semantics(Semantics {
-            role: Role::Switch,
-            enabled: is_enabled,
-            checked: Some(checked),
-            ..Default::default()
-        })
+    let local = locals::minimum_interactive_component_size().0;
+    let mut host = Modifier::new()
+        .size(track_w.max(local.width), track_h.max(local.height))
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::CENTER)
+        .interaction_source(&sw_source);
+    if let Some(on_change) = on_change {
+        let cb = on_change.clone();
+        host = host
+            .then(apply_enabled_click(
+                Modifier::new(),
+                is_enabled,
+                move || cb(!checked),
+            ))
+            .semantics(Semantics {
+                role: Role::Switch,
+                enabled: is_enabled,
+                checked: Some(checked),
+                ..Default::default()
+            });
+        if is_enabled {
+            // Compose drags the thumb with AnchoredDraggable(Switch) and
+            // commits on release by where the thumb sits.
+            host = host
+                .draggable_with_end(
+                    {
+                        let drag_offset = drag_offset.clone();
+                        let drag_dirty = drag_dirty.clone();
+                        move |delta| {
+                            drag_dirty.set(true);
+                            let mut off = drag_offset.borrow_mut();
+                            *off += delta.x;
+                        }
+                    },
+                    {
+                        let drag_offset = drag_offset.clone();
+                        let drag_dirty = drag_dirty.clone();
+                        let cb = on_change.clone();
+                        move || {
+                            if !*drag_dirty.borrow() {
+                                return;
+                            }
+                            drag_dirty.set(false);
+                            let travelled = {
+                                let mut off = drag_offset.borrow_mut();
+                                let t = *off;
+                                *off = 0.0;
+                                t
+                            };
+                            let threshold = (max_bound - min_bound) * 0.3;
+                            if !checked && travelled > threshold {
+                                cb(true);
+                            } else if checked && travelled < -threshold {
+                                cb(false);
+                            }
+                        }
+                    },
+                )
+                .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+                    color: Some(locals::content_color()),
+                    bounded: false,
+                    radius: Some(Dp(20.0)),
+                    ..Default::default()
+                }));
+        }
     } else {
-        Modifier::new().size(track_w, track_h).hit_passthrough()
-    };
+        host = host.hit_passthrough();
+    }
 
     Box(host.then(config.modifier)).child(
         Box(track_visual).child(
@@ -653,13 +726,6 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                 .background(thumb_bg)
                 .clip_rounded(Dp(thumb_d * 0.5))
                 .hit_passthrough()
-                .interaction_source(&sw_source)
-                .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
-                    color: Some(locals::content_color()),
-                    bounded: false,
-                    radius: Some(Dp(20.0)),
-                    ..Default::default()
-                }))
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER)
                 .absolute()

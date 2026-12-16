@@ -23,19 +23,25 @@ impl Default for DividerConfig {
     }
 }
 
-/// M3 Horizontal Divider - a thin 1dp line.
-/// (Equivalent to Compose Material3's `HorizontalDivider`.)
-pub fn HorizontalDivider(config: DividerConfig) -> View {
-    let thickness = if config.thickness == Dp::HAIRLINE {
+fn line_px(thickness: Dp) -> Dp {
+    if thickness == Dp::HAIRLINE {
         Px(1.0).to_dp()
     } else {
-        config.thickness
-    };
+        thickness
+    }
+}
+
+/// M3 Horizontal Divider - a thin 1dp line.
+/// (Equivalent to Compose Material3's `HorizontalDivider`.)
+/// The caller's modifier (padding, width, ...) applies to the line itself, so
+/// `Modifier::new().padding_horizontal(16.dp)` insets the divider instead of
+/// growing a filled band around it.
+pub fn HorizontalDivider(config: DividerConfig) -> View {
     Box(Modifier::new()
+        .then(config.modifier)
+        .height(line_px(config.thickness))
         .fill_max_width()
-        .height(thickness)
-        .background(config.color)
-        .then(config.modifier))
+        .background(config.color))
 }
 
 #[deprecated(since = "0.19.5", note = "renamed to HorizontalDivider")]
@@ -45,14 +51,9 @@ pub fn Divider(config: DividerConfig) -> View {
 
 /// M3 Vertical Divider - a thin 1dp vertical line.
 pub fn VerticalDivider(config: DividerConfig) -> View {
-    let thickness = if config.thickness == Dp::HAIRLINE {
-        Px(1.0).to_dp()
-    } else {
-        config.thickness
-    };
     Box(Modifier::new()
-        .width(thickness)
+        .then(config.modifier)
+        .width(line_px(config.thickness))
         .fill_max_height()
-        .background(config.color)
-        .then(config.modifier))
+        .background(config.color))
 }

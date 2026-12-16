@@ -1592,6 +1592,9 @@ pub struct FloatingToolbarDefaults;
 
 impl FloatingToolbarDefaults {
     pub const SHAPE_RADIUS: Dp = Dp(28.0);
+    pub const CONTAINER_HEIGHT: Dp = Dp(64.0);
+    pub const CONTAINER_EXPANDED_ELEVATION: Dp = Dp(1.0);
+    pub const CONTAINER_COLLAPSED_ELEVATION: Dp = Dp(0.0);
     pub fn container_color() -> Color {
         theme().surface_container
     }

@@ -5,7 +5,15 @@ pub trait Indication: std::fmt::Debug {}
 
 /// Factory that creates a drawable indication node bound to an interaction source.
 pub trait IndicationNodeFactory: Indication {
-    fn create(&self, interaction_source: &InteractionSource) -> Box<dyn IndicationDrawNode>;
+    /// Build the draw node for one host. `view_id` identifies the node the
+    /// indication is attached to: state that must not be shared (ripple
+    /// pools, layer alphas) keys off it, because a single interaction source
+    /// can drive several hosts at once.
+    fn create(
+        &self,
+        interaction_source: &InteractionSource,
+        view_id: u64,
+    ) -> Box<dyn IndicationDrawNode>;
 }
 
 /// A drawable indication node. The layout engine calls `draw()` during the paint

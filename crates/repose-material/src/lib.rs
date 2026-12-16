@@ -40,13 +40,36 @@ macro_rules! material_symbols_filled {
 }
 
 /// A Material Symbol icon.
+///
+/// Icons are laid out in `dp`, not `sp`: Compose's `Icon` uses a 24.dp box, so
+/// the glyph must not grow with the user's font scale. Screen readers get the
+/// composable's own description, never the private-use glyph codepoint.
 #[allow(non_snake_case)]
 pub fn Icon(symbol: Symbol) -> View {
+    let scale = repose_core::locals::text_scale().0.max(0.01);
     Text(symbol.codepoint.to_string())
         .font_family(if symbol.filled {
             "Material Symbols Filled"
         } else {
             "Material Symbols Outlined"
         })
-        .size(Sp(24.0))
+        .size(Sp(24.0 / scale))
+        .semantics(repose_core::Semantics::new(repose_core::Role::Image))
+}
+
+/// A Material Symbol whose screen-reader name is `description` (Compose
+/// `Icon(painter, contentDescription, ...)`).
+#[allow(non_snake_case)]
+pub fn DescribedIcon(symbol: Symbol, description: impl Into<String>) -> View {
+    let scale = repose_core::locals::text_scale().0.max(0.01);
+    Text(symbol.codepoint.to_string())
+        .font_family(if symbol.filled {
+            "Material Symbols Filled"
+        } else {
+            "Material Symbols Outlined"
+        })
+        .size(Sp(24.0 / scale))
+        .semantics(
+            repose_core::Semantics::new(repose_core::Role::Image).with_label(description.into()),
+        )
 }

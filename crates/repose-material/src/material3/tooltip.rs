@@ -11,6 +11,7 @@ use repose_ui::{
 };
 use web_time::Duration;
 
+use super::util::apply_tonal_elevation;
 use super::*;
 
 /// Where the tooltip sits relative to its anchor.
@@ -595,18 +596,9 @@ fn tooltip_surface(config: &TooltipConfig, container: Color, shape: Dp, content:
         .flex_shrink(0.0)
         .hit_passthrough();
     if shadow.0 > 0.0 {
-        m = m.shadow(shadow, Dp::ZERO);
+        m = m.shadow(shadow, shadow * 0.5).shadow_rounded(shape);
     }
-    if config.tonal_elevation.0 > 0.0 {
-        m = m.state_elevation(StateElevation {
-            default: config.tonal_elevation,
-            hovered: config.tonal_elevation,
-            focused: config.tonal_elevation,
-            pressed: config.tonal_elevation,
-            dragged: config.tonal_elevation,
-            disabled: Dp::ZERO,
-        });
-    }
+    m = apply_tonal_elevation(m, config.tonal_elevation, container);
     Box(m).child(content)
 }
 

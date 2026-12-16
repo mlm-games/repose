@@ -59,21 +59,39 @@ pub(crate) fn apply_tonal_elevation(m: Modifier, elevation: Dp, container: Color
     )
 }
 
+/// Compose `lerp(start, stop, fraction)` for colors: premultiplied alpha in
+/// linear sRGB, so cross-fades between two translucent roles do not dim or
+/// darken mid-animation the way naive u8 channel lerps do.
 pub(crate) fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     let t = t.clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return a;
+    }
+    if t >= 1.0 {
+        return b;
+    }
+    let la = a.to_linear();
+    let lb = b.to_linear();
+    let alpha = la[3] + (lb[3] - la[3]) * t;
+    let channel = |i: usize| {
+        let pa = la[i] * la[3];
+        let pb = lb[i] * lb[3];
+        (pa + (pb - pa) * t) / alpha.max(1e-6)
+    };
+    let to_u8 = |lin: f32| {
+        let c = lin.clamp(0.0, 1.0);
+        let srgb = if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        };
+        (srgb * 255.0).round().clamp(0.0, 255.0) as u8
+    };
     Color(
-        (a.0 as f32 + (b.0 as f32 - a.0 as f32) * t)
-            .round()
-            .clamp(0.0, 255.0) as u8,
-        (a.1 as f32 + (b.1 as f32 - a.1 as f32) * t)
-            .round()
-            .clamp(0.0, 255.0) as u8,
-        (a.2 as f32 + (b.2 as f32 - a.2 as f32) * t)
-            .round()
-            .clamp(0.0, 255.0) as u8,
-        (a.3 as f32 + (b.3 as f32 - a.3 as f32) * t)
-            .round()
-            .clamp(0.0, 255.0) as u8,
+        to_u8(channel(0)),
+        to_u8(channel(1)),
+        to_u8(channel(2)),
+        (alpha * 255.0).round().clamp(0.0, 255.0) as u8,
     )
 }
 /// Disable a control's interactions without attaching a clickable. Use on any

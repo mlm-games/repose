@@ -107,9 +107,10 @@ pub(crate) enum LocalId {
     TextStyle,
     Locale,
     MinimumInteractiveComponentSize,
+    AbsoluteTonalElevation,
 }
 
-const LOCAL_COUNT: usize = LocalId::MinimumInteractiveComponentSize as usize + 1;
+const LOCAL_COUNT: usize = LocalId::AbsoluteTonalElevation as usize + 1;
 
 impl LocalId {
     fn index(self) -> usize {
@@ -625,8 +626,11 @@ impl ColorScheme {
             || background == self.surface_container_low
             || background == self.surface_container_high
             || background == self.surface_container_highest
+            || background == self.surface_container_lowest
         {
             Some(self.on_surface)
+        } else if background == self.surface_variant {
+            Some(self.on_surface_variant)
         } else if background == self.inverse_surface {
             Some(self.inverse_on_surface)
         } else if background == self.error {
@@ -1025,6 +1029,32 @@ pub fn with_content_color<R>(color: Color, f: impl FnOnce() -> R) -> R {
         set_local_boxed(TypeId::of::<ContentColor>(), Box::new(ContentColor(color)));
         f()
     })
+}
+
+/// Compose `LocalAbsoluteTonalElevation`: the sum of the tonal elevations of
+/// every enclosing `Surface`. Components that paint their own tonal overlay
+/// add it to their local elevation so nested surfaces do not double-tint.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AbsoluteTonalElevation(pub Dp);
+
+pub fn with_absolute_tonal_elevation<R>(elevation: Dp, f: impl FnOnce() -> R) -> R {
+    with_locals_frame(|| {
+        set_local_boxed(
+            TypeId::of::<AbsoluteTonalElevation>(),
+            Box::new(AbsoluteTonalElevation(elevation)),
+        );
+        f()
+    })
+}
+
+pub fn absolute_tonal_elevation() -> Dp {
+    let value = get_local::<AbsoluteTonalElevation>()
+        .map(|e| e.0)
+        .unwrap_or(Dp::ZERO);
+    record_local(LocalId::AbsoluteTonalElevation, &value, |v| {
+        fingerprint_f32(v.0)
+    });
+    value
 }
 
 pub fn content_color() -> Color {
@@ -1498,6 +1528,11 @@ pub(crate) fn local_fingerprint(id: usize) -> u64 {
         id if id == LocalId::TextSize.index() => {
             fingerprint_text_size(get_local::<TextSize>().map(|value| value.0))
         }
+        id if id == LocalId::AbsoluteTonalElevation.index() => fingerprint_f32(
+            get_local::<AbsoluteTonalElevation>()
+                .map(|value| value.0.0)
+                .unwrap_or(0.0),
+        ),
         id if id == LocalId::Indication.index() => fingerprint_indication(&raw_local_indication()),
         id if id == LocalId::InputMode.index() => {
             fingerprint_input_mode(crate::input::input_mode())

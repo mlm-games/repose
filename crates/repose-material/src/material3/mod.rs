@@ -153,6 +153,10 @@ pub(crate) fn alert_dialog_body(
             title_modifier = title_modifier.justify_content(JustifyContent::CENTER);
         }
         let title_box = Box(title_modifier).child(title.clone());
+        let mut button_views = vec![confirm_button.clone()];
+        if let Some(dismiss) = dismiss_button.clone() {
+            button_views.push(dismiss);
+        }
         let buttons = Row(Modifier::new()
             .fill_max_width()
             .flex_shrink(0.0)
@@ -164,12 +168,21 @@ pub(crate) fn alert_dialog_body(
             .flex_wrap(FlexWrap::Wrap)
             .justify_content(JustifyContent::FLEX_START)
             .gap(Dp(8.0)))
-        .child((
-            confirm_button.clone(),
-            dismiss_button.clone().unwrap_or(Box(Modifier::new())),
-        ));
+        .with_children(button_views);
         let pad24 = Dp(24.0).to_px().0;
         let content_w = (viewport.x - horizontal_padding.to_px().0 * 2.0).max(0.0);
+        let icon_box = icon.clone().map(|icon| {
+            Box(Modifier::new()
+                .fill_max_width()
+                .flex_shrink(0.0)
+                .justify_content(JustifyContent::CENTER))
+            .color(repose_core::locals::theme().secondary)
+            .child(icon)
+        });
+        let icon_h = icon_box
+            .as_ref()
+            .map(|b| measure(b, content_w) + Dp(16.0).to_px().0)
+            .unwrap_or(0.0);
         let title_h = measure(&title_box, content_w);
         let buttons_h = measure(&buttons, content_w);
         let text_h = measure(&text, content_w);
@@ -177,7 +190,12 @@ pub(crate) fn alert_dialog_body(
             .to_px()
             .0;
         let avail_h = if window_h > 0.5 { window_h } else { viewport.y };
-        let slot_avail = avail_h - (pad24 + title_h + Dp(16.0).to_px().0 + buttons_h + pad24);
+        let title_gap = if title_h > 0.5 {
+            Dp(16.0).to_px().0
+        } else {
+            0.0
+        };
+        let slot_avail = avail_h - (pad24 + icon_h + title_h + title_gap + buttons_h + pad24);
         let mut text_modifier = Modifier::new()
             .fill_max_width()
             .min_height(Dp::ZERO)
@@ -193,24 +211,15 @@ pub(crate) fn alert_dialog_body(
             text_modifier.weight_with_fill(1.0, false)
         };
         let mut views = Vec::new();
-        if let Some(icon) = icon.clone() {
-            views.push(
-                Box(Modifier::new()
-                    .fill_max_width()
-                    .flex_shrink(0.0)
-                    .justify_content(JustifyContent::CENTER))
-                .child(repose_core::locals::with_content_color(
-                    repose_core::locals::theme().secondary,
-                    move || icon,
-                )),
-            );
+        if let Some(icon) = icon_box {
+            views.push(icon);
             views.push(Box(Modifier::new()
                 .fill_max_width()
                 .height(Dp(16.0))
                 .flex_shrink(0.0)));
         }
         views.push(title_box);
-        if title_h > 0.5 && text_h > 0.5 {
+        if title_h > 0.5 {
             views.push(Box(Modifier::new()
                 .fill_max_width()
                 .height(Dp(16.0))

@@ -77,9 +77,12 @@ pub fn BottomSheet(
         None => format!("bottom-sheet:instance:{instance_id}"),
     };
 
+    // Compose starts every sheet at 0 alpha and animates to its target, so a
+    // sheet that mounts already visible does not flash at full opacity for
+    // one frame before the animation takes over.
     let opacity = animate_f32_from(
         format!("{identity}:opacity"),
-        if visible { 0.0 } else { 1.0 },
+        0.0,
         if visible { 1.0 } else { 0.0 },
         AnimationSpec::spring_crit(40.0),
     );
@@ -92,15 +95,8 @@ pub fn BottomSheet(
         .max_width(config.max_width)
         .alpha(opacity)
         .background(config.container_color)
-        .state_elevation(StateElevation {
-            default: config.tonal_elevation,
-            hovered: config.tonal_elevation,
-            focused: config.tonal_elevation,
-            pressed: config.tonal_elevation,
-            dragged: config.tonal_elevation,
-            disabled: Dp::ZERO,
-        })
-        .shadow(config.shadow_elevation, Dp::ZERO)
+        .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
+        .shadow_rounded(config.shape_radius)
         .padding_values(PaddingValues {
             bottom: sheet_bottom_inset_dp(),
             ..PaddingValues::default()
@@ -760,15 +756,8 @@ pub fn ModalBottomSheet(
                         .align_self(AlignSelf::CENTER)
                         .translate(0.0, off)
                         .background(config.container_color)
-                        .state_elevation(StateElevation {
-                            default: config.tonal_elevation,
-                            hovered: config.tonal_elevation,
-                            focused: config.tonal_elevation,
-                            pressed: config.tonal_elevation,
-                            dragged: config.tonal_elevation,
-                            disabled: Dp::ZERO,
-                        })
-                        .shadow(config.shadow_elevation, Dp::ZERO)
+                        .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
+                        .shadow_rounded(config.shape_radius)
                         .clip_rounded_radii([
                             config.shape_radius,
                             config.shape_radius,
@@ -1571,10 +1560,7 @@ pub fn Scrim(on_click: impl Fn() + 'static, color: Color, modifier: Modifier) ->
     Box(Modifier::new()
         .fill_max_size()
         .background(color)
-        .on_pointer_down({
-            let on_click = on_click.clone();
-            move |_| on_click()
-        })
+        .clickable()
         .on_click(move || on_click())
         .then(modifier))
 }

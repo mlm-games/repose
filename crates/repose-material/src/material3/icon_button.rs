@@ -110,6 +110,91 @@ impl IconButtonConfig {
     }
 }
 
+/// Compose `IconToggleButtonColors`: the standard variant carries a separate
+/// checked content color and keeps its disabled container transparent.
+#[derive(Clone, Copy, Debug)]
+pub struct IconToggleButtonColors {
+    pub container_color: Color,
+    pub content_color: Color,
+    pub disabled_container_color: Color,
+    pub disabled_content_color: Color,
+    pub checked_container_color: Color,
+    pub checked_content_color: Color,
+}
+
+impl Default for IconToggleButtonColors {
+    fn default() -> Self {
+        let th = theme();
+        Self {
+            container_color: Color::TRANSPARENT,
+            content_color: repose_core::content_color(),
+            disabled_container_color: Color::TRANSPARENT,
+            disabled_content_color: repose_core::content_color().with_alpha_f32(0.38),
+            checked_container_color: Color::TRANSPARENT,
+            checked_content_color: th.primary,
+        }
+    }
+}
+
+impl IconToggleButtonColors {
+    /// Compose `IconButtonDefaults.iconToggleButtonColors()`.
+    pub fn standard() -> Self {
+        Self::default()
+    }
+
+    /// Compose `filledIconToggleButtonColors()`.
+    pub fn filled() -> Self {
+        let th = theme();
+        Self {
+            container_color: th.surface_container_highest,
+            content_color: th.primary,
+            disabled_container_color: th.on_surface.with_alpha_f32(0.12),
+            disabled_content_color: th.on_surface.with_alpha_f32(0.38),
+            checked_container_color: th.primary,
+            checked_content_color: th.on_primary,
+        }
+    }
+
+    /// Compose `filledTonalIconToggleButtonColors()`.
+    pub fn filled_tonal() -> Self {
+        let th = theme();
+        Self {
+            container_color: th.surface_container_highest,
+            content_color: th.on_surface_variant,
+            disabled_container_color: th.on_surface.with_alpha_f32(0.12),
+            disabled_content_color: th.on_surface.with_alpha_f32(0.38),
+            checked_container_color: th.secondary_container,
+            checked_content_color: th.on_secondary_container,
+        }
+    }
+
+    /// Compose `outlinedIconToggleButtonColors()`.
+    pub fn outlined() -> Self {
+        let th = theme();
+        Self {
+            container_color: Color::TRANSPARENT,
+            content_color: th.on_surface_variant,
+            disabled_container_color: Color::TRANSPARENT,
+            disabled_content_color: th.on_surface.with_alpha_f32(0.38),
+            checked_container_color: th.inverse_surface,
+            checked_content_color: th.inverse_on_surface,
+        }
+    }
+
+    fn resolve(&self, enabled: bool, checked: bool) -> (Color, Color) {
+        let (container, content) = if checked {
+            (self.checked_container_color, self.checked_content_color)
+        } else {
+            (self.container_color, self.content_color)
+        };
+        if enabled {
+            (container, content)
+        } else {
+            (self.disabled_container_color, self.disabled_content_color)
+        }
+    }
+}
+
 fn is_default_colors(c: &IconButtonColors) -> bool {
     c.container_color == Color::TRANSPARENT
         && c.disabled_container_color == Color::TRANSPARENT
@@ -164,6 +249,7 @@ fn icon_button_render(
     let mut inner = Modifier::new()
         .size(sz, sz)
         .clip_rounded(radius)
+        .overflow(Overflow::Visible)
         .state_colors(state_colors)
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER);
@@ -335,6 +421,27 @@ pub fn OutlinedIconButton(
     )
 }
 
+/// Toggle variants keep the caller's custom colors when they set any: only a
+/// config still on the plain icon-button defaults falls back to the toggle
+/// palette (Compose's `IconToggleButtonColors` is a separate parameter set).
+fn toggle_colors(
+    config: &IconButtonConfig,
+    defaults: IconToggleButtonColors,
+) -> IconToggleButtonColors {
+    if is_default_colors(&config.colors) {
+        defaults
+    } else {
+        IconToggleButtonColors {
+            container_color: config.colors.container_color,
+            content_color: config.colors.content_color,
+            disabled_container_color: config.colors.disabled_container_color,
+            disabled_content_color: config.colors.disabled_content_color,
+            checked_container_color: config.colors.container_color,
+            checked_content_color: config.colors.content_color,
+        }
+    }
+}
+
 fn toggle_semantics(view: View, checked: bool, enabled: bool, label: Option<String>) -> View {
     let mut semantics = Semantics {
         role: Role::Checkbox,
@@ -355,16 +462,15 @@ pub fn IconToggleButton(
     label: Option<String>,
     config: IconButtonConfig,
 ) -> View {
-    let th = theme();
     let mut config = config;
-    if checked {
-        config.colors = IconButtonColors {
-            container_color: Color::TRANSPARENT,
-            content_color: th.primary,
-            disabled_container_color: th.on_surface.with_alpha_f32(0.12),
-            disabled_content_color: th.on_surface.with_alpha_f32(0.38),
-        };
-    }
+    let colors = toggle_colors(&config, IconToggleButtonColors::standard());
+    let (_, content) = colors.resolve(config.enabled, checked);
+    config.colors = IconButtonColors {
+        container_color: Color::TRANSPARENT,
+        content_color: content,
+        disabled_container_color: Color::TRANSPARENT,
+        disabled_content_color: content,
+    };
     let enabled = config.enabled;
     toggle_semantics(
         IconButton(icon, move || on_checked_change(!checked), config),
@@ -381,23 +487,15 @@ pub fn FilledIconToggleButton(
     label: Option<String>,
     config: IconButtonConfig,
 ) -> View {
-    let th = theme();
     let mut config = config;
-    if checked {
-        config.colors = IconButtonColors {
-            container_color: th.primary,
-            content_color: th.on_primary,
-            disabled_container_color: th.on_surface.with_alpha_f32(0.12),
-            disabled_content_color: th.on_surface.with_alpha_f32(0.38),
-        };
-    } else {
-        config.colors = IconButtonColors {
-            container_color: th.surface_container,
-            content_color: th.on_surface_variant,
-            disabled_container_color: th.on_surface.with_alpha_f32(0.12),
-            disabled_content_color: th.on_surface.with_alpha_f32(0.38),
-        };
-    }
+    let colors = toggle_colors(&config, IconToggleButtonColors::filled());
+    let (container, content) = colors.resolve(config.enabled, checked);
+    config.colors = IconButtonColors {
+        container_color: container,
+        content_color: content,
+        disabled_container_color: colors.disabled_container_color,
+        disabled_content_color: colors.disabled_content_color,
+    };
     let enabled = config.enabled;
     toggle_semantics(
         FilledIconButton(icon, move || on_checked_change(!checked), config),
@@ -414,23 +512,15 @@ pub fn FilledTonalIconToggleButton(
     label: Option<String>,
     config: IconButtonConfig,
 ) -> View {
-    let th = theme();
     let mut config = config;
-    if checked {
-        config.colors = IconButtonColors {
-            container_color: th.secondary,
-            content_color: th.on_secondary,
-            disabled_container_color: th.on_surface.with_alpha_f32(0.12),
-            disabled_content_color: th.on_surface.with_alpha_f32(0.38),
-        };
-    } else {
-        config.colors = IconButtonColors {
-            container_color: th.secondary_container,
-            content_color: th.on_secondary_container,
-            disabled_container_color: th.on_surface.with_alpha_f32(0.12),
-            disabled_content_color: th.on_surface.with_alpha_f32(0.38),
-        };
-    }
+    let colors = toggle_colors(&config, IconToggleButtonColors::filled_tonal());
+    let (container, content) = colors.resolve(config.enabled, checked);
+    config.colors = IconButtonColors {
+        container_color: container,
+        content_color: content,
+        disabled_container_color: colors.disabled_container_color,
+        disabled_content_color: colors.disabled_content_color,
+    };
     let enabled = config.enabled;
     toggle_semantics(
         FilledTonalIconButton(icon, move || on_checked_change(!checked), config),

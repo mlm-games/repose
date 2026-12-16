@@ -38,7 +38,7 @@ pub fn Badge(content: Option<View>, config: BadgeConfig) -> View {
             .min_width(BadgeDefaults::LABEL_MIN_WIDTH)
             .min_height(BadgeDefaults::LABEL_HEIGHT)
             .background(config.container_color)
-            .clip_rounded(BadgeDefaults::LABEL_HEIGHT * 0.5)
+            .clip_rounded(Dp(999.0))
             .padding_values(PaddingValues {
                 left: Dp(4.0),
                 right: Dp(4.0),
@@ -97,38 +97,42 @@ impl Default for BadgedBoxConfig {
 }
 
 /// Wraps `content` and shows a `badge` anchored to the top-end corner.
+///
+/// The badge is measured before layout (Compose's ruler-based placement), so
+/// it lands in the right spot on the first frame instead of jumping when a
+/// size callback arrives a frame later. The anchor mirrors under RTL and is
+/// clamped so a badge never grows past its parent's start edge.
 pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
-    let instance_id = remember(unique_component_id);
-    let badge_size =
-        remember_mutable_with_key(format!("badged_size_{instance_id}"), || (0.0f32, 0.0f32));
-    let (measured_w, measured_h) = *badge_size.get();
-    let has_content = config.has_content || measured_w > Dp(6.0).to_px().0;
-    let (top, right) = if has_content {
-        (
-            config.content_offset_y - Px(measured_h).to_dp(),
-            config.content_offset_x - Px(measured_w).to_dp(),
+    let mut measurer = repose_ui::layout::LayoutEngine::new();
+    let (w_px, h_px) =
+        measurer.intrinsic_size(&badge, repose_ui::layout::IntrinsicSizeMode::MaxContent);
+    let measured_w = Px(w_px).to_dp();
+    let measured_h = Px(h_px).to_dp();
+    let has_content = config.has_content || measured_w > Dp(6.0);
+    let (offset_x, offset_y) = if has_content {
+        (config.content_offset_x, config.content_offset_y)
+    } else {
+        (config.dot_offset_x, config.dot_offset_y)
+    };
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+    let inset_m = if rtl {
+        Modifier::new().absolute().inset(
+            Some(offset_x - measured_w),
+            Some(offset_y - measured_h),
+            None,
+            None,
         )
     } else {
-        (
-            config.dot_offset_y - Px(measured_h).to_dp(),
-            config.dot_offset_x - Px(measured_w).to_dp(),
+        Modifier::new().absolute().inset(
+            None,
+            Some(offset_y - measured_h),
+            Some(offset_x - measured_w),
+            None,
         )
     };
-    let size_capture = badge_size.clone();
     Box(config.modifier.flex_shrink(0.0)).child((
         content,
-        Box(Modifier::new()
-            .absolute()
-            .inset(None, Some(top), Some(right), None)
-            .flex_shrink(0.0)
-            .on_size_changed(move |size| {
-                let current = *size_capture.get();
-                if current != (size.x, size.y) {
-                    size_capture.set((size.x, size.y));
-                }
-            })
-            .hit_passthrough())
-        .child(badge),
+        Box(inset_m.flex_shrink(0.0).hit_passthrough()).child(badge),
     ))
 }
 

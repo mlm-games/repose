@@ -995,7 +995,8 @@ pub fn SearchBar(
         .min_width(config.min_width)
         .max_width(config.max_width)
         .height(config.height + Px(insets.top).to_dp() + Px(insets.bottom).to_dp())
-        .shadow(config.shadow_elevation, Dp::ZERO)
+        .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
+        .shadow_rounded(config.shape_radius)
         .padding_values(PaddingValues {
             left: config.content_padding.left + Px(insets.left).to_dp(),
             right: config.content_padding.right + Px(insets.right).to_dp(),
@@ -1092,7 +1093,8 @@ pub fn SearchBarWithContent(
         .min_width(config.min_width)
         .max_width(config.max_width)
         .height(config.height)
-        .shadow(config.shadow_elevation, Dp::ZERO)
+        .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
+        .shadow_rounded(config.shape_radius)
         .padding_values(config.content_padding)
         .on_key_event({
             let cb = on_expanded_change.clone();
@@ -1228,7 +1230,8 @@ pub fn DockedSearchBar(
         .min_width(config.min_width)
         .max_width(config.max_width)
         .height(config.height)
-        .shadow(config.shadow_elevation, Dp::ZERO)
+        .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
+        .shadow_rounded(config.shape_radius)
         .padding_values(config.content_padding)
         .on_key_event({
             let cb = on_expanded_change.clone();
@@ -1594,7 +1597,8 @@ fn expanded_full_screen_search_bar(
                             dragged: config.tonal_elevation,
                             disabled: Dp::ZERO,
                         })
-                        .shadow(config.shadow_elevation, Dp::ZERO)
+                        .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
+                        .shadow_rounded(config.shape_radius)
                         .alpha(if contained { alpha } else { 1.0 }));
 
                     let input_pads = if contained { 16.0 } else { 0.0 };
@@ -1884,7 +1888,8 @@ fn expanded_docked_search_bar(
                             .background(config.colors.container_color)
                             .clip_rounded(config.shape_radius)
                             .state_elevation(elevation)
-                            .shadow(config.shadow_elevation, Dp::ZERO))
+                            .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
+                            .shadow_rounded(config.shape_radius))
                         .child(inp);
 
                         let shown = state.target_expanded() && alpha > 0.1;
@@ -1909,7 +1914,8 @@ fn expanded_docked_search_bar(
                                 .clip_rounded(config.dropdown_shape_radius)
                                 .background(config.colors.container_color)
                                 .state_elevation(elevation)
-                                .shadow(config.shadow_elevation, Dp::ZERO))
+                                .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
+                                .shadow_rounded(config.shape_radius))
                             .child(content);
                             let gap_box = Box(Modifier::new().fill_max_width().height(gap));
 
@@ -1924,7 +1930,8 @@ fn expanded_docked_search_bar(
                             .background(config.colors.container_color)
                             .clip_rounded(config.shape_radius)
                             .state_elevation(elevation)
-                            .shadow(config.shadow_elevation, Dp::ZERO))
+                            .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
+                            .shadow_rounded(config.shape_radius))
                         .child(
                             Column(Modifier::new().fill_max_width()).child((
                                 Box(Modifier::new()
@@ -2188,5 +2195,8 @@ pub fn AppBarWithSearch(
         children
     });
 
-    Box(bar_m.shadow(shadow_elevation, Dp::ZERO)).child(row)
+    Box(bar_m
+        .shadow(shadow_elevation, shadow_elevation * 0.5)
+        .shadow_rounded(config.shape_radius))
+    .child(row)
 }

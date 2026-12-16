@@ -80,10 +80,15 @@ pub struct RippleNodeFactory {
 impl Indication for RippleNodeFactory {}
 
 impl IndicationNodeFactory for RippleNodeFactory {
-    fn create(&self, interaction_source: &InteractionSource) -> Box<dyn IndicationDrawNode> {
+    fn create(
+        &self,
+        interaction_source: &InteractionSource,
+        view_id: u64,
+    ) -> Box<dyn IndicationDrawNode> {
         Box::new(RippleDrawNode::new(
             interaction_source.clone(),
             self.config.clone(),
+            view_id,
         ))
     }
 }
@@ -110,18 +115,24 @@ struct RipplePool {
 struct RippleDrawNode {
     interaction_source: InteractionSource,
     config: RippleConfig,
+    view_id: u64,
 }
 
 impl RippleDrawNode {
-    fn new(interaction_source: InteractionSource, config: RippleConfig) -> Self {
+    fn new(interaction_source: InteractionSource, config: RippleConfig, view_id: u64) -> Self {
         Self {
             interaction_source,
             config,
+            view_id,
         }
     }
 
     fn anim_base(&self) -> String {
-        format!("rp:{:p}", self.interaction_source.stable_id())
+        format!(
+            "rp:{}:{:p}",
+            self.view_id,
+            self.interaction_source.stable_id()
+        )
     }
 
     fn register_driver(key: &str, anim: Rc<RefCell<AnimatedValue<f32>>>) {
@@ -194,8 +205,7 @@ impl IndicationDrawNode for RippleDrawNode {
             Self::register_driver(&layer_driver_key, layer_alpha.clone());
         }
         let layer_a = *layer_alpha.borrow().get() * alpha;
-        let press_phase_early = remember_state_with_key(format!("{}:ph", base), || 0u8);
-        let press_active = *press_phase_early.borrow() != 0;
+        let press_active = !self.interaction_source.collect_active_presses().is_empty();
         if layer_a > 0.001 && !press_active {
             let brush = base_color.with_alpha_f32(layer_a).into();
             if bounded {

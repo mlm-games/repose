@@ -844,6 +844,7 @@ fn outlined_field_decoration(
         } else {
             Dp::ZERO
         };
+    let is_rtl = locals::text_direction() == locals::TextDirection::Rtl;
     let label_end_x = TEXT_FIELD_PADDING;
     let label_x = label_start_x - (label_start_x - label_end_x) * float_t;
 
@@ -928,10 +929,12 @@ fn outlined_field_decoration(
         let text_width_dp = Px(m.content_width()).to_dp() * float_t;
         let pad = Dp(4.0);
         let half_height = label_height * (float_t * 0.5);
+        let text_w = text_width_dp + pad * 2.0;
+        let start = label_end_x - pad;
         (
-            label_end_x - pad,
+            start.max(Dp::ZERO),
             Dp::ZERO - half_height,
-            label_end_x + text_width_dp + pad,
+            text_w,
             half_height,
         )
     });
@@ -978,8 +981,8 @@ fn outlined_field_decoration(
                     border_color,
                     radius,
                 );
-                if let Some((l, t, r, b)) = label_cutout {
-                    bm = bm.clip_rect(l, t, r, b, ClipOp::Difference);
+                if let Some((l, t, w, b)) = label_cutout {
+                    bm = bm.clip_rect(l, t, l + w, b, ClipOp::Difference);
                 }
                 Box(bm)
             } else {
@@ -1015,8 +1018,8 @@ fn outlined_field_decoration(
                 Box(Modifier::new()
                     .fill_max_width()
                     .padding_values(PaddingValues {
-                        left: label_x,
-                        right: Dp(20.0),
+                        left: if is_rtl { Dp(20.0) } else { label_x },
+                        right: if is_rtl { label_x } else { Dp(20.0) },
                         top: Dp(0.0),
                         bottom: Dp(0.0),
                     })
@@ -1369,10 +1372,10 @@ pub fn TextField(
             Box(Modifier::new()
                 .fill_max_size()
                 .clip_rounded_radii([
-                    Dp::ZERO,              // BL
-                    Dp::ZERO,              // BR
-                    th.shapes.extra_small, // TR
-                    th.shapes.extra_small, // TL
+                    th.shapes.extra_small,
+                    th.shapes.extra_small,
+                    Dp::ZERO,
+                    Dp::ZERO,
                 ])
                 .background(container_bg)),
             // Input row. Compose places the input at `top padding + label height`,

@@ -241,6 +241,7 @@ fn button_impl(
     height: Dp,
     shape_radius: Dp,
     enabled: bool,
+    on_long_click: Option<Rc<dyn Fn()>>,
     interaction_source: Option<MutableInteractionSource>,
 ) -> View {
     let mut m = Modifier::new()
@@ -275,6 +276,9 @@ fn button_impl(
             });
 
     m = apply_m3_clickable(m, &source, content_color, enabled, on_click);
+    if enabled && let Some(callback) = on_long_click {
+        m = m.on_long_click(move || callback());
+    }
     m = with_button_semantics(m, enabled);
     m = m.then(outer_modifier);
     let content = with_content_color(content_color, || {
@@ -300,9 +304,7 @@ pub fn Button(
     } else {
         ButtonDefaults::CONTENT_PADDING
     });
-    let long_click = config.on_long_click.clone();
-    let enabled = config.enabled;
-    let view = button_impl(
+    button_impl(
         modifier.then(config.modifier),
         on_click,
         content,
@@ -315,15 +317,9 @@ pub fn Button(
         config.height,
         config.shape_radius,
         config.enabled,
+        config.on_long_click.clone(),
         config.interaction_source.clone(),
-    );
-    match long_click {
-        Some(callback) if enabled => View {
-            modifier: view.modifier.on_long_click(move || callback()),
-            ..view
-        },
-        _ => view,
-    }
+    )
 }
 
 /// M3 Filled Tonal Button - uses secondary container colors.
@@ -352,6 +348,7 @@ pub fn FilledTonalButton(
         config.height,
         config.shape_radius,
         config.enabled,
+        config.on_long_click.clone(),
         config.interaction_source.clone(),
     )
 }
@@ -397,6 +394,7 @@ pub fn OutlinedButton(
         config.height,
         config.shape_radius,
         config.enabled,
+        config.on_long_click.clone(),
         config.interaction_source.clone(),
     )
 }
@@ -434,6 +432,7 @@ pub fn TextButton(
         config.height,
         config.shape_radius,
         config.enabled,
+        config.on_long_click.clone(),
         config.interaction_source.clone(),
     )
 }
@@ -471,6 +470,7 @@ pub fn ElevatedButton(
         config.height,
         config.shape_radius,
         config.enabled,
+        config.on_long_click.clone(),
         config.interaction_source.clone(),
     )
 }

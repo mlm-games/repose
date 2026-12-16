@@ -6,7 +6,7 @@ use repose_core::*;
 use repose_ui::{Box, Row, TextStyle, ViewExt, ZStack, anim::animate_f32};
 
 use super::l10n::{self, MaterialString};
-use super::util::icon_content_with_color;
+use super::util::{apply_tonal_elevation, icon_content_with_color};
 use super::*;
 
 /// Configuration for [`NavigationDrawer`].
@@ -66,80 +66,105 @@ impl DrawerState {
     }
 }
 
-/// A modal navigation drawer that slides in from the left with a scrim overlay.
+fn drawer_closed_offset(config: &NavigationDrawerConfig, rtl: bool) -> Dp {
+    let width = config
+        .width
+        .0
+        .clamp(
+            NavigationDrawerDefaults::MIN_WIDTH.0,
+            NavigationDrawerDefaults::MAX_WIDTH.0,
+        )
+        .max(0.0);
+    if rtl { Dp(width) } else { Dp(-width) }
+}
+
+/// A modal navigation drawer that slides in from the start edge with a scrim
+/// overlay. While closed the drawer is not placed at all and the scrim drops
+/// its label and hit target, so a hidden drawer cannot trap focus.
 pub fn ModalNavigationDrawer(
     drawer_state: Rc<DrawerState>,
     drawer_content: View,
     content: View,
     config: NavigationDrawerConfig,
 ) -> View {
-    let _th = theme();
-
+    let th = theme();
     let is_open = drawer_state.is_open();
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+    let closed = drawer_closed_offset(&config, rtl);
     let drawer_offset = animate_f32(
         drawer_state.key("modal-offset"),
-        if is_open { 0.0 } else { -config.width.0 },
+        if is_open { 0.0 } else { closed.0 },
         if is_open {
-            theme().motion.default_spatial
+            th.motion.default_spatial
         } else {
-            theme().motion.fast_effects
+            th.motion.fast_effects
         },
     );
-
-    let mut drawer_m = Modifier::new()
-        .absolute()
-        .inset(
-            Some(Dp(drawer_offset)),
-            Some(Dp::ZERO),
-            None,
-            Some(Dp::ZERO),
-        )
-        .fill_max_height()
-        .width(config.width)
-        .min_width(NavigationDrawerDefaults::MIN_WIDTH)
-        .max_width(NavigationDrawerDefaults::MAX_WIDTH)
-        .background(config.container_color)
-        .clip_rounded_radii([Dp::ZERO, config.shape_radius, config.shape_radius, Dp::ZERO]);
-
-    if config.tonal_elevation.0 > 0.0 {
-        drawer_m = drawer_m.state_elevation(StateElevation {
-            default: config.tonal_elevation,
-            hovered: config.tonal_elevation,
-            focused: config.tonal_elevation,
-            pressed: config.tonal_elevation,
-            dragged: config.tonal_elevation,
-            disabled: Dp::ZERO,
-        });
+    let openness = (1.0 - drawer_offset / closed.0.max(1.0)).clamp(0.0, 1.0);
+    let drawer = if openness > 0.001 {
+        let mut drawer_m = Modifier::new()
+            .absolute()
+            .inset(if rtl {
+                (
+                    None,
+                    Some(Dp::ZERO),
+                    Some(Dp(-drawer_offset)),
+                    Some(Dp::ZERO),
+                )
+            } else {
+                (
+                    Some(Dp(drawer_offset)),
+                    Some(Dp::ZERO),
+                    None,
+                    Some(Dp::ZERO),
+                )
+            })
+            .fill_max_height()
+            .width(config.width)
+            .min_width(NavigationDrawerDefaults::MIN_WIDTH)
+            .max_width(NavigationDrawerDefaults::MAX_WIDTH)
+            .background(config.container_color)
+            .clip_rounded_radii(if rtl {
+                [config.shape_radius, Dp::ZERO, Dp::ZERO, config.shape_radius]
+            } else {
+                [Dp::ZERO, config.shape_radius, config.shape_radius, Dp::ZERO]
+            });
+        drawer_m = apply_tonal_elevation(drawer_m, config.tonal_elevation, config.container_color);
+        Some(Box(drawer_m).child(drawer_content))
+    } else {
+        None
+    };
+    let mut scrim_m = Modifier::new()
+        .fill_max_size()
+        .alpha(openness)
+        .background(config.scrim_color);
+    if is_open {
+        let ds = drawer_state.clone();
+        scrim_m = scrim_m
+            .clickable()
+            .on_click(move || ds.dismiss())
+            .semantics(
+                Semantics::new(Role::Button).with_label(l10n::get(MaterialString::CloseDrawer)),
+            );
+    } else {
+        scrim_m = scrim_m.hit_passthrough();
     }
-
-    ZStack(Modifier::new().fill_max_size()).child((
+    let mut children: Vec<View> = vec![
         Box(Modifier::new()
             .fill_max_size()
             .background(config.content_color))
         .child(content),
-        Box(Modifier::new()
-            .fill_max_size()
-            .alpha((1.0 + drawer_offset / config.width.0.max(1.0)).clamp(0.0, 1.0))
-            .background(config.scrim_color)
-            .semantics(
-                Semantics::new(Role::Button).with_label(l10n::get(MaterialString::CloseDrawer)),
-            )
-            .then({
-                let ds = drawer_state.clone();
-                let open = drawer_state.is_open();
-                let mut m = Modifier::new();
-                if open {
-                    m = m.clickable().on_pointer_down(move |_| ds.dismiss());
-                }
-                m
-            }))
-        .child(Box(Modifier::new())),
-        Box(drawer_m).child(drawer_content),
-    ))
+        Box(scrim_m).child(Box(Modifier::new())),
+    ];
+    if let Some(drawer) = drawer {
+        children.push(drawer);
+    }
+    ZStack(Modifier::new().fill_max_size()).with_children(children)
 }
 
 /// M3 Dismissible Navigation Drawer - slides alongside content without scrim.
-/// Uses [`DrawerState`] to control open/close.
+/// Uses [`DrawerState`] to control open/close. The content shifts by the
+/// drawer's width as it opens, matching Compose's push behaviour.
 pub fn DismissibleNavigationDrawer(
     drawer_state: Rc<DrawerState>,
     drawer_content: View,
@@ -152,46 +177,51 @@ pub fn DismissibleNavigationDrawer(
         config.container_color = th.surface;
     }
     let is_open = drawer_state.is_open();
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+    let closed = drawer_closed_offset(&config, rtl);
     let drawer_offset = animate_f32(
         drawer_state.key("dismissible-offset"),
-        if is_open { 0.0 } else { -config.width.0 },
+        if is_open { 0.0 } else { closed.0 },
         if is_open {
-            theme().motion.default_spatial
+            th.motion.default_spatial
         } else {
-            theme().motion.fast_effects
+            th.motion.fast_effects
         },
     );
-
+    let content_shift = Dp(drawer_offset + closed.0.abs());
     let mut drawer_m = Modifier::new()
         .absolute()
-        .inset(
-            Some(Dp(drawer_offset)),
-            Some(Dp::ZERO),
-            None,
-            Some(Dp::ZERO),
-        )
+        .inset(if rtl {
+            (
+                None,
+                Some(Dp::ZERO),
+                Some(Dp(-drawer_offset)),
+                Some(Dp::ZERO),
+            )
+        } else {
+            (
+                Some(Dp(drawer_offset)),
+                Some(Dp::ZERO),
+                None,
+                Some(Dp::ZERO),
+            )
+        })
         .fill_max_height()
         .width(config.width)
         .min_width(NavigationDrawerDefaults::MIN_WIDTH)
         .max_width(NavigationDrawerDefaults::MAX_WIDTH)
-        .background(config.container_color)
-        .clip_rounded_radii([Dp::ZERO, config.shape_radius, config.shape_radius, Dp::ZERO]);
-
-    if config.tonal_elevation.0 > 0.0 {
-        drawer_m = drawer_m.state_elevation(StateElevation {
-            default: config.tonal_elevation,
-            hovered: config.tonal_elevation,
-            focused: config.tonal_elevation,
-            pressed: config.tonal_elevation,
-            dragged: config.tonal_elevation,
-            disabled: Dp::ZERO,
-        });
-    }
-
+        .background(config.container_color);
+    drawer_m = apply_tonal_elevation(drawer_m, config.tonal_elevation, config.container_color);
     ZStack(Modifier::new().fill_max_size()).child((
         Box(Modifier::new()
             .fill_max_size()
-            .background(config.content_color))
+            .background(config.content_color)
+            .padding_values(PaddingValues {
+                left: if rtl { Dp::ZERO } else { content_shift },
+                right: if rtl { content_shift } else { Dp::ZERO },
+                top: Dp::ZERO,
+                bottom: Dp::ZERO,
+            }))
         .child(content),
         Box(drawer_m).child(drawer_content),
     ))

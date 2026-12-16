@@ -10,7 +10,7 @@ use repose_ui::{
     tint_content,
 };
 
-use super::util::apply_enabled_click;
+use super::util::{apply_enabled_click, apply_tonal_elevation};
 use super::*;
 
 /// Colors for [`ListItem`] -> matches Compose Material3 `ListItemColors` with
@@ -330,22 +330,25 @@ pub fn ListItem(
         .then(config.modifier);
 
     if config.tonal_elevation.0 > 0.0 || config.dragged_elevation.0 > 0.0 {
-        let dragged_elev = if config.dragged_elevation.0 > 0.0 {
-            config.dragged_elevation
-        } else {
-            config.tonal_elevation
-        };
-        modifier = modifier.state_elevation(StateElevation {
-            default: config.tonal_elevation,
-            hovered: config.tonal_elevation,
-            focused: config.tonal_elevation,
-            pressed: config.tonal_elevation,
-            dragged: dragged_elev,
-            disabled: Dp::ZERO,
-        });
+        let dragged_delta = (config.dragged_elevation - config.tonal_elevation)
+            .0
+            .max(0.0);
+        if dragged_delta > 0.0 {
+            modifier = modifier.state_elevation(StateElevation {
+                default: Dp::ZERO,
+                hovered: Dp::ZERO,
+                focused: Dp::ZERO,
+                pressed: Dp::ZERO,
+                dragged: Dp(dragged_delta),
+                disabled: Dp::ZERO,
+            });
+        }
+        modifier = apply_tonal_elevation(modifier, config.tonal_elevation, bg);
     }
     if config.shadow_elevation.0 > 0.0 {
-        modifier = modifier.shadow(config.shadow_elevation, Dp::ZERO);
+        modifier = modifier
+            .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
+            .shadow_rounded(config.shape_radius);
     }
 
     if on_click.is_some() || on_long_click.is_some() {
@@ -500,14 +503,14 @@ pub fn ToggleableListItem(
     )
 }
 
-/// Compute per-index corner radii `[BL, BR, TR, TL]` for a segmented list item.
+/// Compute per-index corner radii `[TL, TR, BR, BL]` for a segmented list item.
 fn segmented_item_radii(index: usize, count: usize, r: Dp) -> [Dp; 4] {
     if count <= 1 {
         [r, r, r, r]
     } else if index == 0 {
-        [Dp::ZERO, Dp::ZERO, r, r]
-    } else if index == count - 1 {
         [r, r, Dp::ZERO, Dp::ZERO]
+    } else if index == count - 1 {
+        [Dp::ZERO, Dp::ZERO, r, r]
     } else {
         [Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp::ZERO]
     }

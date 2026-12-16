@@ -260,7 +260,9 @@ fn build_accesskit_node(sem: &SemNode, children: &[u64], scale: f64) -> Node {
         node.set_children(children.iter().copied().map(NodeId).collect::<Vec<_>>());
     }
 
-    if let Some(checked) = sem.checked {
+    if sem.mixed {
+        node.set_toggled(accesskit::Toggled::Mixed);
+    } else if let Some(checked) = sem.checked {
         node.set_toggled(checked.into());
     }
     if let Some(selected) = sem.selected {
@@ -351,6 +353,7 @@ fn hash_sem_node(sem: &SemNode, children: &[u64], scale: f64) -> u64 {
     sem.enabled.hash(&mut h);
     sem.selectable_group.hash(&mut h);
     sem.checked.hash(&mut h);
+    sem.mixed.hash(&mut h);
     sem.selected.hash(&mut h);
     sem.heading.hash(&mut h);
     sem.hidden.hash(&mut h);

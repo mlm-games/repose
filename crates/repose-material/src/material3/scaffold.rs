@@ -246,18 +246,20 @@ fn scaffold_inner(
         bottom_reserved
     };
     let snackbar = config.snackbar_host.map(|host| {
-        Box(Modifier::new()
-            .absolute()
-            .fill_max_size()
-            .z_index(2.0)
-            .padding_values(PaddingValues {
-                left: ileft,
-                right: iright,
-                top: Dp::ZERO,
-                bottom: snackbar_bottom,
-            })
-            .justify_content(JustifyContent::FLEX_END)
-            .align_items(AlignItems::CENTER))
+        Column(
+            Modifier::new()
+                .absolute()
+                .fill_max_size()
+                .z_index(2.0)
+                .padding_values(PaddingValues {
+                    left: ileft,
+                    right: iright,
+                    top: Dp::ZERO,
+                    bottom: snackbar_bottom.max(iime),
+                })
+                .justify_content(JustifyContent::FLEX_END)
+                .align_items(AlignItems::CENTER),
+        )
         .child(host)
     });
 

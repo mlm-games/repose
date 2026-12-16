@@ -12446,6 +12446,128 @@ impl WgpuSceneRenderer {
                             }
                         }
                     }
+                    SceneNode::Shadow {
+                        rect,
+                        radius,
+                        elevation,
+                        color,
+                    } => {
+                        let elev = elevation.0.max(0.0);
+                        if elev <= 0.01 {
+                            continue;
+                        }
+                        let softness = 2.0 + 0.7 * elev;
+                        let sigma_x = blur_sigma(softness * 1.25);
+                        let sigma_y = blur_sigma(softness);
+                        let pad = (blur_pad(softness * 1.25), blur_pad(softness));
+                        let offset_y = blur_sigma(0.6 * elev);
+                        let top_clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
+                        let target_size = current_target_size;
+                        let max_dimension = self.device.limits().max_texture_dimension_2d as f32;
+                        let layer_rect = repose_core::Rect {
+                            x: rect.x.round(),
+                            y: rect.y.round(),
+                            w: rect.w.round().max(1.0),
+                            h: rect.h.round().max(1.0),
+                        };
+                        if !layer_rect.w.is_finite()
+                            || !layer_rect.h.is_finite()
+                            || layer_rect.w > max_dimension
+                            || layer_rect.h > max_dimension
+                            || !visible(layer_rect, top_clip)
+                        {
+                            continue;
+                        }
+                        let shadow_w = layer_rect.w;
+                        let shadow_h = layer_rect.h;
+                        let source_id = BLUR_SCRATCH_ID_BASE.wrapping_add(self.blur_scratch_next);
+                        self.blur_scratch_next = self.blur_scratch_next.wrapping_add(1);
+                        if !self.get_or_create_layer(
+                            source_id,
+                            shadow_w as u32,
+                            shadow_h as u32,
+                            layer_rect,
+                            true,
+                        ) {
+                            continue;
+                        }
+                        let shape = radius.map(|r| r.0.clamp(0.0, 0.5 * shadow_w.min(shadow_h)));
+                        let scratch_id = self.emit_separable_blur(
+                            source_id,
+                            BLUR_SLOT_SHADOW,
+                            [sigma_x, sigma_y],
+                            pad,
+                            (0.0, 0.0),
+                            1,
+                            true,
+                            shape,
+                            &mut passes,
+                            &mut current_pass,
+                            &mut next_pass_id,
+                            encoder,
+                        );
+                        let Some(scratch_id) = scratch_id else {
+                            continue;
+                        };
+                        let sx = layer_rect.x - pad.0;
+                        let sy = layer_rect.y - pad.1 + offset_y;
+                        let sw = layer_rect.w + 2.0 * pad.0;
+                        let sh = layer_rect.h + 2.0 * pad.1;
+                        let parent_transform = *transform_stack.last().unwrap_or(&t_identity);
+                        let (sx, sy, sw, sh) = {
+                            let local = affine_aabb(
+                                &parent_transform,
+                                &repose_core::Rect {
+                                    x: sx,
+                                    y: sy,
+                                    w: sw,
+                                    h: sh,
+                                },
+                            );
+                            (local.x, local.y, local.w, local.h)
+                        };
+                        if !visible(
+                            repose_core::Rect {
+                                x: sx,
+                                y: sy,
+                                w: sw,
+                                h: sh,
+                            },
+                            top_clip,
+                        ) {
+                            continue;
+                        }
+                        flush_batch!();
+                        if let Some(off) = self.upload_blur_instance(
+                            &BlurInstance {
+                                xywh: {
+                                    let ndc = [
+                                        sx / target_size.0 * 2.0 - 1.0,
+                                        1.0 - sy / target_size.1 * 2.0,
+                                        sw / target_size.0 * 2.0,
+                                        -sh / target_size.1 * 2.0,
+                                    ];
+                                    [ndc[0] + ndc[2] * 0.5, ndc[1] + ndc[3] * 0.5, ndc[2], ndc[3]]
+                                },
+                                uv: [0.0, 0.0, 1.0, 1.0],
+                                color: color.to_linear(),
+                                sigma_px: [sigma_x, sigma_y],
+                                fwd_mat: [1.0, 0.0, 0.0, 1.0],
+                                axis: 1,
+                                edge_mode: 1,
+                                shape: [0.0; 4],
+                            },
+                            encoder,
+                        ) {
+                            current_pass.cmds.push(Cmd::CompositeShadow {
+                                off,
+                                cnt: 1,
+                                layer_id: scratch_id,
+                                spread_px: 0.0,
+                                inset: false,
+                            });
+                        }
+                    }
                     SceneNode::CompositeShadow {
                         layer_id,
                         blur_px,

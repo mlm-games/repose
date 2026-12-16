@@ -111,8 +111,9 @@ pub fn Snackbar(
         .min_height(config.min_height)
         .max_width(config.max_width)
         .background(bg)
-        .clip_rounded(config.shape_radius)
-        .shadow(th.elevation.level3, Dp::ZERO));
+        .shadow(th.elevation.level3, th.elevation.level3 * 0.5)
+        .shadow_rounded(config.shape_radius)
+        .clip_rounded(config.shape_radius));
 
     let dismiss_btn = if config.show_dismiss_action {
         let d = config.on_dismiss.clone();

@@ -1042,7 +1042,11 @@ fn nested_indications_hover_together_and_only_the_target_presses() {
     }
     impl Indication for Overlay {}
     impl IndicationNodeFactory for Overlay {
-        fn create(&self, source: &InteractionSource) -> std::boxed::Box<dyn IndicationDrawNode> {
+        fn create(
+            &self,
+            source: &InteractionSource,
+            _view_id: u64,
+        ) -> std::boxed::Box<dyn IndicationDrawNode> {
             std::boxed::Box::new(HoverLayer {
                 color: self.0,
                 source: source.clone(),

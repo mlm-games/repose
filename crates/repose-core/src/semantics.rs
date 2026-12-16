@@ -53,6 +53,8 @@ pub struct Semantics {
     /// selectable elements (ex: Tabs, RadioButtons).
     pub selectable_group: bool,
     pub checked: Option<bool>,
+    /// Checkbox `TriState` mixed value; maps to AccessKit's `Mixed` toggle.
+    pub mixed: bool,
     pub selected: Option<bool>,
     pub value: Option<String>,
     pub heading: bool,
@@ -83,6 +85,7 @@ impl Semantics {
             enabled: true,
             selectable_group: false,
             checked: None,
+            mixed: false,
             selected: None,
             value: None,
             heading: false,

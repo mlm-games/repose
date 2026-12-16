@@ -940,7 +940,9 @@ impl LayoutEngine {
             || modifier.shadow.is_some()
             || modifier.blur.is_some()
             || modifier.painter.is_some()
-            || modifier.paint_callback.is_some();
+            || modifier.paint_callback.is_some()
+            || modifier.state_elevation.is_some()
+            || modifier.indication.is_some();
         let children = self
             .tree
             .get_mut(node_id)
@@ -1438,6 +1440,52 @@ impl LayoutEngine {
                 transform: adjusted,
             });
         }
+        // rendered behind the component
+        if let Some(se) = &modifier.state_elevation {
+            let target = match state_kind {
+                5 => se.disabled,
+                4 => se.dragged,
+                3 => se.pressed,
+                2 => se.focused,
+                1 => se.hovered,
+                _ => se.default,
+            };
+            let prev_kind = remember_state_with_key(format!("m3_elev_kind:{view_id}"), || 0u8);
+            let prev = *prev_kind.borrow();
+            let outgoing = Easing::Custom(CubicBezier::new(0.4, 0.0, 0.6, 1.0));
+            let spec = if state_kind != 0 && state_kind != 5 {
+                AnimationSpec::tween(Duration::from_millis(120), Easing::FastOutSlowIn)
+            } else if prev == 1 {
+                AnimationSpec::tween(Duration::from_millis(120), outgoing)
+            } else if prev == 2 || prev == 3 || prev == 4 {
+                AnimationSpec::tween(Duration::from_millis(150), outgoing)
+            } else {
+                AnimationSpec::tween(Duration::from_millis(120), Easing::FastOutSlowIn)
+            };
+            let elev_dp = if modifier.disabled {
+                animate_f32_snapping(format!("m3_elev:{view_id}"), target.0, true, spec)
+            } else {
+                animate_f32_from(format!("m3_elev:{view_id}"), target.0, target.0, spec)
+            };
+            *prev_kind.borrow_mut() = state_kind;
+            if elev_dp > 0.01 {
+                let shadow_alpha = (((elev_dp / 24.0).clamp(0.0, 1.0) * 0.25 * 255.0) as u8 as f32
+                    * alpha_accum)
+                    .round() as u8;
+                scene.nodes.push(SceneNode::Shadow {
+                    rect,
+                    radius: [
+                        round_clip_px[1],
+                        round_clip_px[3],
+                        round_clip_px[2],
+                        round_clip_px[0],
+                    ],
+                    elevation: Dp(elev_dp).to_px(),
+                    color: Color(0, 0, 0, shadow_alpha),
+                });
+            }
+        }
+
         let scope_transform_pushed = if let Some(scope) = &graphics_scope
             && let Some(tf) = scope.transform
         {
@@ -1502,7 +1550,13 @@ impl LayoutEngine {
         let has_blur = modifier
             .blur
             .is_some_and(|b| b.radius_x.0 > 0.0 || b.radius_y.0 > 0.0);
-        let layer_id = if modifier.graphics_layer.is_some() || has_blur || graphics_scope.is_some()
+        let has_shadow = modifier.shadow.is_some_and(|s| {
+            s.blur_radius.0 > 0.0 || s.spread.0 != 0.0 || s.offset_x.0 != 0.0 || s.offset_y.0 != 0.0
+        });
+        let layer_id = if modifier.graphics_layer.is_some()
+            || has_blur
+            || has_shadow
+            || graphics_scope.is_some()
         {
             let id = self.layer_id_counter;
             self.layer_id_counter = self.layer_id_counter.wrapping_add(1);
@@ -1572,51 +1626,6 @@ impl LayoutEngine {
         } else {
             None
         };
-        // rendered behind the component
-        if let Some(se) = &modifier.state_elevation {
-            let target = match state_kind {
-                5 => se.disabled,
-                4 => se.dragged,
-                3 => se.pressed,
-                2 => se.focused,
-                1 => se.hovered,
-                _ => se.default,
-            };
-            let prev_kind = remember_state_with_key(format!("m3_elev_kind:{view_id}"), || 0u8);
-            let prev = *prev_kind.borrow();
-            let outgoing = Easing::Custom(CubicBezier::new(0.4, 0.0, 0.6, 1.0));
-            let spec = if state_kind != 0 && state_kind != 5 {
-                AnimationSpec::tween(Duration::from_millis(120), Easing::FastOutSlowIn)
-            } else if prev == 1 {
-                AnimationSpec::tween(Duration::from_millis(120), outgoing)
-            } else if prev == 2 || prev == 3 || prev == 4 {
-                AnimationSpec::tween(Duration::from_millis(150), outgoing)
-            } else {
-                AnimationSpec::tween(Duration::from_millis(120), Easing::FastOutSlowIn)
-            };
-            let elev_dp = if modifier.disabled {
-                animate_f32_snapping(format!("m3_elev:{view_id}"), target.0, true, spec)
-            } else {
-                animate_f32_from(format!("m3_elev:{view_id}"), target.0, target.0, spec)
-            };
-            *prev_kind.borrow_mut() = state_kind;
-            if elev_dp > 0.5 {
-                let shadow_offset = Dp(elev_dp * 0.5).to_px().0;
-                let shadow_alpha = ((elev_dp / 24.0).clamp(0.0, 1.0) * 0.25 * 255.0) as u8;
-                scene.nodes.push(SceneNode::Shadow {
-                    rect: repose_core::Rect {
-                        x: rect.x + shadow_offset * 0.5,
-                        y: rect.y + shadow_offset,
-                        w: rect.w,
-                        h: rect.h,
-                    },
-                    radius: round_clip_px,
-                    elevation: Dp(elev_dp).to_px(),
-                    color: Color(0, 0, 0, shadow_alpha),
-                });
-            }
-        }
-
         // Draw background (always)
         if let Some(bg) = modifier.background {
             let bg_alpha = modifier.background_alpha.unwrap_or(1.0).clamp(0.0, 1.0);
@@ -1775,7 +1784,7 @@ impl LayoutEngine {
         }
         let indication = indication_factory
             .zip(indication_source.as_ref())
-            .map(|(factory, source)| factory.create(source));
+            .map(|(factory, source)| factory.create(source, view_id));
 
         if owns_hit {
             let focusable = !modifier.disabled
@@ -3512,7 +3521,7 @@ impl LayoutEngine {
             scene.nodes.push(SceneNode::CompositeShadow {
                 layer_id: id,
                 blur_px: shadow.blur_radius.to_px(),
-                offset_px: (Px::ZERO, shadow.offset_y.to_px()),
+                offset_px: (shadow.offset_x.to_px(), shadow.offset_y.to_px()),
                 color: shadow.color,
                 shape_px: modifier
                     .shadow_shape

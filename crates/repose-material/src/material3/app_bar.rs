@@ -528,6 +528,21 @@ fn top_app_bar_layout(
         // title column's Center arrangement then centers vertically within
         // the bar, and pointer events pass through the bare Box (it registers
         // no hit region) to the nav/actions row beneath.
+        let mut measurer = repose_ui::layout::LayoutEngine::new();
+        let nav_w = Px(measurer
+            .intrinsic_size(&nav, repose_ui::layout::IntrinsicSizeMode::MaxContent)
+            .0)
+        .to_dp();
+        let actions_w = Px(measurer
+            .intrinsic_size(
+                &actions_row,
+                repose_ui::layout::IntrinsicSizeMode::MaxContent,
+            )
+            .0)
+        .to_dp();
+        let start = content_padding.left + nav_w;
+        let end = content_padding.right + actions_w;
+        let title_max = (Dp(locals::get_window_container_width()) - start - end).max(Dp(0.0));
         ZStack(root_m.then(config.modifier)).child((
             Row(Modifier::new()
                 .fill_max_size()
@@ -538,10 +553,16 @@ fn top_app_bar_layout(
                 .absolute()
                 .inset(Some(Dp(0.0)), Some(Dp(0.0)), Some(Dp(0.0)), Some(Dp(0.0)))
                 .fill_max_width()
+                .padding_values(PaddingValues {
+                    left: content_padding.left,
+                    right: content_padding.right,
+                    top: content_padding.top,
+                    bottom: content_padding.bottom,
+                })
                 .justify_content(JustifyContent::CENTER)
                 .align_items(AlignItems::CENTER)
                 .hit_passthrough())
-            .child(title_column),
+            .child(Box(Modifier::new().max_width(title_max)).child(title_column)),
         ))
     } else {
         Row(root_m
@@ -606,48 +627,113 @@ fn flexible_app_bar(
         .map(|sb| sb.collapsed_fraction())
         .unwrap_or(config.scroll_fraction)
         .clamp(0.0, 1.0);
+    // Compose (MediumTopAppBarScrollBehavior): the expanded title row loses
+    // `heightOffset` while the pinned row below it stays put, so the bar
+    // shrinks by clipping the title away, not by translating a single row.
     let height =
         Dp(expanded_height.0 + (TopAppBarDefaults::HEIGHT.0 - expanded_height.0) * fraction);
-    let mut config = config;
-    config.height = height;
-    let title_view = ZStack(
-        Modifier::new()
-            .fill_max_width()
-            .height(height)
-            .content_alignment_safe(Alignment::Center),
+    let insets = config.window_insets.unwrap_or_else(|| {
+        let current = repose_core::locals::window_insets();
+        WindowInsets {
+            top: current.top,
+            bottom: 0.0,
+            left: current.left,
+            right: current.right,
+        }
+    });
+    let top_inset = Px(insets.top).to_dp();
+    let bar_height = TopAppBarDefaults::HEIGHT;
+    let bg = config.colors.container_color(fraction);
+    let colors = config.colors;
+    let root_m = Modifier::new()
+        .fill_max_width()
+        .height(height + top_inset)
+        .background(bg)
+        .semantics(Semantics::new(Role::Container));
+
+    let nav = navigation_icon
+        .map(|icon| tint_content(icon, colors.navigation_icon_content_color))
+        .unwrap_or(Box(Modifier::new().width(Dp(8.0))));
+    let actions_row = Row(Modifier::new()
+        .align_items(AlignItems::CENTER)
+        .flex_shrink(0.0))
+    .child(
+        actions
+            .into_iter()
+            .map(|a| tint_content(a, colors.action_icon_content_color))
+            .collect::<Vec<_>>(),
+    );
+    let content_padding = PaddingValues {
+        left: config.content_padding.left + Px(insets.left).to_dp(),
+        right: config.content_padding.right + Px(insets.right).to_dp(),
+        top: Dp::ZERO,
+        bottom: Dp::ZERO,
+    };
+    // Collapsed title fades in only once the expanded one is nearly gone,
+    // matching Compose's accelerated fade.
+    let collapsed_alpha = repose_core::animation::Easing::Custom(
+        repose_core::animation::CubicBezier::new(0.8, 0.0, 0.8, 0.15),
     )
+    .interpolate(fraction);
+
+    let expanded_title_row = Box(Modifier::new()
+        .fill_max_width()
+        .height(expanded_height)
+        .padding_values(PaddingValues {
+            left: content_padding.left,
+            right: content_padding.right,
+            top: Dp::ZERO,
+            bottom: expanded_title_bottom_padding,
+        })
+        .justify_content(JustifyContent::FLEX_END)
+        .align_items(AlignItems::START))
+    .child(
+        Text(title.clone())
+            .size(Sp(
+                expanded_title.0 + (collapsed_title.0 - expanded_title.0) * fraction
+            ))
+            .color(colors.title_content_color),
+    );
+
+    let pinned_row = Row(Modifier::new()
+        .fill_max_width()
+        .height(bar_height)
+        .padding_values(content_padding)
+        .align_items(AlignItems::CENTER))
     .child((
-        Box(Modifier::new().alpha(1.0 - fraction)).child(
-            Column(
-                Modifier::new()
-                    .fill_max_size()
-                    .justify_content(JustifyContent::FLEX_END)
-                    .padding_values(PaddingValues {
-                        left: Dp::ZERO,
-                        right: Dp::ZERO,
-                        top: Dp::ZERO,
-                        bottom: expanded_title_bottom_padding,
-                    }),
-            )
-            .child(
-                Text(title.clone())
-                    .size(expanded_title)
-                    .color(config.colors.title_content_color),
+        nav,
+        Box(Modifier::new()
+            .weight(1.0)
+            .padding_values(PaddingValues {
+                left: Dp(4.0),
+                right: Dp(0.0),
+                top: Dp(0.0),
+                bottom: Dp(0.0),
+            })
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::CENTER))
+        .child(
+            Box(Modifier::new().alpha(collapsed_alpha)).child(
+                Text(title)
+                    .size(collapsed_title)
+                    .color(colors.title_content_color),
             ),
         ),
-        Box(Modifier::new().alpha(
-            repose_core::animation::Easing::Custom(repose_core::animation::CubicBezier::new(
-                0.8, 0.0, 0.8, 0.15,
-            ))
-            .interpolate(fraction),
-        ))
-        .child(
-            Text(title)
-                .size(collapsed_title)
-                .color(config.colors.title_content_color),
-        ),
+        actions_row,
     ));
-    top_app_bar_layout(title_view, None, navigation_icon, actions, config, false)
+
+    Column(
+        root_m
+            .padding_values(PaddingValues {
+                left: Dp::ZERO,
+                right: Dp::ZERO,
+                top: top_inset,
+                bottom: Dp::ZERO,
+            })
+            .justify_content(JustifyContent::FLEX_END)
+            .then(config.modifier),
+    )
+    .child((expanded_title_row, pinned_row))
 }
 
 pub fn MediumTopAppBar(
@@ -705,7 +791,21 @@ impl Default for FloatingToolbarConfig {
     }
 }
 
-pub fn FloatingToolbar(expanded: bool, content: View, config: FloatingToolbarConfig) -> View {
+/// M3 Expressive horizontal floating toolbar (Compose
+/// `HorizontalFloatingToolbar`).
+///
+/// Collapsed, the bar shrinks toward its content and an optional FAB slides
+/// in beside it; expanded, leading and trailing slots flank the content.
+/// A collapsed toolbar never disappears entirely (Compose keeps the content
+/// visible), and only the trailing slot is hidden.
+pub fn HorizontalFloatingToolbar(
+    expanded: bool,
+    fab: Option<View>,
+    config: FloatingToolbarConfig,
+    leading: Option<View>,
+    content: View,
+    trailing: Option<View>,
+) -> View {
     let th = theme();
     let id = remember(unique_component_id);
     let reveal = repose_ui::anim::animate_f32(
@@ -713,27 +813,244 @@ pub fn FloatingToolbar(expanded: bool, content: View, config: FloatingToolbarCon
         if expanded { 1.0 } else { 0.0 },
         th.motion.fast_spatial,
     );
-    if reveal <= 0.01 {
-        return Box(Modifier::new());
+    let gap = Dp(4.0).to_px().0 * (1.0 - reveal);
+    let lead_alpha = reveal.clamp(0.0, 1.0);
+    let trailing_alpha = reveal.clamp(0.0, 1.0);
+    let fab_w = fab
+        .as_ref()
+        .map(|f| {
+            let mut m = repose_ui::layout::LayoutEngine::new();
+            Px(
+                m.intrinsic_size(f, repose_ui::layout::IntrinsicSizeMode::MaxContent)
+                    .0,
+            )
+            .to_dp()
+        })
+        .unwrap_or(Dp::ZERO);
+    let fab_alpha = 1.0 - reveal;
+    let shadow = Dp(FloatingToolbarDefaults::CONTAINER_COLLAPSED_ELEVATION.0
+        + (FloatingToolbarDefaults::CONTAINER_EXPANDED_ELEVATION.0
+            - FloatingToolbarDefaults::CONTAINER_COLLAPSED_ELEVATION.0)
+            * reveal);
+
+    let mut bar_children: Vec<View> = Vec::new();
+    if let Some(lead) = leading.filter(|_| reveal > 0.01) {
+        bar_children.push(Box(Modifier::new().alpha(lead_alpha)).child(lead));
+        bar_children.push(Box(Modifier::new().width(Dp(4.0) * reveal)));
     }
-    Box(Modifier::new()
-        .alpha(reveal)
-        .translate(0.0, 16.0 * (1.0 - reveal))
-        .then(config.modifier))
-    .child(
+    bar_children.push(
+        Box(Modifier::new().padding_values(PaddingValues {
+            left: Dp(8.0),
+            right: Dp(8.0),
+            top: Dp(0.0),
+            bottom: Dp(0.0),
+        }))
+        .child(content),
+    );
+    if let Some(trail) = trailing.filter(|_| reveal > 0.01) {
+        bar_children.push(Box(Modifier::new().width(Dp(4.0) * reveal)));
+        bar_children.push(Box(Modifier::new().alpha(trailing_alpha)).child(trail));
+    }
+
+    let bar = Row(Modifier::new()
+        .height(Dp(64.0))
+        .background(config.container_color)
+        .clip_rounded(config.shape_radius)
+        .shadow(shadow, shadow * 0.5)
+        .shadow_rounded(config.shape_radius)
+        .padding_values(PaddingValues {
+            left: Dp(16.0),
+            right: Dp(16.0),
+            top: Dp(8.0),
+            bottom: Dp(8.0),
+        })
+        .align_items(AlignItems::CENTER))
+    .with_children(bar_children);
+
+    let mut row_children: Vec<View> = vec![with_content_color(config.content_color, || bar)];
+    if let Some(fab) = fab.filter(|_| reveal < 0.99) {
+        let fab_scale = 0.6 + 0.4 * (1.0 - reveal);
+        row_children.push(
+            Box(Modifier::new()
+                .width(fab_w + Dp(gap))
+                .alpha(fab_alpha)
+                .scale(fab_scale)
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER))
+            .child(fab),
+        );
+    }
+    Box(config.modifier).child(
         Row(Modifier::new()
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::CENTER))
+        .with_children(row_children),
+    )
+}
+
+/// Older two-slot floating toolbar entry point, kept for source compatibility.
+pub fn FloatingToolbar(expanded: bool, content: View, config: FloatingToolbarConfig) -> View {
+    HorizontalFloatingToolbar(expanded, None, config, None, content, None)
+}
+
+/// M3 Expressive vertical floating toolbar (Compose
+/// `VerticalFloatingToolbar`): a pill-wide column that keeps the main content
+/// visible and reveals leading/trailing items above and below it.
+pub fn VerticalFloatingToolbar(
+    expanded: bool,
+    fab: Option<View>,
+    config: FloatingToolbarConfig,
+    leading: Option<View>,
+    content: View,
+    trailing: Option<View>,
+) -> View {
+    let th = theme();
+    let id = remember(unique_component_id);
+    let reveal = repose_ui::anim::animate_f32(
+        format!("floating-toolbar-v:{id}:reveal"),
+        if expanded { 1.0 } else { 0.0 },
+        th.motion.fast_spatial,
+    );
+    let shadow = Dp(FloatingToolbarDefaults::CONTAINER_COLLAPSED_ELEVATION.0
+        + (FloatingToolbarDefaults::CONTAINER_EXPANDED_ELEVATION.0
+            - FloatingToolbarDefaults::CONTAINER_COLLAPSED_ELEVATION.0)
+            * reveal);
+    let mut col_children: Vec<View> = Vec::new();
+    if let Some(lead) = leading.filter(|_| reveal > 0.01) {
+        col_children.push(Box(Modifier::new().alpha(reveal)).child(lead));
+        col_children.push(Box(Modifier::new().height(Dp(4.0) * reveal)));
+    }
+    col_children.push(content);
+    if let Some(trail) = trailing.filter(|_| reveal > 0.01) {
+        col_children.push(Box(Modifier::new().height(Dp(4.0) * reveal)));
+        col_children.push(Box(Modifier::new().alpha(reveal)).child(trail));
+    }
+    let bar = Column(
+        Modifier::new()
+            .width(Dp(64.0))
             .background(config.container_color)
             .clip_rounded(config.shape_radius)
-            .shadow(Dp::ZERO, Dp::ZERO)
+            .shadow(shadow, shadow * 0.5)
+            .shadow_rounded(config.shape_radius)
             .padding_values(PaddingValues {
+                left: Dp(8.0),
+                right: Dp(8.0),
+                top: Dp(16.0),
+                bottom: Dp(16.0),
+            })
+            .align_items(AlignItems::CENTER),
+    )
+    .with_children(col_children);
+
+    let mut col: Vec<View> = Vec::new();
+    let mut fab_view = fab.filter(|_| reveal < 0.99);
+    if fab_view.is_some() {
+        col.push(Box(Modifier::new().height(Dp(8.0) * (1.0 - reveal))));
+    }
+    col.push(with_content_color(config.content_color, || bar));
+    if let Some(f) = fab_view.take() {
+        col.push(Box(Modifier::new().height(Dp(8.0) * (1.0 - reveal))));
+        col.push(Box(Modifier::new().alpha(1.0 - reveal)).child(f));
+    }
+    Box(config.modifier).child(
+        Column(
+            Modifier::new()
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER),
+        )
+        .with_children(col),
+    )
+}
+
+/// Configuration for [`BottomAppBar`].
+#[derive(Clone, Debug)]
+pub struct BottomAppBarConfig {
+    pub modifier: Modifier,
+    pub container_color: Color,
+    pub content_color: Color,
+    pub tonal_elevation: Dp,
+    pub height: Dp,
+    pub content_padding: PaddingValues,
+    /// Compose places actions after the FAB by default.
+    pub actions_at_end: bool,
+    pub window_insets: Option<WindowInsets>,
+}
+
+impl Default for BottomAppBarConfig {
+    fn default() -> Self {
+        let th = theme();
+        Self {
+            modifier: Modifier::new(),
+            container_color: th.surface_container,
+            content_color: th.on_surface_variant,
+            tonal_elevation: Dp(3.0),
+            height: Dp(80.0),
+            content_padding: PaddingValues {
                 left: Dp(16.0),
                 right: Dp(16.0),
-                top: Dp(8.0),
-                bottom: Dp(8.0),
+                top: Dp(0.0),
+                bottom: Dp(0.0),
+            },
+            actions_at_end: true,
+            window_insets: None,
+        }
+    }
+}
+
+/// M3 `BottomAppBar`: a bottom bar with a FAB cut-out and action row.
+pub fn BottomAppBar(actions: Vec<View>, config: BottomAppBarConfig) -> View {
+    let th = theme();
+    let insets = config.window_insets.unwrap_or_else(|| {
+        let current = repose_core::locals::window_insets();
+        WindowInsets {
+            top: 0.0,
+            bottom: current.bottom,
+            left: current.left,
+            right: current.right,
+        }
+    });
+    let actions_row = Row(Modifier::new()
+        .fill_max_width()
+        .height(config.height)
+        .padding_values(config.content_padding)
+        .align_items(AlignItems::CENTER)
+        .justify_content(if config.actions_at_end {
+            JustifyContent::FLEX_END
+        } else {
+            JustifyContent::FLEX_START
+        }))
+    .child(
+        actions
+            .into_iter()
+            .map(|a| {
+                with_content_color(config.content_color, move || {
+                    Box(Modifier::new()
+                        .size(Dp(48.0), Dp(48.0))
+                        .align_items(AlignItems::CENTER)
+                        .justify_content(JustifyContent::CENTER))
+                    .child(a)
+                })
             })
-            .align_items(AlignItems::CENTER))
-        .child(with_content_color(config.content_color, move || content)),
-    )
+            .collect::<Vec<_>>(),
+    );
+    let mut m = Modifier::new()
+        .fill_max_width()
+        .height(config.height + Px(insets.bottom).to_dp())
+        .background(config.container_color)
+        .padding_values(PaddingValues {
+            left: Px(insets.left).to_dp(),
+            right: Px(insets.right).to_dp(),
+            top: Dp::ZERO,
+            bottom: Dp::ZERO,
+        })
+        .then(config.modifier);
+    if config.tonal_elevation.0 > 0.0 {
+        m = super::util::apply_tonal_elevation(m, config.tonal_elevation, config.container_color);
+    }
+    let _ = th;
+    Column(m.justify_content(JustifyContent::FLEX_END))
+        .child(actions_row)
+        .child(Box(Modifier::new().height(Px(insets.bottom).to_dp())))
 }
 
 #[cfg(test)]

@@ -852,14 +852,6 @@ pub fn AlertDialog(
         Modifier::new()
             .min_width(config.min_width)
             .max_width(config.max_width)
-            .state_elevation(StateElevation {
-                default: config.tonal_elevation,
-                hovered: config.tonal_elevation,
-                focused: config.tonal_elevation,
-                pressed: config.tonal_elevation,
-                dragged: config.tonal_elevation,
-                disabled: Dp::ZERO,
-            })
             .then(config.modifier),
         config.properties,
         content,

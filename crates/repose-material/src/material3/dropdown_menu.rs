@@ -1135,7 +1135,8 @@ fn render_dropdown_card_modifier(th: &Theme, config: &DropdownMenuConfig) -> Mod
         .focus_group()
         .input_blocker()
         .on_scroll(|_| Vec2::ZERO)
-        .shadow(shadow_elevation, Dp::ZERO)
+        .shadow(shadow_elevation, shadow_elevation * 0.5)
+        .shadow_rounded(config.shape_radius.unwrap_or(th.shapes.extra_small))
         .min_width(config.min_width)
         .max_width(config.max_width)
         .padding_values(PaddingValues {

@@ -94,9 +94,9 @@ pub fn SegmentedButton(
         if count == 1 {
             [shape_r, shape_r, shape_r, shape_r]
         } else if i == 0 {
-            [shape_r, Dp::ZERO, Dp::ZERO, shape_r]
+            [shape_r, Dp::ZERO, Dp::ZERO, Dp::ZERO]
         } else if i == count - 1 {
-            [Dp::ZERO, shape_r, shape_r, Dp::ZERO]
+            [Dp::ZERO, Dp::ZERO, shape_r, shape_r]
         } else {
             [Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp::ZERO]
         }

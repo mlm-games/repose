@@ -12,7 +12,7 @@ use repose_ui::{
 
 use crate::ripple::{RippleConfig, ripple};
 
-use super::util::apply_m3_clickable_without_indication;
+use super::util::{apply_m3_clickable_without_indication, apply_tonal_elevation};
 use super::*;
 
 static NAVBAR_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -125,17 +125,7 @@ pub fn NavigationBar(
         .min_height(config.height + bottom_inset)
         .background(config.container_color)
         .then(config.modifier);
-
-    if config.tonal_elevation.0 > 0.0 {
-        bar_m = bar_m.state_elevation(StateElevation {
-            default: config.tonal_elevation,
-            hovered: config.tonal_elevation,
-            focused: config.tonal_elevation,
-            pressed: config.tonal_elevation,
-            dragged: config.tonal_elevation,
-            disabled: Dp::ZERO,
-        });
-    }
+    bar_m = apply_tonal_elevation(bar_m, config.tonal_elevation, config.container_color);
 
     Box(bar_m).child(
         Row(Modifier::new()
