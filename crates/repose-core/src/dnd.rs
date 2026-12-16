@@ -373,18 +373,27 @@ fn draw_default_source_ghost(scene: &mut Scene, ctx: &DragPreviewCtx, accent: Co
 }
 
 /// A single dropped file descriptor.
-/// - On desktop: `path` is `Some(PathBuf)`.
-/// - On web: `path` is usually `None` (browser doesn't expose local paths).
+/// - On desktop: `path` is `Some(PathBuf)` and `bytes` is `None`.
+/// - On web: `path` is `None` (browser doesn't expose local paths) and
+///   `bytes` carries the file contents read in the browser.
 #[derive(Clone, Debug)]
 pub struct DroppedFile {
     pub name: String,
     pub path: Option<PathBuf>,
+    pub bytes: Option<Arc<[u8]>>,
+    pub mime_type: Option<String>,
 }
 
 /// Payload type for file drag/drop coming from the OS/browser.
 #[derive(Clone, Debug)]
 pub struct DroppedFiles {
     pub files: Vec<DroppedFile>,
+}
+
+/// Payload for a text drop from the OS/browser (`text/plain` transfer data).
+#[derive(Clone, Debug)]
+pub struct DroppedText {
+    pub text: String,
 }
 
 /// Tracks an active drag session (internal widget-to-widget DnD).
