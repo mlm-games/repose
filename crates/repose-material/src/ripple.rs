@@ -481,7 +481,7 @@ mod tests {
         let factory = RippleNodeFactory {
             config: RippleConfig::default(),
         };
-        let node = factory.create(&read_source);
+        let node = factory.create(&read_source, 1);
         let scope = Scope::new();
         let mut scene = Scene::default();
         draw(node.as_ref(), &scope, &mut scene);
@@ -536,7 +536,7 @@ mod tests {
         let node = RippleNodeFactory {
             config: RippleConfig::default(),
         }
-        .create(&read_source);
+        .create(&read_source, 1);
         let scope = Scope::new();
         let mut scene = Scene::default();
         draw(node.as_ref(), &scope, &mut scene);
@@ -594,7 +594,7 @@ mod tests {
         let node = RippleNodeFactory {
             config: RippleConfig::default(),
         }
-        .create(&read_source);
+        .create(&read_source, 1);
         let scope = Scope::new();
         let mut scene = Scene::default();
         draw(node.as_ref(), &scope, &mut scene);
@@ -658,7 +658,7 @@ mod tests {
         let factory = RippleNodeFactory {
             config: RippleConfig::default(),
         };
-        let node = factory.create(&read_source);
+        let node = factory.create(&read_source, 1);
         let scope = Scope::new();
         let mut scene = Scene::default();
 

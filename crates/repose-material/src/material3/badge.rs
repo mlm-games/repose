@@ -119,7 +119,7 @@ pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
     let badge_w_px = w_px.max(1.0);
     let content_child = content;
     let badge_child = badge;
-    let mut outer = Modifier::new().then(config.modifier);
+    let mut outer = Modifier::new().flex_shrink(0.0).then(config.modifier);
     outer.layout_content = Some(std::rc::Rc::new(move |viewport, _measure| {
         let parent_w = viewport.x.max(0.0);
         let ltr_left = (parent_w - offset_x_px).min(parent_w - badge_w_px);
@@ -139,7 +139,7 @@ pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
             Box(badge_mod.flex_shrink(0.0).hit_passthrough()).child(badge_child.clone()),
         ]
     }));
-    Box(outer).flex_shrink(0.0)
+    Box(outer)
 }
 
 #[cfg(test)]

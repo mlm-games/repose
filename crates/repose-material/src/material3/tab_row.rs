@@ -33,6 +33,10 @@ pub struct TabRowConfig {
     pub indicator_color: Color,
     pub height: Dp,
     pub indicator_height: Dp,
+    /// Optional custom indicator replacing the built-in sliding pill.
+    pub indicator: Option<View>,
+    /// Optional custom divider replacing the hairline.
+    pub divider: Option<View>,
 }
 
 impl Default for TabRowConfig {
@@ -45,6 +49,8 @@ impl Default for TabRowConfig {
             indicator_color: TabDefaults::indicator_color(),
             height: TabDefaults::HEIGHT,
             indicator_height: TabDefaults::INDICATOR_HEIGHT,
+            indicator: None,
+            divider: None,
         }
     }
 }
@@ -283,8 +289,13 @@ fn fixed_tab_row(
             )
         })
         .collect();
-    children.push(tab_divider());
-    children.push(indicator_view(*id, left, width, &config, mode));
+    children.push(config.divider.clone().unwrap_or_else(tab_divider));
+    children.push(
+        config
+            .indicator
+            .clone()
+            .unwrap_or_else(|| indicator_view(*id, left, width, &config, mode)),
+    );
 
     Row(Modifier::new()
         .fill_max_width()
@@ -318,6 +329,8 @@ pub struct ScrollableTabRowConfig {
     pub indicator_height: Dp,
     pub min_tab_width: Dp,
     pub edge_padding: Dp,
+    pub indicator: Option<View>,
+    pub divider: Option<View>,
 }
 
 impl Default for ScrollableTabRowConfig {
@@ -332,6 +345,8 @@ impl Default for ScrollableTabRowConfig {
             indicator_height: TabDefaults::INDICATOR_HEIGHT,
             min_tab_width: Dp(90.0),
             edge_padding: Dp(52.0),
+            indicator: None,
+            divider: None,
         }
     }
 }
@@ -448,6 +463,8 @@ pub fn ScrollableTabRow(
         indicator_color: config.indicator_color,
         height: row_height,
         indicator_height: config.indicator_height,
+        indicator: None,
+        divider: None,
     };
     let mut children: Vec<View> = tabs
         .into_iter()
@@ -465,14 +482,10 @@ pub fn ScrollableTabRow(
             )
         })
         .collect();
-    children.push(tab_divider());
-    children.push(indicator_view(
-        *id,
-        left + edge_px,
-        width,
-        &base,
-        IndicatorWidth::Content,
-    ));
+    children.push(config.divider.clone().unwrap_or_else(tab_divider));
+    children.push(config.indicator.clone().unwrap_or_else(|| {
+        indicator_view(*id, left + edge_px, width, &base, IndicatorWidth::Content)
+    }));
 
     let row = Row(Modifier::new()
         .fill_max_height()
@@ -498,4 +511,70 @@ pub fn ScrollableTabRow(
         scroll,
         row,
     )
+}
+
+/// M3 Expressive `LeadingIconTab`: an icon leading a label.
+pub fn LeadingIconTab(
+    icon: View,
+    label: impl Into<String>,
+    selected: bool,
+    on_click: impl Fn() + 'static,
+    config: TabRowConfig,
+) -> View {
+    let th = theme();
+    let color = if selected {
+        config.selected_content_color
+    } else {
+        config.unselected_content_color
+    };
+    let source: Rc<MutableInteractionSource> = remember(MutableInteractionSource::new);
+    let cb = Rc::new(on_click);
+    let mut m = Modifier::new()
+        .fill_max_height()
+        .padding_values(PaddingValues {
+            left: Dp(16.0),
+            right: Dp(16.0),
+            top: Dp(0.0),
+            bottom: Dp(0.0),
+        })
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::CENTER);
+    m = apply_m3_clickable(m, &source, color, true, {
+        let cb = cb.clone();
+        move || cb()
+    });
+    Row(m.gap(Dp(8.0)))
+        .child((
+            tint_content(icon, color),
+            Text(label.into())
+                .color(color)
+                .size(th.typography.title_small)
+                .single_line(),
+        ))
+        .semantics(
+            Semantics::new(Role::Tab)
+                .with_label("")
+                .with_selected(selected),
+        )
+}
+
+/// Primary scrollable tab row (M3 Expressive alias of [`ScrollableTabRow`]).
+pub fn PrimaryScrollableTabRow(
+    selected_index: usize,
+    tabs: Vec<Tab>,
+    config: ScrollableTabRowConfig,
+) -> View {
+    ScrollableTabRow(selected_index, tabs, config)
+}
+
+/// Secondary scrollable tab row (M3 Expressive alias of [`ScrollableTabRow`]).
+pub fn SecondaryScrollableTabRow(
+    selected_index: usize,
+    tabs: Vec<Tab>,
+    mut config: ScrollableTabRowConfig,
+) -> View {
+    if config.selected_content_color == TabDefaults::selected_content_color() {
+        config.selected_content_color = theme().on_surface;
+    }
+    ScrollableTabRow(selected_index, tabs, config)
 }
