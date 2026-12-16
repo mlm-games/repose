@@ -612,6 +612,8 @@ impl LayoutEngine {
                 if on_axis {
                     return true;
                 }
+            } else if p.children.len() != 1 {
+                return false;
             }
             let m = &p.modifier;
             let definite = if vertical {

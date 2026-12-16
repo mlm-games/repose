@@ -4179,3 +4179,48 @@ fn scroll_area_xy_page_fills_viewport_width_and_centers() {
         rect.x
     );
 }
+
+#[test]
+fn vertical_scroll_nested_row_panes_fill_body() {
+    let panel = Color::from_rgb(30, 60, 90);
+    let binding = ScrollAxisBinding {
+        show_scrollbar: true,
+        ..Default::default()
+    };
+    let body = Row(Modifier::new().fill_max_size()).child((
+        RBox(Modifier::new().fill_max_height().flex_grow(1.0))
+            .child(RBox(Modifier::new().fill_max_size().background(panel))),
+        RBox(Modifier::new().fill_max_height().flex_grow(1.0)),
+    ));
+    let inner = Column(Modifier::new().fill_max_size()).child((
+        RBox(Modifier::new().fill_max_width().height(Dp(50.0))),
+        RBox(Modifier::new().fill_max_width().flex_grow(1.0)).child(body),
+        RBox(Modifier::new().fill_max_width().height(Dp(30.0))),
+    ));
+    let page = RBox(Modifier::new().fill_max_size().vertical_scroll(binding)).child(inner);
+    let root = RBox(Modifier::new().fill_max_size()).child(page);
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (400, 300),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let rect = scene
+        .nodes
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::Rect {
+                rect,
+                brush: Brush::Solid(c),
+                ..
+            } if *c == panel => Some(*rect),
+            _ => None,
+        })
+        .expect("pane painted");
+    assert!(
+        (rect.h - 220.0).abs() < 1.0,
+        "pane height {} should fill the body row",
+        rect.h
+    );
+}

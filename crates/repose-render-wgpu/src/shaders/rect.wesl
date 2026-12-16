@@ -64,12 +64,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         (-in.fwd_mat.z * p_px.x + in.fwd_mat.x * p_px.y) / det,
     );
 
-    let bits_u = in.bits & 0xFFFF0000u;
-    let d = select(
-        1.0,
-        sdf_round_box_px(unrotated_px, half_px, in.radii),
-        bits_u == 0x00010000u,
-    );
+    let d = sdf_round_box_px(unrotated_px, half_px, in.radii);
 
     let w = max(fwidth(d), 1e-4);
     let alpha_cov = 1.0 - smoothstep(-w, w, d);
@@ -83,7 +78,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         unrotated_px.x * scale_px.x,
         -unrotated_px.y * scale_px.y,
     ) + half_px;
-    let base = eval_brush_px(in.color0, in.color1, in.grad, bits_u, local_px);
+    let base = eval_brush_px(in.color0, in.color1, in.grad, in.bits, local_px);
     let a = base.a * alpha_cov;
     return vec4(base.rgb * a, a);
 }
