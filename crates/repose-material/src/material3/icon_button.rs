@@ -238,10 +238,12 @@ fn icon_button_render(
     let is_enabled = config.enabled;
     let content_color = colors.content(is_enabled);
     let radius = config.shape_radius.unwrap_or(sz * 0.5);
-    let touch = IconButtonDefaults::MIN_INTERACTIVE_SIZE.max(sz);
+    let local = locals::minimum_interactive_component_size().0;
+    let touch_w = local.width.max(sz);
+    let touch_h = local.height.max(sz);
 
     let outer = Modifier::new()
-        .size(touch, touch)
+        .size(touch_w, touch_h)
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER)
         .then(config.modifier.clone());

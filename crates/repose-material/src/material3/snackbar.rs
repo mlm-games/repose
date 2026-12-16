@@ -306,11 +306,13 @@ pub enum SnackbarDuration {
 }
 
 impl SnackbarDuration {
+    /// Milliseconds before auto-dismiss. `0` means no timeout (Compose's
+    /// `Indefinite` = `Long.MAX_VALUE`).
     pub fn to_millis(self) -> u32 {
         match self {
             SnackbarDuration::Short => 4_000,
             SnackbarDuration::Long => 10_000,
-            SnackbarDuration::Indefinite => 86_400_000,
+            SnackbarDuration::Indefinite => 0,
         }
     }
 }
@@ -412,6 +414,6 @@ mod tests {
     fn test_snackbar_duration_mapping() {
         assert_eq!(SnackbarDuration::Short.to_millis(), 4_000);
         assert_eq!(SnackbarDuration::Long.to_millis(), 10_000);
-        assert!(SnackbarDuration::Indefinite.to_millis() > 0);
+        assert_eq!(SnackbarDuration::Indefinite.to_millis(), 0);
     }
 }

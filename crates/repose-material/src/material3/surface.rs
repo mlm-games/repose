@@ -86,6 +86,10 @@ pub fn Surface(config: SurfaceConfig, content: impl FnOnce() -> View) -> View {
 }
 
 /// M3 Clickable Surface - Compose `Surface(onClick = ...)` equivalent.
+///
+/// The painted surface keeps the caller's visual size while the layout slot
+/// reserves the minimum interactive size (centered), so a 24dp clickable
+/// surface stays 24dp visually and 48dp for touch.
 pub fn ClickableSurface(
     on_click: impl Fn() + 'static,
     config: SurfaceConfig,
@@ -100,10 +104,7 @@ pub fn ClickableSurface(
         .content_color
         .unwrap_or_else(|| locals::content_color_for(config.color));
     let absolute = locals::absolute_tonal_elevation() + config.tonal_elevation;
-    let mut m = Modifier::new()
-        .min_width(Dp(48.0))
-        .min_height(Dp(48.0))
-        .background(config.color);
+    let mut m = Modifier::new().background(config.color);
     if config.tonal_elevation.0 > 0.0 {
         m = apply_tonal_elevation(m, config.tonal_elevation, config.color);
     }
@@ -120,9 +121,10 @@ pub fn ClickableSurface(
         m = m.border(w, c, config.shape_radius);
     }
     m = apply_m3_clickable(m, &sf_source, content_color, config.enabled, on_click);
-    Box(m)
+    let visual = Box(m)
         .color(content_color)
         .child(locals::with_absolute_tonal_elevation(absolute, || {
             with_content_color(content_color, content)
-        }))
+        }));
+    super::util::min_interactive_wrap(visual)
 }

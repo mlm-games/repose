@@ -108,9 +108,11 @@ pub(crate) enum LocalId {
     Locale,
     MinimumInteractiveComponentSize,
     AbsoluteTonalElevation,
+    TextSelectionColors,
+    RippleConfiguration,
 }
 
-const LOCAL_COUNT: usize = LocalId::AbsoluteTonalElevation as usize + 1;
+const LOCAL_COUNT: usize = LocalId::RippleConfiguration as usize + 1;
 
 impl LocalId {
     fn index(self) -> usize {
@@ -493,6 +495,19 @@ pub struct ColorScheme {
     pub inverse_on_surface: Color,
     pub inverse_primary: Color,
 
+    pub primary_fixed: Color,
+    pub primary_fixed_dim: Color,
+    pub on_primary_fixed: Color,
+    pub on_primary_fixed_variant: Color,
+    pub secondary_fixed: Color,
+    pub secondary_fixed_dim: Color,
+    pub on_secondary_fixed: Color,
+    pub on_secondary_fixed_variant: Color,
+    pub tertiary_fixed: Color,
+    pub tertiary_fixed_dim: Color,
+    pub on_tertiary_fixed: Color,
+    pub on_tertiary_fixed_variant: Color,
+
     pub outline: Color,
     pub outline_variant: Color,
 
@@ -542,6 +557,18 @@ impl ColorScheme {
             inverse_surface: Color::from_hex("#E6E1E5"),
             inverse_on_surface: Color::from_hex("#2A2930"),
             inverse_primary: Color::from_hex("#005048"),
+            primary_fixed: Color::from_hex("#D0BCFF"),
+            primary_fixed_dim: Color::from_hex("#9A82DB"),
+            on_primary_fixed: Color::from_hex("#21005D"),
+            on_primary_fixed_variant: Color::from_hex("#4F378B"),
+            secondary_fixed: Color::from_hex("#E8DEF8"),
+            secondary_fixed_dim: Color::from_hex("#CCC2DC"),
+            on_secondary_fixed: Color::from_hex("#1D192B"),
+            on_secondary_fixed_variant: Color::from_hex("#4A4458"),
+            tertiary_fixed: Color::from_hex("#FFD8E4"),
+            tertiary_fixed_dim: Color::from_hex("#EFB8C8"),
+            on_tertiary_fixed: Color::from_hex("#31111D"),
+            on_tertiary_fixed_variant: Color::from_hex("#633B48"),
 
             outline: Color::from_hex("#74777F"),
             outline_variant: Color::from_hex("#44474E"),
@@ -592,6 +619,18 @@ impl ColorScheme {
             inverse_surface: Color::from_hex("#2F3033"),
             inverse_on_surface: Color::from_hex("#F1F0F4"),
             inverse_primary: Color::from_hex("#69FDBE"),
+            primary_fixed: Color::from_hex("#D0BCFF"),
+            primary_fixed_dim: Color::from_hex("#9A82DB"),
+            on_primary_fixed: Color::from_hex("#21005D"),
+            on_primary_fixed_variant: Color::from_hex("#4F378B"),
+            secondary_fixed: Color::from_hex("#E8DEF8"),
+            secondary_fixed_dim: Color::from_hex("#CCC2DC"),
+            on_secondary_fixed: Color::from_hex("#1D192B"),
+            on_secondary_fixed_variant: Color::from_hex("#4A4458"),
+            tertiary_fixed: Color::from_hex("#FFD8E4"),
+            tertiary_fixed_dim: Color::from_hex("#EFB8C8"),
+            on_tertiary_fixed: Color::from_hex("#31111D"),
+            on_tertiary_fixed_variant: Color::from_hex("#633B48"),
 
             outline: Color::from_hex("#74777F"),
             outline_variant: Color::from_hex("#C4C6CE"),
@@ -631,6 +670,18 @@ impl ColorScheme {
             Some(self.on_surface)
         } else if background == self.surface_variant {
             Some(self.on_surface_variant)
+        } else if background == self.primary_fixed {
+            Some(self.on_primary_fixed)
+        } else if background == self.primary_fixed_dim {
+            Some(self.on_primary_fixed)
+        } else if background == self.secondary_fixed {
+            Some(self.on_secondary_fixed)
+        } else if background == self.secondary_fixed_dim {
+            Some(self.on_secondary_fixed)
+        } else if background == self.tertiary_fixed {
+            Some(self.on_tertiary_fixed)
+        } else if background == self.tertiary_fixed_dim {
+            Some(self.on_tertiary_fixed)
         } else if background == self.inverse_surface {
             Some(self.inverse_on_surface)
         } else if background == self.error {
@@ -712,6 +763,11 @@ pub struct Shapes {
     pub medium: Dp,
     pub large: Dp,
     pub extra_large: Dp,
+    pub large_increased: Dp,
+    pub extra_large_increased: Dp,
+    pub extra_extra_large: Dp,
+    pub full: Dp,
+    pub none: Dp,
 }
 
 impl Default for Shapes {
@@ -722,6 +778,11 @@ impl Default for Shapes {
             medium: Dp(12.0),
             large: Dp(16.0),
             extra_large: Dp(28.0),
+            large_increased: Dp(20.0),
+            extra_large_increased: Dp(32.0),
+            extra_extra_large: Dp(40.0),
+            full: Dp(999.0),
+            none: Dp(0.0),
         }
     }
 }
@@ -1019,6 +1080,78 @@ pub fn with_window_insets<R>(insets: WindowInsets, f: impl FnOnce() -> R) -> R {
         set_local_boxed(TypeId::of::<WindowInsets>(), Box::new(insets));
         f()
     })
+}
+
+/// Compose `LocalTextSelectionColors`: handle and highlight colors for text
+/// selection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextSelectionColors {
+    pub handle: Color,
+    pub background: Color,
+}
+
+impl Default for TextSelectionColors {
+    fn default() -> Self {
+        let th = theme();
+        Self {
+            handle: th.colors.primary,
+            background: th.colors.primary.with_alpha_f32(0.4),
+        }
+    }
+}
+
+pub fn with_text_selection_colors<R>(colors: TextSelectionColors, f: impl FnOnce() -> R) -> R {
+    with_locals_frame(|| {
+        set_local_boxed(TypeId::of::<TextSelectionColors>(), Box::new(colors));
+        f()
+    })
+}
+
+pub fn text_selection_colors() -> TextSelectionColors {
+    let value = get_local::<TextSelectionColors>().unwrap_or_default();
+    record_local(LocalId::TextSelectionColors, &value, |v| {
+        fingerprint_color(&v.handle) ^ fingerprint_color(&v.background).rotate_left(17)
+    });
+    value
+}
+
+/// Per-subtree ripple configuration (Compose `LocalRippleConfiguration`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RippleConfiguration {
+    pub color: Option<Color>,
+    pub ripple_alpha: Option<f32>,
+    pub enabled: bool,
+}
+
+impl RippleConfiguration {
+    pub fn new() -> Self {
+        Self {
+            color: None,
+            ripple_alpha: None,
+            enabled: true,
+        }
+    }
+}
+
+pub fn with_ripple_configuration<R>(config: RippleConfiguration, f: impl FnOnce() -> R) -> R {
+    with_locals_frame(|| {
+        set_local_boxed(TypeId::of::<RippleConfiguration>(), Box::new(config));
+        f()
+    })
+}
+
+pub fn ripple_configuration() -> RippleConfiguration {
+    let value = get_local::<RippleConfiguration>().unwrap_or(RippleConfiguration {
+        color: None,
+        ripple_alpha: None,
+        enabled: true,
+    });
+    record_local(LocalId::RippleConfiguration, &value, |v| {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        format!("{v:?}").hash(&mut hasher);
+        hasher.finish()
+    });
+    value
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1533,6 +1666,20 @@ pub(crate) fn local_fingerprint(id: usize) -> u64 {
                 .map(|value| value.0.0)
                 .unwrap_or(0.0),
         ),
+        id if id == LocalId::RippleConfiguration.index() => {
+            let v = get_local::<RippleConfiguration>().unwrap_or(RippleConfiguration {
+                color: None,
+                ripple_alpha: None,
+                enabled: true,
+            });
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            format!("{v:?}").hash(&mut hasher);
+            hasher.finish()
+        }
+        id if id == LocalId::TextSelectionColors.index() => {
+            let v = get_local::<TextSelectionColors>().unwrap_or_default();
+            fingerprint_color(&v.handle) ^ fingerprint_color(&v.background).rotate_left(17)
+        }
         id if id == LocalId::Indication.index() => fingerprint_indication(&raw_local_indication()),
         id if id == LocalId::InputMode.index() => {
             fingerprint_input_mode(crate::input::input_mode())

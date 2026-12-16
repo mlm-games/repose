@@ -175,6 +175,22 @@ pub(crate) fn with_button_semantics(m: Modifier, enabled: bool) -> Modifier {
     })
 }
 
+/// Reserve the Compose minimum interactive size around `inner`, centering
+/// components whose visual box is smaller than the touch target. Reads
+/// `LocalMinimumInteractiveComponentSize`; a zero size disables the reserve.
+pub(crate) fn min_interactive_wrap(inner: View) -> View {
+    let local = repose_core::locals::minimum_interactive_component_size().0;
+    if local.width.0 <= 0.0 && local.height.0 <= 0.0 {
+        return inner;
+    }
+    Box(Modifier::new()
+        .min_width(local.width)
+        .min_height(local.height)
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::CENTER))
+    .child(inner)
+}
+
 /// Compose IconButton/FAB/Surface provide `LocalContentColor` *before* content
 /// composes. Repose `Text`/`Icon` bake color at construction, so an eager `View`
 /// passed into IconButton never sees `with_content_color`.

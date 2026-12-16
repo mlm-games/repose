@@ -1576,8 +1576,8 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
 
 pub(crate) fn get(id: MaterialString) -> String {
     let tag = locale();
-    localized(tag.language(), id)
-        .or_else(|| localized(tag.as_str(), id))
+    localized(tag.as_str(), id)
+        .or_else(|| localized(tag.language(), id))
         .or_else(|| localized("en", id))
         .map(str::to_string)
         .unwrap_or_default()

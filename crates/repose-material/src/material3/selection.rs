@@ -75,32 +75,81 @@ pub fn CheckboxIndicator(checked: bool, config: CheckboxConfig) -> View {
     checkbox(TriState::from(checked), None, config)
 }
 
-fn check_segment(
-    a: (f32, f32),
-    b: (f32, f32),
-    extend_a: bool,
-    extend_b: bool,
-    color: Color,
-) -> View {
+fn check_stroke_half_dp() -> f32 {
+    let px_per_dp = Dp(1.0).to_px().0.max(0.001);
+    let stroke_px = (Dp(2.0).to_px().0.floor()).max(1.0);
+    (stroke_px / (2.0 * px_per_dp)).max(0.5 / px_per_dp)
+}
+
+fn check_unit(a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
     let dx = b.0 - a.0;
     let dy = b.1 - a.1;
-    let len = dx.hypot(dy).max(0.001);
-    let (ux, uy) = (dx / len, dy / len);
-    let half = (Dp(2.0).to_px().0.floor() / (2.0 * Dp(1.0).to_px().0)).max(0.0);
-    let ea = if extend_a { half } else { 0.0 };
-    let eb = if extend_b { half } else { 0.0 };
-    let a2 = (a.0 - ux * ea, a.1 - uy * ea);
-    let b2 = (b.0 + ux * eb, b.1 + uy * eb);
-    let (nx, ny) = (-uy * half, ux * half);
-    let path = ShapePath::new()
-        .move_to(Dp(a2.0 + nx), Dp(a2.1 + ny))
-        .line_to(Dp(b2.0 + nx), Dp(b2.1 + ny))
-        .line_to(Dp(b2.0 - nx), Dp(b2.1 - ny))
-        .line_to(Dp(a2.0 - nx), Dp(a2.1 - ny))
-        .close();
-    Box(Modifier::new()
-        .size(CheckboxDefaults::BOX_SIZE, CheckboxDefaults::BOX_SIZE)
-        .background_shape_color(color, Shape::path(path)))
+    let len = dx.hypot(dy);
+    if len < 1e-4 {
+        (1.0, 0.0)
+    } else {
+        (dx / len, dy / len)
+    }
+}
+
+fn check_path_from_points(points: &[(f32, f32)]) -> ShapePath {
+    let mut path = ShapePath::new();
+    for (i, (x, y)) in points.iter().enumerate() {
+        if i == 0 {
+            path = path.move_to(Dp(*x), Dp(*y));
+        } else {
+            path = path.line_to(Dp(*x), Dp(*y));
+        }
+    }
+    path.close()
+}
+
+fn check_stroke_path(a: (f32, f32), b: (f32, f32), c: Option<(f32, f32)>, half: f32) -> ShapePath {
+    let u1 = check_unit(a, b);
+    let n1 = (-u1.1 * half, u1.0 * half);
+    let Some(c) = c else {
+        let start = (a.0 - u1.0 * half, a.1 - u1.1 * half);
+        let end = (b.0 + u1.0 * half, b.1 + u1.1 * half);
+        let pts = [
+            (start.0 + n1.0, start.1 + n1.1),
+            (end.0 + n1.0, end.1 + n1.1),
+            (end.0 - n1.0, end.1 - n1.1),
+            (start.0 - n1.0, start.1 - n1.1),
+        ];
+        return check_path_from_points(&pts);
+    };
+    let u2 = check_unit(b, c);
+    let n2 = (-u2.1 * half, u2.0 * half);
+    let miter = |n_a: (f32, f32), n_b: (f32, f32)| -> (f32, f32) {
+        let denom = u1.0 * u2.1 - u1.1 * u2.0;
+        if denom.abs() < 1e-5 {
+            return (b.0 + n_b.0, b.1 + n_b.1);
+        }
+        let diff = (n_b.0 - n_a.0, n_b.1 - n_a.1);
+        let t = (diff.0 * u2.1 - diff.1 * u2.0) / denom;
+        let mut p = (b.0 + n_a.0 + t * u1.0, b.1 + n_a.1 + t * u1.1);
+        let max_miter = 2.0 * half;
+        let vx = p.0 - b.0;
+        let vy = p.1 - b.1;
+        let len = vx.hypot(vy);
+        if len > max_miter {
+            p = (b.0 + vx / len * max_miter, b.1 + vy / len * max_miter);
+        }
+        p
+    };
+    let left = miter(n1, n2);
+    let right = miter((-n1.0, -n1.1), (-n2.0, -n2.1));
+    let start = (a.0 - u1.0 * half, a.1 - u1.1 * half);
+    let end = (c.0 + u2.0 * half, c.1 + u2.1 * half);
+    let pts = [
+        (start.0 + n1.0, start.1 + n1.1),
+        left,
+        (end.0 + n2.0, end.1 + n2.1),
+        (end.0 - n2.0, end.1 - n2.1),
+        right,
+        (start.0 - n1.0, start.1 - n1.1),
+    ];
+    check_path_from_points(&pts)
 }
 
 fn checkbox_check(fraction: f32, gravitation: f32, color: Color) -> View {
@@ -116,19 +165,24 @@ fn checkbox_check(fraction: f32, gravitation: f32, color: Color) -> View {
     let l2 = ((p2.0 - p1.0).powi(2) + (p2.1 - p1.1).powi(2)).sqrt();
     let total = (l1 + l2).max(0.001);
     let drawn = fraction.clamp(0.0, 1.0) * total;
-    let mut children: Vec<View> = Vec::new();
-    if drawn > 0.001 {
-        let d1 = drawn.min(l1);
-        let t1 = d1 / l1;
+    let half = check_stroke_half_dp();
+    let path = if drawn <= 0.001 {
+        None
+    } else if drawn <= l1 {
+        let t1 = drawn / l1.max(0.001);
         let mid = (p0.0 + (p1.0 - p0.0) * t1, p0.1 + (p1.1 - p0.1) * t1);
-        children.push(check_segment(p0, mid, true, true, color));
-        if drawn > l1 {
-            let t2 = ((drawn - l1) / l2).clamp(0.0, 1.0);
-            let end = (p1.0 + (p2.0 - p1.0) * t2, p1.1 + (p2.1 - p1.1) * t2);
-            children.push(check_segment(p1, end, false, true, color));
-        }
+        Some(check_stroke_path(p0, mid, None, half))
+    } else {
+        let t2 = ((drawn - l1) / l2.max(0.001)).clamp(0.0, 1.0);
+        let end = (p1.0 + (p2.0 - p1.0) * t2, p1.1 + (p2.1 - p1.1) * t2);
+        Some(check_stroke_path(p0, p1, Some(end), half))
+    };
+    match path {
+        Some(path) => Box(Modifier::new()
+            .size(Dp(size), Dp(size))
+            .background_shape_color(color, Shape::path(path))),
+        None => repose_ui::ZStack(Modifier::new().size(Dp(size), Dp(size))),
     }
-    repose_ui::ZStack(Modifier::new().size(Dp(size), Dp(size))).with_children(children)
 }
 
 fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxConfig) -> View {

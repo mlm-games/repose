@@ -1773,12 +1773,17 @@ impl LayoutEngine {
         // The repaint-boundary cache path registers every hit with a source for
         // focus dispatch; do the same here for sources on nodes without a hit.
         if let Some(ref src) = indication_source {
-            let msrc = src.to_mutable();
-            let was = src.collect_is_focused();
-            if is_focused && !was {
-                msrc.emit(Interaction::Focus);
-            } else if !is_focused && was {
-                msrc.emit(Interaction::Unfocus);
+            // Only the node that owns focus may emit Focus/Unfocus: children
+            // sharing the same source during one paint pass would otherwise
+            // clear the focus that the owning host just established.
+            if owns_hit {
+                let msrc = src.to_mutable();
+                let was = src.collect_is_focused();
+                if is_focused && !was {
+                    msrc.emit(Interaction::Focus);
+                } else if !is_focused && was {
+                    msrc.emit(Interaction::Unfocus);
+                }
             }
             self.focus_interaction_sources.insert(view_id, src.clone());
         }

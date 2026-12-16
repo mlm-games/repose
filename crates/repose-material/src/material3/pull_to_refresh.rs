@@ -4,7 +4,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use web_time::Duration;
 
-use repose_core::animation::{AnimationSpec, Easing, RepeatableSpec};
 use repose_core::*;
 use repose_ui::{Box, ViewExt, anim::animate_f32_from};
 
@@ -15,7 +14,7 @@ use super::*;
 pub struct PullToRefreshConfig {
     pub modifier: Modifier,
     pub indicator_color: Color,
-    pub threshold: f32,
+    pub threshold: Dp,
     pub content_alignment: AlignItems,
 }
 
@@ -24,7 +23,7 @@ impl Default for PullToRefreshConfig {
         Self {
             modifier: Modifier::new(),
             indicator_color: PullToRefreshDefaults::indicator_color(),
-            threshold: PullToRefreshDefaults::THRESHOLD.to_px().0,
+            threshold: PullToRefreshDefaults::THRESHOLD,
             content_alignment: AlignItems::FLEX_START,
         }
     }
@@ -131,7 +130,10 @@ pub fn PullToRefresh(
 ) -> View {
     let pull = state.pull_offset();
     let refreshing = state.is_refreshing();
-    let threshold = state.threshold.get();
+    let threshold = config.threshold.to_px().0;
+    if (state.threshold.get() - threshold).abs() > 1e-3 {
+        state.threshold.set(threshold);
+    }
     if state.triggered.get() && !refreshing && pull * 0.5 < threshold {
         state.triggered.set(false);
     }
@@ -143,8 +145,11 @@ pub fn PullToRefresh(
     } else {
         0.0
     };
-    let distance_fraction =
-        animate_f32_from(state.key("fraction"), 0.0, raw_frac, theme().motion.color);
+    let distance_fraction = if pull > 0.0 {
+        raw_frac
+    } else {
+        animate_f32_from(state.key("fraction"), 0.0, raw_frac, theme().motion.color)
+    };
     let adjusted_percent = (distance_fraction.min(1.0) - 0.4).max(0.0) * 5.0 / 3.0;
     let overshoot_percent = (distance_fraction - 1.0).max(0.0);
     let linear_tension = overshoot_percent.min(2.0);
@@ -161,13 +166,7 @@ pub fn PullToRefresh(
     let spinner_rotation_rad = rotation_turns * std::f32::consts::TAU;
     let comp_scale = adjusted_percent.min(1.0);
     let rotation = if refreshing {
-        animate_f32_from(
-            state.key("spin"),
-            0.0,
-            std::f32::consts::TAU,
-            AnimationSpec::tween(Duration::from_millis(1000), Easing::Linear)
-                .repeated(RepeatableSpec::infinite()),
-        )
+        0.0
     } else {
         spinner_rotation_rad
     };
@@ -176,7 +175,11 @@ pub fn PullToRefresh(
     } else {
         0.3
     };
-    let alpha = animate_f32_from(state.key("alpha"), 0.3, alpha_target, theme().motion.color);
+    let alpha = if refreshing || distance_fraction >= 1.0 {
+        1.0
+    } else {
+        animate_f32_from(state.key("alpha"), 0.3, alpha_target, theme().motion.color)
+    };
 
     let glyph: View = if refreshing {
         CircularProgressIndicator(
@@ -192,7 +195,7 @@ pub fn PullToRefresh(
         )
     } else {
         let arrow_color = config.indicator_color.with_alpha_f32(alpha);
-        let sweep_frac = (0.75 * comp_scale).clamp(0.15, 0.75);
+        let sweep_frac = (0.75 * comp_scale).clamp(0.0, 0.75);
         Box(Modifier::new()
             .size(Dp(24.0), Dp(24.0))
             .rotate(rotation)
@@ -267,9 +270,8 @@ pub fn PullToRefresh(
                     dragged: lift,
                     disabled: Dp::ZERO,
                 })
-                .content_alignment(Alignment::Center)
-                .alpha(alpha))
-            .child(glyph),
+                .content_alignment(Alignment::Center))
+            .child(Box(Modifier::new().alpha(alpha)).child(glyph)),
         )
     } else {
         Box(Modifier::new())
@@ -306,6 +308,13 @@ pub fn PullToRefresh(
 
     Box(modifier
         .align_items(config.content_alignment)
+        .clip_rect(
+            Dp(-100_000.0),
+            Dp(0.0),
+            Dp(100_000.0),
+            Dp(100_000.0),
+            ClipOp::Intersect,
+        )
         .on_pointer_move(on_move)
         .on_pointer_up(on_up))
     .child((content, indicator))

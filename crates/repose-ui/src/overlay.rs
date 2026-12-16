@@ -338,6 +338,7 @@ pub struct SnackbarAction {
 pub struct SnackbarRequest {
     pub message: String,
     pub action: Option<SnackbarAction>,
+    /// Auto-dismiss delay in ms; `0` keeps the snackbar up indefinitely.
     pub duration_ms: u32,
     pub on_finished: Option<Rc<dyn Fn()>>,
     /// Called on every frame with whether the snackbar is in its
@@ -353,7 +354,7 @@ struct SnackbarState {
 /// Lifecycle phase of the visible snackbar. Both phases carry the `Instant`
 /// at which the snackbar leaves the phase (dismiss start, then removal).
 enum SnackbarPhase {
-    Showing { deadline: Instant },
+    Showing { deadline: Option<Instant> },
     Dismissing { deadline: Instant },
 }
 
@@ -369,11 +370,10 @@ struct ActiveSnackbar {
 }
 
 impl ActiveSnackbar {
-    fn deadline(&self) -> Instant {
+    fn deadline(&self) -> Option<Instant> {
         match self.phase {
-            SnackbarPhase::Showing { deadline } | SnackbarPhase::Dismissing { deadline } => {
-                deadline
-            }
+            SnackbarPhase::Showing { deadline } => deadline,
+            SnackbarPhase::Dismissing { deadline } => Some(deadline),
         }
     }
 
@@ -451,7 +451,7 @@ impl SnackbarController {
                     .borrow()
                     .active
                     .as_ref()
-                    .map(ActiveSnackbar::deadline)
+                    .and_then(ActiveSnackbar::deadline)
             })
             .min()
     }
@@ -471,7 +471,9 @@ impl SnackbarController {
             let mut state = self.inner.state.borrow_mut();
             if let Some(active) = state.active.as_mut() {
                 match active.phase {
-                    SnackbarPhase::Showing { deadline } if now >= deadline => {
+                    SnackbarPhase::Showing {
+                        deadline: Some(deadline),
+                    } if now >= deadline => {
                         active.start_dismiss(now);
                     }
                     SnackbarPhase::Dismissing { deadline } if now >= deadline => {
@@ -546,7 +548,11 @@ impl SnackbarController {
             label: a.label,
         });
         let guard = OverlayGuard::show(&self.inner.overlay, wrapped_builder, 900.0, true);
-        let deadline = Instant::now() + Duration::from_millis(u64::from(req.duration_ms.max(1)));
+        let deadline = if req.duration_ms == 0 {
+            None
+        } else {
+            Some(Instant::now() + Duration::from_millis(u64::from(req.duration_ms)))
+        };
         let on_finished = req.on_finished.clone();
         self.inner.state.borrow_mut().active = Some(ActiveSnackbar {
             guard,

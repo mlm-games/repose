@@ -3031,8 +3031,13 @@ fn loading_morph_sample(pairs: &[(CubicBez, CubicBez)], morph: f32) -> Vec<(f32,
 pub struct LoadingIndicatorConfig {
     pub modifier: Modifier,
     pub color: Color,
-    pub dot_count: usize,
     pub diameter: Dp,
+    /// Optional custom outline polygons (unit-radius coordinates) used for
+    /// determinate morphing or the indeterminate cycle.
+    pub polygons: Option<Vec<Vec<(f32, f32)>>>,
+    /// Filled container behind the indicator (`ContainedLoadingIndicator`).
+    pub container_color: Option<Color>,
+    pub container_shape_radius: Dp,
 }
 
 impl Default for LoadingIndicatorConfig {
@@ -3040,8 +3045,10 @@ impl Default for LoadingIndicatorConfig {
         Self {
             modifier: Modifier::new(),
             color: ProgressIndicatorDefaults::circular_color(),
-            dot_count: 5,
             diameter: ProgressIndicatorDefaults::LOADING_INDICATOR_SIZE,
+            polygons: None,
+            container_color: None,
+            container_shape_radius: Dp(24.0),
         }
     }
 }
@@ -3105,9 +3112,34 @@ pub fn LoadingIndicator(progress: Option<f32>, config: LoadingIndicatorConfig) -
         format!("{identity}:loading-match:{start_shape:?}:{end_shape:?}"),
         || loading_morph_match(start_shape, end_shape),
     );
+    let custom_morph_points: Option<Vec<(f32, f32)>> =
+        config.polygons.as_ref().and_then(|shapes| {
+            if shapes.is_empty() {
+                return None;
+            }
+            let sample = |shape: &Vec<(f32, f32)>, angle: f32| -> f32 {
+                loading_polygon_radius(shape, angle).max(0.0)
+            };
+            let a = &shapes[0];
+            let b = &shapes[shapes.len() - 1];
+            let mut pts = Vec::with_capacity(LOADING_SAMPLES);
+            for i in 0..LOADING_SAMPLES {
+                let angle = i as f32 * std::f32::consts::TAU / LOADING_SAMPLES as f32;
+                let ra = sample(a, angle);
+                let rb = sample(b, angle);
+                let r = ra + (rb - ra) * morph;
+                pts.push((r * angle.cos(), r * angle.sin()));
+            }
+            Some(pts)
+        });
     let color = config.color;
-    Box(Modifier::new()
-        .size(config.diameter, config.diameter)
+    let container_bg = config.container_color;
+    let container_radius = config.container_shape_radius;
+    let mut box_mod = Modifier::new().size(config.diameter, config.diameter);
+    if let Some(bg) = container_bg {
+        box_mod = box_mod.background(bg).clip_rounded(container_radius);
+    }
+    Box(box_mod
         .then(config.modifier)
         .semantics(Semantics {
             role: Role::ProgressBar,
@@ -3121,7 +3153,9 @@ pub fn LoadingIndicator(progress: Option<f32>, config: LoadingIndicatorConfig) -
             ..Default::default()
         })
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
-            let morph_points = loading_morph_sample(&matched_pairs.borrow(), morph);
+            let morph_points = custom_morph_points
+                .clone()
+                .unwrap_or_else(|| loading_morph_sample(&matched_pairs.borrow(), morph));
             let max_radius = morph_points
                 .iter()
                 .map(|p| (p.0 * p.0 + p.1 * p.1).sqrt())
@@ -3181,6 +3215,25 @@ pub fn LoadingIndicator(progress: Option<f32>, config: LoadingIndicatorConfig) -
         }))
 }
 
+/// M3 Expressive contained loading indicator: the morphing indicator inside
+/// a filled container shape.
+pub fn ContainedLoadingIndicator(
+    progress: Option<f32>,
+    mut config: LoadingIndicatorConfig,
+) -> View {
+    let th = theme();
+    if config.container_color.is_none() {
+        config.container_color = Some(th.secondary_container);
+    }
+    if config.color == ProgressIndicatorDefaults::circular_color() {
+        config.color = th.on_secondary_container;
+    }
+    if config.container_shape_radius == Dp(24.0) {
+        config.container_shape_radius = config.diameter * 0.5;
+    }
+    LoadingIndicator(progress, config)
+}
+
 #[derive(Clone, Debug)]
 pub struct WavyProgressIndicatorConfig {
     pub modifier: Modifier,
@@ -3188,6 +3241,10 @@ pub struct WavyProgressIndicatorConfig {
     pub track_color: Color,
     pub amplitude: Dp,
     pub wavelength: Dp,
+    /// Space between the active/track bar and the trailing stop indicator.
+    pub gap_size: Dp,
+    /// Draw the M3 stop indicator dot at the trailing end of determinate bars.
+    pub stop_indicator: bool,
 }
 
 impl Default for WavyProgressIndicatorConfig {
@@ -3198,6 +3255,8 @@ impl Default for WavyProgressIndicatorConfig {
             track_color: ProgressIndicatorDefaults::circular_track_color(),
             amplitude: Dp(3.0),
             wavelength: Dp(40.0),
+            gap_size: Dp(4.0),
+            stop_indicator: true,
         }
     }
 }
@@ -3219,10 +3278,24 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
             0.0
         }
     });
+    // Compose flattens the wave near empty/full progress so the stop dot and
+    // the ends read as a straight line.
+    let amp_target = match shown {
+        Some(v) if v <= 0.1 || v >= 0.95 => 0.0,
+        _ => 1.0,
+    };
+    let amp_scale = animate_f32(
+        format!("{identity}:wavy-amp"),
+        amp_target,
+        theme().motion.default_effects,
+    );
     let color = config.color;
     let track = config.track_color;
-    let amp = config.amplitude.to_px().0.max(0.0);
+    let amp = config.amplitude.to_px().0.max(0.0) * amp_scale;
     let wave = config.wavelength.to_px().0.max(8.0);
+    let gap_px = config.gap_size.to_px().0.max(0.0);
+    let stop_dot = config.stop_indicator;
+    let rtl = repose_core::locals::text_direction() == repose_core::locals::TextDirection::Rtl;
     Box(Modifier::new()
         .width(Dp(240.0))
         .height(config.amplitude * 2.0 + Dp(4.0))
@@ -3251,32 +3324,71 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
                     ((c.3 as f32) * alpha).clamp(0.0, 255.0) as u8,
                 ))
             };
-            let track_path = ShapePath::new()
-                .move_to(Dp(stroke_px * 0.5 / density), Dp(cy_dp))
-                .line_to(Dp((rect.w - stroke_px * 0.5).max(0.0) / density), Dp(cy_dp));
-            scene.nodes.push(SceneNode::ShapeBorder {
-                rect,
-                resolved: ResolvedShape::Path {
-                    path: Arc::new(track_path),
-                    offset: (Px(rect.x), Px(rect.y)),
-                },
-                brush: paint(track),
-                width: Px(stroke_px),
-            });
             let inset_w = (rect.w - stroke_px).max(0.0);
-            let active_w = match shown {
-                Some(p) => inset_w * p,
-                None => inset_w,
+            let stop_size = Dp(4.0).to_px().0;
+            let reserve_stop = if stop_dot && shown.is_some() {
+                stop_size + gap_px
+            } else {
+                0.0
             };
-            if active_w > 0.5 {
-                let segments = 48usize;
+            let bar_w = (inset_w - reserve_stop).max(0.0);
+            let mut push_line = |scene: &mut Scene, path: ShapePath, brush: Brush| {
+                scene.nodes.push(SceneNode::ShapeBorder {
+                    rect,
+                    resolved: ResolvedShape::Path {
+                        path: Arc::new(path),
+                        offset: (Px(rect.x), Px(rect.y)),
+                    },
+                    brush,
+                    width: Px(stroke_px),
+                });
+            };
+            let line_x = |local_x: f32| -> f32 { if rtl { inset_w - local_x } else { local_x } };
+            let track_path = if bar_w > 0.5 {
+                let x0 = stroke_px * 0.5;
+                let x1 = x0 + bar_w;
+                Some(
+                    ShapePath::new()
+                        .move_to(Dp(line_x(x0) / density), Dp(cy_dp))
+                        .line_to(Dp(line_x(x1) / density), Dp(cy_dp)),
+                )
+            } else {
+                None
+            };
+            if let Some(path) = track_path {
+                push_line(scene, path, paint(track));
+            }
+            if stop_dot && shown.is_some() && inset_w >= stop_size {
+                let cx = if rtl {
+                    stroke_px * 0.5 + stop_size * 0.5
+                } else {
+                    inset_w + stroke_px * 0.5 - stop_size * 0.5
+                };
+                scene.nodes.push(SceneNode::Ellipse {
+                    rect: Rect {
+                        x: rect.x + cx - stop_size * 0.5,
+                        y: rect.y + rect.h * 0.5 - stop_size * 0.5,
+                        w: stop_size,
+                        h: stop_size,
+                    },
+                    brush: paint(track),
+                });
+            }
+            if bar_w <= 0.5 {
+                return;
+            }
+            let mut draw_wave = |scene: &mut Scene, start_px: f32, len_px: f32, phase: f32| {
+                if len_px <= 0.5 {
+                    return;
+                }
+                let segments = ((len_px / wave * 12.0).ceil() as usize).clamp(16, 160);
                 let mut wave_path = ShapePath::new();
                 for i in 0..=segments {
-                    let x_px = active_w * i as f32 / segments as f32;
-                    let y_px =
-                        amp * (((x_px / wave - t).rem_euclid(1.0)) * std::f32::consts::TAU).sin();
+                    let x_px = start_px + len_px * i as f32 / segments as f32;
+                    let y_px = amp
+                        * (((x_px / wave - phase).rem_euclid(1.0)) * std::f32::consts::TAU).sin();
                     let point = (
-                        Dp((stroke_px * 0.5 + x_px) / density),
+                        Dp(line_x(stroke_px * 0.5 + x_px) / density),
                         Dp(cy_dp + y_px / density),
                     );
                     wave_path = if i == 0 {
@@ -3285,15 +3397,28 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
                         wave_path.line_to(point.0, point.1)
                     };
                 }
-                scene.nodes.push(SceneNode::ShapeBorder {
-                    rect,
-                    resolved: ResolvedShape::Path {
-                        path: Arc::new(wave_path),
-                        offset: (Px(rect.x), Px(rect.y)),
-                    },
-                    brush: paint(color),
-                    width: Px(stroke_px),
-                });
+                push_line(scene, wave_path, paint(color));
+            };
+            match shown {
+                Some(p) => {
+                    let active_w = bar_w * p;
+                    draw_wave(scene, 0.0, active_w, t);
+                }
+                None => {
+                    // Compose's indeterminate linear indicator sweeps two
+                    // segments of ~30% width across the bar on a loop.
+                    let seg_len = bar_w * 0.32;
+                    let travel = bar_w + seg_len;
+                    let first = (t * 1.6).fract() * travel - seg_len;
+                    let second = ((t * 1.6 + 0.5).fract()) * travel - seg_len;
+                    for start in [first, second] {
+                        let s = start.max(0.0);
+                        let e = (start + seg_len).min(bar_w);
+                        if e > s {
+                            draw_wave(scene, s, e - s, t);
+                        }
+                    }
+                }
             }
         }))
 }

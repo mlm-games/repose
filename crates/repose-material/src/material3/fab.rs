@@ -99,7 +99,9 @@ fn fab_impl(icon: View, on_click: impl Fn() + 'static, config: FABConfig) -> Vie
     m = apply_m3_clickable(m, &source, content_color, is_enabled, on_click);
     m = with_button_semantics(m, is_enabled);
 
-    Box(m).child(super::util::icon_content_with_color(content_color, icon))
+    super::util::min_interactive_wrap(
+        Box(m).child(super::util::icon_content_with_color(content_color, icon)),
+    )
 }
 
 /// M3 Floating Action Button (regular, 56dp).

@@ -58,7 +58,18 @@ enum IndicatorWidth {
 }
 
 fn content_width_px(label: &str, style_px: f32, has_icon: bool) -> f32 {
-    let metrics = measure_text(label, style_px, TextMeasureConfig::default());
+    let ambient = repose_core::locals::text_style();
+    let cfg = TextMeasureConfig {
+        font_family: repose_core::locals::font_family_default().or(Some("sans-serif")),
+        font_weight: ambient.as_ref().and_then(|s| s.font_weight).unwrap_or(400),
+        font_style: ambient.as_ref().and_then(|s| s.font_style).unwrap_or(0),
+        letter_spacing: ambient
+            .as_ref()
+            .map(|s| s.letter_spacing.to_px().0)
+            .unwrap_or(0.0),
+        ..Default::default()
+    };
+    let metrics = measure_text(label, style_px, cfg);
     let text = metrics.content_width();
     let icon = if has_icon { Dp(24.0).to_px().0 } else { 0.0 };
     text.max(icon).max(Dp(24.0).to_px().0)
@@ -237,7 +248,21 @@ fn fixed_tab_row(
     let widths: Vec<Mutable<f32>> = (0..tabs.len())
         .map(|i| remember_mutable_with_key(format!("tab_w_{}_{}", id, i), || 0.0f32))
         .collect();
-    let cells: Vec<f32> = widths.iter().map(|w| *w.get()).collect();
+    let fallback_cell = (repose_core::locals::get_window_container_width().to_px().0
+        / (content_widths.len().max(1) as f32))
+        .max(1.0);
+    let cells: Vec<f32> = widths
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let v = *w.get();
+            if v > 0.5 {
+                v
+            } else {
+                fallback_cell.max(content_widths.get(i).copied().unwrap_or(0.0))
+            }
+        })
+        .collect();
     let (left, width) = indicator_geometry(&cells, &content_widths, selected_index, mode);
 
     let mut children: Vec<View> = tabs
@@ -363,7 +388,19 @@ pub fn ScrollableTabRow(
     let widths: Vec<Mutable<f32>> = (0..tabs.len())
         .map(|i| remember_mutable_with_key(format!("stab_w_{}_{}", id, i), || 0.0f32))
         .collect();
-    let cells: Vec<f32> = widths.iter().map(|w| *w.get()).collect();
+    let min_tab_px = config.min_tab_width.to_px().0.max(1.0);
+    let cells: Vec<f32> = widths
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let v = *w.get();
+            if v > 0.5 {
+                v
+            } else {
+                min_tab_px.max(content_widths.get(i).copied().unwrap_or(0.0))
+            }
+        })
+        .collect();
     let (left, width) = indicator_geometry(
         &cells,
         &content_widths,

@@ -643,6 +643,32 @@ impl InteractionSource {
         }
         best.map(|(_, kind)| kind)
     }
+
+    pub fn collect_latest_filtered(
+        &self,
+        allow: impl Fn(ActiveInteraction) -> bool,
+    ) -> Option<ActiveInteraction> {
+        let s = self.state.borrow();
+        let mut best: Option<(u64, ActiveInteraction)> = None;
+        let mut consider = |seq: u64, kind: ActiveInteraction| {
+            if best.is_none_or(|(best_seq, _)| seq >= best_seq) {
+                best = Some((seq, kind));
+            }
+        };
+        if s.hovered && allow(ActiveInteraction::Hover) {
+            consider(s.hover_seq, ActiveInteraction::Hover);
+        }
+        if s.focused && allow(ActiveInteraction::Focus) {
+            consider(s.focus_seq, ActiveInteraction::Focus);
+        }
+        if !s.active_presses.is_empty() && allow(ActiveInteraction::Press) {
+            consider(s.press_seq, ActiveInteraction::Press);
+        }
+        if s.dragged > 0 && allow(ActiveInteraction::Drag) {
+            consider(s.drag_seq, ActiveInteraction::Drag);
+        }
+        best.map(|(_, kind)| kind)
+    }
     pub fn collect_last_press_position(&self) -> Option<Vec2> {
         self.state.borrow().last_press_position
     }

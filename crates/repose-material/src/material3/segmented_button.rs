@@ -113,147 +113,154 @@ pub fn SegmentedButton(
     };
 
     // Outer border wraps the entire group. Internal dividers are inside each segment Row.
-    Row(Modifier::new()
-        .height(config.height)
-        .border(Dp(1.0), border_color, shape_r)
-        .then(config.modifier))
-    .child(
-        segments
-            .into_iter()
-            .enumerate()
-            .map(|(i, seg)| {
-                let is_selected = selected.contains(&i);
-                let is_enabled = seg.enabled;
+    super::util::min_interactive_wrap(
+        Row(Modifier::new()
+            .height(config.height)
+            .border(Dp(1.0), border_color, shape_r)
+            .then(config.modifier))
+        .child(
+            segments
+                .into_iter()
+                .enumerate()
+                .map(|(i, seg)| {
+                    let is_selected = selected.contains(&i);
+                    let is_enabled = seg.enabled;
 
-                let bg = if is_selected {
-                    if is_enabled {
-                        config.selected_container_color
+                    let bg = if is_selected {
+                        if is_enabled {
+                            config.selected_container_color
+                        } else {
+                            th.on_surface.with_alpha_f32(0.12)
+                        }
                     } else {
-                        th.on_surface.with_alpha_f32(0.12)
-                    }
-                } else {
-                    Color::TRANSPARENT
-                };
-                let fg = if !is_enabled {
-                    th.on_surface.with_alpha_f32(0.38)
-                } else if is_selected {
-                    config.selected_content_color
-                } else {
-                    config.unselected_content_color
-                };
-
-                let cb = seg.on_click.clone();
-                let radii = segment_radii(i);
-                let seg_source: Rc<MutableInteractionSource> = seg
-                    .interaction_source
-                    .clone()
-                    .map(Rc::new)
-                    .unwrap_or_else(|| remember(MutableInteractionSource::new));
-
-                let state_colors = config.state_colors;
-                let content_modifier = Modifier::new()
-                    .min_width(Dp(58.0))
-                    .flex_basis(Dp::ZERO)
-                    .flex_grow(1.0)
-                    .fill_max_height()
-                    .clip_rounded_radii(radii)
-                    .background(bg)
-                    .state_colors(state_colors)
-                    .align_items(AlignItems::CENTER)
-                    .justify_content(JustifyContent::CENTER)
-                    .padding_values(config.content_padding);
-
-                let content_modifier =
-                    apply_m3_clickable(content_modifier, &seg_source, fg, is_enabled, move || cb());
-
-                let check_view = Box(Modifier::new()
-                    .size(Dp(18.0), Dp(18.0))
-                    .content_alignment(Alignment::Center))
-                .child(
-                    Icon(Symbol::new("check", '\u{E5CA}'))
-                        .size(Sp(18.0))
-                        .color(fg),
-                );
-                let (icon_view, label_offset_dp) = match seg.icon.clone() {
-                    Some(custom) => {
-                        let fade_in = animate_f32(
-                            format!("segx:{_id}:{i}:in"),
-                            if is_selected { 1.0 } else { 0.0 },
-                            th.motion.default_effects,
-                        );
-                        let fade_out = animate_f32(
-                            format!("segx:{_id}:{i}:out"),
-                            if is_selected { 0.0 } else { 1.0 },
-                            th.motion.default_effects,
-                        );
-                        (
-                            ZStack(Modifier::new()).child((
-                                Box(Modifier::new().alpha(fade_out).hit_passthrough())
-                                    .child(tint_content(custom, fg)),
-                                Box(Modifier::new().alpha(fade_in)).child(check_view),
-                            )),
-                            0.0,
-                        )
-                    }
-                    None => {
-                        let progress = animate_f32(
-                            format!("segoff:{_id}:{i}"),
-                            if is_selected { 1.0 } else { 0.0 },
-                            th.motion.fast_spatial,
-                        );
-                        let av = AnimatedVisibility(
-                            is_selected,
-                            check_view,
-                            AnimatedVisibilityConfig {
-                                key: format!("segv:{_id}:{i}"),
-                                enter: fadeIn(th.motion.default_effects)
-                                    + EnterTransition::ScaleIn {
-                                        initial: 0.0,
-                                        origin_x: 0.0,
-                                        origin_y: 1.0,
-                                        spec: Some(th.motion.fast_spatial),
-                                    },
-                                exit: ExitTransition::None,
-                                ..Default::default()
-                            },
-                        );
-                        (
-                            Box(Modifier::new()
-                                .width(Dp(18.0))
-                                .content_alignment(Alignment::Center))
-                            .child(av),
-                            -13.0 * (1.0 - progress),
-                        )
-                    }
-                };
-                let label_offset_px = {
-                    let v = Dp(label_offset_dp.abs()).to_px().0 * label_offset_dp.signum();
-                    if rtl { -v } else { v }
-                };
-                Row(Modifier::new().flex_grow(1.0).fill_max_height()).child((
-                    Row(content_modifier).child((
-                        icon_view,
-                        Box(Modifier::new().width(Dp(8.0))),
-                        Box(Modifier::new().translate(label_offset_px, 0.0)).child(
-                            Text(seg.label)
-                                .color(fg)
-                                .size(th.typography.label_large)
-                                .single_line(),
-                        ),
-                    )),
-                    if i < count - 1 {
-                        Box(Modifier::new().width(Dp(1.0)).fill_max_height().background(
-                            if is_enabled {
-                                config.border_color
-                            } else {
-                                th.outline.with_alpha_f32(0.12)
-                            },
-                        ))
+                        Color::TRANSPARENT
+                    };
+                    let fg = if !is_enabled {
+                        th.on_surface.with_alpha_f32(0.38)
+                    } else if is_selected {
+                        config.selected_content_color
                     } else {
-                        Box(Modifier::new())
-                    },
-                ))
-            })
-            .collect::<Vec<_>>(),
+                        config.unselected_content_color
+                    };
+
+                    let cb = seg.on_click.clone();
+                    let radii = segment_radii(i);
+                    let seg_source: Rc<MutableInteractionSource> = seg
+                        .interaction_source
+                        .clone()
+                        .map(Rc::new)
+                        .unwrap_or_else(|| remember(MutableInteractionSource::new));
+
+                    let state_colors = config.state_colors;
+                    let content_modifier = Modifier::new()
+                        .min_width(Dp(58.0))
+                        .flex_basis(Dp::ZERO)
+                        .flex_grow(1.0)
+                        .fill_max_height()
+                        .clip_rounded_radii(radii)
+                        .background(bg)
+                        .state_colors(state_colors)
+                        .align_items(AlignItems::CENTER)
+                        .justify_content(JustifyContent::CENTER)
+                        .padding_values(config.content_padding);
+
+                    let content_modifier = apply_m3_clickable(
+                        content_modifier,
+                        &seg_source,
+                        fg,
+                        is_enabled,
+                        move || cb(),
+                    );
+
+                    let check_view = Box(Modifier::new()
+                        .size(Dp(18.0), Dp(18.0))
+                        .content_alignment(Alignment::Center))
+                    .child(
+                        Icon(Symbol::new("check", '\u{E5CA}'))
+                            .size(Sp(18.0))
+                            .color(fg),
+                    );
+                    let (icon_view, label_offset_dp) = match seg.icon.clone() {
+                        Some(custom) => {
+                            let fade_in = animate_f32(
+                                format!("segx:{_id}:{i}:in"),
+                                if is_selected { 1.0 } else { 0.0 },
+                                th.motion.default_effects,
+                            );
+                            let fade_out = animate_f32(
+                                format!("segx:{_id}:{i}:out"),
+                                if is_selected { 0.0 } else { 1.0 },
+                                th.motion.default_effects,
+                            );
+                            (
+                                ZStack(Modifier::new()).child((
+                                    Box(Modifier::new().alpha(fade_out).hit_passthrough())
+                                        .child(tint_content(custom, fg)),
+                                    Box(Modifier::new().alpha(fade_in)).child(check_view),
+                                )),
+                                0.0,
+                            )
+                        }
+                        None => {
+                            let progress = animate_f32(
+                                format!("segoff:{_id}:{i}"),
+                                if is_selected { 1.0 } else { 0.0 },
+                                th.motion.fast_spatial,
+                            );
+                            let av = AnimatedVisibility(
+                                is_selected,
+                                check_view,
+                                AnimatedVisibilityConfig {
+                                    key: format!("segv:{_id}:{i}"),
+                                    enter: fadeIn(th.motion.default_effects)
+                                        + EnterTransition::ScaleIn {
+                                            initial: 0.0,
+                                            origin_x: 0.0,
+                                            origin_y: 1.0,
+                                            spec: Some(th.motion.fast_spatial),
+                                        },
+                                    exit: ExitTransition::None,
+                                    ..Default::default()
+                                },
+                            );
+                            (
+                                Box(Modifier::new()
+                                    .width(Dp(18.0))
+                                    .content_alignment(Alignment::Center))
+                                .child(av),
+                                -13.0 * (1.0 - progress),
+                            )
+                        }
+                    };
+                    let label_offset_px = {
+                        let v = Dp(label_offset_dp.abs()).to_px().0 * label_offset_dp.signum();
+                        if rtl { -v } else { v }
+                    };
+                    Row(Modifier::new().flex_grow(1.0).fill_max_height()).child((
+                        Row(content_modifier).child((
+                            icon_view,
+                            Box(Modifier::new().width(Dp(8.0))),
+                            Box(Modifier::new().translate(label_offset_px, 0.0)).child(
+                                Text(seg.label)
+                                    .color(fg)
+                                    .size(th.typography.label_large)
+                                    .single_line(),
+                            ),
+                        )),
+                        if i < count - 1 {
+                            Box(Modifier::new().width(Dp(1.0)).fill_max_height().background(
+                                if is_enabled {
+                                    config.border_color
+                                } else {
+                                    th.outline.with_alpha_f32(0.12)
+                                },
+                            ))
+                        } else {
+                            Box(Modifier::new())
+                        },
+                    ))
+                })
+                .collect::<Vec<_>>(),
+        ),
     )
 }

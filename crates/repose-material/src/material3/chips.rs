@@ -192,9 +192,12 @@ struct ChipContent {
 }
 
 fn chip_icon_slot(view: View, color: Color, gap: Dp, leading: bool) -> View {
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+    let pad_start = if leading { Dp(0.0) } else { gap };
+    let pad_end = if leading { gap } else { Dp(0.0) };
     Box(Modifier::new().padding_values(PaddingValues {
-        left: if leading { Dp(0.0) } else { gap },
-        right: if leading { gap } else { Dp(0.0) },
+        left: if rtl { pad_end } else { pad_start },
+        right: if rtl { pad_start } else { pad_end },
         top: Dp(0.0),
         bottom: Dp(0.0),
     }))
@@ -244,7 +247,10 @@ fn chip_impl(
             disabled: Color::TRANSPARENT,
         });
 
-    if style == ChipStyle::Elevated {
+    if style == ChipStyle::Elevated
+        || config.elevation.default.0 > 0.0
+        || config.elevation.dragged.0 > 0.0
+    {
         m = m.state_elevation(config.elevation.to_state_elevation());
     }
 
@@ -354,7 +360,11 @@ fn chip_impl(
         ),
     };
     let row = Row(Modifier::new().align_items(AlignItems::CENTER));
-    Box(m).child(row.child((lead, icon_content_with_color(label_color, label), trail)))
+    super::util::min_interactive_wrap(Box(m).child(row.child((
+        lead,
+        icon_content_with_color(label_color, label),
+        trail,
+    ))))
 }
 
 fn apply_assist_chip_defaults(colors: &mut ChipColors) {

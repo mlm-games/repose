@@ -694,8 +694,8 @@ pub fn tint_content(mut view: View, color: Color) -> View {
 /// properties explicitly. This is the paint-time equivalent of wrapping an
 /// already-built `View` in `with_text_style`, which cannot reach text that
 /// was constructed before the call.
-pub fn apply_text_style(mut view: View, style: &crate::TextStyle) -> View {
-    fn walk(view: &mut View, style: &crate::TextStyle) {
+pub fn apply_text_style(mut view: View, style: &repose_core::TextStyle) -> View {
+    fn walk(view: &mut View, style: &repose_core::TextStyle) {
         let style_explicit = view.text_style_explicit;
         let color_explicit = view.text_color_explicit;
         if let ViewKind::Text {

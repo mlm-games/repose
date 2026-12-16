@@ -390,7 +390,14 @@ pub fn DropdownMenu(
                     } else {
                         constrained_min.max(1.0)
                     };
-                    let popup_x = (rect.x + config.offset_x.0).clamp(
+                    let rtl = repose_core::locals::text_direction()
+                        == repose_core::locals::TextDirection::Rtl;
+                    let raw_x = if rtl {
+                        rect.x + rect.w - menu_w - config.offset_x.0
+                    } else {
+                        rect.x + config.offset_x.0
+                    };
+                    let popup_x = raw_x.clamp(
                         horizontal_margin,
                         (win_w - horizontal_margin - menu_w).max(horizontal_margin),
                     );

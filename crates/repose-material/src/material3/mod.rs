@@ -85,17 +85,23 @@ use crate::ripple::default_ripple;
 /// `.clickable()` surfaces receive a ripple with no per-component wiring.
 pub fn MaterialTheme(theme: Theme, content: impl FnOnce() -> View) -> View {
     let body_large = theme.typography.body_large;
+    let selection = repose_core::locals::TextSelectionColors {
+        handle: theme.colors.primary,
+        background: theme.colors.primary.with_alpha_f32(0.4),
+    };
     with_theme(theme, || {
-        repose_core::locals::with_text_style(
-            repose_core::TextStyle {
-                font_size: body_large,
-                font_weight: Some(400),
-                line_height: repose_core::Sp(24.0),
-                letter_spacing: repose_core::Sp(0.5),
-                ..Default::default()
-            },
-            || with_material_indication(content),
-        )
+        repose_core::locals::with_text_selection_colors(selection, || {
+            repose_core::locals::with_text_style(
+                repose_core::TextStyle {
+                    font_size: body_large,
+                    font_weight: Some(400),
+                    line_height: repose_core::Sp(body_large.0 * 1.5),
+                    letter_spacing: repose_core::Sp(body_large.0 * 0.03125),
+                    ..Default::default()
+                },
+                || with_material_indication(content),
+            )
+        })
     })
 }
 

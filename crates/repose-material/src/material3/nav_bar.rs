@@ -52,7 +52,13 @@ pub(super) fn navigation_indicator(
 }
 
 /// Configuration for [`NavigationBar`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ShortNavigationBarArrangement {
+    #[default]
+    EqualWeight,
+    Centered,
+}
+
 pub struct NavigationBarConfig {
     pub modifier: Modifier,
     pub container_color: Color,
@@ -71,6 +77,13 @@ pub struct NavigationBarConfig {
     pub indicator_height: Dp,
     pub always_show_label: bool,
     pub window_insets: Option<repose_core::locals::WindowInsets>,
+    /// Short navigation bar arrangement (Compose
+    /// `ShortNavigationBarArrangement`): equal-width items or content-width
+    /// items centered in the bar.
+    pub arrangement: ShortNavigationBarArrangement,
+    /// Lay items out horizontally (icon before label) like short navigation
+    /// bars on medium/expanded windows.
+    pub horizontal_items: bool,
 }
 
 impl Default for NavigationBarConfig {
@@ -93,6 +106,8 @@ impl Default for NavigationBarConfig {
             indicator_height: NavigationBarDefaults::ACTIVE_INDICATOR_HEIGHT,
             always_show_label: true,
             window_insets: None,
+            arrangement: ShortNavigationBarArrangement::EqualWeight,
+            horizontal_items: false,
         }
     }
 }
@@ -131,6 +146,13 @@ pub fn NavigationBar(
         Row(Modifier::new()
             .fill_max_size()
             .align_items(AlignItems::CENTER)
+            .justify_content(
+                if config.arrangement == ShortNavigationBarArrangement::Centered {
+                    JustifyContent::CENTER
+                } else {
+                    JustifyContent::FLEX_START
+                },
+            )
             .column_gap(config.item_spacing)
             .padding_values(PaddingValues {
                 left: side_insets.0,
@@ -196,7 +218,6 @@ pub fn NavigationBar(
                     let item_width =
                         remember_mutable_with_key(format!("nb_w_{}_{}", id, i), || 0.0f32);
                     let mut item_m = Modifier::new()
-                        .weight(1.0)
                         .fill_max_height()
                         .propagate_min_constraints(true)
                         .on_size_changed({
@@ -208,6 +229,11 @@ pub fn NavigationBar(
                                 .with_label(&item.label)
                                 .with_selected(selected),
                         );
+                    item_m = if config.arrangement == ShortNavigationBarArrangement::Centered {
+                        item_m.min_width(Dp(48.0))
+                    } else {
+                        item_m.weight(1.0)
+                    };
 
                     item_m =
                         apply_m3_clickable_without_indication(item_m, &nb_source, is_enabled, {
@@ -264,36 +290,58 @@ pub fn NavigationBar(
                             disabled: Color::TRANSPARENT,
                         });
 
-                    let view = Box(item_m).child(
-                        Column(
-                            Modifier::new()
+                    let icon_slot = Column(
+                        Modifier::new()
+                            .size(Dp(24.0), Dp(24.0))
+                            .align_items(AlignItems::CENTER)
+                            .justify_content(JustifyContent::CENTER),
+                    )
+                    .child((
+                        Box(bg_m),
+                        tint_content(item.icon, fg_icon),
+                        Box(pill_m),
+                    ));
+                    let label_view = Text(item.label)
+                        .color(fg_label)
+                        .size(th.typography.label_medium)
+                        .line_height(Sp(16.0))
+                        .single_line()
+                        .modifier(Modifier::new().alpha(indicator.label_alpha));
+                    let view = if config.horizontal_items {
+                        Box(item_m).child(
+                            Row(Modifier::new()
                                 .fill_max_size()
-                                .translate(0.0, indicator.offset)
                                 .align_items(AlignItems::CENTER)
-                                .justify_content(JustifyContent::CENTER),
+                                .justify_content(JustifyContent::CENTER)
+                                .padding_values(PaddingValues {
+                                    left: Dp(12.0),
+                                    right: Dp(12.0),
+                                    top: Dp(0.0),
+                                    bottom: Dp(0.0),
+                                }))
+                            .child((
+                                icon_slot,
+                                Box(Modifier::new().width(Dp(8.0))),
+                                label_view,
+                            )),
                         )
-                        .child((
+                    } else {
+                        Box(item_m).child(
                             Column(
                                 Modifier::new()
-                                    .size(Dp(24.0), Dp(24.0))
+                                    .fill_max_size()
+                                    .translate(0.0, indicator.offset)
                                     .align_items(AlignItems::CENTER)
                                     .justify_content(JustifyContent::CENTER),
                             )
                             .child((
-                                Box(bg_m),
-                                tint_content(item.icon, fg_icon),
-                                Box(pill_m),
+                                icon_slot,
+                                Box(Modifier::new().height(indicator.gap)),
+                                label_view,
                             )),
-                            Box(Modifier::new().height(indicator.gap)),
-                            Text(item.label)
-                                .color(fg_label)
-                                .size(th.typography.label_medium)
-                                .line_height(Sp(16.0))
-                                .single_line()
-                                .modifier(Modifier::new().alpha(indicator.label_alpha)),
-                        )),
-                    );
-                    repose_ui::tint_content(view, config.content_color)
+                        )
+                    };
+                    view
                 })
                 .collect::<Vec<_>>(),
         ),

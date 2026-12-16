@@ -141,10 +141,7 @@ pub fn ModalNavigationDrawer(
         scrim_m = scrim_m.hit_passthrough();
     }
     let mut children: Vec<View> = vec![
-        Box(Modifier::new()
-            .fill_max_size()
-            .background(config.content_color))
-        .child(content),
+        Box(Modifier::new().fill_max_size()).child(content),
         Box(scrim_m).child(Box(Modifier::new())),
     ];
     if let Some(drawer) = drawer {
@@ -197,7 +194,6 @@ pub fn DismissibleNavigationDrawer(
     ZStack(Modifier::new().fill_max_size()).child((
         Box(Modifier::new()
             .fill_max_size()
-            .background(config.content_color)
             .padding_values(PaddingValues {
                 left: if rtl { Dp::ZERO } else { content_shift },
                 right: if rtl { content_shift } else { Dp::ZERO },

@@ -88,6 +88,10 @@ pub struct ButtonConfig {
     pub leading_icon: bool,
     /// Long-press action (Compose `combinedClickable` companion).
     pub on_long_click: Option<Rc<dyn Fn()>>,
+    /// Optional label text style override; size presets scale the type.
+    pub text_style: Option<repose_core::TextStyle>,
+    /// Corner radius while pressed (Compose's M3 Expressive press shape morph).
+    pub pressed_shape_radius: Option<Dp>,
 }
 
 impl std::fmt::Debug for ButtonConfig {
@@ -133,11 +137,36 @@ impl Default for ButtonConfig {
             interaction_source: None,
             leading_icon: false,
             on_long_click: None,
+            text_style: None,
+            pressed_shape_radius: None,
         }
     }
 }
 
 impl ButtonConfig {
+    /// Extra-small size preset: 32dp height, compact padding, label-medium type.
+    pub fn xsmall() -> Self {
+        Self {
+            height: Dp(32.0),
+            content_padding: Some(PaddingValues {
+                left: Dp(12.0),
+                right: Dp(12.0),
+                top: Dp(0.0),
+                bottom: Dp(0.0),
+            }),
+            shape_radius: Dp(16.0),
+            text_style: Some(repose_core::TextStyle {
+                font_size: theme().typography.label_medium,
+                font_weight: Some(500),
+                line_height: Sp(16.0),
+                letter_spacing: Sp(0.1),
+                ..Default::default()
+            }),
+            pressed_shape_radius: Some(Dp(8.0)),
+            ..Default::default()
+        }
+    }
+
     /// Medium size preset: 56dp height, 24dp horizontal padding, full-round shape.
     pub fn medium() -> Self {
         Self {
@@ -149,6 +178,14 @@ impl ButtonConfig {
                 bottom: Dp(8.0),
             }),
             shape_radius: Dp(28.0),
+            text_style: Some(repose_core::TextStyle {
+                font_size: Sp(16.0),
+                font_weight: Some(500),
+                line_height: Sp(24.0),
+                letter_spacing: Sp(0.15),
+                ..Default::default()
+            }),
+            pressed_shape_radius: Some(Dp(16.0)),
             ..Default::default()
         }
     }
@@ -164,6 +201,14 @@ impl ButtonConfig {
                 bottom: Dp(8.0),
             }),
             shape_radius: Dp(48.0),
+            text_style: Some(repose_core::TextStyle {
+                font_size: Sp(22.0),
+                font_weight: Some(500),
+                line_height: Sp(28.0),
+                letter_spacing: Sp(0.0),
+                ..Default::default()
+            }),
+            pressed_shape_radius: Some(Dp(24.0)),
             ..Default::default()
         }
     }
@@ -179,6 +224,14 @@ impl ButtonConfig {
                 bottom: Dp(8.0),
             }),
             shape_radius: Dp(68.0),
+            text_style: Some(repose_core::TextStyle {
+                font_size: Sp(24.0),
+                font_weight: Some(500),
+                line_height: Sp(32.0),
+                letter_spacing: Sp(0.0),
+                ..Default::default()
+            }),
+            pressed_shape_radius: Some(Dp(28.0)),
             ..Default::default()
         }
     }
@@ -228,6 +281,8 @@ pub(super) fn resolve_button_colors(
     (cc, Some(bg), sc, se)
 }
 
+static BTN_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 fn button_impl(
     outer_modifier: Modifier,
     on_click: impl Fn() + 'static,
@@ -242,8 +297,31 @@ fn button_impl(
     shape_radius: Dp,
     enabled: bool,
     on_long_click: Option<Rc<dyn Fn()>>,
+    text_style: Option<repose_core::TextStyle>,
+    pressed_shape_radius: Option<Dp>,
     interaction_source: Option<MutableInteractionSource>,
 ) -> View {
+    let source: Rc<MutableInteractionSource> =
+        interaction_source
+            .map(Rc::new)
+            .unwrap_or_else(|| match outer_modifier.key {
+                Some(k) => {
+                    remember_with_key(format!("m3_btn_src:{k}"), MutableInteractionSource::new)
+                }
+                None => remember(MutableInteractionSource::new),
+            });
+    let shape_radius = if let Some(pressed_r) = pressed_shape_radius {
+        let pressed = enabled && source.source().collect_is_pressed();
+        let anim_id = remember(|| BTN_COUNTER.fetch_add(1, Ordering::Relaxed));
+        let target = if pressed { pressed_r.0 } else { shape_radius.0 };
+        Dp(animate_f32(
+            format!("btn_shape_{anim_id}"),
+            target,
+            theme().motion.fast_spatial,
+        ))
+    } else {
+        shape_radius
+    };
     let mut m = Modifier::new()
         .min_height(height)
         .min_width(ButtonDefaults::MIN_WIDTH.max(Dp(48.0)))
@@ -264,17 +342,6 @@ fn button_impl(
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER);
 
-    // Interaction source + ripple indication (content-tinted, bounded  - Compose Button)
-    let source: Rc<MutableInteractionSource> =
-        interaction_source
-            .map(Rc::new)
-            .unwrap_or_else(|| match outer_modifier.key {
-                Some(k) => {
-                    remember_with_key(format!("m3_btn_src:{k}"), MutableInteractionSource::new)
-                }
-                None => remember(MutableInteractionSource::new),
-            });
-
     m = apply_m3_clickable(m, &source, content_color, enabled, on_click);
     if enabled && let Some(callback) = on_long_click {
         m = m.on_long_click(move || callback());
@@ -282,12 +349,12 @@ fn button_impl(
     m = with_button_semantics(m, enabled);
     m = m.then(outer_modifier);
     let content = with_content_color(content_color, || {
-        repose_core::locals::with_text_style(
-            super::util::role_text_style(theme().typography.label_large, 500, Sp(20.0), Sp(0.1)),
-            content,
-        )
+        let style = text_style.unwrap_or_else(|| {
+            super::util::role_text_style(theme().typography.label_large, 500, Sp(20.0), Sp(0.1))
+        });
+        repose_core::locals::with_text_style(style, content)
     });
-    Box(m).child(content)
+    super::util::min_interactive_wrap(Box(m).child(content))
 }
 
 /// M3 Button - prominent action button with primary color fill.
@@ -318,6 +385,8 @@ pub fn Button(
         config.shape_radius,
         config.enabled,
         config.on_long_click.clone(),
+        config.text_style,
+        config.pressed_shape_radius,
         config.interaction_source.clone(),
     )
 }
@@ -349,6 +418,8 @@ pub fn FilledTonalButton(
         config.shape_radius,
         config.enabled,
         config.on_long_click.clone(),
+        config.text_style,
+        config.pressed_shape_radius,
         config.interaction_source.clone(),
     )
 }
@@ -395,6 +466,8 @@ pub fn OutlinedButton(
         config.shape_radius,
         config.enabled,
         config.on_long_click.clone(),
+        config.text_style,
+        config.pressed_shape_radius,
         config.interaction_source.clone(),
     )
 }
@@ -433,6 +506,8 @@ pub fn TextButton(
         config.shape_radius,
         config.enabled,
         config.on_long_click.clone(),
+        config.text_style,
+        config.pressed_shape_radius,
         config.interaction_source.clone(),
     )
 }
@@ -471,6 +546,8 @@ pub fn ElevatedButton(
         config.shape_radius,
         config.enabled,
         config.on_long_click.clone(),
+        config.text_style,
+        config.pressed_shape_radius,
         config.interaction_source.clone(),
     )
 }

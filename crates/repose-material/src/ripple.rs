@@ -67,9 +67,26 @@ pub fn ripple(config: RippleConfig) -> Rc<dyn IndicationNodeFactory> {
     Rc::new(RippleNodeFactory { config })
 }
 
-/// Default factory for `LocalIndication` (color resolved from `content_color()` at draw time).
+/// Default factory for `LocalIndication`: captures the composition-time
+/// `LocalContentColor` and honors `LocalRippleConfiguration`.
 pub fn default_ripple() -> Rc<dyn IndicationNodeFactory> {
-    ripple(RippleConfig::default())
+    let cfg = repose_core::locals::ripple_configuration();
+    let color = cfg
+        .color
+        .or_else(|| Some(repose_core::locals::content_color()));
+    if !cfg.enabled {
+        return ripple(RippleConfig {
+            enable_press: false,
+            enable_focus: false,
+            enable_hover: false,
+            enable_drag: false,
+            ..Default::default()
+        });
+    }
+    ripple(RippleConfig {
+        color,
+        ..Default::default()
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -167,15 +184,23 @@ impl IndicationDrawNode for RippleDrawNode {
             }
         });
 
-        let target_layer_alpha = match self
-            .interaction_source
-            .collect_latest_interaction(true, false)
-        {
-            Some(repose_core::ActiveInteraction::Hover) if self.config.enable_hover => HOVER_ALPHA,
-            Some(repose_core::ActiveInteraction::Focus) if self.config.enable_focus => FOCUS_ALPHA,
-            Some(repose_core::ActiveInteraction::Drag) if self.config.enable_drag => DRAG_ALPHA,
-            _ => 0.0,
-        };
+        let enable_hover = self.config.enable_hover;
+        let enable_focus = self.config.enable_focus;
+        let enable_drag = self.config.enable_drag;
+        let target_layer_alpha =
+            match self
+                .interaction_source
+                .collect_latest_filtered(|i| match i {
+                    repose_core::ActiveInteraction::Hover => enable_hover,
+                    repose_core::ActiveInteraction::Focus => enable_focus,
+                    repose_core::ActiveInteraction::Drag => enable_drag,
+                    _ => false,
+                }) {
+                Some(repose_core::ActiveInteraction::Hover) => HOVER_ALPHA,
+                Some(repose_core::ActiveInteraction::Focus) => FOCUS_ALPHA,
+                Some(repose_core::ActiveInteraction::Drag) => DRAG_ALPHA,
+                _ => 0.0,
+            };
 
         let k_layer_alpha = format!("{}:la", base);
         let k_layer_target = format!("{}:lat", base);
@@ -274,6 +299,12 @@ impl IndicationDrawNode for RippleDrawNode {
             new_ripples.push((id, pos, true));
         }
 
+        if !new_ripples.is_empty() {
+            for r in pool.ripples.iter_mut() {
+                r.release_pending = true;
+                r.phase = 2;
+            }
+        }
         for (id, pos, released) in new_ripples {
             if pool.ripples.len() >= 16 || pool.seen_ids.contains(&id) {
                 continue;
