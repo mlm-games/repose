@@ -176,8 +176,10 @@ pub(crate) fn alert_dialog_body(
                 .fill_max_width()
                 .flex_shrink(0.0)
                 .justify_content(JustifyContent::CENTER))
-            .color(repose_core::locals::theme().secondary)
-            .child(icon)
+            .child(repose_core::locals::with_content_color(
+                repose_core::locals::theme().secondary,
+                move || icon,
+            ))
         });
         let icon_h = icon_box
             .as_ref()

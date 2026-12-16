@@ -1583,6 +1583,7 @@ pub struct SemNode {
     /// Marks this node as a collection of selectable children (e.g., Tabs).
     pub selectable_group: bool,
     pub checked: Option<bool>,
+    pub mixed: bool,
     pub selected: Option<bool>,
     pub value: Option<String>,
     pub heading: bool,
@@ -1617,6 +1618,7 @@ impl Default for SemNode {
             enabled: true,
             selectable_group: false,
             checked: None,
+            mixed: false,
             selected: None,
             value: None,
             heading: false,

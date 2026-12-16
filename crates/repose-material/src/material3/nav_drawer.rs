@@ -104,21 +104,12 @@ pub fn ModalNavigationDrawer(
     let drawer = if openness > 0.001 {
         let mut drawer_m = Modifier::new()
             .absolute()
-            .inset(if rtl {
-                (
-                    None,
-                    Some(Dp::ZERO),
-                    Some(Dp(-drawer_offset)),
-                    Some(Dp::ZERO),
-                )
-            } else {
-                (
-                    Some(Dp(drawer_offset)),
-                    Some(Dp::ZERO),
-                    None,
-                    Some(Dp::ZERO),
-                )
-            })
+            .inset(
+                if rtl { None } else { Some(Dp(drawer_offset)) },
+                Some(Dp::ZERO),
+                if rtl { Some(Dp(-drawer_offset)) } else { None },
+                Some(Dp::ZERO),
+            )
             .fill_max_height()
             .width(config.width)
             .min_width(NavigationDrawerDefaults::MIN_WIDTH)
@@ -191,21 +182,12 @@ pub fn DismissibleNavigationDrawer(
     let content_shift = Dp(drawer_offset + closed.0.abs());
     let mut drawer_m = Modifier::new()
         .absolute()
-        .inset(if rtl {
-            (
-                None,
-                Some(Dp::ZERO),
-                Some(Dp(-drawer_offset)),
-                Some(Dp::ZERO),
-            )
-        } else {
-            (
-                Some(Dp(drawer_offset)),
-                Some(Dp::ZERO),
-                None,
-                Some(Dp::ZERO),
-            )
-        })
+        .inset(
+            if rtl { None } else { Some(Dp(drawer_offset)) },
+            Some(Dp::ZERO),
+            if rtl { Some(Dp(-drawer_offset)) } else { None },
+            Some(Dp::ZERO),
+        )
         .fill_max_height()
         .width(config.width)
         .min_width(NavigationDrawerDefaults::MIN_WIDTH)

@@ -586,7 +586,7 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         rest_pos,
         false,
         th.motion.fast_spatial,
-    ) + *drag_offset.borrow();
+    ) + *drag_offset.get();
     let logical_pos = logical_pos.clamp(0.0, track_w.0);
     let thumb_target_d = if pressed {
         28.0
@@ -680,8 +680,7 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                         let drag_dirty = drag_dirty.clone();
                         move |delta| {
                             drag_dirty.set(true);
-                            let mut off = drag_offset.borrow_mut();
-                            *off += delta.x;
+                            drag_offset.update(|off| *off += delta.x);
                         }
                     },
                     {
@@ -689,14 +688,13 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                         let drag_dirty = drag_dirty.clone();
                         let cb = on_change.clone();
                         move || {
-                            if !*drag_dirty.borrow() {
+                            if !*drag_dirty.get() {
                                 return;
                             }
                             drag_dirty.set(false);
                             let travelled = {
-                                let mut off = drag_offset.borrow_mut();
-                                let t = *off;
-                                *off = 0.0;
+                                let t = *drag_offset.get();
+                                drag_offset.set(0.0);
                                 t
                             };
                             let threshold = (max_bound - min_bound) * 0.3;

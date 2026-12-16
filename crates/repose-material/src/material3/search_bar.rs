@@ -1598,7 +1598,7 @@ fn expanded_full_screen_search_bar(
                             disabled: Dp::ZERO,
                         })
                         .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
-                        .shadow_rounded(config.shape_radius)
+                        .shadow_rounded(config.collapsed_shape_radius)
                         .alpha(if contained { alpha } else { 1.0 }));
 
                     let input_pads = if contained { 16.0 } else { 0.0 };

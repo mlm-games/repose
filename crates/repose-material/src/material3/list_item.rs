@@ -162,7 +162,7 @@ pub struct ListItemConfig {
     pub dragged_elevation: Dp,
     pub shadow_elevation: Dp,
     pub shape_radius: Dp,
-    /// Per-corner radii `[BL, BR, TR, TL]`. When set, overrides `shape_radius`.
+    /// Per-corner radii `[TL, TR, BR, BL]`. When set, overrides `shape_radius`.
     pub shape_radii: Option<[Dp; 4]>,
     pub horizontal_padding: Dp,
     pub trailing_padding: Dp,
@@ -257,9 +257,44 @@ pub fn ListItem(
         spec,
     );
 
+    // Compose counts a supporting line as multi-line when it wraps, and a
+    // wrapped supporting line turns a 2-line item into a 3-line one.
+    let supporting_multiline = supporting_text.as_ref().is_some_and(|st| {
+        let mut measurer = repose_ui::layout::LayoutEngine::new();
+        let max_w = (Dp(locals::get_window_container_width())
+            - config.horizontal_padding
+            - config.trailing_padding)
+            .0
+            .max(0.0);
+        let (_, h) = measurer.intrinsic_size(
+            &Text(st.clone())
+                .size(
+                    config
+                        .supporting_font_size
+                        .unwrap_or(th.typography.body_medium),
+                )
+                .single_line(),
+            repose_ui::layout::IntrinsicSizeMode::MaxContent,
+        );
+        let (_, wrap_h) = measurer.intrinsic_size(
+            &Text(st.clone())
+                .size(
+                    config
+                        .supporting_font_size
+                        .unwrap_or(th.typography.body_medium),
+                )
+                .max_width(Dp(max_w)),
+            repose_ui::layout::IntrinsicSizeMode::MinContent,
+        );
+        wrap_h > h + 0.5
+    });
+    let supporting_extra =
+        supporting_multiline || config.supporting_max_lines.is_some_and(|n| n > 1);
     let line_count = match (overline_text.is_some(), supporting_text.is_some()) {
         (true, true) => 3,
-        (true, false) | (false, true) => 2,
+        (true, false) => 2,
+        (false, true) if supporting_extra => 3,
+        (false, true) => 2,
         (false, false) => 1,
     };
     let min_h = match line_count {
@@ -317,11 +352,20 @@ pub fn ListItem(
             modifier = modifier.clip_rounded(radius);
         }
     }
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
     modifier = modifier
         .state_colors(config.state_colors)
         .padding_values(PaddingValues {
-            left: config.horizontal_padding,
-            right: config.trailing_padding,
+            left: if rtl {
+                config.trailing_padding
+            } else {
+                config.horizontal_padding
+            },
+            right: if rtl {
+                config.horizontal_padding
+            } else {
+                config.trailing_padding
+            },
             top: Dp(top_bottom_padding),
             bottom: Dp(top_bottom_padding),
         })

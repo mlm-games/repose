@@ -115,7 +115,7 @@ fn scaffold_inner(
     instance_id: u64,
 ) -> View {
     let insets = window_insets();
-    let (itop, ibottom, _iime, ileft, iright) = if config.owns_window_insets {
+    let (itop, ibottom, iime, ileft, iright) = if config.owns_window_insets {
         (
             Px(insets.top).to_dp(),
             Px(insets.bottom).to_dp(),
