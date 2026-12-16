@@ -1163,6 +1163,7 @@ fn time_input_field(
                         TimePickerField::Minute => ImeAction::Done,
                     },
                     auto_correct_enabled: Some(false),
+                    spellcheck_enabled: Some(false),
                     enabled: true,
                     read_only: false,
                     sensitive: false,
