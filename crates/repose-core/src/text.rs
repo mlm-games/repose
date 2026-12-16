@@ -561,7 +561,7 @@ impl VisualTransformation for RevealLastTypedVisualTransformation {
         }
         let mapping = PasswordOffsetMapping::new(&text.text, self.mask, &out);
         TransformedText {
-            text: AnnotatedString::new(out),
+            text: AnnotatedString::new(out, vec![]),
             offset_mapping: Box::new(mapping),
         }
     }
