@@ -269,7 +269,62 @@ pub fn setup_clipboard() -> Option<clipawl::Clipboard> {
     repose_core::clipboard::set_primary_fn(Box::new(|text| {
         clipboard_writes().enqueue(ClipboardWrite::Primary(text.to_string()));
     }));
+    repose_core::clipboard::set_clipboard_rich_read_fn(Box::new(|on_done| {
+        flush_clipboard_writes();
+        let mut rich = repose_core::clipboard::RichClipboard::default();
+        if let Ok(text) = clipawl::blocking::read()
+            && !text.is_empty()
+        {
+            rich.text = Some(text);
+        }
+        if let Ok(png) = clipawl::blocking::read_as("image/png")
+            && !png.is_empty()
+        {
+            rich.png = Some(std::sync::Arc::from(png));
+        }
+        if let Ok(html) = clipawl::blocking::read_as("text/html")
+            && !html.is_empty()
+        {
+            rich.html = String::from_utf8(html).ok();
+        }
+        on_done(if rich.is_empty() { None } else { Some(rich) });
+    }));
     cb
+}
+
+/// Whether the OS/browser currently prefers a dark color scheme.
+/// On web this tracks `prefers-color-scheme`; elsewhere `false` (apps
+/// supply their own theme choice).
+pub fn system_dark_mode() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::web::system_dark_mode()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+}
+
+/// Whether the user prefers reduced motion (`prefers-reduced-motion` on web).
+pub fn system_reduced_motion() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::web::system_reduced_motion()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+}
+
+/// Register a handler called with `(dark, reduced_motion)` whenever the
+/// system theme changes on web. No-op on other platforms.
+pub fn set_system_theme_handler(handler: Box<dyn Fn(bool, bool) + 'static>) {
+    #[cfg(target_arch = "wasm32")]
+    crate::web::set_system_theme_handler(handler);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = handler;
 }
 
 /// Configure wgpu surface and scale for a window size change (shared).
@@ -391,6 +446,8 @@ pub fn dispatch_file_drop(
         files.push(repose_core::dnd::DroppedFile {
             name,
             path: Some(p),
+            bytes: None,
+            mime_type: None,
         });
     }
     let payload: repose_core::dnd::DragPayload =

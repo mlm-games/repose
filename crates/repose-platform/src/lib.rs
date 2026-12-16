@@ -1848,6 +1848,8 @@ pub fn run_desktop_app_with_config(
                 files.push(repose_core::dnd::DroppedFile {
                     name,
                     path: Some(p),
+                    bytes: None,
+                    mime_type: None,
                 });
             }
 

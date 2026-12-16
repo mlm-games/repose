@@ -43,6 +43,165 @@ impl repose_text::unresolved::UnresolvedListener for FontWakeListener {
     }
 }
 
+thread_local! {
+    static SYSTEM_DARK: Cell<bool> = const { Cell::new(false) };
+    static SYSTEM_REDUCED_MOTION: Cell<bool> = const { Cell::new(false) };
+    static SYSTEM_THEME_HANDLER: RefCell<Option<Box<dyn Fn(bool, bool)>>> =
+        const { RefCell::new(None) };
+}
+
+/// Whether the browser currently prefers a dark color scheme.
+pub fn system_dark_mode() -> bool {
+    SYSTEM_DARK.with(|v| v.get())
+}
+
+/// Whether the user prefers reduced motion (`prefers-reduced-motion`).
+pub fn system_reduced_motion() -> bool {
+    SYSTEM_REDUCED_MOTION.with(|v| v.get())
+}
+
+/// Register a handler called with `(dark, reduced_motion)` whenever the
+/// system theme changes. The current values are available synchronously
+/// via [`system_dark_mode`] / [`system_reduced_motion`].
+pub fn set_system_theme_handler(handler: Box<dyn Fn(bool, bool) + 'static>) {
+    SYSTEM_THEME_HANDLER.with(|slot| *slot.borrow_mut() = Some(handler));
+}
+
+fn notify_system_theme_change() {
+    let dark = system_dark_mode();
+    let reduced = system_reduced_motion();
+    SYSTEM_THEME_HANDLER.with(|slot| {
+        if let Some(handler) = slot.borrow().as_ref() {
+            handler(dark, reduced);
+        }
+    });
+    repose_core::request_frame();
+    crate::wake_event_loop();
+}
+
+fn install_system_theme_observer() {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let Ok(Some(dark_mql)) = window.match_media("(prefers-color-scheme: dark)") else {
+        return;
+    };
+    SYSTEM_DARK.with(|v| v.set(dark_mql.matches()));
+    if let Ok(Some(motion_mql)) = window.match_media("(prefers-reduced-motion: reduce)") {
+        SYSTEM_REDUCED_MOTION.with(|v| v.set(motion_mql.matches()));
+        let motion_cb = Closure::wrap(Box::new(move |_e: web_sys::Event| {
+            SYSTEM_REDUCED_MOTION.with(|v| v.set(motion_mql.matches()));
+            notify_system_theme_change();
+        }) as Box<dyn FnMut(_)>);
+        let _ = motion_mql.add_listener_with_opt_callback(Some(motion_cb.as_ref().unchecked_ref()));
+        std::mem::forget(motion_cb);
+    }
+    let dark_cb = Closure::wrap(Box::new(move |_e: web_sys::Event| {
+        SYSTEM_DARK.with(|v| v.set(dark_mql.matches()));
+        notify_system_theme_change();
+    }) as Box<dyn FnMut(_)>);
+    let _ = dark_mql.add_listener_with_opt_callback(Some(dark_cb.as_ref().unchecked_ref()));
+    std::mem::forget(dark_cb);
+}
+
+async fn read_rich_clipboard_js() -> Option<repose_core::clipboard::RichClipboard> {
+    let window = web_sys::window()?;
+    if !window.is_secure_context() {
+        return None;
+    }
+    let clipboard = window.navigator().clipboard();
+    let items_val = JsFuture::from(clipboard.read()).await.ok()?;
+    let items = js_sys::Array::from(&items_val);
+    let mut rich = repose_core::clipboard::RichClipboard::default();
+    for i in 0..items.length() {
+        let Ok(item) = items.get(i).dyn_into::<web_sys::ClipboardItem>() else {
+            continue;
+        };
+        let types = item.types();
+        for j in 0..types.length() {
+            let Some(mime) = types.get(j).as_string() else {
+                continue;
+            };
+            let Ok(blob_val) = JsFuture::from(item.get_type(&mime)).await else {
+                continue;
+            };
+            let Ok(blob) = blob_val.dyn_into::<web_sys::Blob>() else {
+                continue;
+            };
+            match mime.as_str() {
+                "text/plain" if rich.text.is_none() => {
+                    if let Ok(v) = JsFuture::from(blob.text()).await {
+                        rich.text = v.as_string();
+                    }
+                }
+                "text/html" if rich.html.is_none() => {
+                    if let Ok(v) = JsFuture::from(blob.text()).await {
+                        rich.html = v.as_string();
+                    }
+                }
+                "image/png" if rich.png.is_none() => {
+                    if let Ok(buf) = JsFuture::from(blob.array_buffer()).await {
+                        rich.png = Some(Arc::from(js_sys::Uint8Array::new(&buf).to_vec()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    (!rich.is_empty()).then_some(rich)
+}
+
+fn clipboard_blob(mime_type: &str, data: &[u8]) -> Option<web_sys::Blob> {
+    let bag = web_sys::BlobPropertyBag::new();
+    bag.set_type(mime_type);
+    let uint8 = js_sys::Uint8Array::from(data);
+    web_sys::Blob::new_with_u8_array_sequence_and_options(&js_sys::Array::of1(&uint8), &bag).ok()
+}
+
+async fn write_rich_clipboard_js(data: repose_core::clipboard::RichClipboard) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let clipboard = window.navigator().clipboard();
+    let fallback_text = data.text.clone();
+    let mut wrote = false;
+    // ClipboardItem is undefined in Firefox < 127; writeText is the fallback.
+    if window.is_secure_context()
+        && let Ok(ctor) = js_sys::Reflect::get(&window, &JsValue::from_str("ClipboardItem"))
+        && !ctor.is_undefined()
+        && !ctor.is_null()
+    {
+        let record = js_sys::Object::new();
+        let mut any = false;
+        if let Some(text) = &data.text
+            && let Some(blob) = clipboard_blob("text/plain", text.as_bytes())
+        {
+            let _ = js_sys::Reflect::set(&record, &JsValue::from_str("text/plain"), &blob);
+            any = true;
+        }
+        if let Some(html) = &data.html
+            && let Some(blob) = clipboard_blob("text/html", html.as_bytes())
+        {
+            let _ = js_sys::Reflect::set(&record, &JsValue::from_str("text/html"), &blob);
+            any = true;
+        }
+        if let Some(png) = &data.png
+            && let Some(blob) = clipboard_blob("image/png", png)
+        {
+            let _ = js_sys::Reflect::set(&record, &JsValue::from_str("image/png"), &blob);
+            any = true;
+        }
+        if any && let Ok(item) = js_sys::Reflect::construct(&ctor, &js_sys::Array::of1(&record)) {
+            wrote = JsFuture::from(clipboard.write(&js_sys::Array::of1(&item)))
+                .await
+                .is_ok();
+        }
+    }
+    if !wrote && let Some(text) = fallback_text {
+        let _ = JsFuture::from(clipboard.write_text(&text)).await;
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ClipboardPasteTarget {
     focus_id: u64,
@@ -70,7 +229,11 @@ struct ClipboardPasteRequest {
 
 enum ExternalDropAction {
     DroppedFiles {
-        names: Vec<String>,
+        files: Vec<repose_core::dnd::DroppedFile>,
+        pos_px: (f32, f32),
+    },
+    DroppedText {
+        text: String,
         pos_px: (f32, f32),
     },
 }
@@ -167,6 +330,7 @@ pub fn run_web_app(
     std::panic::set_hook(Box::new(console_error_panic_hook::hook));
     let _ = console_log::init_with_level(log::Level::Info);
     repose_text::ensure_web_fallback_initialized();
+    install_system_theme_observer();
     {
         static FONT_WAKE_LISTENER: std::sync::OnceLock<
             Arc<dyn repose_text::unresolved::UnresolvedListener>,
@@ -249,6 +413,8 @@ fn install_local_font_retry() {
 }
 
 struct WebDropListeners {
+    _drag_enter: Closure<dyn FnMut(DragEvent)>,
+    _drag_leave: Closure<dyn FnMut(DragEvent)>,
     _drag_over: Closure<dyn FnMut(DragEvent)>,
     _drop: Closure<dyn FnMut(DragEvent)>,
     /// Suppresses the browser context menu on the canvas so right-click reaches
@@ -302,6 +468,7 @@ struct App {
     cursor_grab: Option<repose_core::CursorGrabMode>,
 
     external_drop_actions: Rc<RefCell<Vec<ExternalDropAction>>>,
+    external_hover: Rc<Cell<i32>>,
 
     // keep DOM listener closures alive
     drop_listeners: Option<WebDropListeners>,
@@ -414,6 +581,7 @@ impl App {
             cursor_grab: None,
 
             external_drop_actions: Rc::new(RefCell::new(Vec::new())),
+            external_hover: Rc::new(Cell::new(0)),
             drop_listeners: None,
             deeplink_listener: None,
             pending_deeplinks: Rc::new(RefCell::new(Vec::new())),
@@ -892,6 +1060,23 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
             return self.request_paste_async();
         }
 
+        if matches!(action, repose_core::shortcuts::Action::Paste)
+            && repose_core::clipboard::has_rich_paste_handler()
+        {
+            let win = self.window.clone();
+            repose_core::clipboard::read_clipboard_rich(move |data| {
+                if let Some(data) = data
+                    && repose_core::clipboard::dispatch_rich_paste(&data)
+                {
+                    repose_core::request_frame();
+                    if let Some(w) = win.as_ref() {
+                        w.request_redraw();
+                    }
+                }
+            });
+            return true;
+        }
+
         false
     }
 
@@ -906,7 +1091,12 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
         };
         repose_render_wgpu::apply_render_commands(backend, cmds).log_failures();
     }
-    fn dispatch_dropped_files(&mut self, _window: &Window, names: Vec<String>, pos_px: (f32, f32)) {
+    fn dispatch_dropped_files(
+        &mut self,
+        _window: &Window,
+        files: Vec<repose_core::dnd::DroppedFile>,
+        pos_px: (f32, f32),
+    ) {
         let Some(f) = &self.rt.frame_cache else {
             return;
         };
@@ -916,13 +1106,39 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
             y: pos_px.1,
         };
 
-        let files = names
-            .into_iter()
-            .map(|name| repose_core::dnd::DroppedFile { name, path: None })
-            .collect::<Vec<_>>();
-
         let payload: repose_core::dnd::DragPayload =
             std::rc::Rc::new(repose_core::dnd::DroppedFiles { files });
+
+        let Some(target_id) = repose_core::dnd::dnd_target_id_at(f, pos) else {
+            return;
+        };
+
+        if let Some(i) = rc::hit_index_by_id(f, target_id) {
+            if let Some(cb) = &f.hit_regions[i].on_drop {
+                let _accepted = cb(repose_core::dnd::DropEvent {
+                    source_id: 0,
+                    target_id,
+                    position: pos,
+                    modifiers: self.rt.modifiers,
+                    payload,
+                });
+                self.request_redraw();
+            }
+        }
+    }
+
+    fn dispatch_dropped_text(&mut self, _window: &Window, text: String, pos_px: (f32, f32)) {
+        let Some(f) = &self.rt.frame_cache else {
+            return;
+        };
+
+        let pos = Vec2 {
+            x: pos_px.0,
+            y: pos_px.1,
+        };
+
+        let payload: repose_core::dnd::DragPayload =
+            std::rc::Rc::new(repose_core::dnd::DroppedText { text });
 
         let Some(target_id) = repose_core::dnd::dnd_target_id_at(f, pos) else {
             return;
@@ -949,8 +1165,11 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
         let actions = std::mem::take(&mut *self.external_drop_actions.borrow_mut());
         for a in actions {
             match a {
-                ExternalDropAction::DroppedFiles { names, pos_px } => {
-                    self.dispatch_dropped_files(window, names, pos_px);
+                ExternalDropAction::DroppedFiles { files, pos_px } => {
+                    self.dispatch_dropped_files(window, files, pos_px);
+                }
+                ExternalDropAction::DroppedText { text, pos_px } => {
+                    self.dispatch_dropped_text(window, text, pos_px);
                 }
             }
         }
@@ -964,6 +1183,16 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
                 if let Ok(cb) = clipawl::Clipboard::new() {
                     let _ = cb.write(&text).await;
                 }
+            });
+        }));
+        repose_core::clipboard::set_clipboard_rich_read_fn(Box::new(|on_done| {
+            spawn_local(async move {
+                on_done(read_rich_clipboard_js().await);
+            });
+        }));
+        repose_core::clipboard::set_clipboard_rich_write_fn(Box::new(|data| {
+            spawn_local(async move {
+                write_rich_clipboard_js(data).await;
             });
         }));
     }
@@ -1153,24 +1382,36 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
             }
         }) as Box<dyn FnMut(_)>);
 
+        let hover_enter = self.external_hover.clone();
+        let win_enter = self.window.clone();
+        let drag_enter = Closure::wrap(Box::new(move |e: DragEvent| {
+            e.prevent_default();
+            hover_enter.set(hover_enter.get().saturating_add(1));
+            repose_core::request_frame();
+            if let Some(w) = win_enter.as_ref() {
+                w.request_redraw();
+            }
+        }) as Box<dyn FnMut(_)>);
+        let hover_leave = self.external_hover.clone();
+        let win_leave = self.window.clone();
+        let drag_leave = Closure::wrap(Box::new(move |_e: DragEvent| {
+            hover_leave.set(hover_leave.get().saturating_sub(1));
+            repose_core::request_frame();
+            if let Some(w) = win_leave.as_ref() {
+                w.request_redraw();
+            }
+        }) as Box<dyn FnMut(_)>);
+
         let actions2 = self.external_drop_actions.clone();
         let win2 = self.window.clone();
+        let hover_drop = self.external_hover.clone();
 
         let drop = Closure::wrap(Box::new(move |e: DragEvent| {
             e.prevent_default();
+            hover_drop.set(0);
             let Some(dt) = e.data_transfer() else {
                 return;
             };
-            let Some(list) = dt.files() else {
-                return;
-            };
-
-            let mut names = Vec::new();
-            for i in 0..list.length() {
-                if let Some(f) = list.get(i) {
-                    names.push(f.name());
-                }
-            }
 
             let mut pos_px = (0.0f32, 0.0f32);
             if let Some(target) = e
@@ -1191,16 +1432,63 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
                 pos_px = ((x_css * k) as f32, (y_css * k) as f32);
             }
 
-            actions2
-                .borrow_mut()
-                .push(ExternalDropAction::DroppedFiles { names, pos_px });
-
-            repose_core::request_frame();
-            if let Some(w) = win2.as_ref() {
-                w.request_redraw();
+            let mut file_objs = Vec::new();
+            if let Some(list) = dt.files() {
+                for i in 0..list.length() {
+                    if let Some(f) = list.get(i) {
+                        file_objs.push(f);
+                    }
+                }
             }
+
+            if file_objs.is_empty() {
+                if let Ok(text) = dt.get_data("text/plain")
+                    && !text.is_empty()
+                {
+                    actions2
+                        .borrow_mut()
+                        .push(ExternalDropAction::DroppedText { text, pos_px });
+                    repose_core::request_frame();
+                    if let Some(w) = win2.as_ref() {
+                        w.request_redraw();
+                    }
+                }
+                return;
+            }
+
+            let actions3 = actions2.clone();
+            let win3 = win2.clone();
+            spawn_local(async move {
+                let mut files = Vec::new();
+                for f in file_objs {
+                    let mime_type = f.type_();
+                    let bytes = match JsFuture::from(f.array_buffer()).await {
+                        Ok(buf) => {
+                            Some(std::sync::Arc::from(js_sys::Uint8Array::new(&buf).to_vec()))
+                        }
+                        Err(_) => None,
+                    };
+                    files.push(repose_core::dnd::DroppedFile {
+                        name: f.name(),
+                        path: None,
+                        bytes,
+                        mime_type: (!mime_type.is_empty()).then_some(mime_type),
+                    });
+                }
+                actions3
+                    .borrow_mut()
+                    .push(ExternalDropAction::DroppedFiles { files, pos_px });
+                repose_core::request_frame();
+                if let Some(w) = win3.as_ref() {
+                    w.request_redraw();
+                }
+            });
         }) as Box<dyn FnMut(_)>);
 
+        let _ = canvas
+            .add_event_listener_with_callback("dragenter", drag_enter.as_ref().unchecked_ref());
+        let _ = canvas
+            .add_event_listener_with_callback("dragleave", drag_leave.as_ref().unchecked_ref());
         let _ =
             canvas.add_event_listener_with_callback("dragover", drag_over.as_ref().unchecked_ref());
         let _ = canvas.add_event_listener_with_callback("drop", drop.as_ref().unchecked_ref());
@@ -1237,6 +1525,8 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
             .add_event_listener_with_callback("dragstart", drag_start.as_ref().unchecked_ref());
 
         self.drop_listeners = Some(WebDropListeners {
+            _drag_enter: drag_enter,
+            _drag_leave: drag_leave,
             _drag_over: drag_over,
             _drop: drop,
             _context_menu: context_menu,
@@ -1757,8 +2047,9 @@ impl ApplicationHandler<()> for App {
                             .is_some_and(|inspector| inspector.hud.inspector_enabled);
                         let _dnd_guard = self.rt.dnd_context.enter();
                         let drag_active = repose_core::dnd::is_dragging();
-                        let mut overlay =
-                            (inspector_active || drag_active).then(|| frame.scene.clone());
+                        let external_hover = self.external_hover.get() > 0;
+                        let mut overlay = (inspector_active || drag_active || external_hover)
+                            .then(|| frame.scene.clone());
                         if let Some(scene) = &mut overlay {
                             if let Some(inspector) = &mut self.inspector {
                                 inspector.frame(scene);
@@ -1766,7 +2057,7 @@ impl ApplicationHandler<()> for App {
                             repose_core::dnd::overlay_drag_indicator(
                                 scene,
                                 self.rt.mouse_pos_px,
-                                false,
+                                external_hover,
                             );
                         }
                         let _ = take_present_request();
@@ -1814,12 +2105,18 @@ impl ApplicationHandler<()> for App {
                     .is_some_and(|inspector| inspector.hud.inspector_enabled);
                 let _dnd_guard = self.rt.dnd_context.enter();
                 let drag_active = repose_core::dnd::is_dragging();
-                let mut overlay = (inspector_active || drag_active).then(|| frame.scene.clone());
+                let external_hover = self.external_hover.get() > 0;
+                let mut overlay = (inspector_active || drag_active || external_hover)
+                    .then(|| frame.scene.clone());
                 if let Some(scene) = &mut overlay {
                     if let Some(inspector) = &mut self.inspector {
                         inspector.frame(scene);
                     }
-                    repose_core::dnd::overlay_drag_indicator(scene, self.rt.mouse_pos_px, false);
+                    repose_core::dnd::overlay_drag_indicator(
+                        scene,
+                        self.rt.mouse_pos_px,
+                        external_hover,
+                    );
                 }
                 let _ = take_present_request();
                 if let Some(backend) = self.backend.borrow_mut().as_mut() {
