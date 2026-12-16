@@ -1513,8 +1513,8 @@ mod shadow_tests {
     }
 
     #[test]
-    fn test_shadow_alone_does_not_emit_composite_shadow() {
-        // Shadow without graphics_layer: nothing to composite.
+    fn test_shadow_alone_promotes_to_composite_shadow_layer() {
+        // Compose promotes shadowElevation to a graphicsLayer automatically.
         let view = Column(Modifier::new().shadow(Dp(8.0), Dp(4.0))).child(Text("x"));
         let nodes = collect_nodes(&view);
         let count = nodes
@@ -1522,8 +1522,8 @@ mod shadow_tests {
             .filter(|n| matches!(n, SceneNode::CompositeShadow { .. }))
             .count();
         assert_eq!(
-            count, 0,
-            "shadow without layer must not emit CompositeShadow"
+            count, 1,
+            "shadow alone must promote to a layer and emit CompositeShadow"
         );
     }
 

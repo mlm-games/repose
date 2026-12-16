@@ -230,8 +230,7 @@ impl IndicationDrawNode for RippleDrawNode {
             Self::register_driver(&layer_driver_key, layer_alpha.clone());
         }
         let layer_a = *layer_alpha.borrow().get() * alpha;
-        let press_active = !self.interaction_source.collect_active_presses().is_empty();
-        if layer_a > 0.001 && !press_active {
+        if layer_a > 0.001 {
             let brush = base_color.with_alpha_f32(layer_a).into();
             if bounded {
                 scene.nodes.push(SceneNode::PushClip {
