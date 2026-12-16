@@ -3380,6 +3380,7 @@ dependencies = [
  "image",
  "jni",
  "jni-min-helper",
+ "js-sys",
  "log",
  "pollster 1.0.3",
  "repose-app",
