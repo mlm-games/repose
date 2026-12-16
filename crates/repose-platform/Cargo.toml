@@ -51,6 +51,7 @@ rlobkit-app-events = { workspace = true, features = ["jni-bridge"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
+js-sys = { workspace = true }
 gilrs = { workspace = true, optional = true }
 web-sys = { workspace = true }
 image = { workspace = true }

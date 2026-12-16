@@ -23,7 +23,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::DragEvent;
 
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::spawn_local;
+use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -231,15 +231,17 @@ fn install_system_theme_observer() {
     SYSTEM_DARK.with(|v| v.set(dark_mql.matches()));
     if let Ok(Some(motion_mql)) = window.match_media("(prefers-reduced-motion: reduce)") {
         SYSTEM_REDUCED_MOTION.with(|v| v.set(motion_mql.matches()));
+        let motion_mql_cb = motion_mql.clone();
         let motion_cb = Closure::wrap(Box::new(move |_e: web_sys::Event| {
-            SYSTEM_REDUCED_MOTION.with(|v| v.set(motion_mql.matches()));
+            SYSTEM_REDUCED_MOTION.with(|v| v.set(motion_mql_cb.matches()));
             notify_system_theme_change();
         }) as Box<dyn FnMut(_)>);
         let _ = motion_mql.add_listener_with_opt_callback(Some(motion_cb.as_ref().unchecked_ref()));
         std::mem::forget(motion_cb);
     }
+    let dark_mql_cb = dark_mql.clone();
     let dark_cb = Closure::wrap(Box::new(move |_e: web_sys::Event| {
-        SYSTEM_DARK.with(|v| v.set(dark_mql.matches()));
+        SYSTEM_DARK.with(|v| v.set(dark_mql_cb.matches()));
         notify_system_theme_change();
     }) as Box<dyn FnMut(_)>);
     let _ = dark_mql.add_listener_with_opt_callback(Some(dark_cb.as_ref().unchecked_ref()));
