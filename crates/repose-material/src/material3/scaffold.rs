@@ -65,7 +65,7 @@ pub struct ScaffoldConfig {
     pub floating_action_button_fallback_height: Dp,
     /// Explicit window insets override (including IME); `None` reads the
     /// current window insets.
-    pub window_insets: Option<WindowInsets>,
+    pub window_insets: Option<repose_core::locals::WindowInsets>,
 }
 
 impl Default for ScaffoldConfig {
@@ -118,7 +118,9 @@ fn scaffold_inner(
     config: ScaffoldConfig,
     instance_id: u64,
 ) -> View {
-    let insets = config.window_insets.unwrap_or_else(window_insets);
+    let insets = config
+        .window_insets
+        .unwrap_or_else(repose_core::locals::window_insets);
     let (itop, ibottom, iime, ileft, iright) = if config.owns_window_insets {
         (
             Px(insets.top).to_dp(),
