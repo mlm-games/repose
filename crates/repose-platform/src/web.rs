@@ -87,6 +87,9 @@ fn request_wake_lock() {
     let Ok(promise) = promise else {
         return;
     };
+    let Ok(promise) = promise.dyn_into::<js_sys::Promise<JsValue, JsValue>>() else {
+        return;
+    };
     spawn_local(async move {
         if let Ok(sentinel) = JsFuture::from(promise).await {
             if WAKE_LOCK_WANTED.with(|w| w.get()) {
@@ -335,7 +338,12 @@ async fn write_rich_clipboard_js(data: repose_core::clipboard::RichClipboard) {
             let _ = js_sys::Reflect::set(&record, &JsValue::from_str("image/png"), &blob);
             any = true;
         }
-        if any && let Ok(item) = js_sys::Reflect::construct(&ctor, &js_sys::Array::of1(&record)) {
+        if any
+            && let Ok(item) = js_sys::Reflect::construct(
+                ctor.unchecked_ref::<js_sys::Function>(),
+                &js_sys::Array::of1(&record),
+            )
+        {
             wrote = JsFuture::from(clipboard.write(&js_sys::Array::of1(&item)))
                 .await
                 .is_ok();
@@ -1084,6 +1092,7 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
         // element (WebKit returns 0 for env() inside canvas shadow roots).
         if let Some(doc) = web_sys::window().and_then(|w| w.document())
             && let Some(el) = doc.document_element()
+            && let Ok(el) = el.dyn_into::<web_sys::HtmlElement>()
         {
             let style = el.style();
             for (side, var) in [
