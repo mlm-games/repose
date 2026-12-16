@@ -99,9 +99,8 @@ impl Default for BadgedBoxConfig {
 /// Wraps `content` and shows a `badge` anchored to the top-end corner.
 ///
 /// The badge is measured before layout (Compose's ruler-based placement), so
-/// it lands in the right spot on the first frame instead of jumping when a
-/// size callback arrives a frame later. The anchor mirrors under RTL and is
-/// clamped so a badge never grows past its parent's start edge.
+/// it lands in the right spot on the first frame. Placement mirrors under RTL
+/// and clamps to the parent's end edge like Compose's BadgeEndRuler.
 pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
     let mut measurer = repose_ui::layout::LayoutEngine::new();
     let (w_px, h_px) =
@@ -115,25 +114,32 @@ pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
         (config.dot_offset_x, config.dot_offset_y)
     };
     let rtl = locals::text_direction() == locals::TextDirection::Rtl;
-    let inset_m = if rtl {
-        Modifier::new().absolute().inset(
-            Some(offset_x - measured_w),
-            Some(offset_y - measured_h),
-            None,
-            None,
-        )
-    } else {
-        Modifier::new().absolute().inset(
-            None,
-            Some(offset_y - measured_h),
-            Some(offset_x - measured_w),
-            None,
-        )
-    };
-    Box(config.modifier.flex_shrink(0.0)).child((
-        content,
-        Box(inset_m.flex_shrink(0.0).hit_passthrough()).child(badge),
-    ))
+    let top = offset_y - measured_h;
+    let offset_x_px = offset_x.to_px().0;
+    let badge_w_px = w_px.max(1.0);
+    let content_child = content;
+    let badge_child = badge;
+    let mut outer = Modifier::new().then(config.modifier);
+    outer.layout_content = Some(std::rc::Rc::new(move |viewport, _measure| {
+        let parent_w = viewport.x.max(0.0);
+        let ltr_left = (parent_w - offset_x_px).min(parent_w - badge_w_px);
+        let left_dp = Px(ltr_left.max(0.0)).to_dp();
+        let right_dp = Px((parent_w - ltr_left - badge_w_px).max(0.0)).to_dp();
+        let badge_mod = if rtl {
+            Modifier::new()
+                .absolute()
+                .inset(Some(right_dp), Some(top), None, None)
+        } else {
+            Modifier::new()
+                .absolute()
+                .inset(Some(left_dp), Some(top), None, None)
+        };
+        vec![
+            content_child.clone(),
+            Box(badge_mod.flex_shrink(0.0).hit_passthrough()).child(badge_child.clone()),
+        ]
+    }));
+    Box(outer).flex_shrink(0.0)
 }
 
 #[cfg(test)]
