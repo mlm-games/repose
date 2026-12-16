@@ -4091,3 +4091,92 @@ fn fill_content_inside_weighted_wrapper_fills_definite_cross_axis() {
         );
     }
 }
+
+#[test]
+fn vertical_scroll_definite_viewport_fills_flex_body() {
+    let panel = Color::from_rgb(20, 40, 60);
+    let binding = ScrollAxisBinding {
+        show_scrollbar: true,
+        ..Default::default()
+    };
+    let page = RBox(Modifier::new().fill_max_size().vertical_scroll(binding)).child(
+        Column(Modifier::new().fill_max_size()).child((
+            RBox(Modifier::new().fill_max_width().height(Dp(50.0))),
+            RBox(Modifier::new().fill_max_width().flex_grow(1.0)).child(
+                RBox(Modifier::new().fill_max_size().background(panel)),
+            ),
+            RBox(Modifier::new().fill_max_width().height(Dp(30.0))),
+        )),
+    );
+    let root = Column(Modifier::new().fill_max_size()).child(page);
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (400, 300),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let rect = scene
+        .nodes
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::Rect {
+                rect,
+                brush: Brush::Solid(c),
+                ..
+            } if *c == panel => Some(*rect),
+            _ => None,
+        })
+        .expect("flex pane painted");
+    assert!(
+        (rect.h - 220.0).abs() < 1.0,
+        "pane height {} should fill the viewport between the bars",
+        rect.h
+    );
+    assert!((rect.y - 50.0).abs() < 1.0, "pane y {}", rect.y);
+}
+
+#[test]
+fn scroll_area_xy_page_fills_viewport_width_and_centers() {
+    use crate::scroll::{ScrollAreaXY, ScrollStateXY};
+    use std::rc::Rc;
+
+    let marker = Color::from_rgb(10, 200, 30);
+    let state = Rc::new(ScrollStateXY::new());
+    let body = Column(
+        Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::CENTER),
+    )
+    .child(RBox(
+        Modifier::new()
+            .width(Dp(100.0))
+            .height(Dp(50.0))
+            .background(marker),
+    ));
+    let root = ScrollAreaXY(Modifier::new().fill_max_size(), state, body);
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (400, 300),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let rect = scene
+        .nodes
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::Rect {
+                rect,
+                brush: Brush::Solid(c),
+                ..
+            } if *c == marker => Some(*rect),
+            _ => None,
+        })
+        .expect("centered marker painted");
+    assert!(
+        (rect.x - 150.0).abs() < 1.0,
+        "marker x {} should center in the 400 wide viewport",
+        rect.x
+    );
+}
