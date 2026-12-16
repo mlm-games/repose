@@ -721,21 +721,21 @@ impl LayoutEngine {
         let m = &node.modifier;
         if (self.unbounded_height_measure || self.inside_scroll_main_axis(node, true))
             && (m.fill_max_h.is_some() || m.fill_max.is_some())
-            && matches!(
-                s.size.height.expand(),
-                taffy::style::ExpandedDimension::Percent(_)
-            )
+            && let taffy::style::ExpandedDimension::Percent(f) = s.size.height.expand()
         {
             s.size.height = Dimension::auto();
+            if !self.unbounded_height_measure && s.min_size.height.is_auto() {
+                s.min_size.height = percent(f);
+            }
         }
         if self.inside_scroll_main_axis(node, false)
             && (m.fill_max_w.is_some() || m.fill_max.is_some())
-            && matches!(
-                s.size.width.expand(),
-                taffy::style::ExpandedDimension::Percent(_)
-            )
+            && let taffy::style::ExpandedDimension::Percent(f) = s.size.width.expand()
         {
             s.size.width = Dimension::auto();
+            if s.min_size.width.is_auto() {
+                s.min_size.width = percent(f);
+            }
         }
         // Compose resolves weights against the incoming max constraint: a flex
         // container with weighted children takes the definite main size its
