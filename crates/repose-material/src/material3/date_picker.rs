@@ -334,8 +334,6 @@ impl Default for DatePickerColors {
     }
 }
 
-/// Configuration for [`DatePicker`].
-#[derive(Clone)]
 /// Compose `SelectableDates`: decides which days can be picked.
 pub trait SelectableDates {
     fn is_selectable_date(&self, year: i32, month: u32, day: u32) -> bool {
@@ -353,6 +351,8 @@ impl<F: Fn(i32, u32, u32) -> bool> SelectableDates for SelectableDateFn<F> {
     }
 }
 
+/// Configuration for [`DatePicker`].
+#[derive(Clone)]
 pub struct DatePickerConfig {
     pub modifier: Modifier,
     pub colors: DatePickerColors,
