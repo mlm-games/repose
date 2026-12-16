@@ -1051,6 +1051,37 @@ pub fn BottomAppBar(actions: Vec<View>, config: BottomAppBarConfig) -> View {
         .child(Box(Modifier::new().height(Px(insets.bottom).to_dp())))
 }
 
+/// M3 Expressive `AppBarRow`: a horizontal row of app-bar actions that
+/// collapses items past `max_item_count` into an overflow menu.
+pub fn AppBarRow(modifier: Modifier, items: Vec<View>, max_item_count: usize) -> View {
+    if items.len() <= max_item_count || max_item_count == 0 {
+        return Row(modifier.align_items(AlignItems::CENTER).gap(Dp(4.0))).with_children(items);
+    }
+    let visible_count = max_item_count.saturating_sub(1);
+    let mut visible: Vec<View> = items[..visible_count].to_vec();
+    let hidden: Vec<DropdownMenuEntry> = items[visible_count..]
+        .iter()
+        .map(|v| DropdownMenuEntry::Custom(v.clone()))
+        .collect();
+    let menu_state: Rc<MenuState> = remember(MenuState::new);
+    let trigger = super::IconButton(
+        crate::Icon(crate::Symbol::new("more_horiz", '\u{E5D3}')),
+        {
+            let menu = menu_state.clone();
+            move || menu.open()
+        },
+        super::IconButtonConfig::default(),
+    );
+    visible.push(DropdownMenu(
+        menu_state,
+        Modifier::new(),
+        trigger,
+        hidden,
+        DropdownMenuConfig::default(),
+    ));
+    Row(modifier.align_items(AlignItems::CENTER).gap(Dp(4.0))).with_children(visible)
+}
+
 #[cfg(test)]
 mod title_slot_tests {
     use super::*;
