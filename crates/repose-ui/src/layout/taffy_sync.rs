@@ -719,7 +719,7 @@ impl LayoutEngine {
             && let taffy::style::ExpandedDimension::Percent(f) = s.size.height.expand()
         {
             s.size.height = Dimension::auto();
-            if !self.unbounded_height_measure && s.min_size.height.is_auto() {
+            if !self.unbounded_height_measure {
                 s.min_size.height = percent(f);
             }
         }
@@ -728,9 +728,7 @@ impl LayoutEngine {
             && let taffy::style::ExpandedDimension::Percent(f) = s.size.width.expand()
         {
             s.size.width = Dimension::auto();
-            if s.min_size.width.is_auto() {
-                s.min_size.width = percent(f);
-            }
+            s.min_size.width = percent(f);
         }
         // Compose resolves weights against the incoming max constraint: a flex
         // container with weighted children takes the definite main size its
