@@ -500,14 +500,14 @@ fn top_app_bar_layout(
         Box(title_width.clone()).child(content)
     };
     let title_column = Column(title_width.clone().content_alignment(Alignment::Center)).child({
-        let mut children = vec![title_slot(with_content_color(
+        let mut children = vec![title_slot(repose_ui::tint_content(
+            title,
             colors.title_content_color,
-            || title,
         ))];
         if let Some(subtitle) = subtitle {
-            children.push(title_slot(with_content_color(
+            children.push(title_slot(repose_ui::tint_content(
+                subtitle,
                 colors.subtitle_content_color,
-                || subtitle,
             )));
         }
         children
@@ -867,7 +867,7 @@ pub fn HorizontalFloatingToolbar(
         .align_items(AlignItems::CENTER))
     .with_children(bar_children);
 
-    let mut row_children: Vec<View> = vec![with_content_color(config.content_color, || bar)];
+    let mut row_children: Vec<View> = vec![repose_ui::tint_content(bar, config.content_color)];
     if let Some(fab) = fab.filter(|_| reveal < 0.99) {
         let fab_scale = 0.6 + 0.4 * (1.0 - reveal);
         row_children.push(
@@ -947,7 +947,7 @@ pub fn VerticalFloatingToolbar(
     if fab_view.is_some() {
         col.push(Box(Modifier::new().height(Dp(8.0) * (1.0 - reveal))));
     }
-    col.push(with_content_color(config.content_color, || bar));
+    col.push(repose_ui::tint_content(bar, config.content_color));
     if let Some(f) = fab_view.take() {
         col.push(Box(Modifier::new().height(Dp(8.0) * (1.0 - reveal))));
         col.push(Box(Modifier::new().alpha(1.0 - reveal)).child(f));
@@ -1023,13 +1023,11 @@ pub fn BottomAppBar(actions: Vec<View>, config: BottomAppBarConfig) -> View {
         actions
             .into_iter()
             .map(|a| {
-                with_content_color(config.content_color, move || {
-                    Box(Modifier::new()
-                        .size(Dp(48.0), Dp(48.0))
-                        .align_items(AlignItems::CENTER)
-                        .justify_content(JustifyContent::CENTER))
-                    .child(a)
-                })
+                Box(Modifier::new()
+                    .size(Dp(48.0), Dp(48.0))
+                    .align_items(AlignItems::CENTER)
+                    .justify_content(JustifyContent::CENTER))
+                .child(repose_ui::tint_content(a, config.content_color))
             })
             .collect::<Vec<_>>(),
     );

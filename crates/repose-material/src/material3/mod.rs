@@ -114,29 +114,25 @@ pub(crate) fn alert_dialog_body(
     icon: Option<View>,
 ) -> View {
     let th = repose_core::locals::theme();
-    let title = repose_core::locals::with_content_color(th.on_surface, move || {
-        repose_core::locals::with_text_style(
-            repose_core::TextStyle {
-                font_size: th.typography.headline_small,
-                font_weight: Some(400),
-                line_height: repose_core::Sp(32.0),
-                ..Default::default()
-            },
-            || title,
-        )
-    });
-    let text = repose_core::locals::with_content_color(th.on_surface_variant, move || {
-        repose_core::locals::with_text_style(
-            repose_core::TextStyle {
-                font_size: th.typography.body_medium,
-                font_weight: Some(400),
-                line_height: repose_core::Sp(20.0),
-                letter_spacing: repose_core::Sp(0.25),
-                ..Default::default()
-            },
-            || text,
-        )
-    });
+    let title = repose_ui::apply_text_style(
+        repose_ui::tint_content(title, th.on_surface),
+        &repose_core::TextStyle {
+            font_size: th.typography.headline_small,
+            font_weight: Some(400),
+            line_height: repose_core::Sp(32.0),
+            ..Default::default()
+        },
+    );
+    let text = repose_ui::apply_text_style(
+        repose_ui::tint_content(text, th.on_surface_variant),
+        &repose_core::TextStyle {
+            font_size: th.typography.body_medium,
+            font_weight: Some(400),
+            line_height: repose_core::Sp(20.0),
+            letter_spacing: repose_core::Sp(0.25),
+            ..Default::default()
+        },
+    );
     let rtl = repose_core::locals::text_direction() == repose_core::locals::TextDirection::Rtl;
     let mut modifier = Modifier::new()
         .padding_values(PaddingValues {
@@ -176,9 +172,9 @@ pub(crate) fn alert_dialog_body(
                 .fill_max_width()
                 .flex_shrink(0.0)
                 .justify_content(JustifyContent::CENTER))
-            .child(repose_core::locals::with_content_color(
+            .child(repose_ui::tint_content(
+                icon,
                 repose_core::locals::theme().secondary,
-                move || icon,
             ))
         });
         let icon_h = icon_box

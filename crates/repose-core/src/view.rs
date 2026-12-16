@@ -290,6 +290,13 @@ pub struct View {
     /// Carries the scope key (e.g., "title", "color_buttons") for per-scope
     /// TaffyTree isolation.
     pub scope_key: Option<String>,
+    /// Set when the caller chose a text color explicitly; ambient tinting
+    /// leaves such views alone.
+    pub text_color_explicit: bool,
+    /// Set when any text style property was chosen explicitly.
+    pub text_style_explicit: bool,
+    /// Set when an image's tint was chosen explicitly.
+    pub image_tint_explicit: bool,
 }
 
 impl View {
@@ -301,6 +308,9 @@ impl View {
             children: vec![],
             semantics: None,
             scope_key: None,
+            text_color_explicit: false,
+            text_style_explicit: false,
+            image_tint_explicit: false,
         }
     }
     pub fn modifier(mut self, m: Modifier) -> Self {
@@ -970,6 +980,9 @@ mod tests {
             children: vec![],
             scope_key: None,
             semantics: None,
+            text_color_explicit: false,
+            text_style_explicit: false,
+            image_tint_explicit: false,
         };
         match &v.kind {
             ViewKind::SubcomposeLayout { .. } => {}
@@ -994,6 +1007,9 @@ mod tests {
             children: vec![],
             scope_key: None,
             semantics: None,
+            text_color_explicit: false,
+            text_style_explicit: false,
+            image_tint_explicit: false,
         };
         if let ViewKind::SubcomposeLayout { content } = &v.kind {
             let slots = content(&SubcomposeScope::UNBOUNDED);

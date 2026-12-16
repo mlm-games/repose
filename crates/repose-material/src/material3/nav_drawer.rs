@@ -345,7 +345,7 @@ pub fn ModalDrawerSheet(modifier: Modifier, content: View) -> View {
         .semantics(
             Semantics::new(Role::Dialog).with_pane_title(l10n::get(MaterialString::NavigationMenu)),
         ))
-    .child(with_content_color(th.on_surface_variant, move || content))
+    .child(repose_ui::tint_content(content, th.on_surface_variant))
 }
 
 pub fn DismissibleDrawerSheet(modifier: Modifier, content: View) -> View {
@@ -360,7 +360,7 @@ pub fn DismissibleDrawerSheet(modifier: Modifier, content: View) -> View {
         .semantics(
             Semantics::new(Role::Dialog).with_pane_title(l10n::get(MaterialString::NavigationMenu)),
         ))
-    .child(with_content_color(th.on_surface_variant, move || content))
+    .child(repose_ui::tint_content(content, th.on_surface_variant))
 }
 
 pub fn PermanentDrawerSheet(modifier: Modifier, content: View) -> View {

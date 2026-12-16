@@ -293,7 +293,7 @@ pub fn NavigationBar(
                                 .modifier(Modifier::new().alpha(indicator.label_alpha)),
                         )),
                     );
-                    with_content_color(config.content_color, move || view)
+                    repose_ui::tint_content(view, config.content_color)
                 })
                 .collect::<Vec<_>>(),
         ),

@@ -179,8 +179,11 @@ pub(crate) fn with_button_semantics(m: Modifier, enabled: bool) -> Modifier {
 /// composes. Repose `Text`/`Icon` bake color at construction, so an eager `View`
 /// passed into IconButton never sees `with_content_color`.
 pub(crate) fn force_content_color_on_view(view: &mut View, to: Color) {
-    // Material icons are font glyphs (Text). Leave Image tints alone.
-    if let ViewKind::Text { color, .. } = &mut view.kind {
+    // Material icons are font glyphs (Text). Leave Image tints alone, and
+    // never overwrite a color the caller chose explicitly.
+    if !view.text_color_explicit
+        && let ViewKind::Text { color, .. } = &mut view.kind
+    {
         *color = to;
     }
     for child in &mut view.children {
@@ -191,7 +194,7 @@ pub(crate) fn force_content_color_on_view(view: &mut View, to: Color) {
 /// Build icon content under the correct LocalContentColor, then harden baked
 /// text colors so eager `View` call sites (repadio-style) stay correct.
 pub(crate) fn icon_content_with_color(content_color: Color, icon: View) -> View {
-    let mut icon = with_content_color(content_color, move || icon);
+    let mut icon = icon;
     force_content_color_on_view(&mut icon, content_color);
     icon
 }

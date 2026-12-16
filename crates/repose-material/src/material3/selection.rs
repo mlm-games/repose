@@ -743,7 +743,7 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                         } else {
                             config.unchecked_icon_color
                         };
-                        with_content_color(icon_col, move || v)
+                        repose_ui::tint_content(v, icon_col)
                     })
                     .unwrap_or(Box(Modifier::new())),
             ),

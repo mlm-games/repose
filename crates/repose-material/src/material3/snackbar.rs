@@ -244,7 +244,7 @@ pub fn Snackbar(
             dismiss_btn.unwrap_or(Box(Modifier::new())),
         ))
     };
-    let snackbar = snackbar.child(with_content_color(fg, move || content));
+    let snackbar = snackbar.child(repose_ui::tint_content(content, fg));
 
     Box(Modifier::new()
         .absolute()

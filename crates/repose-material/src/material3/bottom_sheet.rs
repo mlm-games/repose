@@ -112,7 +112,7 @@ pub fn BottomSheet(
         } else {
             Box(Modifier::new())
         },
-        with_content_color(config.content_color, move || content),
+        repose_ui::tint_content(content, config.content_color),
     )));
 
     let dismiss_target = if config.gestures_enabled {
@@ -1184,7 +1184,7 @@ pub fn ModalBottomSheet(
                         } else {
                             Box(Modifier::new())
                         },
-                        with_content_color(config.content_color, move || content),
+                        repose_ui::tint_content(content, config.content_color),
                     )));
 
                     let sheet = Column(

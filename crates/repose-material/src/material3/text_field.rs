@@ -175,7 +175,7 @@ fn text_field_icon(color: Color, icon: Option<View>) -> View {
         .min_width(TEXT_FIELD_ICON_SLOT)
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER))
-    .child(with_content_color(color, move || icon))
+    .child(repose_ui::tint_content(icon, color))
 }
 
 fn text_field_side_padding(has_icon: bool) -> Dp {

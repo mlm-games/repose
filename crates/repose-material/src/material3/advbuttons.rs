@@ -486,7 +486,7 @@ pub fn ButtonGroup(
         .collect();
 
     let overflow_trigger = super::IconButton(
-        super::Icon(Symbol::new("more_horiz", '\u{E5D3}')),
+        crate::Icon(crate::Symbol::new("more_horiz", '\u{E5D3}')),
         {
             let menu = menu_state.clone();
             move || menu.open()

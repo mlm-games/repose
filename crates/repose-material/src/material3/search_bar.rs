@@ -1022,14 +1022,14 @@ pub fn SearchBar(
 
     let mut bar_children: Vec<View> = Vec::new();
     if let Some(icon) = leading_icon {
-        bar_children.push(with_content_color(colors.content_color, move || icon));
+        bar_children.push(repose_ui::tint_content(icon, colors.content_color));
         bar_children.push(Box(Modifier::new().width(Dp(16.0))));
     }
     bar_children.push(with_content_color(colors.content_color, move || {
         input_field
     }));
     if let Some(icon) = trailing_icon {
-        bar_children.push(with_content_color(colors.placeholder_color, move || icon));
+        bar_children.push(repose_ui::tint_content(icon, colors.placeholder_color));
     }
     Box(bar_m).child(
         Row(Modifier::new()
@@ -1114,18 +1114,16 @@ pub fn SearchBarWithContent(
 
     let mut bar_children: Vec<View> = Vec::new();
     if let Some(icon) = leading_icon {
-        bar_children.push(with_content_color(config.colors.content_color, move || {
-            icon
-        }));
+        bar_children.push(repose_ui::tint_content(icon, config.colors.content_color));
         bar_children.push(Box(Modifier::new().width(Dp(16.0))));
     }
     bar_children.push(with_content_color(config.colors.content_color, move || {
         input_field
     }));
     if let Some(icon) = trailing_icon {
-        bar_children.push(with_content_color(
+        bar_children.push(repose_ui::tint_content(
+            icon,
             config.colors.placeholder_color,
-            move || icon,
         ));
     }
     let bar = Box(bar_m).child(
@@ -1257,7 +1255,7 @@ pub fn DockedSearchBar(
 
     let mut bar_children: Vec<View> = Vec::new();
     if let Some(icon) = leading_icon {
-        bar_children.push(with_content_color(colors.content_color, move || icon));
+        bar_children.push(repose_ui::tint_content(icon, colors.content_color));
         bar_children.push(Box(Modifier::new().width(Dp(16.0))));
     }
     bar_children.push(with_content_color(colors.content_color, move || {
@@ -2141,9 +2139,9 @@ pub fn AppBarWithSearch(
         let mut children: Vec<View> = Vec::new();
         if let Some(nav) = navigation_icon {
             children.push(Box(Modifier::new().width(Dp(4.0))));
-            children.push(with_content_color(
+            children.push(repose_ui::tint_content(
+                nav,
                 config.colors.navigation_icon_content_color,
-                move || nav,
             ));
         }
         // Wrap input_field in collapsed SearchBar (CK parity)
@@ -2185,9 +2183,9 @@ pub fn AppBarWithSearch(
         if let Some(acts) = actions {
             children.push(Spacer().modifier(Modifier::new().weight(1.0)));
             for a in acts {
-                children.push(with_content_color(
+                children.push(repose_ui::tint_content(
+                    a,
                     config.colors.action_icon_content_color,
-                    move || a,
                 ));
             }
             children.push(Box(Modifier::new().width(Dp(4.0))));

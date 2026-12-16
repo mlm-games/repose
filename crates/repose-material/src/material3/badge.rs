@@ -49,7 +49,7 @@ pub fn Badge(content: Option<View>, config: BadgeConfig) -> View {
             .justify_content(JustifyContent::CENTER)
             .flex_shrink(0.0)
             .then(config.modifier))
-        .child(view),
+        .child(repose_ui::tint_content(view, config.content_color)),
     }
 }
 

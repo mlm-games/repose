@@ -54,6 +54,9 @@ where
         children: Vec::new(),
         scope_key: None,
         semantics: None,
+        text_color_explicit: false,
+        text_style_explicit: false,
+        image_tint_explicit: false,
     }
 }
 
@@ -74,6 +77,9 @@ where
         children: Vec::new(),
         scope_key: None,
         semantics: None,
+        text_color_explicit: false,
+        text_style_explicit: false,
+        image_tint_explicit: false,
     }
 }
 
@@ -188,6 +194,9 @@ mod tests {
             children: vec![],
             scope_key: None,
             semantics: None,
+            text_color_explicit: false,
+            text_style_explicit: false,
+            image_tint_explicit: false,
         }
     }
 

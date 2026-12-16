@@ -54,7 +54,7 @@ pub fn Icon(symbol: Symbol) -> View {
             "Material Symbols Outlined"
         })
         .size(Sp(24.0 / scale))
-        .semantics(repose_core::Semantics::new(repose_core::Role::Image))
+        .semantics(repose_core::Semantics::new(repose_core::Role::Image).with_hidden(true))
 }
 
 /// A Material Symbol whose screen-reader name is `description` (Compose
