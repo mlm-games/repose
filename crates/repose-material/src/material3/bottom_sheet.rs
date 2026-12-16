@@ -1204,7 +1204,8 @@ pub fn ModalBottomSheet(
                     let scrim_alpha =
                         (config.scrim_color.3 as f32 * scrim_progress.get().clamp(0.0, 1.0)) as u8;
                     let dismiss_on_click_outside = config.should_dismiss_on_click_outside;
-                    let scrim = Box(Modifier::new()
+                    let scrim_source = remember(MutableInteractionSource::new);
+                    let mut scrim_m = Modifier::new()
                         .fill_max_size()
                         .semantics(
                             Semantics::new(Role::Button)
@@ -1213,15 +1214,21 @@ pub fn ModalBottomSheet(
                         .background(config.scrim_color.with_alpha(scrim_alpha))
                         .input_blocker()
                         .focusable(false)
-                        .on_scroll(|_| Vec2::default())
-                        .on_pointer_down({
+                        .on_scroll(|_| Vec2::default());
+                    scrim_m = super::util::apply_m3_clickable_without_indication(
+                        scrim_m,
+                        &scrim_source,
+                        true,
+                        {
                             let s = state.clone();
-                            move |_| {
+                            move || {
                                 if dismiss_on_click_outside {
                                     s.dismiss();
                                 }
                             }
-                        }));
+                        },
+                    );
+                    let scrim = Box(scrim_m);
 
                     ZStack(Modifier::new().fill_max_size().absolute()).child((scrim, sheet))
                 }
@@ -1580,6 +1587,16 @@ pub fn BottomSheetScaffold(
 ) -> View {
     let peek = Dp(sheet_state.peek_height.get().max(config.peek_height.0));
     config.peek_height = peek;
+    let top_bar_height = config
+        .top_bar
+        .as_ref()
+        .map(|bar| {
+            let mut engine = repose_ui::layout::LayoutEngine::new();
+            let (_, h_px) =
+                engine.intrinsic_size(bar, repose_ui::layout::IntrinsicSizeMode::MaxContent);
+            Px(h_px).to_dp()
+        })
+        .unwrap_or(Dp::ZERO);
     let top_bar = config.top_bar.take();
     let snackbar_host = config.snackbar_host.take();
     let state = sheet_state.clone();
@@ -1643,7 +1660,7 @@ pub fn BottomSheetScaffold(
             .padding_values(PaddingValues {
                 left: Dp::ZERO,
                 right: Dp::ZERO,
-                top: Dp::ZERO,
+                top: top_bar_height,
                 bottom: peek,
             }))
         .child(content),

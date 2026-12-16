@@ -811,7 +811,7 @@ pub fn DatePicker(
             let unsel_fg = config.colors.year_unselected_content_color;
             let border_color = config.colors.today_border_color;
             let current_year = today.0;
-            let years: Vec<i32> = (YEAR_RANGE_FIRST..=YEAR_RANGE_LAST).collect();
+            let years: Vec<i32> = (range_start..=range_end).collect();
             let rows: Vec<View> = years
                 .chunks(3)
                 .map(|chunk| {

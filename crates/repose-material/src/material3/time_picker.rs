@@ -74,6 +74,15 @@ impl TimePickerState {
     }
 
     pub fn set_hour(&self, hour: u32) {
+        let hour24 = hour % 24;
+        repose_core::reactive::batch(|| {
+            self.is_am.set_neq(hour24 < 12);
+            self.hour.set_neq(display_hour(hour24));
+            self.selected_field.set_neq(TimePickerField::Hour);
+        });
+    }
+
+    fn set_display_hour(&self, hour: u32) {
         repose_core::reactive::batch(|| {
             self.hour.set_neq(display_hour(hour));
             self.selected_field.set_neq(TimePickerField::Hour);
@@ -598,11 +607,11 @@ fn clock_face(
                         }
                         if m == DialMode::Minute {
                             st.set_minute(logic);
-                        } else {
-                            if m == DialMode::Hour24 {
-                                st.set_period(logic < 12);
-                            }
+                        } else if m == DialMode::Hour24 {
                             st.set_hour(logic);
+                            hand.borrow_mut().tapped_hour = Some(st.selected_time().0);
+                        } else {
+                            st.set_display_hour(logic);
                             hand.borrow_mut().tapped_hour = Some(st.selected_time().0);
                         }
                     })
@@ -650,12 +659,14 @@ fn clock_face(
             }
             match mode {
                 DialMode::Hour12 | DialMode::Hour24 => {
-                    let hour = (turns * 12.0).round() as i32;
+                    let hour = ((turns * 12.0).round() as i32).rem_euclid(12) as u32;
                     batch(|| {
                         if mode == DialMode::Hour24 {
-                            st.set_period(dx.hypot(dy) >= inner_threshold);
+                            let inner = dx.hypot(dy) >= inner_threshold;
+                            st.set_hour(if inner { hour + 12 } else { hour });
+                        } else {
+                            st.set_display_hour(hour);
                         }
-                        st.set_hour(hour.rem_euclid(12) as u32);
                         if !dragged {
                             hand.borrow_mut().tapped_hour = Some(st.selected_time().0);
                             request_frame();
