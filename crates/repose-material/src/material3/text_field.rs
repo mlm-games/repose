@@ -613,7 +613,8 @@ pub fn OutlinedTextField(
                 selection_color: Some(
                     config
                         .colors
-                        .text_selection_colors
+                        .as_ref()
+                        .and_then(|c| c.text_selection_colors)
                         .unwrap_or_else(repose_core::locals::text_selection_colors)
                         .background,
                 ),
@@ -1341,7 +1342,8 @@ pub fn TextField(
                 selection_color: Some(
                     config
                         .colors
-                        .text_selection_colors
+                        .as_ref()
+                        .and_then(|c| c.text_selection_colors)
                         .unwrap_or_else(repose_core::locals::text_selection_colors)
                         .background,
                 ),

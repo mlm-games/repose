@@ -1614,9 +1614,10 @@ pub fn DateInput(state: Rc<DatePickerState>, modifier: Modifier, label: Option<S
         ..Default::default()
     };
     config.placeholder = Some("YYYY-MM-DD".into());
+    let draft_text = (*draft.get()).clone();
     OutlinedTextField(
         modifier,
-        (*draft.get()).clone(),
+        draft_text,
         move |v| {
             draft.set(v.clone());
             if v.trim().is_empty() {
@@ -1667,12 +1668,17 @@ pub fn DateRangeInput(
     let end_err = remember_mutable_with_key(state.key("range-end-err"), || Option::<String>::None);
     let st_start = state.clone();
     let st_end = state.clone();
+    let start_draft_text = (*start_draft.get()).clone();
+    let end_draft_text = (*end_draft.get()).clone();
+    let start_err_msg = (*start_err.get()).clone();
+    let end_err_msg = (*end_err.get()).clone();
     Row(modifier.align_items(AlignItems::CENTER).gap(Dp(8.0))).child((
         OutlinedTextField(
             Modifier::new().flex_grow(1.0),
-            (*start_draft.get()).clone(),
+            start_draft_text,
             {
                 let start_draft = start_draft.clone();
+                let start_err = start_err.clone();
                 move |v| {
                     start_draft.set(v.clone());
                     if v.trim().is_empty() {
@@ -1692,8 +1698,8 @@ pub fn DateRangeInput(
             OutlinedTextFieldConfig {
                 label: start_label,
                 single_line: true,
-                is_error: start_err.get().is_some(),
-                supporting_text: (*start_err.get()).clone(),
+                is_error: start_err_msg.is_some(),
+                supporting_text: start_err_msg.clone(),
                 placeholder: Some("YYYY-MM-DD".into()),
                 ..Default::default()
             },
@@ -1701,9 +1707,10 @@ pub fn DateRangeInput(
         Text("–").size(theme().typography.title_medium),
         OutlinedTextField(
             Modifier::new().flex_grow(1.0),
-            (*end_draft.get()).clone(),
+            end_draft_text,
             {
                 let end_draft = end_draft.clone();
+                let end_err = end_err.clone();
                 move |v| {
                     end_draft.set(v.clone());
                     if v.trim().is_empty() {
@@ -1723,8 +1730,8 @@ pub fn DateRangeInput(
             OutlinedTextFieldConfig {
                 label: end_label,
                 single_line: true,
-                is_error: end_err.get().is_some(),
-                supporting_text: (*end_err.get()).clone(),
+                is_error: end_err_msg.is_some(),
+                supporting_text: end_err_msg.clone(),
                 placeholder: Some("YYYY-MM-DD".into()),
                 ..Default::default()
             },
