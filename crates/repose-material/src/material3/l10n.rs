@@ -72,7 +72,9 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::DatePickerSwitchToDaySelection => {
                 Some("يمكنك تفعيل الخيار لتغيير الشهر والتاريخ")
             }
-            MaterialString::DatePickerNavigateToYearDescription => Some("\u{200F}الانتقال إلى سنة %1$s"),
+            MaterialString::DatePickerNavigateToYearDescription => {
+                Some("\u{200F}الانتقال إلى سنة %1$s")
+            }
             MaterialString::DatePickerSwitchToCalendarMode => {
                 Some("التبديل إلى وضع \"الإدخال في التقويم\"")
             }
@@ -110,7 +112,9 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::SliderRangeStart => Some("بداية النطاق"),
             MaterialString::SliderRangeEnd => Some("نهاية النطاق"),
             MaterialString::DatePickerHeadlineDescription => Some("\u{200F}الاختيار الحالي: %1$s"),
-            MaterialString::DateInputHeadlineDescription => Some("\u{200F}التاريخ الذي تم إدخاله: %1$s"),
+            MaterialString::DateInputHeadlineDescription => {
+                Some("\u{200F}التاريخ الذي تم إدخاله: %1$s")
+            }
             MaterialString::CloseRail => Some("إغلاق الشريط"),
             _ => None,
         },
@@ -416,7 +420,9 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::DatePickerSwitchToDaySelection => {
                 Some("برای تغییر ماه و تاریخ، فعال کنید")
             }
-            MaterialString::DatePickerNavigateToYearDescription => Some("\u{200F}پیمایش به سال %1$s"),
+            MaterialString::DatePickerNavigateToYearDescription => {
+                Some("\u{200F}پیمایش به سال %1$s")
+            }
             MaterialString::DatePickerSwitchToCalendarMode => Some("تعویض به حالت ورودی تقویم"),
             MaterialString::DatePickerSwitchToInputMode => Some("رفتن به حالت ورودی نوشتاری"),
             MaterialString::TimePickerDialogTitle => Some("انتخاب زمان"),
@@ -441,14 +447,18 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::DefaultErrorMessage => Some("ورودی نامعتبر"),
             MaterialString::MenuCollapsed => Some("جمع شد"),
             MaterialString::MenuExpanded => Some("ازهم باز شد"),
-            MaterialString::ToggleDropdownMenu => Some("جمع کردن/ ازهم باز کردن منوِ کرکره\u{200C}ای"),
+            MaterialString::ToggleDropdownMenu => {
+                Some("جمع کردن/ ازهم باز کردن منوِ کرکره\u{200C}ای")
+            }
             MaterialString::SnackbarDismiss => Some("بستن"),
             MaterialString::SnackbarPaneTitle => Some("هشدار"),
             MaterialString::SearchBarSearch => Some("جستجو"),
             MaterialString::SuggestionsAvailable => Some("پیشنهادهای زیر"),
             MaterialString::TimePickerToggleScroll => Some("رفتن به حالت پیمایش"),
             MaterialString::DatePickerTodayDescription => Some("امروز"),
-            MaterialString::DatePickerYearPickerPaneTitle => Some("انتخاب\u{200C}گر سال نمایان است"),
+            MaterialString::DatePickerYearPickerPaneTitle => {
+                Some("انتخاب\u{200C}گر سال نمایان است")
+            }
             MaterialString::SliderRangeStart => Some("شروع محدوده"),
             MaterialString::SliderRangeEnd => Some("پایان محدوده"),
             MaterialString::DatePickerHeadlineDescription => Some("\u{200F}انتخاب فعلی: %1$s"),
@@ -3017,7 +3027,9 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::DateInputTitle => Some("ជ្រើសរើស\u{200B}កាលបរិច្ឆេទ"),
             MaterialString::DateInputHeadline => Some("កាលបរិច្ឆេទដែលបានបញ្ចូល"),
             MaterialString::DateInputHeadlineDescription => Some("កាលបរិច្ឆេទដែលបានបញ្ចូល៖ %1$s"),
-            MaterialString::DatePickerSwitchToCalendarMode => Some("ប្ដូរទៅ\u{200B}មុខងារបញ្ចូល\u{200B}ប្រតិទិន"),
+            MaterialString::DatePickerSwitchToCalendarMode => {
+                Some("ប្ដូរទៅ\u{200B}មុខងារបញ្ចូល\u{200B}ប្រតិទិន")
+            }
             MaterialString::DatePickerSwitchToInputMode => Some("ប្ដូរទៅ\u{200B}មុខងារបញ្ចូល\u{200B}អក្សរ"),
             MaterialString::DateRangePickerTitle => Some("ជ្រើសរើស\u{200B}កាល\u{200B}បរិច្ឆេទ"),
             MaterialString::DateRangeInputTitle => Some("បញ្ចូល\u{200B}កាលបរិច្ឆេទ"),
@@ -3070,8 +3082,12 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::DateInputTitle => Some("ದಿನಾಂಕ ಆಯ್ಕೆಮಾಡಿ"),
             MaterialString::DateInputHeadline => Some("ನಮೂದಿಸಿದ ದಿನಾಂಕ"),
             MaterialString::DateInputHeadlineDescription => Some("ನಮೂದಿಸಿದ ದಿನಾಂಕ: %1$s"),
-            MaterialString::DatePickerSwitchToCalendarMode => Some("ಕ್ಯಾಲೆಂಡರ್ ಇನ್\u{200C}ಪುಟ್ ಮೋಡ್\u{200C}ಗೆ ಬದಲಿಸಿ"),
-            MaterialString::DatePickerSwitchToInputMode => Some("ಪಠ್ಯ ಇನ್\u{200C}ಪುಟ್ ಮೋಡ್\u{200C}ಗೆ ಬದಲಿಸಿ"),
+            MaterialString::DatePickerSwitchToCalendarMode => {
+                Some("ಕ್ಯಾಲೆಂಡರ್ ಇನ್\u{200C}ಪುಟ್ ಮೋಡ್\u{200C}ಗೆ ಬದಲಿಸಿ")
+            }
+            MaterialString::DatePickerSwitchToInputMode => {
+                Some("ಪಠ್ಯ ಇನ್\u{200C}ಪುಟ್ ಮೋಡ್\u{200C}ಗೆ ಬದಲಿಸಿ")
+            }
             MaterialString::DateRangePickerTitle => Some("ದಿನಾಂಕಗಳನ್ನು ಆಯ್ಕೆಮಾಡಿ"),
             MaterialString::DateRangeInputTitle => Some("ದಿನಾಂಕಗಳನ್ನು ನಮೂದಿಸಿ"),
             MaterialString::BottomSheetPaneTitle => Some("ಕೆಳಭಾಗದ ಶೀಟ್"),
@@ -3415,7 +3431,9 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::DateInputHeadline => Some("നൽകിയ തീയതി"),
             MaterialString::DateInputHeadlineDescription => Some("നൽകിയ തീയതി: %1$s"),
             MaterialString::DatePickerSwitchToCalendarMode => Some("കലണ്ടർ ഇൻപുട്ട് മോഡിലേക്ക് മാറുക"),
-            MaterialString::DatePickerSwitchToInputMode => Some("ടെക്\u{200C}സ്\u{200C}റ്റ് ഇൻപുട്ട് മോഡിലേക്ക് മാറുക"),
+            MaterialString::DatePickerSwitchToInputMode => {
+                Some("ടെക്\u{200C}സ്\u{200C}റ്റ് ഇൻപുട്ട് മോഡിലേക്ക് മാറുക")
+            }
             MaterialString::DateRangePickerTitle => Some("തീയതികൾ തിരഞ്ഞെടുക്കുക"),
             MaterialString::DateRangeInputTitle => Some("തീയതികൾ നൽകുക"),
             MaterialString::BottomSheetPaneTitle => Some("ബോട്ടം ഷീറ്റ്"),
@@ -3426,7 +3444,9 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerMinuteSelection => Some("മിനിറ്റ് തിരഞ്ഞെടുക്കുക"),
             MaterialString::TimePickerMinute => Some("മിനിറ്റ്"),
             MaterialString::TimePickerHour => Some("മണിക്കൂർ"),
-            MaterialString::TimePickerToggleKeyboard => Some("ടെക്\u{200C}സ്\u{200C}റ്റ് ഇൻപുട്ട് മോഡിലേക്ക് മാറുക"),
+            MaterialString::TimePickerToggleKeyboard => {
+                Some("ടെക്\u{200C}സ്\u{200C}റ്റ് ഇൻപുട്ട് മോഡിലേക്ക് മാറുക")
+            }
             MaterialString::TimePickerToggleScroll => Some("സ്ക്രോൾ മോഡിലേക്ക് മാറുക"),
             MaterialString::TimePickerToggleTouch => Some("ക്ലോക്ക് മോഡിലേക്ക് മാറുക"),
             MaterialString::TimePickerDialogTitle => Some("സമയം തിരഞ്ഞെടുക്കുക"),
@@ -4067,7 +4087,9 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::SuggestionsAvailable => Some("පහත යෝජනා"),
             MaterialString::DatePickerTitle => Some("දිනය තෝරන්න"),
             MaterialString::DatePickerHeadline => Some("තෝරා ගත් දිනය"),
-            MaterialString::DatePickerSwitchToYearSelection => Some("වසර වෙනස් කිරීමට සක්\u{200D}රිය කරන්න"),
+            MaterialString::DatePickerSwitchToYearSelection => {
+                Some("වසර වෙනස් කිරීමට සක්\u{200D}රිය කරන්න")
+            }
             MaterialString::DatePickerSwitchToDaySelection => {
                 Some("මාසය සහ දිනය වෙනස් කිරීමට සක්\u{200D}රිය කරන්න")
             }
@@ -4080,7 +4102,9 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::DateInputTitle => Some("දිනය තෝරන්න"),
             MaterialString::DateInputHeadline => Some("ඇතුළත් කළ දිනය"),
             MaterialString::DateInputHeadlineDescription => Some("ඇතුළත් කළ දිනය: %1$s"),
-            MaterialString::DatePickerSwitchToCalendarMode => Some("දිනදර්ශන ආදාන ප්\u{200D}රකාරයට මාරු වන්න"),
+            MaterialString::DatePickerSwitchToCalendarMode => {
+                Some("දිනදර්ශන ආදාන ප්\u{200D}රකාරයට මාරු වන්න")
+            }
             MaterialString::DatePickerSwitchToInputMode => Some("පාඨ ආදාන ප්\u{200D}රකාරයට මාරු වන්න"),
             MaterialString::DateRangePickerTitle => Some("දින තෝරන්න"),
             MaterialString::DateRangeInputTitle => Some("දින ඇතුළු කරන්න"),
@@ -4479,8 +4503,12 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::DateInputTitle => Some("తేదీని ఎంచుకోండి"),
             MaterialString::DateInputHeadline => Some("ఎంటర్ చేసిన తేదీ"),
             MaterialString::DateInputHeadlineDescription => Some("ఎంటర్ చేసిన తేదీ: %1$s"),
-            MaterialString::DatePickerSwitchToCalendarMode => Some("క్యాలెండర్ ఇన్\u{200C}పుట్ మోడ్\u{200C}కు మారండి"),
-            MaterialString::DatePickerSwitchToInputMode => Some("టెక్స్ట్ ఇన్\u{200C}పుట్ మోడ్\u{200C}కు మారండి"),
+            MaterialString::DatePickerSwitchToCalendarMode => {
+                Some("క్యాలెండర్ ఇన్\u{200C}పుట్ మోడ్\u{200C}కు మారండి")
+            }
+            MaterialString::DatePickerSwitchToInputMode => {
+                Some("టెక్స్ట్ ఇన్\u{200C}పుట్ మోడ్\u{200C}కు మారండి")
+            }
             MaterialString::DateRangePickerTitle => Some("తేదీలను ఎంచుకోండి"),
             MaterialString::DateRangeInputTitle => Some("తేదీలను ఎంటర్ చేయండి"),
             MaterialString::BottomSheetPaneTitle => Some("దిగువున ఉన్న షీట్"),
@@ -4491,7 +4519,9 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             MaterialString::TimePickerMinuteSelection => Some("నిమిషాలను ఎంచుకోండి"),
             MaterialString::TimePickerMinute => Some("నిమిషం"),
             MaterialString::TimePickerHour => Some("గంట"),
-            MaterialString::TimePickerToggleKeyboard => Some("టెక్స్ట్ ఇన్\u{200C}పుట్ మోడ్\u{200C}కు మారండి"),
+            MaterialString::TimePickerToggleKeyboard => {
+                Some("టెక్స్ట్ ఇన్\u{200C}పుట్ మోడ్\u{200C}కు మారండి")
+            }
             MaterialString::TimePickerToggleScroll => Some("స్క్రోల్ మోడ్\u{200C}కు మారండి"),
             MaterialString::TimePickerToggleTouch => Some("గడియారం మోడ్\u{200C}కు మారండి"),
             MaterialString::TimePickerDialogTitle => Some("సమయాన్ని ఎంచుకోండి"),
@@ -4641,8 +4671,12 @@ fn localized(lang: &str, id: MaterialString) -> Option<&'static str> {
             }
             MaterialString::DatePickerSwitchToNextMonth => Some("اگلے ماہ میں تبدیل کریں"),
             MaterialString::DatePickerSwitchToPreviousMonth => Some("گزشتہ ماہ میں تبدیل کریں"),
-            MaterialString::DatePickerNavigateToYearDescription => Some("\u{200F}سال \u{200E}%1$s پر نیویگیٹ کریں"),
-            MaterialString::DatePickerHeadlineDescription => Some("\u{200F}موجودہ انتخاب: \u{200E}%1$s"),
+            MaterialString::DatePickerNavigateToYearDescription => {
+                Some("\u{200F}سال \u{200E}%1$s پر نیویگیٹ کریں")
+            }
+            MaterialString::DatePickerHeadlineDescription => {
+                Some("\u{200F}موجودہ انتخاب: \u{200E}%1$s")
+            }
             MaterialString::DatePickerTodayDescription => Some("آج"),
             MaterialString::DatePickerYearPickerPaneTitle => Some("سال کا منتخب کنندہ مرئی ہے"),
             MaterialString::DateInputTitle => Some("تاریخ منتخب کریں"),
