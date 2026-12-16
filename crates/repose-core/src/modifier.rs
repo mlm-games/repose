@@ -1786,6 +1786,15 @@ impl Modifier {
         });
         self
     }
+    pub fn border_radii(mut self, width: Dp, color: Color, radii: [Dp; 4]) -> Self {
+        self.border = Some(Border {
+            width,
+            brush: Brush::Solid(color),
+            radius: radii,
+            dash: None,
+        });
+        self
+    }
     pub fn border_dashed(
         mut self,
         width: Dp,

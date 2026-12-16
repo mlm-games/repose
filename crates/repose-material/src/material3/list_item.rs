@@ -257,16 +257,34 @@ pub fn ListItem(
         spec,
     );
 
+    let between_padding = if on_click.is_some() || on_long_click.is_some() {
+        Dp(12.0)
+    } else {
+        Dp(16.0)
+    };
+    let measure_icon_w = |v: &Option<View>| -> f32 {
+        let Some(view) = v else {
+            return 0.0;
+        };
+        let mut engine = repose_ui::layout::LayoutEngine::new();
+        engine
+            .intrinsic_size(view, repose_ui::layout::IntrinsicSizeMode::MaxContent)
+            .0
+    };
+    let avail_text_w = (Dp(locals::get_window_container_width())
+        - config.horizontal_padding
+        - config.trailing_padding
+        - between_padding
+        - between_padding)
+        .to_px()
+        .0
+        - measure_icon_w(&leading)
+        - measure_icon_w(&trailing);
     // Compose counts a supporting line as multi-line when it wraps, and a
     // wrapped supporting line turns a 2-line item into a 3-line one.
     let supporting_multiline = supporting_text.as_ref().is_some_and(|st| {
         let mut measurer = repose_ui::layout::LayoutEngine::new();
-        let max_w = (Dp(locals::get_window_container_width())
-            - config.horizontal_padding
-            - config.trailing_padding)
-            .to_px()
-            .0
-            .max(1.0);
+        let max_w = avail_text_w.max(1.0);
         let (natural_w, _) = measurer.intrinsic_size(
             &Text(st.clone())
                 .size(
@@ -405,12 +423,6 @@ pub fn ListItem(
     }
 
     let wrap_icon = |color: Color, v: View| -> View { tint_content(v, color) };
-
-    let between_padding = if on_click.is_some() || on_long_click.is_some() {
-        Dp(12.0)
-    } else {
-        Dp(16.0)
-    };
 
     let supporting_size = config
         .supporting_font_size

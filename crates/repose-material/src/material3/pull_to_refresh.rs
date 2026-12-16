@@ -145,10 +145,12 @@ pub fn PullToRefresh(
     } else {
         0.0
     };
+    let animated_fraction =
+        animate_f32_from(state.key("fraction"), 0.0, raw_frac, theme().motion.color);
     let distance_fraction = if pull > 0.0 {
         raw_frac
     } else {
-        animate_f32_from(state.key("fraction"), 0.0, raw_frac, theme().motion.color)
+        animated_fraction
     };
     let adjusted_percent = (distance_fraction.min(1.0) - 0.4).max(0.0) * 5.0 / 3.0;
     let overshoot_percent = (distance_fraction - 1.0).max(0.0);
@@ -277,33 +279,11 @@ pub fn PullToRefresh(
         Box(Modifier::new())
     };
 
-    let velocity_sample = remember_with_key(state.key("vel"), || {
-        Cell::new(None::<(web_time::Instant, f32)>)
-    });
-    let move_sample = velocity_sample.clone();
-    let on_move = move |e: PointerEvent| {
-        move_sample.set(Some((web_time::Instant::now(), e.position.y)));
-    };
     let up_state = state.clone();
-    let up_sample = velocity_sample.clone();
     let release_cb = on_refresh.clone();
-    let on_up = move |e: PointerEvent| {
-        if e.kind != PointerKind::Mouse {
-            let upward_flick = match up_sample.get() {
-                Some((t0, y0)) => {
-                    let dt = web_time::Instant::now()
-                        .saturating_duration_since(t0)
-                        .as_secs_f32();
-                    dt > 0.001 && (e.position.y - y0) / dt < -30.0
-                }
-                None => false,
-            };
-            up_sample.set(None);
-            if !upward_flick {
-                let cb = release_cb.clone();
-                up_state.on_release(move || cb());
-            }
-        }
+    let on_up = move |_e: PointerEvent| {
+        let cb = release_cb.clone();
+        up_state.on_release(move || cb());
     };
 
     Box(modifier
@@ -315,7 +295,6 @@ pub fn PullToRefresh(
             Dp(100_000.0),
             ClipOp::Intersect,
         )
-        .on_pointer_move(on_move)
         .on_pointer_up(on_up))
     .child((content, indicator))
 }

@@ -123,16 +123,15 @@ pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
     outer.layout_content = Some(std::rc::Rc::new(move |viewport, _measure| {
         let parent_w = viewport.x.max(0.0);
         let ltr_left = (parent_w - offset_x_px).min(parent_w - badge_w_px);
-        let left_dp = Px(ltr_left.max(0.0)).to_dp();
-        let right_dp = Px((parent_w - ltr_left - badge_w_px).max(0.0)).to_dp();
+        let edge_dp = Px(ltr_left).to_dp();
         let badge_mod = if rtl {
             Modifier::new()
                 .absolute()
-                .inset(Some(right_dp), Some(top), None, None)
+                .inset(None, Some(top), Some(edge_dp), None)
         } else {
             Modifier::new()
                 .absolute()
-                .inset(Some(left_dp), Some(top), None, None)
+                .inset(Some(edge_dp), Some(top), None, None)
         };
         vec![
             content_child.clone(),

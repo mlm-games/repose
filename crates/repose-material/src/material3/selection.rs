@@ -734,7 +734,8 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                         let drag_dirty = drag_dirty.clone();
                         move |delta| {
                             drag_dirty.set(true);
-                            drag_offset.update(|off| *off += delta.x);
+                            let dx = if is_rtl { -delta.x } else { delta.x };
+                            drag_offset.update(|off| *off += dx);
                         }
                     },
                     {

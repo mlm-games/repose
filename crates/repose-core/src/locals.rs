@@ -1147,11 +1147,21 @@ pub fn text_selection_colors() -> TextSelectionColors {
 }
 
 /// Per-subtree ripple configuration (Compose `LocalRippleConfiguration`).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RippleConfiguration {
     pub color: Option<Color>,
     pub ripple_alpha: Option<f32>,
     pub enabled: bool,
+}
+
+impl Default for RippleConfiguration {
+    fn default() -> Self {
+        Self {
+            color: None,
+            ripple_alpha: None,
+            enabled: true,
+        }
+    }
 }
 
 impl RippleConfiguration {

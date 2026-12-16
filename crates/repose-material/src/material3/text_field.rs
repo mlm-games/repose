@@ -1042,12 +1042,19 @@ fn outlined_field_decoration(
                     .absolute()
                     .inset(None, Some(label_y), None, None))
                 .child(
-                    Text(lbl.as_ref().to_string())
-                        .color(label_color)
-                        .size(label_size)
-                        .line_height(label_height.to_sp())
-                        .single_line()
-                        .overflow_ellipsize(),
+                    Row(Modifier::new().fill_max_width().justify_content(if is_rtl {
+                        JustifyContent::FLEX_END
+                    } else {
+                        JustifyContent::FLEX_START
+                    }))
+                    .child(
+                        Text(lbl.as_ref().to_string())
+                            .color(label_color)
+                            .size(label_size)
+                            .line_height(label_height.to_sp())
+                            .single_line()
+                            .overflow_ellipsize(),
+                    ),
                 )
             } else {
                 Box(Modifier::new())

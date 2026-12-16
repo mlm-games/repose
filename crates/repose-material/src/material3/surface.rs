@@ -62,7 +62,10 @@ fn surface_modifier(config: SurfaceConfig, source: &Rc<MutableInteractionSource>
     .interaction_source(source)
     .then(config.modifier);
     if let Some((w, c)) = config.border {
-        m = m.border(w, c, config.shape_radius);
+        m = match config.shape_radii {
+            Some(r) => m.border_radii(w, c, r),
+            None => m.border(w, c, config.shape_radius),
+        };
     }
     if !config.enabled {
         m = m.enabled(false);
@@ -129,7 +132,10 @@ pub fn ClickableSurface(
     .interaction_source(&sf_source)
     .then(config.modifier);
     if let Some((w, c)) = config.border {
-        m = m.border(w, c, config.shape_radius);
+        m = match config.shape_radii {
+            Some(r) => m.border_radii(w, c, r),
+            None => m.border(w, c, config.shape_radius),
+        };
     }
     m = apply_m3_clickable(m, &sf_source, content_color, config.enabled, on_click);
     let visual = Box(m)

@@ -46,6 +46,8 @@ pub struct RippleConfig {
     pub enable_hover: bool,
     pub enable_drag: bool,
     pub press_offset: Option<Vec2>,
+    /// Global alpha multiplier (Compose `RippleConfiguration.rippleAlpha`).
+    pub alpha_scale: f32,
 }
 
 impl Default for RippleConfig {
@@ -59,6 +61,7 @@ impl Default for RippleConfig {
             enable_hover: true,
             enable_drag: true,
             press_offset: None,
+            alpha_scale: 1.0,
         }
     }
 }
@@ -85,6 +88,7 @@ pub fn default_ripple() -> Rc<dyn IndicationNodeFactory> {
     }
     ripple(RippleConfig {
         color,
+        alpha_scale: cfg.ripple_alpha.unwrap_or(1.0).clamp(0.0, 1.0),
         ..Default::default()
     })
 }
@@ -187,6 +191,7 @@ impl IndicationDrawNode for RippleDrawNode {
         let enable_hover = self.config.enable_hover;
         let enable_focus = self.config.enable_focus;
         let enable_drag = self.config.enable_drag;
+        let alpha_scale = self.config.alpha_scale.clamp(0.0, 1.0);
         let target_layer_alpha =
             match self
                 .interaction_source
@@ -196,9 +201,9 @@ impl IndicationDrawNode for RippleDrawNode {
                     repose_core::ActiveInteraction::Drag => enable_drag,
                     _ => false,
                 }) {
-                Some(repose_core::ActiveInteraction::Hover) => HOVER_ALPHA,
-                Some(repose_core::ActiveInteraction::Focus) => FOCUS_ALPHA,
-                Some(repose_core::ActiveInteraction::Drag) => DRAG_ALPHA,
+                Some(repose_core::ActiveInteraction::Hover) => HOVER_ALPHA * alpha_scale,
+                Some(repose_core::ActiveInteraction::Focus) => FOCUS_ALPHA * alpha_scale,
+                Some(repose_core::ActiveInteraction::Drag) => DRAG_ALPHA * alpha_scale,
                 _ => 0.0,
             };
 
@@ -394,7 +399,8 @@ impl IndicationDrawNode for RippleDrawNode {
             } else {
                 fade_pct
             };
-            let ripple_alpha = PRESS_ALPHA * draw_alpha * alpha;
+            let ripple_alpha =
+                PRESS_ALPHA * draw_alpha * alpha * self.config.alpha_scale.clamp(0.0, 1.0);
             idx += 1;
             if ripple_alpha <= 0.001 {
                 continue;
