@@ -54,25 +54,42 @@ pub struct ExternalTexturePayload {
     pub texture: wgpu::Texture,
 }
 
+#[cfg(not(target_family = "wasm"))]
 static CURRENT_DEVICE: std::sync::OnceLock<
     std::sync::Mutex<Option<(wgpu::Device, wgpu::Queue, wgpu::TextureFormat)>>,
 > = std::sync::OnceLock::new();
 
+#[cfg(target_family = "wasm")]
+thread_local! {
+    static CURRENT_DEVICE: std::cell::RefCell<Option<(wgpu::Device, wgpu::Queue, wgpu::TextureFormat)>> =
+        std::cell::RefCell::new(None);
+}
+
 fn set_current_device(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat) {
-    let slot = CURRENT_DEVICE.get_or_init(|| std::sync::Mutex::new(None));
-    if let Ok(mut guard) = slot.lock() {
-        *guard = Some((device, queue, format));
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let slot = CURRENT_DEVICE.get_or_init(|| std::sync::Mutex::new(None));
+        if let Ok(mut guard) = slot.lock() {
+            *guard = Some((device, queue, format));
+        }
     }
+    #[cfg(target_family = "wasm")]
+    CURRENT_DEVICE.with(|slot| *slot.borrow_mut() = Some((device, queue, format)));
 }
 
 /// The device, queue, and surface format of the most recently created
 /// renderer, for hosts that render into Repose's device (for example a
 /// map session presenting into an image). `None` before any renderer exists.
 pub fn current_device() -> Option<(wgpu::Device, wgpu::Queue, wgpu::TextureFormat)> {
-    CURRENT_DEVICE
-        .get()
-        .and_then(|slot| slot.lock().ok())
-        .and_then(|guard| guard.clone())
+    #[cfg(not(target_family = "wasm"))]
+    {
+        CURRENT_DEVICE
+            .get()
+            .and_then(|slot| slot.lock().ok())
+            .and_then(|guard| guard.clone())
+    }
+    #[cfg(target_family = "wasm")]
+    CURRENT_DEVICE.with(|slot| slot.borrow().clone())
 }
 pub use commands::apply_render_commands;
 
