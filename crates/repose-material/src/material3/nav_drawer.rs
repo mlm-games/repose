@@ -91,6 +91,8 @@ pub fn ModalNavigationDrawer(
     let is_open = drawer_state.is_open();
     let rtl = locals::text_direction() == locals::TextDirection::Rtl;
     let closed = drawer_closed_offset(&config, rtl);
+    let drag_x = remember_mutable_with_key(drawer_state.key("drag-x"), || 0.0f32);
+    let drag_dirty = remember_mutable_with_key(drawer_state.key("drag-dirty"), || false);
     let drawer_offset = animate_f32(
         drawer_state.key("modal-offset"),
         if is_open { 0.0 } else { closed.0 },
@@ -159,8 +161,6 @@ pub fn ModalNavigationDrawer(
     } else {
         scrim_m = scrim_m.hit_passthrough();
     }
-    let drag_x = remember_mutable_with_key(drawer_state.key("drag-x"), || 0.0f32);
-    let drag_dirty = remember_mutable_with_key(drawer_state.key("drag-dirty"), || false);
     let on_drag = {
         let drag_x = drag_x.clone();
         let drag_dirty = drag_dirty.clone();
