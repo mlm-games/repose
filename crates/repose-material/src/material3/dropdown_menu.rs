@@ -232,6 +232,51 @@ pub enum DropdownMenuEntry {
     /// Arbitrary menu content, e.g. a `ButtonGroup` overflow entry or a
     /// custom `DropdownMenuItem`-shaped row.
     Custom(View),
+    /// Items sharing one rounded container with an optional title
+    /// (Compose `DropdownMenuGroup`).
+    Group(DropdownMenuGroup),
+}
+
+/// A labelled group of menu items rendered in one rounded container.
+#[derive(Clone)]
+pub struct DropdownMenuGroup {
+    pub title: Option<View>,
+    pub items: Vec<DropdownMenuItem>,
+    pub container_color: Color,
+    pub shape_radius: Dp,
+    pub content_padding: PaddingValues,
+}
+
+impl DropdownMenuGroup {
+    pub fn new(items: Vec<DropdownMenuItem>) -> Self {
+        Self {
+            title: None,
+            items,
+            container_color: DropdownMenuDefaults::container_color(),
+            shape_radius: theme().shapes.large,
+            content_padding: PaddingValues {
+                left: Dp::ZERO,
+                right: Dp::ZERO,
+                top: Dp(8.0),
+                bottom: Dp(8.0),
+            },
+        }
+    }
+
+    pub fn title(mut self, title: View) -> Self {
+        self.title = Some(title);
+        self
+    }
+
+    pub fn container_color(mut self, color: Color) -> Self {
+        self.container_color = color;
+        self
+    }
+
+    pub fn shape_radius(mut self, radius: Dp) -> Self {
+        self.shape_radius = radius;
+        self
+    }
 }
 
 /// A labelled group of entries rendered in a cascading popup anchored to
@@ -577,6 +622,13 @@ fn estimate_dropdown_height(items: &[DropdownMenuEntry], config: &DropdownMenuCo
                 let (_, h_px) =
                     engine.intrinsic_size(view, repose_ui::layout::IntrinsicSizeMode::MaxContent);
                 h += Px(h_px).to_dp().0.max(DDM_ITEM_MIN_HEIGHT.0);
+            }
+            DropdownMenuEntry::Group(group) => {
+                h += group.items.len() as f32 * config.item_height.max(DDM_ITEM_MIN_HEIGHT).0
+                    + group.content_padding.top.0
+                    + group.content_padding.bottom.0
+                    + 4.0
+                    + if group.title.is_some() { 24.0 } else { 0.0 };
             }
             DropdownMenuEntry::Divider => h += 1.0 + 2.0 * 2.0,
         }
@@ -1212,6 +1264,48 @@ fn render_dropdown_menu_content(
             }
             DropdownMenuEntry::Divider => render_dropdown_divider(config),
             DropdownMenuEntry::Custom(view) => view.clone(),
+            DropdownMenuEntry::Group(group) => {
+                let mut rows: Vec<View> = Vec::new();
+                if let Some(title) = &group.title {
+                    rows.push(
+                        Box(Modifier::new()
+                            .fill_max_width()
+                            .padding_values(PaddingValues {
+                                left: DDM_ITEM_H_PAD,
+                                right: DDM_ITEM_H_PAD,
+                                top: Dp(4.0),
+                                bottom: Dp(4.0),
+                            }))
+                        .child(title.clone()),
+                    );
+                }
+                for item in &group.items {
+                    rows.push(render_dropdown_item(
+                        th,
+                        item,
+                        host.parent_state.clone(),
+                        config,
+                    ));
+                }
+                Box(Modifier::new()
+                    .fill_max_width()
+                    .padding_values(PaddingValues {
+                        left: Dp(4.0),
+                        right: Dp(4.0),
+                        top: Dp(2.0),
+                        bottom: Dp(2.0),
+                    }))
+                .child(
+                    Column(
+                        Modifier::new()
+                            .fill_max_width()
+                            .clip_rounded(group.shape_radius)
+                            .background(group.container_color)
+                            .padding_values(group.content_padding),
+                    )
+                    .with_children(rows),
+                )
+            }
         })
         .collect();
 
