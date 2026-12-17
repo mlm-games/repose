@@ -224,6 +224,7 @@ pub fn ListItem(
     let is_dragged = config.dragged;
     let c = &config.colors;
     let id = remember(|| LISTITEM_COUNTER.fetch_add(1, Ordering::Relaxed));
+    let headline: String = headline.into();
     let spec = th.motion.color;
 
     let hd_col = animate_color(
