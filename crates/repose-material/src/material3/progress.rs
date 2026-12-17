@@ -316,7 +316,7 @@ pub fn CircularProgressIndicator(
                     // Track arc (with gap from indicator)
                     let track_start = start_angle + sweep_rad + effective_gap;
                     let track_sweep = std::f32::consts::TAU - sweep_rad - 2.0 * effective_gap;
-                    if config.track_color.3 > 0 && track_sweep > f32::EPSILON {
+                    if config.track_color.3 > 0 && track_sweep.abs() > f32::EPSILON {
                         scene.nodes.push(SceneNode::Arc {
                             rect: circle,
                             start_angle: track_start,
@@ -357,7 +357,7 @@ pub fn CircularProgressIndicator(
                     // Track arc (with gap from indicator)
                     let track_start = start_angle + sweep_rad + effective_gap;
                     let track_sweep = std::f32::consts::TAU - sweep_rad - 2.0 * effective_gap;
-                    if config.indeterminate_track_color.3 > 0 && track_sweep > f32::EPSILON {
+                    if config.indeterminate_track_color.3 > 0 && track_sweep.abs() > f32::EPSILON {
                         scene.nodes.push(SceneNode::Arc {
                             rect: circle,
                             start_angle: track_start,

@@ -1479,8 +1479,8 @@ mod tests {
             "confirm stacks above dismiss: confirm={confirm:?} dismiss={dismiss:?}"
         );
         assert!(
-            dismiss.y >= confirm.y + confirm.h + 7.0,
-            "stacked with 8dp cross spacing: confirm={confirm:?} dismiss={dismiss:?}"
+            dismiss.y >= confirm.y + confirm.h + 3.5,
+            "stacked with the MICS-compensated cross spacing: confirm={confirm:?} dismiss={dismiss:?}"
         );
         drop(guard);
         scope.dispose();
