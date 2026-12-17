@@ -4958,8 +4958,6 @@ pub(crate) struct LocaleDateData {
     pub weekdays_short: [&'static str; 7],
     pub weekdays_narrow: [&'static str; 7],
     pub first_day_of_week: u8,
-    pub am: &'static str,
-    pub pm: &'static str,
     pub headline_template: &'static str,
     pub months_long_context: [&'static str; 12],
     pub weekdays_long: [&'static str; 7],
@@ -5007,8 +5005,6 @@ static DATA_AR: LocaleDateData = LocaleDateData {
     ],
     weekdays_narrow: ["ن", "ث", "ر", "خ", "ج", "س", "ح"],
     first_day_of_week: 5,
-    am: "فجرًا",
-    pm: "بعد الظهر",
     headline_template: "{D} {M} {Y}",
     months_long_context: [
         "يناير",
@@ -5058,8 +5054,6 @@ static DATA_CS: LocaleDateData = LocaleDateData {
     weekdays_short: ["po", "út", "st", "čt", "pá", "so", "ne"],
     weekdays_narrow: ["P", "Ú", "S", "Č", "P", "S", "N"],
     first_day_of_week: 0,
-    am: "AM",
-    pm: "PM",
     headline_template: "{D}. {M}. {Y}",
     months_long_context: [
         "ledna",
@@ -5109,8 +5103,6 @@ static DATA_DE: LocaleDateData = LocaleDateData {
     weekdays_short: ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
     weekdays_narrow: ["M", "D", "M", "D", "F", "S", "S"],
     first_day_of_week: 0,
-    am: "AM",
-    pm: "Nachmittags",
     headline_template: "{D}. {M} {Y}",
     months_long_context: [
         "Januar",
@@ -5160,8 +5152,6 @@ static DATA_EL: LocaleDateData = LocaleDateData {
     weekdays_short: ["Δευ", "Τρί", "Τετ", "Πέμ", "Παρ", "Σάβ", "Κυρ"],
     weekdays_narrow: ["Δ", "Τ", "Τ", "Π", "Π", "Σ", "Κ"],
     first_day_of_week: 0,
-    am: "βράδυ",
-    pm: "μεσημ.",
     headline_template: "{D} {M} {Y}",
     months_long_context: [
         "Ιανουαρίου",
@@ -5211,8 +5201,6 @@ static DATA_EN: LocaleDateData = LocaleDateData {
     weekdays_short: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
     weekdays_narrow: ["M", "T", "W", "T", "F", "S", "S"],
     first_day_of_week: 6,
-    am: "in the morning",
-    pm: "in the afternoon",
     headline_template: "{M} {D}, {Y}",
     months_long_context: [
         "January",
@@ -5262,8 +5250,6 @@ static DATA_ES: LocaleDateData = LocaleDateData {
     weekdays_short: ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"],
     weekdays_narrow: ["L", "M", "X", "J", "V", "S", "D"],
     first_day_of_week: 0,
-    am: "a. m.",
-    pm: "p. m.",
     headline_template: "{D} {M} {Y}",
     months_long_context: [
         "enero",
@@ -5332,8 +5318,6 @@ static DATA_FA: LocaleDateData = LocaleDateData {
     ],
     weekdays_narrow: ["د", "س", "چ", "پ", "ج", "ش", "ی"],
     first_day_of_week: 5,
-    am: "ق.ظ.",
-    pm: "ب.ظ.",
     headline_template: "{D} {M} {Y}",
     months_long_context: [
         "دی",
@@ -5384,8 +5368,6 @@ static DATA_FI: LocaleDateData = LocaleDateData {
     weekdays_short: ["ma", "ti", "ke", "to", "pe", "la", "su"],
     weekdays_narrow: ["M", "T", "K", "T", "P", "L", "S"],
     first_day_of_week: 0,
-    am: "AP",
-    pm: "IP",
     headline_template: "{D}.{M}.{Y}",
     months_long_context: [
         "tammikuuta",
@@ -5436,8 +5418,6 @@ static DATA_FR: LocaleDateData = LocaleDateData {
     weekdays_short: ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."],
     weekdays_narrow: ["L", "M", "M", "J", "V", "S", "D"],
     first_day_of_week: 0,
-    am: "AM",
-    pm: "PM",
     headline_template: "{D} {M} {Y}",
     months_long_context: [
         "janvier",
@@ -5490,8 +5470,6 @@ static DATA_HE: LocaleDateData = LocaleDateData {
     ],
     weekdays_narrow: ["ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳", "א׳"],
     first_day_of_week: 6,
-    am: "AM",
-    pm: "PM",
     headline_template: "{D} ב{M} {Y}",
     months_long_context: [
         "ינואר",
@@ -5541,8 +5519,6 @@ static DATA_HR: LocaleDateData = LocaleDateData {
     weekdays_short: ["pon", "uto", "sri", "čet", "pet", "sub", "ned"],
     weekdays_narrow: ["p", "u", "s", "č", "p", "s", "n"],
     first_day_of_week: 0,
-    am: "Prijepodne",
-    pm: "Poslijepodne",
     headline_template: "{D}. {M} {Y}.",
     months_long_context: [
         "siječnja",
@@ -5593,8 +5569,6 @@ static DATA_HU: LocaleDateData = LocaleDateData {
     weekdays_short: ["H", "K", "Sze", "Cs", "P", "Szo", "V"],
     weekdays_narrow: ["H", "K", "Sz", "Cs", "P", "Sz", "V"],
     first_day_of_week: 0,
-    am: "de.",
-    pm: "du.",
     headline_template: "{Y}. {M} {D}.",
     months_long_context: [
         "január",
@@ -5644,8 +5618,6 @@ static DATA_ID: LocaleDateData = LocaleDateData {
     weekdays_short: ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"],
     weekdays_narrow: ["S", "S", "R", "K", "J", "S", "M"],
     first_day_of_week: 6,
-    am: "AM",
-    pm: "PM",
     headline_template: "{D} {M} {Y}",
     months_long_context: [
         "Januari",
@@ -5689,8 +5661,6 @@ static DATA_IT: LocaleDateData = LocaleDateData {
     weekdays_short: ["lun", "mar", "mer", "gio", "ven", "sab", "dom"],
     weekdays_narrow: ["L", "M", "M", "G", "V", "S", "D"],
     first_day_of_week: 0,
-    am: "AM",
-    pm: "PM",
     headline_template: "{D} {M} {Y}",
     months_long_context: [
         "gennaio",
@@ -5749,8 +5719,6 @@ static DATA_IW: LocaleDateData = LocaleDateData {
     ],
     weekdays_narrow: ["ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳", "א׳"],
     first_day_of_week: 6,
-    am: "AM",
-    pm: "PM",
     headline_template: "{D} ב{M} {Y}",
     months_long_context: [
         "ינואר",
@@ -5789,8 +5757,6 @@ static DATA_JA: LocaleDateData = LocaleDateData {
     weekdays_short: ["月", "火", "水", "木", "金", "土", "日"],
     weekdays_narrow: ["月", "火", "水", "木", "金", "土", "日"],
     first_day_of_week: 6,
-    am: "AM",
-    pm: "PM",
     headline_template: "{Y}年{M}月{D}日",
     months_long_context: [
         "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12",
@@ -5818,8 +5784,6 @@ static DATA_KO: LocaleDateData = LocaleDateData {
     weekdays_short: ["월", "화", "수", "목", "금", "토", "일"],
     weekdays_narrow: ["월", "화", "수", "목", "금", "토", "일"],
     first_day_of_week: 6,
-    am: "아침",
-    pm: "오후",
     headline_template: "{Y}년 {M} {D}일",
     months_long_context: [
         "1월", "2월", "3월", "4월", "5월", "6월", "7월", "8월", "9월", "10월", "11월", "12월",
@@ -5858,8 +5822,6 @@ static DATA_NL: LocaleDateData = LocaleDateData {
     weekdays_short: ["ma", "di", "wo", "do", "vr", "za", "zo"],
     weekdays_narrow: ["M", "D", "W", "D", "V", "Z", "Z"],
     first_day_of_week: 0,
-    am: "AM",
-    pm: "PM",
     headline_template: "{D} {M} {Y}",
     months_long_context: [
         "januari",
@@ -5909,8 +5871,6 @@ static DATA_PL: LocaleDateData = LocaleDateData {
     weekdays_short: ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."],
     weekdays_narrow: ["P", "W", "Ś", "C", "P", "S", "N"],
     first_day_of_week: 0,
-    am: "AM",
-    pm: "PM",
     headline_template: "{D} {M} {Y}",
     months_long_context: [
         "stycznia",
@@ -5963,8 +5923,6 @@ static DATA_PT: LocaleDateData = LocaleDateData {
     ],
     weekdays_narrow: ["S", "T", "Q", "Q", "S", "S", "D"],
     first_day_of_week: 0,
-    am: "AM",
-    pm: "PM",
     headline_template: "{D} de {M} de {Y}",
     months_long_context: [
         "janeiro",
@@ -6025,8 +5983,6 @@ static DATA_RU: LocaleDateData = LocaleDateData {
     weekdays_short: ["пн", "вт", "ср", "чт", "пт", "сб", "вс"],
     weekdays_narrow: ["П", "В", "С", "Ч", "П", "С", "В"],
     first_day_of_week: 0,
-    am: "AM",
-    pm: "PM",
     headline_template: "{D} {M} {Y} г.",
     months_long_context: [
         "января",
@@ -6077,8 +6033,6 @@ static DATA_SV: LocaleDateData = LocaleDateData {
     weekdays_short: ["mån", "tis", "ons", "tors", "fre", "lör", "sön"],
     weekdays_narrow: ["M", "T", "O", "T", "F", "L", "S"],
     first_day_of_week: 0,
-    am: "FM",
-    pm: "EM",
     headline_template: "{D} {M} {Y}",
     months_long_context: [
         "januari",
@@ -6112,8 +6066,6 @@ static DATA_TR: LocaleDateData = LocaleDateData {
     weekdays_short: ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"],
     weekdays_narrow: ["P", "S", "Ç", "P", "C", "C", "P"],
     first_day_of_week: 0,
-    am: "ÖÖ",
-    pm: "ÖS",
     headline_template: "{D} {M} {Y}",
     months_long_context: [
         "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim",
@@ -6164,8 +6116,6 @@ static DATA_UK: LocaleDateData = LocaleDateData {
     weekdays_short: ["пн", "вт", "ср", "чт", "пт", "сб", "нд"],
     weekdays_narrow: ["П", "В", "С", "Ч", "П", "С", "Н"],
     first_day_of_week: 0,
-    am: "ДП",
-    pm: "ПП",
     headline_template: "{D} {M} {Y} р.",
     months_long_context: [
         "січня",
@@ -6226,8 +6176,6 @@ static DATA_VI: LocaleDateData = LocaleDateData {
     weekdays_short: ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "CN"],
     weekdays_narrow: ["T2", "T3", "T4", "T5", "T6", "T7", "CN"],
     first_day_of_week: 0,
-    am: "SA",
-    pm: "CH",
     headline_template: "{D} {M}, {Y}",
     months_long_context: [
         "tháng 1",
@@ -6277,8 +6225,6 @@ static DATA_ZH: LocaleDateData = LocaleDateData {
     weekdays_short: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
     weekdays_narrow: ["一", "二", "三", "四", "五", "六", "日"],
     first_day_of_week: 0,
-    am: "上午",
-    pm: "下午",
     headline_template: "{Y}年{M}月{D}日",
     months_long_context: [
         "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12",
@@ -6306,8 +6252,6 @@ static DATA_ZH_TW: LocaleDateData = LocaleDateData {
     weekdays_short: ["週一", "週二", "週三", "週四", "週五", "週六", "週日"],
     weekdays_narrow: ["一", "二", "三", "四", "五", "六", "日"],
     first_day_of_week: 6,
-    am: "凌晨",
-    pm: "下午",
     headline_template: "{Y}年{M}月{D}日",
     months_long_context: [
         "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12",
@@ -6360,8 +6304,13 @@ fn date_data_for(lang: &str) -> Option<&'static LocaleDateData> {
 
 pub(crate) fn date_data() -> &'static LocaleDateData {
     let tag = locale();
-    date_data_for(tag.language())
-        .or_else(|| date_data_for(tag.as_str()))
+    let raw = tag.as_str();
+    // Same precedence as the string tables: the exact tag wins over the
+    // language, so zh-TW is not short-circuited to zh.
+    date_data_for(raw)
+        .or_else(|| date_data_for(&raw.replace('_', "-")))
+        .or_else(|| date_data_for(&raw.replace('-', "_")))
+        .or_else(|| date_data_for(tag.language()))
         .unwrap_or(&DATA_EN)
 }
 

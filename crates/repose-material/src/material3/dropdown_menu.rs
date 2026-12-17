@@ -713,6 +713,7 @@ pub(crate) fn render_dropdown_item(
         );
     }
     Row(modifier.semantics(Semantics {
+        role: Role::Button,
         enabled: item.enabled,
         selected: Some(item.selected),
         label: Some(item.text.clone()),

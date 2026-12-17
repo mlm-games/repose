@@ -146,13 +146,20 @@ pub fn Snackbar(
         None
     };
 
+    let rtl = locals::text_direction() == TextDirection::Rtl;
+    // Compose pads 16dp on the message side and 8dp on the action side.
+    let (pad_start, pad_end) = if rtl {
+        (Dp(8.0), Dp(16.0))
+    } else {
+        (Dp(16.0), Dp(8.0))
+    };
     let content = if config.action_on_new_line {
         Column(
             Modifier::new()
                 .min_height(Dp(68.0))
                 .padding_values(PaddingValues {
-                    left: Dp(16.0),
-                    right: Dp(8.0),
+                    left: pad_start,
+                    right: pad_end,
                     top: Dp(0.0),
                     bottom: Dp(0.0),
                 }),
@@ -205,8 +212,8 @@ pub fn Snackbar(
         Row(Modifier::new()
             .fill_max_width()
             .padding_values(PaddingValues {
-                left: Dp(16.0),
-                right: Dp(8.0),
+                left: pad_start,
+                right: pad_end,
                 top: Dp(0.0),
                 bottom: Dp(0.0),
             })

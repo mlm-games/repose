@@ -171,6 +171,14 @@ impl SheetState {
         format!("sheet_{}_{}", self.id, suffix)
     }
 
+    /// Compose `rememberStandardBottomSheetState`: a scaffold sheet starts
+    /// resting at the peek height with partial expansion enabled.
+    pub fn standard(peek_height: Dp) -> Self {
+        let state = Self::new(peek_height).with_partial_expansion();
+        state.anchor.set(SheetAnchor::Partial);
+        state
+    }
+
     /// Start at the partial anchor when the sheet is taller than half the viewport.
     pub fn with_partial_expansion(mut self) -> Self {
         self.partial_expansion = true;
