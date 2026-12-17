@@ -388,11 +388,23 @@ pub fn DropdownMenu(
                     // the right edge used to overflow off-window).
                     let viewport_width = (win_w - horizontal_margin * 2.0).max(1.0);
                     let constrained_min = config.min_width.0.min(viewport_width);
+                    let constrained_width =
+                        config.max_width.0.min(viewport_width).max(constrained_min);
+                    let mut adjusted_config = config.clone();
+                    adjusted_config.min_width = Dp(constrained_min);
+                    adjusted_config.max_width = Dp(constrained_width);
+                    if config.match_anchor_width && rect.w > 1.0 {
+                        let anchor_w = Dp(rect.w).min(Dp(viewport_width)).max(Dp(1.0));
+                        adjusted_config.min_width = anchor_w;
+                        adjusted_config.max_width = anchor_w;
+                    }
+                    // The popup width for positioning must already include the
+                    // anchor-matched width, or the first frame is placed off.
                     let measured_width = root_popup_size.borrow().x;
                     let menu_w = if measured_width > 0.0 {
                         measured_width
                     } else {
-                        constrained_min.max(1.0)
+                        adjusted_config.min_width.0.max(1.0)
                     };
                     let rtl = repose_core::locals::text_direction()
                         == repose_core::locals::TextDirection::Rtl;
@@ -405,17 +417,6 @@ pub fn DropdownMenu(
                         horizontal_margin,
                         (win_w - horizontal_margin - menu_w).max(horizontal_margin),
                     );
-                    let constrained_width =
-                        config.max_width.0.min(viewport_width).max(constrained_min);
-
-                    let mut adjusted_config = config.clone();
-                    adjusted_config.min_width = Dp(constrained_min);
-                    adjusted_config.max_width = Dp(constrained_width);
-                    if config.match_anchor_width && rect.w > 1.0 {
-                        let anchor_w = Dp(rect.w).min(Dp(viewport_width)).max(Dp(1.0));
-                        adjusted_config.min_width = anchor_w;
-                        adjusted_config.max_width = anchor_w;
-                    }
 
                     let content = render_dropdown_menu_content(
                         &th,

@@ -831,7 +831,6 @@ pub fn AlertDialog(
 ) -> View {
     state.set_scrim_color(Some(config.scrim_color));
 
-    let absolute_tonal = locals::absolute_tonal_elevation() + config.tonal_elevation;
     let mut content_m = Modifier::new()
         .fill_max_width()
         .background(config.container_color)
@@ -840,8 +839,9 @@ pub fn AlertDialog(
                 .shape_radius
                 .unwrap_or_else(|| theme().shapes.extra_large),
         );
-    if absolute_tonal.0 > 0.0 {
-        content_m = apply_tonal_elevation(content_m, absolute_tonal, config.container_color);
+    if config.tonal_elevation.0 > 0.0 {
+        content_m =
+            apply_tonal_elevation(content_m, config.tonal_elevation, config.container_color);
     }
     let content = Box(content_m).child(super::alert_dialog_body(
         title,

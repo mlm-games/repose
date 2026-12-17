@@ -40,7 +40,7 @@ pub(crate) static FILTERCHIP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// color matches the surface color. This mirrors CK's Surface tonalElevation:
 /// the overlay is composited over the container so the base tint is preserved.
 pub(crate) fn apply_tonal_elevation(m: Modifier, elevation: Dp, container: Color) -> Modifier {
-    let elevation = elevation.0;
+    let elevation = elevation.0 + locals::absolute_tonal_elevation().0;
     if elevation <= 0.0 || !locals::tonal_elevation_enabled() {
         return m;
     }

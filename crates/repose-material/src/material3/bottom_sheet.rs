@@ -97,14 +97,13 @@ pub fn BottomSheet(
     if !visible && opacity <= 0.01 {
         return Box(Modifier::new());
     }
-    let absolute_tonal = locals::absolute_tonal_elevation() + config.tonal_elevation;
     let mut sheet_m = modifier
         .fill_max_width()
         .max_width(config.max_width)
         .alpha(opacity)
         .background(config.container_color);
-    if absolute_tonal.0 > 0.0 {
-        sheet_m = apply_tonal_elevation(sheet_m, absolute_tonal, config.container_color);
+    if config.tonal_elevation.0 > 0.0 {
+        sheet_m = apply_tonal_elevation(sheet_m, config.tonal_elevation, config.container_color);
     }
     let sheet = Box(sheet_m
         .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
@@ -292,6 +291,11 @@ impl SheetState {
 
     pub fn expand(&self) {
         self.try_set_anchor(SheetAnchor::Expanded);
+    }
+
+    /// Settle at the partial anchor (Compose `SheetState.partialExpand`).
+    pub fn partial_expand(&self) {
+        self.try_set_anchor(SheetAnchor::Partial);
     }
 
     pub fn dismiss(&self) {
@@ -768,12 +772,10 @@ pub fn ModalBottomSheet(
                         .align_self(AlignSelf::CENTER)
                         .translate(0.0, off)
                         .background(config.container_color);
-                    let absolute_tonal =
-                        locals::absolute_tonal_elevation() + config.tonal_elevation;
-                    if absolute_tonal.0 > 0.0 {
+                    if config.tonal_elevation.0 > 0.0 {
                         sheet_mod = apply_tonal_elevation(
                             sheet_mod,
-                            absolute_tonal,
+                            config.tonal_elevation,
                             config.container_color,
                         );
                     }
@@ -1621,6 +1623,8 @@ pub fn BottomSheetScaffold(
     let state = sheet_state.clone();
     let drag_y = remember_mutable_with_key(state.key("scaffold-drag"), || 0.0f32);
     let drag_dirty = remember_mutable_with_key(state.key("scaffold-drag-dirty"), || false);
+    let drag_residual = remember_mutable_with_key(state.key("scaffold-residual"), || 0.0f32);
+    let release_seq = remember_mutable_with_key(state.key("scaffold-release-seq"), || 0u32);
     let sheet_h = remember_mutable_with_key(state.key("scaffold-height"), || 0.0f32);
     let anchor = state.current_anchor();
     let distance_px = (*sheet_h.get()).max(0.0);
@@ -1633,6 +1637,19 @@ pub fn BottomSheetScaffold(
         target_offset,
         theme().motion.default_spatial,
     );
+    let dragging = *drag_dirty.get();
+    let residual = if dragging {
+        0.0
+    } else {
+        animate_f32_from(
+            format!("{}:residual:{}", state.key("scaffold"), *release_seq.get()),
+            *drag_residual.get(),
+            0.0,
+            theme().motion.fast_spatial,
+        )
+    };
+    let translate_y = offset + if dragging { *drag_y.get() } else { residual };
+    let partial_expansion = state.partial_expansion;
     let sheet = BottomSheet(
         state.is_visible(),
         {
@@ -1653,19 +1670,23 @@ pub fn BottomSheetScaffold(
                 }
             }
         })
-        .translate(0.0, offset + *drag_y.get())
+        .translate(0.0, translate_y)
         .draggable_with_end(
             {
                 let drag_y = drag_y.clone();
                 let drag_dirty = drag_dirty.clone();
                 move |delta| {
                     drag_dirty.set(true);
-                    drag_y.update(|y| *y = *y + delta.y);
+                    let lo = (-offset).min(0.0);
+                    let hi = (distance_px - offset).max(0.0);
+                    drag_y.update(|y| *y = (*y + delta.y).clamp(lo, hi));
                 }
             },
             {
                 let drag_y = drag_y.clone();
                 let drag_dirty = drag_dirty.clone();
+                let drag_residual = drag_residual.clone();
+                let release_seq = release_seq.clone();
                 let state = state.clone();
                 move || {
                     if !*drag_dirty.get() {
@@ -1674,10 +1695,20 @@ pub fn BottomSheetScaffold(
                     drag_dirty.set(false);
                     let dy = *drag_y.get();
                     drag_y.set(0.0);
-                    if dy > 40.0 {
-                        state.dismiss();
-                    } else if dy < -40.0 {
-                        state.expand();
+                    drag_residual.set(dy);
+                    release_seq.update(|n| *n = n.wrapping_add(1));
+                    let total = offset + dy;
+                    let target = if total >= (partial_px + distance_px) * 0.5 {
+                        SheetAnchor::Hidden
+                    } else if partial_expansion && total > partial_px * 0.5 {
+                        SheetAnchor::Partial
+                    } else {
+                        SheetAnchor::Expanded
+                    };
+                    match target {
+                        SheetAnchor::Hidden => state.dismiss(),
+                        SheetAnchor::Partial => state.partial_expand(),
+                        SheetAnchor::Expanded => state.expand(),
                     }
                 }
             },
