@@ -171,28 +171,28 @@ fn remove_empty_registration(key: &str) {
 }
 
 fn mark_touched(key: &str) {
-    let inserted = TOUCHED
+    let touched = TOUCHED
         .try_with(|touched| {
-            touched
-                .try_borrow_mut()
-                .ok()
-                .map(|mut touched| touched.insert(key.to_string()))
+            touched.try_borrow_mut().ok().map(|mut touched| {
+                touched.insert(key.to_string());
+            })
         })
         .ok()
         .flatten();
-    if inserted != Some(true) {
-        let queued = PENDING_TOUCHES
-            .try_with(|pending| {
-                pending
-                    .try_borrow_mut()
-                    .ok()
-                    .map(|mut pending| pending.insert(key.to_string()))
-            })
-            .ok()
-            .flatten();
-        if queued != Some(true) {
-            request_frame();
-        }
+    if touched.is_some() {
+        return;
+    }
+    let queued = PENDING_TOUCHES
+        .try_with(|pending| {
+            pending
+                .try_borrow_mut()
+                .ok()
+                .map(|mut pending| pending.insert(key.to_string()))
+        })
+        .ok()
+        .flatten();
+    if queued != Some(true) {
+        request_frame();
     }
 }
 
@@ -511,10 +511,17 @@ pub fn tick() -> bool {
         let still = {
             let callback = tick_fn.try_borrow_mut();
             match callback {
-                Ok(mut callback) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    call_tick(&mut *callback)
-                }))
-                .unwrap_or(true),
+                Ok(mut callback) => {
+                    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        call_tick(&mut *callback)
+                    })) {
+                        Ok(still) => still,
+                        Err(_) => {
+                            log::error!("animation callback panicked; unregistering it");
+                            false
+                        }
+                    }
+                }
                 Err(_) => {
                     request_frame();
                     true
@@ -646,12 +653,32 @@ pub fn shutdown() {
         })
         .ok()
         .flatten();
+    let untouched_streaks = UNTOUCHED_STREAKS
+        .try_with(|streaks| {
+            streaks
+                .try_borrow_mut()
+                .ok()
+                .map(|mut streaks| std::mem::take(&mut *streaks))
+        })
+        .ok()
+        .flatten();
+    let tracked = TRACKED
+        .try_with(|tracked| {
+            tracked
+                .try_borrow_mut()
+                .ok()
+                .map(|mut tracked| std::mem::take(&mut *tracked))
+        })
+        .ok()
+        .flatten();
     drop(registry);
     drop(owners);
     drop(touched);
     drop(pending_touches);
     drop(pending_registrations);
     drop(registration_generations);
+    drop(untouched_streaks);
+    drop(tracked);
     LIVE_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
     TICKING.with(|ticking| ticking.set(false));
     SHUTTING_DOWN.with(|shutting| shutting.set(false));
