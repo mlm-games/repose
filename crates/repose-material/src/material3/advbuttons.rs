@@ -507,7 +507,38 @@ pub fn ButtonGroup(
     // Visible count from the last layout pass; updated by the layout closure
     // below so the overflow menu opens with the items actually hidden.
     let visible_cell = remember(|| std::cell::Cell::new(usize::MAX));
-    let visible_now = visible_cell.get().min(count);
+    let gap_px = gap.to_px().0;
+    let count_visible = move |viewport_x: f32| -> usize {
+        let mut visible = 0usize;
+        let mut used = 0.0f32;
+        for (i, &w) in item_widths.iter().enumerate() {
+            let lead = if i == 0 { 0.0 } else { gap_px };
+            let more = i + 1 < count;
+            let reserve = if more { gap_px + overflow_width } else { 0.0 };
+            if visible == 0 || used + lead + w + reserve <= viewport_x + 0.5 {
+                used += lead + w;
+                visible = i + 1;
+            } else {
+                break;
+            }
+        }
+        visible
+    };
+    let visible_now = {
+        let laid = visible_cell.get();
+        if laid == usize::MAX {
+            // Before the first layout pass, estimate from the requested width
+            // (or the window) so the overflow trigger is right on frame 1.
+            let est = modifier
+                .width
+                .or(modifier.max_width)
+                .map(|d| d.to_px().0)
+                .unwrap_or_else(|| Dp(locals::get_window_container_width()).to_px().0);
+            count_visible(est).min(count)
+        } else {
+            laid.min(count)
+        }
+    };
     let entries: Vec<super::DropdownMenuEntry> = menu_views
         .get(visible_now..)
         .unwrap_or(&[])
@@ -526,22 +557,9 @@ pub fn ButtonGroup(
         None
     };
 
-    let gap_px = gap.to_px().0;
     let mut row_modifier = modifier.gap(gap).align_items(AlignItems::CENTER);
     row_modifier.layout_content = Some(Rc::new(move |viewport, _measure| {
-        let mut visible = 0usize;
-        let mut used = 0.0f32;
-        for (i, &w) in item_widths.iter().enumerate() {
-            let lead = if i == 0 { 0.0 } else { gap_px };
-            let more = i + 1 < count;
-            let reserve = if more { gap_px + overflow_width } else { 0.0 };
-            if visible == 0 || used + lead + w + reserve <= viewport.x + 0.5 {
-                used += lead + w;
-                visible = i + 1;
-            } else {
-                break;
-            }
-        }
+        let visible = count_visible(viewport.x);
         let has_menu_for_hidden = count > visible
             && menu_views
                 .get(visible..)
