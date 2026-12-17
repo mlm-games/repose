@@ -689,7 +689,50 @@ fn place_submenu_popup(
     (x, y, available_height)
 }
 
-pub(crate) fn render_dropdown_item(
+pub(crate) fn render_dropdown_group(
+    th: &Theme,
+    group: &DropdownMenuGroup,
+    state: Rc<MenuState>,
+    config: &DropdownMenuConfig,
+) -> View {
+    let mut rows: Vec<View> = Vec::new();
+    if let Some(title) = &group.title {
+        rows.push(
+            Box(Modifier::new()
+                .fill_max_width()
+                .padding_values(PaddingValues {
+                    left: DDM_ITEM_H_PAD,
+                    right: DDM_ITEM_H_PAD,
+                    top: Dp(4.0),
+                    bottom: Dp(4.0),
+                }))
+            .child(title.clone()),
+        );
+    }
+    for item in &group.items {
+        rows.push(render_dropdown_item(th, item, state.clone(), config));
+    }
+    Box(Modifier::new()
+        .fill_max_width()
+        .padding_values(PaddingValues {
+            left: Dp(4.0),
+            right: Dp(4.0),
+            top: Dp(2.0),
+            bottom: Dp(2.0),
+        }))
+    .child(
+        Column(
+            Modifier::new()
+                .fill_max_width()
+                .clip_rounded(group.shape_radius)
+                .background(group.container_color)
+                .padding_values(group.content_padding),
+        )
+        .with_children(rows),
+    )
+}
+
+fn render_dropdown_item(
     th: &Theme,
     item: &DropdownMenuItem,
     state: Rc<MenuState>,
@@ -1089,6 +1132,9 @@ fn render_dropdown_submenu(
                         }
                         DropdownMenuEntry::Divider => render_dropdown_divider(&config),
                         DropdownMenuEntry::Custom(view) => view.clone(),
+                        DropdownMenuEntry::Group(group) => {
+                            render_dropdown_group(&th, group, parent_state.clone(), &config)
+                        }
                     })
                     .collect();
                 let scroll_state: Rc<ScrollState> =
@@ -1265,46 +1311,7 @@ fn render_dropdown_menu_content(
             DropdownMenuEntry::Divider => render_dropdown_divider(config),
             DropdownMenuEntry::Custom(view) => view.clone(),
             DropdownMenuEntry::Group(group) => {
-                let mut rows: Vec<View> = Vec::new();
-                if let Some(title) = &group.title {
-                    rows.push(
-                        Box(Modifier::new()
-                            .fill_max_width()
-                            .padding_values(PaddingValues {
-                                left: DDM_ITEM_H_PAD,
-                                right: DDM_ITEM_H_PAD,
-                                top: Dp(4.0),
-                                bottom: Dp(4.0),
-                            }))
-                        .child(title.clone()),
-                    );
-                }
-                for item in &group.items {
-                    rows.push(render_dropdown_item(
-                        th,
-                        item,
-                        host.parent_state.clone(),
-                        config,
-                    ));
-                }
-                Box(Modifier::new()
-                    .fill_max_width()
-                    .padding_values(PaddingValues {
-                        left: Dp(4.0),
-                        right: Dp(4.0),
-                        top: Dp(2.0),
-                        bottom: Dp(2.0),
-                    }))
-                .child(
-                    Column(
-                        Modifier::new()
-                            .fill_max_width()
-                            .clip_rounded(group.shape_radius)
-                            .background(group.container_color)
-                            .padding_values(group.content_padding),
-                    )
-                    .with_children(rows),
-                )
+                render_dropdown_group(th, group, host.parent_state.clone(), config)
             }
         })
         .collect();
