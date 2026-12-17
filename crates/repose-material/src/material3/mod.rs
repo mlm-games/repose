@@ -95,10 +95,10 @@ pub fn MaterialTheme(theme: Theme, content: impl FnOnce() -> View) -> View {
         repose_core::locals::with_text_selection_colors(selection, || {
             repose_core::locals::with_text_style(
                 repose_core::TextStyle {
-                    font_size: body_large,
-                    font_weight: Some(400),
-                    line_height: repose_core::Sp(body_large.0 * 1.5),
-                    letter_spacing: repose_core::Sp(body_large.0 * 0.03125),
+                    font_size: body_large.font_size,
+                    font_weight: Some(body_large.font_weight),
+                    line_height: body_large.line_height,
+                    letter_spacing: body_large.letter_spacing,
                     ..Default::default()
                 },
                 || with_material_indication(content),
@@ -125,7 +125,7 @@ pub(crate) fn alert_dialog_body(
     let title = repose_ui::apply_text_style(
         repose_ui::tint_content(title, th.on_surface),
         &repose_core::TextStyle {
-            font_size: th.typography.headline_small,
+            font_size: th.typography.headline_small.font_size,
             font_weight: Some(400),
             line_height: repose_core::Sp(32.0),
             ..Default::default()
@@ -134,7 +134,7 @@ pub(crate) fn alert_dialog_body(
     let text = repose_ui::apply_text_style(
         repose_ui::tint_content(text, th.on_surface_variant),
         &repose_core::TextStyle {
-            font_size: th.typography.body_medium,
+            font_size: th.typography.body_medium.font_size,
             font_weight: Some(400),
             line_height: repose_core::Sp(20.0),
             letter_spacing: repose_core::Sp(0.25),

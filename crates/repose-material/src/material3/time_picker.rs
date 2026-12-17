@@ -1183,7 +1183,7 @@ fn time_input_field(
                     cursor_color: Some(th.primary),
                     on_text_layout: None,
                     text_style: Some(repose_core::TextStyle {
-                        font_size: th.typography.display_medium,
+                        font_size: th.typography.display_medium.font_size,
                         color: Some(fg),
                         text_align: TextAlign::Center,
                         ..Default::default()

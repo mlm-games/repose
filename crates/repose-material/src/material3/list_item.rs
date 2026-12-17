@@ -370,7 +370,7 @@ pub fn ListItem(
 
     let supporting_size = config
         .supporting_font_size
-        .unwrap_or(th.typography.body_medium);
+        .unwrap_or(th.typography.body_medium.font_size);
     let supporting_line_height = config.supporting_line_height;
     let supporting_max_lines = config.supporting_max_lines;
     let supporting_ellipsis = config.supporting_ellipsis;

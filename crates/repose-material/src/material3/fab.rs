@@ -309,7 +309,7 @@ pub fn ExtendedFAB(
     on_click: impl Fn() + 'static,
     config: FABConfig,
 ) -> View {
-    let text_size = theme().typography.label_large;
+    let text_size = theme().typography.label_large.font_size;
     extended_fab_impl(
         icon,
         label.into(),
@@ -332,7 +332,7 @@ pub fn SmallExtendedFAB(
     on_click: impl Fn() + 'static,
     config: FABConfig,
 ) -> View {
-    let text_size = theme().typography.title_medium;
+    let text_size = theme().typography.title_medium.font_size;
     extended_fab_impl(
         icon,
         label.into(),
@@ -355,7 +355,7 @@ pub fn MediumExtendedFAB(
     on_click: impl Fn() + 'static,
     config: FABConfig,
 ) -> View {
-    let text_size = theme().typography.title_large;
+    let text_size = theme().typography.title_large.font_size;
     extended_fab_impl(
         icon,
         label.into(),
@@ -382,7 +382,7 @@ pub fn LargeExtendedFAB(
     on_click: impl Fn() + 'static,
     config: FABConfig,
 ) -> View {
-    let text_size = theme().typography.headline_small;
+    let text_size = theme().typography.headline_small.font_size;
     extended_fab_impl(
         icon,
         label.into(),

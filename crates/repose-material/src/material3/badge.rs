@@ -221,7 +221,7 @@ mod tests {
             panic!("expected badge text");
         };
         assert_eq!(*color, foreground);
-        assert_eq!(*font_size, theme().typography.label_small);
+        assert_eq!(*font_size, theme().typography.label_small.font_size);
         assert_eq!(*font_weight, FontWeight::MEDIUM);
         assert_eq!(*letter_spacing, Sp(0.5));
         assert_eq!(*line_height, Sp(16.0));

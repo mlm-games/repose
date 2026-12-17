@@ -156,7 +156,7 @@ impl ButtonConfig {
             }),
             shape_radius: Dp(16.0),
             text_style: Some(repose_core::TextStyle {
-                font_size: theme().typography.label_medium,
+                font_size: theme().typography.label_medium.font_size,
                 font_weight: Some(500),
                 line_height: Sp(16.0),
                 letter_spacing: Sp(0.1),
@@ -364,7 +364,12 @@ fn button_impl(
     m = m.then(outer_modifier);
     let content = with_content_color(content_color, || {
         let style = text_style.unwrap_or_else(|| {
-            super::util::role_text_style(theme().typography.label_large, 500, Sp(20.0), Sp(0.1))
+            super::util::role_text_style(
+                theme().typography.label_large.font_size,
+                500,
+                Sp(20.0),
+                Sp(0.1),
+            )
         });
         repose_core::locals::with_text_style(style, content)
     });
@@ -727,7 +732,12 @@ fn toggle_button_impl(
     });
     with_content_color(fg, || {
         repose_core::locals::with_text_style(
-            super::util::role_text_style(theme().typography.label_large, 500, Sp(20.0), Sp(0.1)),
+            super::util::role_text_style(
+                theme().typography.label_large.font_size,
+                500,
+                Sp(20.0),
+                Sp(0.1),
+            ),
             || super::util::min_interactive_wrap(Box(m).child(content(checked))),
         )
     })

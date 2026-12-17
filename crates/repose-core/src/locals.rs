@@ -701,41 +701,88 @@ impl Default for ColorScheme {
     }
 }
 
-/// Material type scale. All sizes are [`Sp`] (Compose `Typography` uses `TextUnit`).
+/// One role of the M3 type scale: size plus the token weight, line height and
+/// tracking. Compose's per-role `TextStyle` reduced to the Copy fields the
+/// theme needs (a full [`TextStyle`](crate::TextStyle) is one conversion away).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TypeStyle {
+    pub font_size: Sp,
+    pub font_weight: u16,
+    pub line_height: Sp,
+    pub letter_spacing: Sp,
+}
+
+impl TypeStyle {
+    pub fn from_role(role: TypographyRole, emphasized: bool) -> Self {
+        let (size, line, tracking) = if emphasized {
+            role.emphasized_metrics()
+        } else {
+            role.metrics()
+        };
+        Self {
+            font_size: Sp(size),
+            font_weight: if emphasized {
+                role.emphasized_weight()
+            } else {
+                role.weight()
+            },
+            line_height: Sp(line),
+            letter_spacing: Sp(tracking),
+        }
+    }
+
+    pub fn to_text_style(self) -> crate::TextStyle {
+        crate::TextStyle {
+            font_size: self.font_size,
+            font_weight: Some(self.font_weight),
+            line_height: self.line_height,
+            letter_spacing: self.letter_spacing,
+            ..Default::default()
+        }
+    }
+}
+
+impl From<TypeStyle> for Sp {
+    fn from(style: TypeStyle) -> Sp {
+        style.font_size
+    }
+}
+
+/// Material type scale. Each role carries its full Compose text style.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct Typography {
-    pub display_large: Sp,
-    pub display_medium: Sp,
-    pub display_small: Sp,
-    pub headline_large: Sp,
-    pub headline_medium: Sp,
-    pub headline_small: Sp,
-    pub title_large: Sp,
-    pub title_medium: Sp,
-    pub title_small: Sp,
-    pub body_large: Sp,
-    pub body_medium: Sp,
-    pub body_small: Sp,
-    pub label_large: Sp,
-    pub label_medium: Sp,
-    pub label_small: Sp,
-    /// M3 Expressive emphasized sizes (Compose `*Emphasized` tokens).
-    pub display_large_emphasized: Sp,
-    pub display_medium_emphasized: Sp,
-    pub display_small_emphasized: Sp,
-    pub headline_large_emphasized: Sp,
-    pub headline_medium_emphasized: Sp,
-    pub headline_small_emphasized: Sp,
-    pub title_large_emphasized: Sp,
-    pub title_medium_emphasized: Sp,
-    pub title_small_emphasized: Sp,
-    pub body_large_emphasized: Sp,
-    pub body_medium_emphasized: Sp,
-    pub body_small_emphasized: Sp,
-    pub label_large_emphasized: Sp,
-    pub label_medium_emphasized: Sp,
-    pub label_small_emphasized: Sp,
+    pub display_large: TypeStyle,
+    pub display_medium: TypeStyle,
+    pub display_small: TypeStyle,
+    pub headline_large: TypeStyle,
+    pub headline_medium: TypeStyle,
+    pub headline_small: TypeStyle,
+    pub title_large: TypeStyle,
+    pub title_medium: TypeStyle,
+    pub title_small: TypeStyle,
+    pub body_large: TypeStyle,
+    pub body_medium: TypeStyle,
+    pub body_small: TypeStyle,
+    pub label_large: TypeStyle,
+    pub label_medium: TypeStyle,
+    pub label_small: TypeStyle,
+    /// M3 Expressive emphasized styles (Compose `*Emphasized` tokens).
+    pub display_large_emphasized: TypeStyle,
+    pub display_medium_emphasized: TypeStyle,
+    pub display_small_emphasized: TypeStyle,
+    pub headline_large_emphasized: TypeStyle,
+    pub headline_medium_emphasized: TypeStyle,
+    pub headline_small_emphasized: TypeStyle,
+    pub title_large_emphasized: TypeStyle,
+    pub title_medium_emphasized: TypeStyle,
+    pub title_small_emphasized: TypeStyle,
+    pub body_large_emphasized: TypeStyle,
+    pub body_medium_emphasized: TypeStyle,
+    pub body_small_emphasized: TypeStyle,
+    pub label_large_emphasized: TypeStyle,
+    pub label_medium_emphasized: TypeStyle,
+    pub label_small_emphasized: TypeStyle,
     /// Default font family for every style. `None` resolves to the platform
     /// sans (`"sans-serif"`), matching Compose's `FontFamily.Default`.
     pub font_family: Option<&'static str>,
@@ -852,8 +899,7 @@ impl Typography {
         self
     }
 
-    /// Font size of a role, as configured on this theme.
-    pub fn role(&self, role: TypographyRole) -> Sp {
+    fn role_style(&self, role: TypographyRole) -> TypeStyle {
         match role {
             TypographyRole::DisplayLarge => self.display_large,
             TypographyRole::DisplayMedium => self.display_medium,
@@ -873,8 +919,7 @@ impl Typography {
         }
     }
 
-    /// Font size of an emphasized role, as configured on this theme.
-    pub fn role_emphasized(&self, role: TypographyRole) -> Sp {
+    fn emphasized_style(&self, role: TypographyRole) -> TypeStyle {
         match role {
             TypographyRole::DisplayLarge => self.display_large_emphasized,
             TypographyRole::DisplayMedium => self.display_medium_emphasized,
@@ -894,72 +939,63 @@ impl Typography {
         }
     }
 
-    /// Full Compose text style for a role: size from this theme, plus the
-    /// token weight, line height and tracking (scaled with a custom size).
+    /// Font size of a role, as configured on this theme.
+    pub fn role(&self, role: TypographyRole) -> Sp {
+        self.role_style(role).font_size
+    }
+
+    /// Font size of an emphasized role, as configured on this theme.
+    pub fn role_emphasized(&self, role: TypographyRole) -> Sp {
+        self.emphasized_style(role).font_size
+    }
+
+    /// Full Compose text style for a role.
     pub fn style(&self, role: TypographyRole, emphasized: bool) -> crate::TextStyle {
-        let size = if emphasized {
-            self.role_emphasized(role)
+        let style = if emphasized {
+            self.emphasized_style(role)
         } else {
-            self.role(role)
+            self.role_style(role)
         };
-        let (token_size, token_line, token_tracking) = if emphasized {
-            role.emphasized_metrics()
-        } else {
-            role.metrics()
-        };
-        let scale = if token_size > 0.0 {
-            size.0 / token_size
-        } else {
-            1.0
-        };
-        crate::TextStyle {
-            font_size: size,
-            font_weight: Some(if emphasized {
-                role.emphasized_weight()
-            } else {
-                role.weight()
-            }),
-            font_family: self.font_family,
-            line_height: Sp(token_line * scale),
-            letter_spacing: Sp(token_tracking * scale),
-            ..Default::default()
-        }
+        let mut text_style = style.to_text_style();
+        text_style.font_family = text_style.font_family.or(self.font_family);
+        text_style
     }
 }
 
 impl Default for Typography {
     fn default() -> Self {
+        let role_style = TypeStyle::from_role;
         Self {
-            display_large: Sp(57.0),
-            display_medium: Sp(45.0),
-            display_small: Sp(36.0),
-            headline_large: Sp(32.0),
-            headline_medium: Sp(28.0),
-            headline_small: Sp(24.0),
-            title_large: Sp(22.0),
-            title_medium: Sp(16.0),
-            title_small: Sp(14.0),
-            body_large: Sp(16.0),
-            body_medium: Sp(14.0),
-            body_small: Sp(12.0),
-            label_large: Sp(14.0),
-            label_medium: Sp(12.0),
-            label_small: Sp(11.0),
-            display_large_emphasized: Sp(57.0),
-            display_medium_emphasized: Sp(45.0),
-            display_small_emphasized: Sp(36.0),
-            headline_large_emphasized: Sp(32.0),
-            headline_medium_emphasized: Sp(28.0),
-            headline_small_emphasized: Sp(24.0),
-            title_large_emphasized: Sp(22.0),
-            title_medium_emphasized: Sp(16.0),
-            title_small_emphasized: Sp(14.0),
-            body_large_emphasized: Sp(16.0),
-            body_medium_emphasized: Sp(14.0),
-            body_small_emphasized: Sp(12.0),
-            label_large_emphasized: Sp(14.0),
-            label_medium_emphasized: Sp(12.0),
-            label_small_emphasized: Sp(11.0),
+            display_large: role_style(TypographyRole::DisplayLarge, false),
+            display_medium: role_style(TypographyRole::DisplayMedium, false),
+            display_small: role_style(TypographyRole::DisplaySmall, false),
+            headline_large: role_style(TypographyRole::HeadlineLarge, false),
+            headline_medium: role_style(TypographyRole::HeadlineMedium, false),
+            headline_small: role_style(TypographyRole::HeadlineSmall, false),
+            title_large: role_style(TypographyRole::TitleLarge, false),
+            title_medium: role_style(TypographyRole::TitleMedium, false),
+            title_small: role_style(TypographyRole::TitleSmall, false),
+            body_large: role_style(TypographyRole::BodyLarge, false),
+            body_medium: role_style(TypographyRole::BodyMedium, false),
+            body_small: role_style(TypographyRole::BodySmall, false),
+            label_large: role_style(TypographyRole::LabelLarge, false),
+            label_medium: role_style(TypographyRole::LabelMedium, false),
+            label_small: role_style(TypographyRole::LabelSmall, false),
+            display_large_emphasized: role_style(TypographyRole::DisplayLarge, true),
+            display_medium_emphasized: role_style(TypographyRole::DisplayMedium, true),
+            display_small_emphasized: role_style(TypographyRole::DisplaySmall, true),
+            headline_large_emphasized: role_style(TypographyRole::HeadlineLarge, true),
+            headline_medium_emphasized: role_style(TypographyRole::HeadlineMedium, true),
+            headline_small_emphasized: role_style(TypographyRole::HeadlineSmall, true),
+            title_large_emphasized: role_style(TypographyRole::TitleLarge, true),
+            title_medium_emphasized: role_style(TypographyRole::TitleMedium, true),
+            title_small_emphasized: role_style(TypographyRole::TitleSmall, true),
+            body_large_emphasized: role_style(TypographyRole::BodyLarge, true),
+            body_medium_emphasized: role_style(TypographyRole::BodyMedium, true),
+            body_small_emphasized: role_style(TypographyRole::BodySmall, true),
+            label_large_emphasized: role_style(TypographyRole::LabelLarge, true),
+            label_medium_emphasized: role_style(TypographyRole::LabelMedium, true),
+            label_small_emphasized: role_style(TypographyRole::LabelSmall, true),
             font_family: None,
         }
     }

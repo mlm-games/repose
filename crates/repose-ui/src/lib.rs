@@ -758,7 +758,7 @@ pub fn apply_text_style(mut view: View, style: &repose_core::TextStyle) -> View 
 /// Method styling (text sizes are [`Sp`]).
 pub trait TextStyle {
     fn color(self, c: Color) -> View;
-    fn size(self, size: Sp) -> View;
+    fn size(self, size: impl Into<Sp>) -> View;
     fn max_lines(self, n: usize) -> View;
     fn single_line(self) -> View;
     fn overflow_ellipsize(self) -> View;
@@ -794,7 +794,8 @@ impl TextStyle for View {
         }
         self
     }
-    fn size(mut self, size: Sp) -> View {
+    fn size(mut self, size: impl Into<Sp>) -> View {
+        let size = size.into();
         if let ViewKind::Text {
             font_size: text_size_sp,
             ..

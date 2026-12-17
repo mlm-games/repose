@@ -240,7 +240,7 @@ fn fixed_tab_row(
 ) -> View {
     let th = theme();
     let id = remember(|| TABROW_COUNTER.fetch_add(1, Ordering::Relaxed));
-    let label_size = th.typography.title_small;
+    let label_size = th.typography.title_small.font_size;
     let content_widths: Vec<f32> = tabs
         .iter()
         .map(|tab| content_width_px(&tab.label, label_size.to_px().0, tab.icon.is_some()))
@@ -420,7 +420,7 @@ pub fn ScrollableTabRow(
         remember_with_key(format!("stab_scroll_{id}"), HorizontalScrollState::new);
     let viewport = remember_mutable_with_key(format!("stab_vp_{id}"), || 0.0f32);
 
-    let label_size = th.typography.title_small;
+    let label_size = th.typography.title_small.font_size;
     let content_widths: Vec<f32> = tabs
         .iter()
         .map(|tab| content_width_px(&tab.label, label_size.to_px().0, tab.icon.is_some()))
