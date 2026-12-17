@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use repose_core::*;
-use repose_ui::{Box, Column, Row, Text, ViewExt};
+use repose_ui::{Box, Column, Row, Text, TextStyle, ViewExt};
 
 use super::*;
 
@@ -282,9 +282,13 @@ fn suite_drawer(items: &[NavigationSuiteItem], config: &NavigationSuiteScaffoldC
             bottom: Dp(12.0),
         }))
     .child(
-        Column(Modifier::new().fill_max_width().gap(Dp(4.0)))
-            .with_children(rows)
-            .background(config.container_color),
+        Column(
+            Modifier::new()
+                .fill_max_width()
+                .gap(Dp(4.0))
+                .background(config.container_color),
+        )
+        .with_children(rows),
     )
 }
 
@@ -300,7 +304,7 @@ pub fn NavigationSuiteScaffold(
     let root = Modifier::new()
         .fill_max_size()
         .background(config.container_color)
-        .then(config.modifier);
+        .then(config.modifier.clone());
     if layout_type.is_bar() {
         Column(root).child((
             Box(Modifier::new().weight(1.0).fill_max_width()).child(content),
