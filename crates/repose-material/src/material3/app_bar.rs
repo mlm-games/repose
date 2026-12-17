@@ -846,7 +846,7 @@ pub fn HorizontalFloatingToolbar(
         if expanded { 1.0 } else { 0.0 },
         th.motion.fast_spatial,
     );
-    let gap = Dp(4.0).to_px().0 * (1.0 - reveal);
+    let gap = Dp(4.0 * (1.0 - reveal.clamp(0.0, 1.0)));
     let lead_alpha = reveal.clamp(0.0, 1.0);
     let trailing_alpha = reveal.clamp(0.0, 1.0);
     let fab_w = fab
@@ -905,7 +905,7 @@ pub fn HorizontalFloatingToolbar(
         let fab_scale = 0.6 + 0.4 * (1.0 - reveal);
         row_children.push(
             Box(Modifier::new()
-                .width(fab_w + Dp(gap))
+                .width(fab_w + gap)
                 .alpha(fab_alpha)
                 .scale(fab_scale)
                 .align_items(AlignItems::CENTER)
@@ -943,7 +943,8 @@ pub fn VerticalFloatingToolbar(
         format!("floating-toolbar-v:{id}:reveal"),
         if expanded { 1.0 } else { 0.0 },
         th.motion.fast_spatial,
-    );
+    )
+    .clamp(0.0, 1.0);
     let shadow = Dp(FloatingToolbarDefaults::CONTAINER_COLLAPSED_ELEVATION.0
         + (FloatingToolbarDefaults::CONTAINER_EXPANDED_ELEVATION.0
             - FloatingToolbarDefaults::CONTAINER_COLLAPSED_ELEVATION.0)
