@@ -303,7 +303,15 @@ pub fn Scroll(modifier: Modifier) -> View {
     }))
 }
 
-fn ambient_text_fields() -> (Sp, Option<&'static str>, FontWeight, FontStyle, Sp, Sp) {
+fn ambient_text_fields() -> (
+    Sp,
+    Option<&'static str>,
+    FontWeight,
+    FontStyle,
+    Sp,
+    Sp,
+    Option<std::sync::Arc<str>>,
+) {
     let style = locals::text_style();
     let size = locals::text_size().unwrap_or_else(|| match &style {
         Some(s) if s.font_size != Sp::ZERO => s.font_size,
@@ -320,6 +328,10 @@ fn ambient_text_fields() -> (Sp, Option<&'static str>, FontWeight, FontStyle, Sp
     };
     let letter_spacing = style.as_ref().map(|s| s.letter_spacing).unwrap_or(Sp::ZERO);
     let line_height = style.as_ref().map(|s| s.line_height).unwrap_or(Sp::ZERO);
+    let font_variation = style
+        .as_ref()
+        .and_then(|s| s.font_variation_settings.as_deref())
+        .map(std::sync::Arc::<str>::from);
     (
         size,
         locals::font_family_default().or(Some("sans-serif")),
@@ -327,12 +339,20 @@ fn ambient_text_fields() -> (Sp, Option<&'static str>, FontWeight, FontStyle, Sp
         font_style,
         letter_spacing,
         line_height,
+        font_variation,
     )
 }
 
 pub fn Text(text: impl Into<String>) -> View {
-    let (font_size, font_family, font_weight, font_style, letter_spacing, line_height) =
-        ambient_text_fields();
+    let (
+        font_size,
+        font_family,
+        font_weight,
+        font_style,
+        letter_spacing,
+        line_height,
+        font_variation,
+    ) = ambient_text_fields();
     View::new(
         0,
         ViewKind::Text {
@@ -352,7 +372,7 @@ pub fn Text(text: impl Into<String>) -> View {
             letter_spacing,
             line_height,
             url: None,
-            font_variation_settings: None,
+            font_variation_settings: font_variation.clone(),
             draw_style: DrawStyle::Fill,
         },
     )
@@ -367,8 +387,15 @@ pub fn AnnotatedText(annotated: AnnotatedString) -> View {
     } else {
         Some(annotated.spans.clone())
     };
-    let (font_size, font_family, font_weight, font_style, letter_spacing, line_height) =
-        ambient_text_fields();
+    let (
+        font_size,
+        font_family,
+        font_weight,
+        font_style,
+        letter_spacing,
+        line_height,
+        font_variation,
+    ) = ambient_text_fields();
     View::new(
         0,
         ViewKind::Text {
@@ -387,7 +414,7 @@ pub fn AnnotatedText(annotated: AnnotatedString) -> View {
             letter_spacing,
             line_height,
             url: None,
-            font_variation_settings: None,
+            font_variation_settings: font_variation.clone(),
             draw_style: DrawStyle::Fill,
         },
     )
