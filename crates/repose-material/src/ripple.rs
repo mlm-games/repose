@@ -66,13 +66,27 @@ impl Default for RippleConfig {
     }
 }
 
-pub fn ripple(config: RippleConfig) -> Rc<dyn IndicationNodeFactory> {
+pub fn ripple(mut config: RippleConfig) -> Rc<dyn IndicationNodeFactory> {
+    // `LocalRippleConfiguration` is a composition local: draw runs outside the
+    // composition locals stack, so it must be resolved here. Precedence is
+    // Compose's: explicit color, then the configuration's, then content color.
+    let cfg = repose_core::locals::ripple_configuration();
+    if !cfg.enabled {
+        config.enable_press = false;
+        config.enable_focus = false;
+        config.enable_hover = false;
+        config.enable_drag = false;
+    }
+    if config.color.is_none() {
+        config.color = cfg
+            .color
+            .or_else(|| Some(repose_core::locals::content_color()));
+    }
+    config.alpha_scale = (config.alpha_scale * cfg.ripple_alpha.unwrap_or(1.0)).clamp(0.0, 1.0);
     Rc::new(RippleNodeFactory { config })
 }
 
-/// Default factory for `LocalIndication`. Every ripple, this one included,
-/// reads `LocalRippleConfiguration` and `LocalContentColor` at draw time
-/// (Compose's `DelegatingThemeAwareRippleNode`).
+/// Default factory for `LocalIndication`.
 pub fn default_ripple() -> Rc<dyn IndicationNodeFactory> {
     ripple(RippleConfig::default())
 }
@@ -151,14 +165,9 @@ impl RippleDrawNode {
 
 impl IndicationDrawNode for RippleDrawNode {
     fn draw(&self, scene: &mut Scene, rect: Rect, radius: [Px; 4], alpha: f32) {
-        let local_cfg = repose_core::locals::ripple_configuration();
-        if !local_cfg.enabled {
-            return;
-        }
         let base_color = self
             .config
             .color
-            .or(local_cfg.color)
             .unwrap_or_else(repose_core::locals::content_color);
 
         let bounded = self.config.bounded;
@@ -180,22 +189,21 @@ impl IndicationDrawNode for RippleDrawNode {
         let enable_hover = self.config.enable_hover;
         let enable_focus = self.config.enable_focus;
         let enable_drag = self.config.enable_drag;
-        let alpha_scale =
-            (self.config.alpha_scale * local_cfg.ripple_alpha.unwrap_or(1.0)).clamp(0.0, 1.0);
-        let target_layer_alpha =
-            match self
-                .interaction_source
-                .collect_latest_filtered(|i| match i {
-                    repose_core::ActiveInteraction::Hover => enable_hover,
-                    repose_core::ActiveInteraction::Focus => enable_focus,
-                    repose_core::ActiveInteraction::Drag => enable_drag,
-                    _ => false,
-                }) {
-                Some(repose_core::ActiveInteraction::Hover) => HOVER_ALPHA * alpha_scale,
-                Some(repose_core::ActiveInteraction::Focus) => FOCUS_ALPHA * alpha_scale,
-                Some(repose_core::ActiveInteraction::Drag) => DRAG_ALPHA * alpha_scale,
-                _ => 0.0,
-            };
+        let alpha_scale = self.config.alpha_scale.clamp(0.0, 1.0);
+        let latest = self
+            .interaction_source
+            .collect_latest_filtered(|i| match i {
+                repose_core::ActiveInteraction::Hover => enable_hover,
+                repose_core::ActiveInteraction::Focus => enable_focus,
+                repose_core::ActiveInteraction::Drag => enable_drag,
+                _ => false,
+            });
+        let target_layer_alpha = match latest {
+            Some(repose_core::ActiveInteraction::Hover) => HOVER_ALPHA * alpha_scale,
+            Some(repose_core::ActiveInteraction::Focus) => FOCUS_ALPHA * alpha_scale,
+            Some(repose_core::ActiveInteraction::Drag) => DRAG_ALPHA * alpha_scale,
+            _ => 0.0,
+        };
 
         let k_layer_alpha = format!("{}:la", base);
         let k_layer_target = format!("{}:lat", base);
@@ -211,9 +219,10 @@ impl IndicationDrawNode for RippleDrawNode {
         let current_target = *layer_target.borrow();
         if (current_target - target_layer_alpha).abs() > 1e-6 {
             *layer_target.borrow_mut() = target_layer_alpha;
-            let duration = match target_layer_alpha {
-                FOCUS_ALPHA | DRAG_ALPHA => 45,
-                0.0 if current_target == DRAG_ALPHA => 150,
+            let duration = match latest {
+                Some(repose_core::ActiveInteraction::Focus)
+                | Some(repose_core::ActiveInteraction::Drag) => 45,
+                None if (current_target - DRAG_ALPHA * alpha_scale).abs() < 1e-6 => 150,
                 _ => HOVER_TRANSITION_MS,
             };
             let spec = AnimationSpec::tween(Duration::from_millis(duration), Easing::Linear);

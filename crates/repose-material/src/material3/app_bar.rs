@@ -542,7 +542,6 @@ fn top_app_bar_layout(
         .to_dp();
         let start_px = content_padding.left.to_px().0 + nav_w.to_px().0;
         let end_px = content_padding.right.to_px().0 + actions_w.to_px().0;
-        let start_pad_px = content_padding.left.to_px().0;
         let title_natural_px = measurer
             .intrinsic_size(
                 &title_column,
@@ -550,6 +549,7 @@ fn top_app_bar_layout(
             )
             .0;
 
+        let rtl = locals::text_direction() == locals::TextDirection::Rtl;
         let nav_row = Row(Modifier::new()
             .fill_max_size()
             .align_items(AlignItems::CENTER)
@@ -562,12 +562,14 @@ fn top_app_bar_layout(
             let bar_w = viewport.x.max(0.0);
             let title_max = (bar_w - start_px - end_px).max(0.0);
             let title_w = title_natural_px.min(title_max);
-            let mut title_x = (bar_w - title_w) * 0.5;
-            if title_x < start_px {
-                title_x += start_pad_px + (start_px - title_x);
-            } else if title_x + title_w > bar_w - end_px {
-                title_x += start_pad_px + ((bar_w - end_px) - (title_x + title_w));
-            }
+            // Physical bounds: the navigation slot is on the right in RTL.
+            let (left_px, right_px) = if rtl {
+                (end_px, start_px)
+            } else {
+                (start_px, end_px)
+            };
+            let title_x =
+                ((bar_w - title_w) * 0.5).clamp(left_px, (bar_w - right_px - title_w).max(left_px));
             vec![
                 nav_row.clone(),
                 Box(Modifier::new()

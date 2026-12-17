@@ -216,6 +216,25 @@ pub(crate) fn min_interactive_wrap(mut inner: View) -> View {
     outer.flex_grow = m.flex_grow;
     outer.flex_shrink = m.flex_shrink;
     outer.flex_basis = m.flex_basis;
+    // Fractions must not compound: the slot already took its share of the
+    // parent, so the visual fills the slot completely.
+    if outer.fill_max.is_some() {
+        m.fill_max = Some(1.0);
+    }
+    if outer.fill_max_w.is_some() {
+        m.fill_max_w = Some(1.0);
+    }
+    if outer.fill_max_h.is_some() {
+        m.fill_max_h = Some(1.0);
+    }
+    if outer.weight_value.is_some()
+        && outer.weight_fill
+        && m.fill_max.is_none()
+        && m.fill_max_w.is_none()
+        && m.width.is_none()
+    {
+        m.fill_max_w = Some(1.0);
+    }
     Box(outer
         .min_width(local.width)
         .min_height(local.height)

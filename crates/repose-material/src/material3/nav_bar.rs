@@ -242,65 +242,7 @@ pub fn NavigationBar(
                         });
 
                     let measured_width = *item_width.get();
-                    let pill_dx = (Px(measured_width).to_dp() - config.indicator_width) / 2.0;
-                    let pill_dy = Dp(12.0);
-                    let pill_m = Modifier::new()
-                        .absolute()
-                        .inset(
-                            Some((Dp(24.0) - config.indicator_width) / 2.0),
-                            Some((Dp(24.0) - config.indicator_height) / 2.0),
-                            None,
-                            None,
-                        )
-                        .width(config.indicator_width)
-                        .height(config.indicator_height)
-                        .clip_rounded(config.indicator_radius)
-                        .interaction_source(&nb_source)
-                        .indication(ripple(RippleConfig {
-                            color: Some(config.content_color),
-                            bounded: true,
-                            press_offset: if measured_width > 0.0 {
-                                Some(Vec2 {
-                                    x: pill_dx.to_px().0,
-                                    y: pill_dy.to_px().0,
-                                })
-                            } else {
-                                None
-                            },
-                            ..Default::default()
-                        }));
-                    let bg_m = Modifier::new()
-                        .absolute()
-                        .inset(
-                            Some((Dp(24.0) - indicator_w) / 2.0),
-                            Some((Dp(24.0) - config.indicator_height) / 2.0),
-                            None,
-                            None,
-                        )
-                        .width(indicator_w)
-                        .height(config.indicator_height)
-                        .background(indicator_bg)
-                        .clip_rounded(config.indicator_radius)
-                        .state_colors(StateColors {
-                            default: Color::TRANSPARENT,
-                            hovered: Color::TRANSPARENT,
-                            focused: Color::TRANSPARENT,
-                            pressed: Color::TRANSPARENT,
-                            dragged: Color::TRANSPARENT,
-                            disabled: Color::TRANSPARENT,
-                        });
-
-                    let icon_slot = Column(
-                        Modifier::new()
-                            .size(Dp(24.0), Dp(24.0))
-                            .align_items(AlignItems::CENTER)
-                            .justify_content(JustifyContent::CENTER),
-                    )
-                    .child((
-                        Box(bg_m),
-                        tint_content(item.icon, fg_icon),
-                        Box(pill_m),
-                    ));
+                    let icon_view = tint_content(item.icon, fg_icon);
                     let label_view = Text(item.label)
                         .color(fg_label)
                         .size(th.typography.label_medium)
@@ -308,24 +250,94 @@ pub fn NavigationBar(
                         .single_line()
                         .modifier(Modifier::new().alpha(indicator.label_alpha));
                     let view = if config.horizontal_items {
+                        // Compose's horizontal item puts the active indicator
+                        // behind the whole icon+label pill, not just the icon.
+                        let pill = Row(Modifier::new()
+                            .height(config.indicator_height)
+                            .align_items(AlignItems::CENTER)
+                            .justify_content(JustifyContent::CENTER)
+                            .padding_values(PaddingValues {
+                                left: Dp(16.0),
+                                right: Dp(16.0),
+                                top: Dp(0.0),
+                                bottom: Dp(0.0),
+                            })
+                            .clip_rounded(config.indicator_radius)
+                            .background(indicator_bg)
+                            .interaction_source(&nb_source)
+                            .indication(ripple(RippleConfig {
+                                color: Some(config.content_color),
+                                bounded: true,
+                                ..Default::default()
+                            })))
+                        .child((
+                            icon_view,
+                            Box(Modifier::new().width(Dp(4.0))),
+                            label_view,
+                        ));
                         Box(item_m).child(
                             Row(Modifier::new()
                                 .fill_max_size()
                                 .align_items(AlignItems::CENTER)
-                                .justify_content(JustifyContent::CENTER)
-                                .padding_values(PaddingValues {
-                                    left: Dp(12.0),
-                                    right: Dp(12.0),
-                                    top: Dp(0.0),
-                                    bottom: Dp(0.0),
-                                }))
-                            .child((
-                                icon_slot,
-                                Box(Modifier::new().width(Dp(8.0))),
-                                label_view,
-                            )),
+                                .justify_content(JustifyContent::CENTER))
+                            .child(pill),
                         )
                     } else {
+                        let pill_dx = (Px(measured_width).to_dp() - config.indicator_width) / 2.0;
+                        let pill_dy = Dp(12.0);
+                        let pill_m = Modifier::new()
+                            .absolute()
+                            .inset(
+                                Some((Dp(24.0) - config.indicator_width) / 2.0),
+                                Some((Dp(24.0) - config.indicator_height) / 2.0),
+                                None,
+                                None,
+                            )
+                            .width(config.indicator_width)
+                            .height(config.indicator_height)
+                            .clip_rounded(config.indicator_radius)
+                            .interaction_source(&nb_source)
+                            .indication(ripple(RippleConfig {
+                                color: Some(config.content_color),
+                                bounded: true,
+                                press_offset: if measured_width > 0.0 {
+                                    Some(Vec2 {
+                                        x: pill_dx.to_px().0,
+                                        y: pill_dy.to_px().0,
+                                    })
+                                } else {
+                                    None
+                                },
+                                ..Default::default()
+                            }));
+                        let bg_m = Modifier::new()
+                            .absolute()
+                            .inset(
+                                Some((Dp(24.0) - indicator_w) / 2.0),
+                                Some((Dp(24.0) - config.indicator_height) / 2.0),
+                                None,
+                                None,
+                            )
+                            .width(indicator_w)
+                            .height(config.indicator_height)
+                            .background(indicator_bg)
+                            .clip_rounded(config.indicator_radius)
+                            .state_colors(StateColors {
+                                default: Color::TRANSPARENT,
+                                hovered: Color::TRANSPARENT,
+                                focused: Color::TRANSPARENT,
+                                pressed: Color::TRANSPARENT,
+                                dragged: Color::TRANSPARENT,
+                                disabled: Color::TRANSPARENT,
+                            });
+
+                        let icon_slot = Column(
+                            Modifier::new()
+                                .size(Dp(24.0), Dp(24.0))
+                                .align_items(AlignItems::CENTER)
+                                .justify_content(JustifyContent::CENTER),
+                        )
+                        .child((Box(bg_m), icon_view, Box(pill_m)));
                         Box(item_m).child(
                             Column(
                                 Modifier::new()

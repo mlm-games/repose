@@ -3357,7 +3357,10 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
             let gap_after_active = gap_px + stroke_px;
             let wave_spans = |p: Option<f32>, t: f32| -> Vec<(f32, f32)> {
                 match p {
-                    Some(p) => vec![(0.0, bar_w * p)],
+                    Some(p) => {
+                        let end = bar_w * p;
+                        if end <= 0.5 { vec![] } else { vec![(0.0, end)] }
+                    }
                     None => {
                         let seg_len = bar_w * 0.32;
                         let travel = bar_w + seg_len;
@@ -3374,7 +3377,8 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
                     }
                 }
             };
-            let spans = wave_spans(shown, t);
+            let mut spans = wave_spans(shown, t);
+            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut cursor = 0.0f32;
             for (start, end) in &spans {
                 push_track(scene, cursor, start - gap_after_active);

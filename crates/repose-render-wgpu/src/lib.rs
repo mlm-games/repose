@@ -395,7 +395,7 @@ pub struct WgpuSceneRenderer {
     /// those ids; it only ever grows, so a freed slot's id is never reissued.
     blur_scratch_ids: HashMap<(u32, u32), u32>,
     blur_scratch_next: u32,
-    shadow_source_ids: HashMap<(u32, u32), u32>,
+    shadow_source_ids: HashMap<(u32, u32, u32, u32), u32>,
     shadow_source_used: HashSet<u32>,
 
     /// Backdrop snapshots keyed by isolated-blend layer id. Filled during
@@ -12500,7 +12500,12 @@ impl WgpuSceneRenderer {
                         }
                         let shadow_w = layer_rect.w;
                         let shadow_h = layer_rect.h;
-                        let shadow_key = (shadow_w as u32, shadow_h as u32);
+                        let shadow_key = (
+                            shadow_w as u32,
+                            shadow_h as u32,
+                            pad.0.ceil() as u32,
+                            pad.1.ceil() as u32,
+                        );
                         let existing_source = self.shadow_source_ids.get(&shadow_key).copied();
                         let source_id = match existing_source {
                             Some(id) => id,
