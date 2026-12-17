@@ -3251,6 +3251,8 @@ pub struct WavyProgressIndicatorConfig {
     pub gap_size: Dp,
     /// Draw the M3 stop indicator dot at the trailing end of determinate bars.
     pub stop_indicator: bool,
+    /// Thickness of the active wave and track strokes.
+    pub stroke_width: Dp,
 }
 
 impl Default for WavyProgressIndicatorConfig {
@@ -3263,6 +3265,7 @@ impl Default for WavyProgressIndicatorConfig {
             wavelength: Dp(40.0),
             gap_size: Dp(4.0),
             stop_indicator: true,
+            stroke_width: Dp(4.0),
         }
     }
 }
@@ -3320,7 +3323,7 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
             let t = driver.as_ref().map(|d| d.get()).unwrap_or(0.0);
             let density = repose_core::locals::effective_density_scale().max(1e-6);
-            let stroke_px = Dp(4.0).to_px().0.min(rect.h.max(0.0)).max(0.5);
+            let stroke_px = config.stroke_width.to_px().0.min(rect.h.max(0.0)).max(0.5);
             let cy_dp = rect.h * 0.5 / density;
             let paint = |c: Color| {
                 Brush::Solid(Color(

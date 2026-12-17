@@ -440,6 +440,12 @@ pub struct TopAppBarConfig {
     /// `Some` overrides them.
     pub window_insets: Option<WindowInsets>,
     pub content_padding: PaddingValues,
+    /// Expanded height of a Medium/Large bar (Compose `expandedHeight`).
+    pub expanded_height: Option<Dp>,
+    /// Collapsed height of a Medium/Large bar (Compose `collapsedHeight`).
+    pub collapsed_height: Option<Dp>,
+    /// Alignment of the expanded title row.
+    pub expanded_title_alignment: Alignment,
 }
 
 /// System window insets for top app bar padding.
@@ -478,6 +484,9 @@ impl Default for TopAppBarConfig {
                 top: Dp(0.0),
                 bottom: Dp(0.0),
             },
+            expanded_height: None,
+            collapsed_height: None,
+            expanded_title_alignment: Alignment::BottomStart,
         }
     }
 }
@@ -711,8 +720,9 @@ fn flexible_app_bar(
     // Compose (MediumTopAppBarScrollBehavior): the expanded title row loses
     // `heightOffset` while the pinned row below it stays put, so the bar
     // shrinks by clipping the title away, not by translating a single row.
-    let height =
-        Dp(expanded_height.0 + (TopAppBarDefaults::HEIGHT.0 - expanded_height.0) * fraction);
+    let expanded_height = config.expanded_height.unwrap_or(expanded_height);
+    let bar_height = config.collapsed_height.unwrap_or(TopAppBarDefaults::HEIGHT);
+    let height = Dp(expanded_height.0 + (bar_height.0 - expanded_height.0) * fraction);
     let insets = config.window_insets.unwrap_or_else(|| {
         let current = repose_core::locals::window_insets();
         WindowInsets {
@@ -723,7 +733,6 @@ fn flexible_app_bar(
         }
     });
     let top_inset = Px(insets.top).to_dp();
-    let bar_height = TopAppBarDefaults::HEIGHT;
     let bg = config.colors.container_color(fraction);
     let colors = config.colors;
     let root_m = Modifier::new()
@@ -767,8 +776,7 @@ fn flexible_app_bar(
             top: Dp::ZERO,
             bottom: Dp(expanded_title_bottom_padding.0.min(expanded_row_height.0)),
         })
-        .justify_content(JustifyContent::FLEX_START)
-        .align_items(AlignItems::END))
+        .content_alignment(config.expanded_title_alignment))
     .child(
         Box(Modifier::new().alpha(1.0 - fraction)).child(
             Text(title.clone())
