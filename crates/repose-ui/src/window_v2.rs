@@ -937,8 +937,12 @@ pub fn apply_window_state_to_floating(
             window.min_size.height.0,
             window.max_size.map(|s| s.height.0).unwrap_or(f32::INFINITY),
         );
-        sz.width = sz.width.min(host_bounds.w.max(sz.width));
-        sz.height = sz.height.min(host_bounds.h.max(sz.height));
+        if host_bounds.w > 0.0 {
+            sz.width = sz.width.min(host_bounds.w);
+        }
+        if host_bounds.h > 0.0 {
+            sz.height = sz.height.min(host_bounds.h);
+        }
         let mut pos = Vec2 {
             x: bounds.x,
             y: bounds.y,

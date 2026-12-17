@@ -306,7 +306,7 @@ impl DialogDefaults {
     /// Compose/Android preferred dialog widths by smallest-side bucket.
     pub const PREFERRED_WIDTH_COMPACT: Dp = Dp(320.0); // smallest < 480
     pub const PREFERRED_WIDTH_MEDIUM: Dp = Dp(440.0); // smallest < 600
-    pub const PREFERRED_WIDTH_EXPANDED: Dp = Dp(580.0); // smallest >= 600
+    pub const PREFERRED_WIDTH_EXPANDED: Dp = Dp(560.0); // smallest >= 600
 }
 
 pub struct IconButtonDefaults;
@@ -799,7 +799,7 @@ pub struct NavigationRailDefaults;
 
 impl NavigationRailDefaults {
     pub const WIDTH: Dp = Dp(80.0);
-    pub const COLLAPSED_WIDTH: Dp = Dp(96.0);
+    pub const COLLAPSED_WIDTH: Dp = Self::WIDTH;
     pub const EXPANDED_MIN_WIDTH: Dp = Dp(220.0);
     pub const EXPANDED_MAX_WIDTH: Dp = Dp(360.0);
     pub const ITEM_RADIUS: Dp = Dp(16.0);
