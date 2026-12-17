@@ -271,13 +271,20 @@ pub fn ListItem(
             .intrinsic_size(view, repose_ui::layout::IntrinsicSizeMode::MaxContent)
             .0
     };
-    let avail_text_w = (Dp(locals::get_window_container_width())
-        - config.horizontal_padding
-        - config.trailing_padding
-        - between_padding
-        - between_padding)
-        .to_px()
-        .0
+    // The item's own width is the only correct constraint for supporting-text
+    // wrapping; the window width is wrong inside dialogs, cards and panes. The
+    // first frame falls back to it, then the measured width takes over.
+    let item_width = remember_mutable_with_key(format!("li_w_{}", id), || 0.0f32);
+    let measured_w = *item_width.get();
+    let outer_w = if measured_w > 0.5 {
+        measured_w
+    } else {
+        Dp(locals::get_window_container_width()).to_px().0
+    };
+    let avail_text_w = outer_w
+        - (config.horizontal_padding + config.trailing_padding + between_padding + between_padding)
+            .to_px()
+            .0
         - measure_icon_w(&leading)
         - measure_icon_w(&trailing);
     // Compose counts a supporting line as multi-line when it wraps, and a
@@ -331,6 +338,11 @@ pub fn ListItem(
     let mut modifier = Modifier::new()
         .fill_max_width()
         .min_height(min_h)
+        .on_size_changed(move |size| {
+            if size.x.is_finite() && size.x > 0.0 {
+                item_width.set_neq(size.x);
+            }
+        })
         .background(bg);
     match config.shape_radii {
         Some(r) => modifier = modifier.clip_rounded_radii(r),
@@ -550,16 +562,18 @@ pub fn ToggleableListItem(
     )
 }
 
-/// Compute per-index corner radii `[TL, TR, BR, BL]` for a segmented list item.
-fn segmented_item_radii(index: usize, count: usize, r: Dp) -> [Dp; 4] {
+/// Compute per-index corner radii `[TL, TR, BR, BL]` for a segmented list
+/// item: the expressive base shape (extra small) everywhere, with the outer
+/// corners of the first and last item overridden by the large container shape.
+fn segmented_item_radii(index: usize, count: usize, outer: Dp, inner: Dp) -> [Dp; 4] {
     if count <= 1 {
-        [r, r, r, r]
+        [outer, outer, outer, outer]
     } else if index == 0 {
-        [r, r, Dp::ZERO, Dp::ZERO]
+        [outer, outer, inner, inner]
     } else if index == count - 1 {
-        [Dp::ZERO, Dp::ZERO, r, r]
+        [inner, inner, outer, outer]
     } else {
-        [Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp::ZERO]
+        [inner, inner, inner, inner]
     }
 }
 
@@ -575,7 +589,12 @@ pub fn SegmentedListItem(
     on_click: Option<Rc<dyn Fn()>>,
     mut config: ListItemConfig,
 ) -> View {
-    config.shape_radii = Some(segmented_item_radii(index, count, Dp(16.0)));
+    config.shape_radii = Some(segmented_item_radii(
+        index,
+        count,
+        theme().shapes.large,
+        theme().shapes.extra_small,
+    ));
     ListItem(
         headline,
         supporting_text,
@@ -602,7 +621,12 @@ pub fn SegmentedSelectableListItem(
     mut config: ListItemConfig,
 ) -> View {
     config.selected = selected;
-    config.shape_radii = Some(segmented_item_radii(index, count, Dp(16.0)));
+    config.shape_radii = Some(segmented_item_radii(
+        index,
+        count,
+        theme().shapes.large,
+        theme().shapes.extra_small,
+    ));
     let mut m = Modifier::new().semantics(Semantics::new(Role::RadioButton));
     m = m.then(config.modifier);
     config.modifier = m;
@@ -633,7 +657,12 @@ pub fn SegmentedToggleableListItem(
 ) -> View {
     let mut cfg = config.clone();
     cfg.selected = checked;
-    cfg.shape_radii = Some(segmented_item_radii(index, count, Dp(16.0)));
+    cfg.shape_radii = Some(segmented_item_radii(
+        index,
+        count,
+        theme().shapes.large,
+        theme().shapes.extra_small,
+    ));
     let cb2 = Rc::new(on_checked_change);
     let mut m = Modifier::new().semantics(Semantics::new(Role::Checkbox));
     m = m.then(cfg.modifier);
