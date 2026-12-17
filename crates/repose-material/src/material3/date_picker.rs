@@ -346,6 +346,28 @@ pub trait SelectableDates {
     }
 }
 
+/// Compose `DatePickerFormatter`: overrides how dates are displayed.
+pub trait DatePickerFormatter {
+    fn format_date(&self, year: i32, month: u32, day: u32) -> String {
+        l10n::format_headline(year, month, day)
+    }
+    fn format_date_verbose(&self, year: i32, month: u32, day: u32) -> String {
+        l10n::format_headline_verbose(year, month, day)
+    }
+    fn format_month_year(&self, month: u32, year: i32) -> String {
+        format!(
+            "{} {}",
+            l10n::date_data().months_long[(month.clamp(1, 12) - 1) as usize],
+            year
+        )
+    }
+}
+
+/// Formatter backed by the locale's date tables.
+pub struct DefaultDatePickerFormatter;
+
+impl DatePickerFormatter for DefaultDatePickerFormatter {}
+
 /// Function-backed [`SelectableDates`] for simple closures.
 pub struct SelectableDateFn<F>(pub F);
 
@@ -367,6 +389,8 @@ pub struct DatePickerConfig {
     pub selectable_dates: Option<Rc<dyn SelectableDates>>,
     /// Optional selectable year window (Compose `yearRange`).
     pub year_range: Option<(i32, i32)>,
+    /// Optional display formatter (Compose `dateFormatter`).
+    pub formatter: Option<Rc<dyn DatePickerFormatter>>,
 }
 
 impl Default for DatePickerConfig {
@@ -379,6 +403,7 @@ impl Default for DatePickerConfig {
             dismiss_label: DatePickerDefaults::DISMISS_LABEL.to_string(),
             selectable_dates: None,
             year_range: None,
+            formatter: None,
         }
     }
 }
@@ -605,14 +630,18 @@ pub fn DatePicker(
     let dismiss_semantics_label = dismiss_label.clone();
     let confirm_semantics_label = confirm_label.clone();
 
-    let headline_text = l10n::format_headline(sel_year, sel_month, day);
+    let formatter = config
+        .formatter
+        .clone()
+        .unwrap_or_else(|| Rc::new(DefaultDatePickerFormatter));
+    let headline_text = formatter.format_date(sel_year, sel_month, day);
     let headline_description = l10n::get_with_arg(
         if is_input_mode {
             MaterialString::DateInputHeadlineDescription
         } else {
             MaterialString::DatePickerHeadlineDescription
         },
-        &l10n::format_headline_verbose(sel_year, sel_month, day),
+        &formatter.format_date_verbose(sel_year, sel_month, day),
     );
     let title_text = if is_input_mode {
         l10n::get(MaterialString::DateInputTitle)
@@ -712,11 +741,7 @@ pub fn DatePicker(
         )),
     ));
 
-    let month_year_label = format!(
-        "{} {}",
-        l10n::date_data().months_long[(month - 1) as usize],
-        year
-    );
+    let month_year_label = formatter.format_month_year(month, year);
     let menu_label = month_year_label.clone();
     let month_button = Box(Modifier::new()
         .padding_values(PaddingValues {
@@ -1356,6 +1381,8 @@ pub struct DateRangePickerConfig {
     pub selectable_dates: Option<Rc<dyn SelectableDates>>,
     /// Optional selectable year window (Compose `yearRange`).
     pub year_range: Option<(i32, i32)>,
+    /// Optional display formatter (Compose `dateFormatter`).
+    pub formatter: Option<Rc<dyn DatePickerFormatter>>,
 }
 
 impl Default for DateRangePickerConfig {
@@ -1367,6 +1394,7 @@ impl Default for DateRangePickerConfig {
             dismiss_label: DatePickerDefaults::DISMISS_LABEL.to_string(),
             selectable_dates: None,
             year_range: None,
+            formatter: None,
         }
     }
 }
@@ -1494,11 +1522,13 @@ pub fn DateRangePicker(
                 prev_enabled,
                 prev_month,
             ),
-            Text(format!(
-                "{} {}",
-                l10n::date_data().months_long[(month - 1) as usize],
-                year
-            ))
+            Text(
+                config
+                    .formatter
+                    .clone()
+                    .unwrap_or_else(|| Rc::new(DefaultDatePickerFormatter))
+                    .format_month_year(month, year),
+            )
             .size(th.typography.title_small)
             .color(config.colors.header_color),
             navigation_button(
