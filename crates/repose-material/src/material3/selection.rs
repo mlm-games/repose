@@ -635,14 +635,8 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         min_bound
     };
     let is_rtl = locals::text_direction() == locals::TextDirection::Rtl;
-    let logical_pos = animate_f32_snapping(
-        format!("sw_pos_{}", id),
-        rest_pos,
-        false,
-        th.motion.fast_spatial,
-    ) + *drag_offset.get();
-    let logical_pos = logical_pos.clamp(0.0, track_w.0);
-    let thumb_target_d = if pressed {
+    let dragging = *drag_dirty.get();
+    let thumb_target_d = if pressed || dragging {
         28.0
     } else if checked || has_content {
         SwitchDefaults::THUMB_CHECKED_SIZE.0
@@ -655,6 +649,13 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         false,
         th.motion.fast_spatial,
     );
+    let logical_pos = animate_f32_snapping(
+        format!("sw_pos_{}", id),
+        rest_pos,
+        false,
+        th.motion.fast_spatial,
+    ) + *drag_offset.get();
+    let logical_pos = logical_pos.clamp(2.0, (track_w.0 - thumb_d - 2.0).max(2.0));
     let thumb_left = if is_rtl {
         track_w.0 - logical_pos - thumb_d
     } else {
@@ -735,6 +736,7 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                         move |delta| {
                             drag_dirty.set(true);
                             let dx = if is_rtl { -delta.x } else { delta.x };
+                            let dx = Px(dx).to_dp().0;
                             drag_offset.update(|off| *off += dx);
                         }
                     },

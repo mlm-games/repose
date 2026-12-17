@@ -863,6 +863,13 @@ fn outlined_field_decoration(
     let is_rtl = locals::text_direction() == locals::TextDirection::Rtl;
     let label_end_x = TEXT_FIELD_PADDING;
     let label_x = label_start_x - (label_start_x - label_end_x) * float_t;
+    // The far side of the label only needs to clear a trailing icon: in RTL
+    // that icon sits on the left, so the label's left margin grows with it.
+    let label_far_x = if has_trailing_icon {
+        TEXT_FIELD_ICON_PADDING + TEXT_FIELD_ICON_SLOT
+    } else {
+        Dp(20.0)
+    };
 
     // Container padding matches reference: 8dp top/bottom with label, 16dp without
     let (top_pad, bottom_pad) = if has_label {
@@ -1038,8 +1045,8 @@ fn outlined_field_decoration(
                 Box(Modifier::new()
                     .fill_max_width()
                     .padding_values(PaddingValues {
-                        left: if is_rtl { Dp(20.0) } else { label_x },
-                        right: if is_rtl { label_x } else { Dp(20.0) },
+                        left: if is_rtl { label_far_x } else { label_x },
+                        right: if is_rtl { label_x } else { label_far_x },
                         top: Dp(0.0),
                         bottom: Dp(0.0),
                     })
@@ -1822,7 +1829,15 @@ pub fn OutlinedSecureTextFieldState(
     config.single_line = true;
     config.sensitive = true;
     if config.visual_transformation.is_none() {
-        config.visual_transformation = Some(Rc::new(PasswordVisualTransformation::default()));
+        config.visual_transformation = match config.text_obfuscation_mode {
+            TextObfuscationMode::Visible => None,
+            TextObfuscationMode::RevealLastTyped => {
+                Some(Rc::new(RevealLastTypedVisualTransformation::default()))
+            }
+            TextObfuscationMode::Hidden | TextObfuscationMode::System => {
+                Some(Rc::new(PasswordVisualTransformation::default()))
+            }
+        };
     }
     OutlinedTextFieldState(modifier, state, on_value_change, config)
 }
