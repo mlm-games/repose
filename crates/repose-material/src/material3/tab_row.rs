@@ -67,7 +67,7 @@ fn content_width_px(label: &str, style_px: f32, has_icon: bool) -> f32 {
     let ambient = repose_core::locals::text_style();
     let cfg = TextMeasureConfig {
         font_family: repose_core::locals::font_family_default().or(Some("sans-serif")),
-        font_weight: ambient.as_ref().and_then(|s| s.font_weight).unwrap_or(400),
+        font_weight: ambient.as_ref().and_then(|s| s.font_weight).unwrap_or(500),
         font_style: ambient.as_ref().and_then(|s| s.font_style).unwrap_or(0),
         letter_spacing: ambient
             .as_ref()
@@ -158,6 +158,7 @@ fn tab_cell(
         Text(tab.label)
             .color(color)
             .size(th.typography.title_small)
+            .font_weight(FontWeight::MEDIUM)
             .single_line(),
     ))
 }
