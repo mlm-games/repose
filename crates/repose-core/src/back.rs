@@ -152,8 +152,14 @@ pub fn commit_phase() -> Option<f32> {
     let t = ((crate::animation::now() - start).as_secs_f32() * 1000.0 / span).clamp(0.0, 1.0);
     if t < 1.0 {
         crate::request_frame();
+        Some(t)
+    } else {
+        let _ = COMMIT_START
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        Some(1.0)
     }
-    Some(t)
 }
 
 fn settling_progress() -> f32 {
