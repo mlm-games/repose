@@ -266,6 +266,8 @@ pub struct ClipRect {
     /// When true, `left`/`right` are measured inward from the element's end
     /// (right) edge.
     pub from_end: bool,
+    /// Optional per-corner radii `[TL, TR, BR, BL]` for the clip region.
+    pub radii: Option<[Dp; 4]>,
 }
 
 #[derive(Clone, Debug)]
@@ -1939,6 +1941,29 @@ impl Modifier {
             bottom,
             op,
             from_end: false,
+            radii: None,
+        });
+        self
+    }
+    /// Like [`clip_rect`](Self::clip_rect) with rounded corners
+    /// `[TL, TR, BR, BL]` on the clip region.
+    pub fn clip_rect_radii(
+        mut self,
+        left: Dp,
+        top: Dp,
+        right: Dp,
+        bottom: Dp,
+        radii: [Dp; 4],
+        op: ClipOp,
+    ) -> Self {
+        self.clip_rect = Some(ClipRect {
+            left,
+            top,
+            right,
+            bottom,
+            op,
+            from_end: false,
+            radii: Some(radii),
         });
         self
     }
@@ -1959,6 +1984,7 @@ impl Modifier {
             bottom,
             op,
             from_end: true,
+            radii: None,
         });
         self
     }

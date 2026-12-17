@@ -1123,6 +1123,10 @@ pub struct MultiBrowseCarouselConfig {
     pub item_spacing: Dp,
     pub min_small_item_width: Dp,
     pub max_small_item_width: Dp,
+    /// Corner radius applied to the mask clip of each item (Compose's
+    /// `CarouselItemScope.maskClip(shape)` with a rounded shape). Zero keeps
+    /// the mask rectangular.
+    pub item_shape_radius: Dp,
 }
 
 impl Default for MultiBrowseCarouselConfig {
@@ -1133,6 +1137,7 @@ impl Default for MultiBrowseCarouselConfig {
             item_spacing: Dp::ZERO,
             min_small_item_width: Dp(40.0),
             max_small_item_width: Dp(56.0),
+            item_shape_radius: Dp::ZERO,
         }
     }
 }
@@ -1309,13 +1314,25 @@ where
                 .offset(Dp(unadjusted_left + translation), Dp::ZERO)
                 .z_index(1.0 / (1.0 + distance));
             if keylines.is_some() {
-                item_modifier = item_modifier.clip_rect(
-                    Dp(mask_left),
-                    Dp::ZERO,
-                    Dp(mask_right),
-                    Dp(100000.0),
-                    ClipOp::Intersect,
-                );
+                let shape_radius = config.item_shape_radius;
+                item_modifier = if shape_radius.0 > 0.0 {
+                    item_modifier.clip_rect_radii(
+                        Dp(mask_left),
+                        Dp::ZERO,
+                        Dp(mask_right),
+                        Dp(100000.0),
+                        [shape_radius; 4],
+                        ClipOp::Intersect,
+                    )
+                } else {
+                    item_modifier.clip_rect(
+                        Dp(mask_left),
+                        Dp::ZERO,
+                        Dp(mask_right),
+                        Dp(100000.0),
+                        ClipOp::Intersect,
+                    )
+                };
             }
             repose_ui::Box(item_modifier).child(item_builder(item, i))
         })

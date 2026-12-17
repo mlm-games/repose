@@ -1531,9 +1531,13 @@ impl LayoutEngine {
                 h: (cr.bottom.to_px().0 - cr.top.to_px().0).max(0.0),
             };
             node_hit_context = node_hit_context.with_clip(clip_rect, cr.op);
+            let radius = cr
+                .radii
+                .map(|r| clamp_radii_px(r.map(|v| v.to_px().0), clip_rect.w, clip_rect.h))
+                .unwrap_or([Px::ZERO; 4]);
             scene.nodes.push(SceneNode::PushClip {
                 rect: clip_rect,
-                radius: [Px::ZERO; 4],
+                radius,
                 op: cr.op,
             });
         }

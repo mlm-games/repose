@@ -741,10 +741,188 @@ pub struct Typography {
     pub font_family: Option<&'static str>,
 }
 
+/// One role of the M3 type scale (Compose `Typography` members).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TypographyRole {
+    DisplayLarge,
+    DisplayMedium,
+    DisplaySmall,
+    HeadlineLarge,
+    HeadlineMedium,
+    HeadlineSmall,
+    TitleLarge,
+    TitleMedium,
+    TitleSmall,
+    BodyLarge,
+    BodyMedium,
+    BodySmall,
+    LabelLarge,
+    LabelMedium,
+    LabelSmall,
+}
+
+impl TypographyRole {
+    pub const ALL: [TypographyRole; 15] = [
+        Self::DisplayLarge,
+        Self::DisplayMedium,
+        Self::DisplaySmall,
+        Self::HeadlineLarge,
+        Self::HeadlineMedium,
+        Self::HeadlineSmall,
+        Self::TitleLarge,
+        Self::TitleMedium,
+        Self::TitleSmall,
+        Self::BodyLarge,
+        Self::BodyMedium,
+        Self::BodySmall,
+        Self::LabelLarge,
+        Self::LabelMedium,
+        Self::LabelSmall,
+    ];
+
+    /// Compose weight for the plain token.
+    pub fn weight(self) -> u16 {
+        match self {
+            Self::TitleMedium
+            | Self::TitleSmall
+            | Self::LabelLarge
+            | Self::LabelMedium
+            | Self::LabelSmall => 500,
+            _ => 400,
+        }
+    }
+
+    /// Compose weight for the emphasized token.
+    pub fn emphasized_weight(self) -> u16 {
+        match self {
+            Self::TitleMedium
+            | Self::TitleSmall
+            | Self::LabelLarge
+            | Self::LabelMedium
+            | Self::LabelSmall => 700,
+            _ => 500,
+        }
+    }
+
+    /// `(size, line height, tracking)` of the plain token in sp.
+    pub fn metrics(self) -> (f32, f32, f32) {
+        match self {
+            Self::DisplayLarge => (57.0, 64.0, -0.2),
+            Self::DisplayMedium => (45.0, 52.0, 0.0),
+            Self::DisplaySmall => (36.0, 44.0, 0.0),
+            Self::HeadlineLarge => (32.0, 40.0, 0.0),
+            Self::HeadlineMedium => (28.0, 36.0, 0.0),
+            Self::HeadlineSmall => (24.0, 32.0, 0.0),
+            Self::TitleLarge => (22.0, 28.0, 0.0),
+            Self::TitleMedium => (16.0, 24.0, 0.2),
+            Self::TitleSmall => (14.0, 20.0, 0.1),
+            Self::BodyLarge => (16.0, 24.0, 0.5),
+            Self::BodyMedium => (14.0, 20.0, 0.2),
+            Self::BodySmall => (12.0, 16.0, 0.4),
+            Self::LabelLarge => (14.0, 20.0, 0.1),
+            Self::LabelMedium => (12.0, 16.0, 0.5),
+            Self::LabelSmall => (11.0, 16.0, 0.5),
+        }
+    }
+
+    /// `(size, line height, tracking)` of the emphasized token in sp.
+    pub fn emphasized_metrics(self) -> (f32, f32, f32) {
+        let (size, line, _) = self.metrics();
+        let tracking = match self {
+            Self::DisplayLarge
+            | Self::DisplayMedium
+            | Self::DisplaySmall
+            | Self::HeadlineLarge
+            | Self::HeadlineMedium
+            | Self::HeadlineSmall
+            | Self::TitleLarge => 0.0,
+            Self::TitleMedium | Self::BodyLarge => 0.15,
+            Self::TitleSmall | Self::LabelLarge => 0.1,
+            Self::BodyMedium => 0.25,
+            Self::BodySmall | Self::LabelMedium | Self::LabelSmall => 0.5,
+        };
+        (size, line, tracking)
+    }
+}
+
 impl Typography {
     pub fn with_font_family(mut self, family: &'static str) -> Self {
         self.font_family = Some(family);
         self
+    }
+
+    /// Font size of a role, as configured on this theme.
+    pub fn role(&self, role: TypographyRole) -> Sp {
+        match role {
+            TypographyRole::DisplayLarge => self.display_large,
+            TypographyRole::DisplayMedium => self.display_medium,
+            TypographyRole::DisplaySmall => self.display_small,
+            TypographyRole::HeadlineLarge => self.headline_large,
+            TypographyRole::HeadlineMedium => self.headline_medium,
+            TypographyRole::HeadlineSmall => self.headline_small,
+            TypographyRole::TitleLarge => self.title_large,
+            TypographyRole::TitleMedium => self.title_medium,
+            TypographyRole::TitleSmall => self.title_small,
+            TypographyRole::BodyLarge => self.body_large,
+            TypographyRole::BodyMedium => self.body_medium,
+            TypographyRole::BodySmall => self.body_small,
+            TypographyRole::LabelLarge => self.label_large,
+            TypographyRole::LabelMedium => self.label_medium,
+            TypographyRole::LabelSmall => self.label_small,
+        }
+    }
+
+    /// Font size of an emphasized role, as configured on this theme.
+    pub fn role_emphasized(&self, role: TypographyRole) -> Sp {
+        match role {
+            TypographyRole::DisplayLarge => self.display_large_emphasized,
+            TypographyRole::DisplayMedium => self.display_medium_emphasized,
+            TypographyRole::DisplaySmall => self.display_small_emphasized,
+            TypographyRole::HeadlineLarge => self.headline_large_emphasized,
+            TypographyRole::HeadlineMedium => self.headline_medium_emphasized,
+            TypographyRole::HeadlineSmall => self.headline_small_emphasized,
+            TypographyRole::TitleLarge => self.title_large_emphasized,
+            TypographyRole::TitleMedium => self.title_medium_emphasized,
+            TypographyRole::TitleSmall => self.title_small_emphasized,
+            TypographyRole::BodyLarge => self.body_large_emphasized,
+            TypographyRole::BodyMedium => self.body_medium_emphasized,
+            TypographyRole::BodySmall => self.body_small_emphasized,
+            TypographyRole::LabelLarge => self.label_large_emphasized,
+            TypographyRole::LabelMedium => self.label_medium_emphasized,
+            TypographyRole::LabelSmall => self.label_small_emphasized,
+        }
+    }
+
+    /// Full Compose text style for a role: size from this theme, plus the
+    /// token weight, line height and tracking (scaled with a custom size).
+    pub fn style(&self, role: TypographyRole, emphasized: bool) -> crate::TextStyle {
+        let size = if emphasized {
+            self.role_emphasized(role)
+        } else {
+            self.role(role)
+        };
+        let (token_size, token_line, token_tracking) = if emphasized {
+            role.emphasized_metrics()
+        } else {
+            role.metrics()
+        };
+        let scale = if token_size > 0.0 {
+            size.0 / token_size
+        } else {
+            1.0
+        };
+        crate::TextStyle {
+            font_size: size,
+            font_weight: Some(if emphasized {
+                role.emphasized_weight()
+            } else {
+                role.weight()
+            }),
+            font_family: self.font_family,
+            line_height: Sp(token_line * scale),
+            letter_spacing: Sp(token_tracking * scale),
+            ..Default::default()
+        }
     }
 }
 
