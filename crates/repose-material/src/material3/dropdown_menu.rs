@@ -40,6 +40,9 @@ pub struct DropdownMenuConfig {
     pub offset_x: Dp,
     pub offset_y: Dp,
     pub vertical_margin: Dp,
+    /// Size the popup to the anchor's width (Compose `ExposedDropdownMenu`'s
+    /// `matchAnchorWidth`).
+    pub match_anchor_width: bool,
 }
 
 impl Default for DropdownMenuConfig {
@@ -59,6 +62,7 @@ impl Default for DropdownMenuConfig {
             offset_x: Dp::ZERO,
             offset_y: Dp::ZERO,
             vertical_margin: DropdownMenuDefaults::VERTICAL_MARGIN,
+            match_anchor_width: false,
         }
     }
 }
@@ -407,6 +411,11 @@ pub fn DropdownMenu(
                     let mut adjusted_config = config.clone();
                     adjusted_config.min_width = Dp(constrained_min);
                     adjusted_config.max_width = Dp(constrained_width);
+                    if config.match_anchor_width && rect.w > 1.0 {
+                        let anchor_w = Dp(rect.w).min(Dp(viewport_width)).max(Dp(1.0));
+                        adjusted_config.min_width = anchor_w;
+                        adjusted_config.max_width = anchor_w;
+                    }
 
                     let content = render_dropdown_menu_content(
                         &th,
@@ -630,7 +639,9 @@ pub(crate) fn render_dropdown_item(
         item.selected_leading_icon.clone(),
     ) {
         (None, Some(selected_icon)) => {
-            let slot = Box(Modifier::new().min_width(Dp(24.0))).child(selected_icon);
+            let slot = Box(Modifier::new().min_width(Dp(24.0))).child(
+                super::util::icon_content_with_color(text_color, selected_icon),
+            );
             row_children.push(AnimatedVisibility(
                 item.selected,
                 slot,
@@ -657,11 +668,17 @@ pub(crate) fn render_dropdown_item(
             } else {
                 leading.unwrap_or_else(|| Box(Modifier::new()))
             };
-            row_children.push(Box(Modifier::new().min_width(Dp(24.0))).child(icon));
+            row_children.push(
+                Box(Modifier::new().min_width(Dp(24.0)))
+                    .child(super::util::icon_content_with_color(text_color, icon)),
+            );
             row_children.push(Box(Modifier::new().width(DDM_ITEM_H_PAD)));
         }
         (Some(icon), None) => {
-            row_children.push(Box(Modifier::new().min_width(Dp(24.0))).child(icon));
+            row_children.push(
+                Box(Modifier::new().min_width(Dp(24.0)))
+                    .child(super::util::icon_content_with_color(text_color, icon)),
+            );
             row_children.push(Box(Modifier::new().width(DDM_ITEM_H_PAD)));
         }
         (None, None) => {}
@@ -677,9 +694,18 @@ pub(crate) fn render_dropdown_item(
     );
     if let Some(icon) = item.trailing_icon.clone() {
         row_children.push(Box(Modifier::new().width(DDM_ITEM_H_PAD)));
-        row_children.push(Box(Modifier::new().min_width(Dp(24.0))).child(icon));
+        row_children.push(
+            Box(Modifier::new().min_width(Dp(24.0)))
+                .child(super::util::icon_content_with_color(text_color, icon)),
+        );
     }
-    Row(modifier).child(row_children)
+    Row(modifier.semantics(Semantics {
+        role: Role::MenuItem,
+        enabled: item.enabled,
+        selected: Some(item.selected),
+        ..Default::default()
+    }))
+    .child(row_children)
 }
 
 #[derive(Clone)]
@@ -1421,6 +1447,8 @@ pub fn ExposedDropdownMenuBox(
         )
         .on_click(toggle))
     .child(text_field);
+    let mut config = config;
+    config.match_anchor_width = true;
     Box(modifier.semantics(
         Semantics::new(Role::DropdownList)
             .with_expanded(expanded)

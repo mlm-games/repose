@@ -3344,20 +3344,43 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
                 });
             };
             let line_x = |local_x: f32| -> f32 { if rtl { inset_w - local_x } else { local_x } };
-            let track_path = if bar_w > 0.5 {
-                let x0 = stroke_px * 0.5;
-                let x1 = x0 + bar_w;
-                Some(
-                    ShapePath::new()
-                        .move_to(Dp(line_x(x0) / density), Dp(cy_dp))
-                        .line_to(Dp(line_x(x1) / density), Dp(cy_dp)),
-                )
-            } else {
-                None
-            };
-            if let Some(path) = track_path {
+            let mut push_track = |scene: &mut Scene, from: f32, to: f32| {
+                let (from, to) = (from.max(0.0), to.min(bar_w));
+                if to - from <= 0.5 {
+                    return;
+                }
+                let path = ShapePath::new()
+                    .move_to(Dp(line_x(stroke_px * 0.5 + from) / density), Dp(cy_dp))
+                    .line_to(Dp(line_x(stroke_px * 0.5 + to) / density), Dp(cy_dp));
                 push_line(scene, path, paint(track));
+            };
+            let gap_after_active = gap_px + stroke_px;
+            let wave_spans = |p: Option<f32>, t: f32| -> Vec<(f32, f32)> {
+                match p {
+                    Some(p) => vec![(0.0, bar_w * p)],
+                    None => {
+                        let seg_len = bar_w * 0.32;
+                        let travel = bar_w + seg_len;
+                        let first = (t * 1.6).fract() * travel - seg_len;
+                        let second = ((t * 1.6 + 0.5).fract()) * travel - seg_len;
+                        [first, second]
+                            .iter()
+                            .filter_map(|start| {
+                                let s = start.max(0.0);
+                                let e = (start + seg_len).min(bar_w);
+                                (e > s).then_some((s, e))
+                            })
+                            .collect()
+                    }
+                }
+            };
+            let spans = wave_spans(shown, t);
+            let mut cursor = 0.0f32;
+            for (start, end) in &spans {
+                push_track(scene, cursor, start - gap_after_active);
+                cursor = cursor.max(end + gap_after_active);
             }
+            push_track(scene, cursor, bar_w);
             if stop_dot && shown.is_some() && inset_w >= stop_size {
                 let cx = if rtl {
                     stroke_px * 0.5 + stop_size * 0.5
@@ -3371,7 +3394,7 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
                         w: stop_size,
                         h: stop_size,
                     },
-                    brush: paint(track),
+                    brush: paint(color),
                 });
             }
             if bar_w <= 0.5 {
@@ -3400,23 +3423,14 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
                 push_line(scene, wave_path, paint(color));
             };
             match shown {
-                Some(p) => {
-                    let active_w = bar_w * p;
-                    draw_wave(scene, 0.0, active_w, t);
+                Some(_) => {
+                    if let Some(&(start, end)) = spans.first() {
+                        draw_wave(scene, start, end - start, t);
+                    }
                 }
                 None => {
-                    // Compose's indeterminate linear indicator sweeps two
-                    // segments of ~30% width across the bar on a loop.
-                    let seg_len = bar_w * 0.32;
-                    let travel = bar_w + seg_len;
-                    let first = (t * 1.6).fract() * travel - seg_len;
-                    let second = ((t * 1.6 + 0.5).fract()) * travel - seg_len;
-                    for start in [first, second] {
-                        let s = start.max(0.0);
-                        let e = (start + seg_len).min(bar_w);
-                        if e > s {
-                            draw_wave(scene, s, e - s, t);
-                        }
+                    for (start, end) in &spans {
+                        draw_wave(scene, *start, end - start, t);
                     }
                 }
             }
