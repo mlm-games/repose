@@ -1098,7 +1098,7 @@ pub fn SearchBarWithContent(
         .max_width(config.max_width)
         .height(config.height)
         .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
-        .shadow_rounded(config.shape_radius)
+        .shadow_rounded(shape)
         .padding_values(config.content_padding)
         .on_key_event({
             let cb = on_expanded_change.clone();

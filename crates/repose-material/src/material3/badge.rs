@@ -114,7 +114,8 @@ pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
         (config.dot_offset_x, config.dot_offset_y)
     };
     let rtl = locals::text_direction() == locals::TextDirection::Rtl;
-    let top = offset_y - measured_h;
+    // Compose's BadgeTopRuler is 0: a badge never pokes above its anchor.
+    let top = (offset_y - measured_h).max(Dp::ZERO);
     let offset_x_px = offset_x.to_px().0;
     let badge_w_px = w_px.max(1.0);
     let content_child = content;
