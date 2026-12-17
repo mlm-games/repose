@@ -101,13 +101,32 @@ pub fn ModalNavigationDrawer(
         },
     );
     let openness = (1.0 - drawer_offset / closed.0.max(1.0)).clamp(0.0, 1.0);
+    // Follow an in-flight drag: toward the closed edge only.
+    let drag_shift = if is_open {
+        let dx = *drag_x.get();
+        if rtl {
+            dx.clamp(0.0, closed.0.max(0.0))
+        } else {
+            dx.clamp(closed.0.min(0.0), 0.0)
+        }
+    } else {
+        0.0
+    };
     let drawer = if openness > 0.001 {
         let mut drawer_m = Modifier::new()
             .absolute()
             .inset(
-                if rtl { None } else { Some(Dp(drawer_offset)) },
+                if rtl {
+                    None
+                } else {
+                    Some(Dp(drawer_offset + drag_shift))
+                },
                 Some(Dp::ZERO),
-                if rtl { Some(Dp(-drawer_offset)) } else { None },
+                if rtl {
+                    Some(Dp(-drawer_offset - drag_shift))
+                } else {
+                    None
+                },
                 Some(Dp::ZERO),
             )
             .fill_max_height()
