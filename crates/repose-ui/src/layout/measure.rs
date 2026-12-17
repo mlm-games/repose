@@ -2005,12 +2005,6 @@ impl LayoutEngine {
                 if target_w <= 0.0 || target_h <= 0.0 {
                     return taffy::geometry::Size::ZERO;
                 }
-                if known.width.is_some() != known.height.is_some() {
-                    return taffy::geometry::Size {
-                        width: target_w,
-                        height: target_h,
-                    };
-                }
                 let (scale_x, scale_y) =
                     fit.scale_factor((*intrinsic_w, *intrinsic_h), (target_w, target_h));
                 taffy::geometry::Size {

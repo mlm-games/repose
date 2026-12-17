@@ -330,7 +330,6 @@ impl IndicationDrawNode for RippleDrawNode {
         if !new_ripples.is_empty() {
             for r in pool.ripples.iter_mut() {
                 r.release_pending = true;
-                r.phase = 2;
             }
         }
         for (id, pos, released) in new_ripples {

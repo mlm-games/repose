@@ -48,6 +48,9 @@ pub(crate) fn selection_rects(
         None => return Vec::new(),
     };
 
+    if first > last {
+        return Vec::new();
+    }
     let mut rects = Vec::with_capacity(last - first + 1);
     for (i, line) in lines.iter().enumerate().take(last + 1).skip(first) {
         let sel_start = if i == first { range.start } else { line.start };

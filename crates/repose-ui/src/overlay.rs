@@ -22,14 +22,15 @@ thread_local! {
 /// the caller threading an `OverlayHandle` through every view. An
 /// explicitly passed handle still works as an escape hatch.
 pub fn with_ambient_overlay<R>(handle: OverlayHandle, f: impl FnOnce() -> R) -> R {
-    struct Guard;
+    struct Guard(Option<OverlayHandle>);
     impl Drop for Guard {
         fn drop(&mut self) {
-            AMBIENT_OVERLAY.with(|slot| *slot.borrow_mut() = None);
+            let previous = self.0.take();
+            AMBIENT_OVERLAY.with(|slot| *slot.borrow_mut() = previous);
         }
     }
-    AMBIENT_OVERLAY.with(|slot| *slot.borrow_mut() = Some(handle));
-    let _guard = Guard;
+    let previous = AMBIENT_OVERLAY.with(|slot| slot.borrow_mut().replace(handle));
+    let _guard = Guard(previous);
     f()
 }
 
@@ -457,10 +458,12 @@ impl SnackbarController {
     }
 
     pub fn show(&self, request: SnackbarRequest) {
-        if self.inner.state.borrow().active.is_some() {
-            self.inner.state.borrow_mut().queue.push_back(request);
-        } else {
+        let mut state = self.inner.state.borrow_mut();
+        if state.active.is_none() && state.queue.is_empty() {
+            drop(state);
             self.activate_next(request);
+        } else {
+            state.queue.push_back(request);
         }
     }
 

@@ -98,7 +98,7 @@ impl A11yTree {
         let mut new_hashes: FxHashMap<u64, u64> = FxHashMap::default();
 
         for sem in sems {
-            if sem.hidden {
+            if sem.hidden || sem.id == WINDOW_ID.0 {
                 continue;
             }
             let kids = children_map
@@ -123,6 +123,12 @@ impl A11yTree {
         if changed_nodes.is_empty() && !focus_changed {
             return None;
         }
+
+        let focus = if focus != WINDOW_ID && !self.prev_hash.contains_key(&focus.0) {
+            WINDOW_ID
+        } else {
+            focus
+        };
 
         Some(TreeUpdate {
             nodes: changed_nodes,

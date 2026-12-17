@@ -231,13 +231,7 @@ fn make_selectable(
 
             // Single tap / start drag
             if shift {
-                let a = selection
-                    .range()
-                    .map(|range| {
-                        let _ = range;
-                        *anchor.borrow()
-                    })
-                    .unwrap_or(*anchor.borrow());
+                let a = *anchor.borrow();
                 let sel = Some((a.min(byte), a.max(byte)));
                 set_sel(sel);
             } else {
@@ -329,6 +323,7 @@ fn make_selectable(
                 repose_core::shortcuts::Action::SelectAll => {
                     let len = text.len();
                     selection.set_range(Some(TextRange { start: 0, end: len }));
+                    *anchor.borrow_mut() = 0;
                     if len > 0 {
                         repose_core::clipboard::set_primary_selection(&text);
                     }
