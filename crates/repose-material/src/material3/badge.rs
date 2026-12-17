@@ -72,7 +72,7 @@ pub fn TextBadge(label: impl Into<String>, config: BadgeConfig) -> View {
 
 /// Size of the enclosing navigation item in px, shared with the badges it
 /// contains (Compose's `BadgeEndRuler` / `BadgeTopRuler`).
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct BadgeRuler {
     size: Rc<Cell<(f32, f32)>>,
 }
