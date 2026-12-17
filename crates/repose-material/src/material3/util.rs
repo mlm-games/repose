@@ -190,7 +190,7 @@ pub(crate) fn min_interactive_wrap(mut inner: View) -> View {
     // the visual inside it, or a Button could not be weighted, aligned or
     // positioned by its caller.
     outer.key = m.key.take();
-    outer.z_index = m.z_index.take();
+    outer.z_index = std::mem::take(&mut m.z_index);
     outer.render_z_index = m.render_z_index.take();
     outer.align_self = m.align_self.take();
     outer.margin_left = m.margin_left.take();

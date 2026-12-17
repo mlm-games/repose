@@ -398,7 +398,6 @@ pub fn OutlinedIconButton(
         .container_size
         .unwrap_or(IconButtonDefaults::CONTAINER_SIZE);
     let border_color = colors.content(config.enabled);
-    let cc = colors.content(config.enabled);
     icon_button_render(
         icon,
         on_click,

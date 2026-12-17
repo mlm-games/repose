@@ -651,7 +651,6 @@ fn flexible_app_bar(
     collapsed_title: Sp,
     expanded_title_bottom_padding: Dp,
 ) -> View {
-    let th = theme();
     let fraction = config
         .scroll_behavior
         .as_ref()

@@ -2,7 +2,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use web_time::Duration;
 
 use repose_core::*;
 use repose_ui::{Box, ViewExt, anim::animate_f32_from};
