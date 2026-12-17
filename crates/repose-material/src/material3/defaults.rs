@@ -1059,6 +1059,24 @@ impl NavigationDrawerDefaults {
         theme().scrim.with_alpha(82)
     }
     pub const SHAPE_RADIUS: Dp = Dp(16.0);
+    pub fn item_selected_container_color() -> Color {
+        theme().secondary_container
+    }
+    pub fn item_unselected_container_color() -> Color {
+        Color::TRANSPARENT
+    }
+    pub fn item_selected_icon_color() -> Color {
+        theme().on_secondary_container
+    }
+    pub fn item_selected_label_color() -> Color {
+        theme().on_secondary_container
+    }
+    pub fn item_unselected_icon_color() -> Color {
+        theme().on_surface_variant
+    }
+    pub fn item_unselected_label_color() -> Color {
+        theme().on_surface_variant
+    }
 }
 
 pub struct BottomSheetDefaults;

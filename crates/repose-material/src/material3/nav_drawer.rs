@@ -326,6 +326,12 @@ pub struct NavigationDrawerItemConfig {
     pub enabled: bool,
     pub shape_radius: Dp,
     pub interaction_source: Option<MutableInteractionSource>,
+    pub selected_container_color: Color,
+    pub unselected_container_color: Color,
+    pub selected_icon_color: Color,
+    pub selected_label_color: Color,
+    pub unselected_icon_color: Color,
+    pub unselected_label_color: Color,
 }
 
 impl Default for NavigationDrawerItemConfig {
@@ -337,6 +343,12 @@ impl Default for NavigationDrawerItemConfig {
             enabled: true,
             shape_radius: repose_core::locals::theme().shapes.extra_large,
             interaction_source: None,
+            selected_container_color: NavigationDrawerDefaults::item_selected_container_color(),
+            unselected_container_color: NavigationDrawerDefaults::item_unselected_container_color(),
+            selected_icon_color: NavigationDrawerDefaults::item_selected_icon_color(),
+            selected_label_color: NavigationDrawerDefaults::item_selected_label_color(),
+            unselected_icon_color: NavigationDrawerDefaults::item_unselected_icon_color(),
+            unselected_label_color: NavigationDrawerDefaults::item_unselected_label_color(),
         }
     }
 }
@@ -349,15 +361,21 @@ pub fn NavigationDrawerItem(
 ) -> View {
     let th = theme();
     let bg = if selected {
-        th.secondary_container
+        config.selected_container_color
     } else {
-        Color::TRANSPARENT
+        config.unselected_container_color
     };
-    let fg = if selected {
-        th.on_secondary_container
+    let fg_icon = if selected {
+        config.selected_icon_color
     } else {
-        th.on_surface_variant
+        config.unselected_icon_color
     };
+    let fg_label = if selected {
+        config.selected_label_color
+    } else {
+        config.unselected_label_color
+    };
+    let fg = fg_icon;
 
     let nd_source: Rc<MutableInteractionSource> = config
         .interaction_source
@@ -391,7 +409,7 @@ pub fn NavigationDrawerItem(
         children.push(icon_content_with_color(fg, icon));
         children.push(Box(Modifier::new().width(Dp(12.0)).height(Dp(1.0))));
     }
-    children.push(Box(Modifier::new().weight(1.0)).child(icon_content_with_color(fg, label)));
+    children.push(Box(Modifier::new().weight(1.0)).child(icon_content_with_color(fg_label, label)));
     if let Some(badge) = config.badge {
         children.push(Box(Modifier::new().width(Dp(12.0)).height(Dp(1.0))));
         children.push(icon_content_with_color(fg, badge));
