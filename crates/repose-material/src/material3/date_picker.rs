@@ -803,10 +803,12 @@ pub fn DatePicker(
                 top: Dp(24.0),
                 bottom: Dp::ZERO,
             }))
-        .child(DateInput(
+        .child(DateInputWithRules(
             state.clone(),
             Modifier::new().fill_max_width(),
             None,
+            config.selectable_dates.clone(),
+            config.year_range,
         ))
     } else {
         let year_picker: View = {
@@ -1701,6 +1703,19 @@ fn parse_calendar_date(text: &str) -> Option<CalendarDate> {
 }
 
 pub fn DateInput(state: Rc<DatePickerState>, modifier: Modifier, label: Option<String>) -> View {
+    DateInputWithRules(state, modifier, label, None, None)
+}
+
+/// [`DateInput`] that also rejects dates refused by `selectable_dates` or
+/// outside `year_range` (Compose validates the typed date against the state's
+/// selectable dates and year range).
+pub fn DateInputWithRules(
+    state: Rc<DatePickerState>,
+    modifier: Modifier,
+    label: Option<String>,
+    selectable_dates: Option<Rc<dyn SelectableDates>>,
+    year_range: Option<(i32, i32)>,
+) -> View {
     let (y, m, d) = state.selected_date();
     let formatted = format!("{y:04}-{m:02}-{d:02}");
     let draft = remember_mutable_with_key(state.key("input-draft"), || formatted.clone());
@@ -1730,8 +1745,12 @@ pub fn DateInput(state: Rc<DatePickerState>, modifier: Modifier, label: Option<S
             }
             match parse_calendar_date(&v) {
                 Some((y, m, d)) => {
+                    let allowed = year_range.is_none_or(|(lo, hi)| y >= lo && y <= hi)
+                        && selectable_dates
+                            .as_ref()
+                            .is_none_or(|rules| rules.is_selectable_date(y, m, d));
                     error.set(None);
-                    if state.set_date(y, m, d) {
+                    if allowed && state.set_date(y, m, d) {
                         last_synced.set(format!("{y:04}-{m:02}-{d:02}"));
                     } else {
                         error.set(Some("Date is not selectable".into()));

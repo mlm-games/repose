@@ -320,6 +320,7 @@ fn fixed_tab_row(
                 Some(Dp::ZERO),
                 Some(Dp::ZERO),
             )
+            .content_alignment(Alignment::BottomStart)
             .hit_passthrough())
         .child(indicator),
     ))
@@ -538,6 +539,7 @@ pub fn ScrollableTabRow(
                 Some(Dp::ZERO),
                 Some(Dp::ZERO),
             )
+            .content_alignment(Alignment::BottomStart)
             .hit_passthrough())
         .child(indicator),
     );
