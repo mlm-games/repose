@@ -310,7 +310,7 @@ pub fn IconButton(icon: View, on_click: impl Fn() + 'static, config: IconButtonC
         &config,
         colors,
         sz,
-        None, // transparent container - no fill
+        Some(colors.container(config.enabled)),
         None,
         StateColors {
             default: Color::TRANSPARENT,
@@ -397,11 +397,7 @@ pub fn OutlinedIconButton(
     let sz = config
         .container_size
         .unwrap_or(IconButtonDefaults::CONTAINER_SIZE);
-    let border_color = if config.enabled {
-        IconButtonDefaults::content_color()
-    } else {
-        IconButtonDefaults::content_color().with_alpha_f32(0.38)
-    };
+    let border_color = colors.content(config.enabled);
     let cc = colors.content(config.enabled);
     icon_button_render(
         icon,
@@ -409,7 +405,7 @@ pub fn OutlinedIconButton(
         &config,
         colors,
         sz,
-        None,
+        Some(colors.container(config.enabled)),
         Some((Dp(1.0), border_color)),
         StateColors {
             default: Color::TRANSPARENT,
@@ -539,46 +535,43 @@ pub fn OutlinedIconToggleButton(
     label: Option<String>,
     config: IconButtonConfig,
 ) -> View {
-    let th = theme();
+    let mut config = config;
+    let colors = toggle_colors(&config, IconToggleButtonColors::outlined());
+    let (container, content) = colors.resolve(config.enabled, checked);
+    config.colors = IconButtonColors {
+        container_color: container,
+        content_color: content,
+        disabled_container_color: colors.disabled_container_color,
+        disabled_content_color: colors.disabled_content_color,
+    };
     let enabled = config.enabled;
-    if checked {
-        let colors = IconButtonColors {
-            container_color: th.inverse_surface,
-            content_color: th.inverse_on_surface,
-            disabled_container_color: th.on_surface.with_alpha_f32(0.12),
-            disabled_content_color: th.on_surface.with_alpha_f32(0.38),
-        };
-        let sz = config
-            .container_size
-            .unwrap_or(IconButtonDefaults::CONTAINER_SIZE);
-        let bg = colors.container(enabled);
-        let content_color = colors.content(enabled);
-        return toggle_semantics(
-            icon_button_render(
-                icon,
-                move || on_checked_change(!checked),
-                &config,
-                colors,
-                sz,
-                Some(bg),
-                None,
-                StateColors {
-                    default: Color::TRANSPARENT,
-                    hovered: Color::TRANSPARENT,
-                    focused: Color::TRANSPARENT,
-                    pressed: Color::TRANSPARENT,
-                    dragged: Color::TRANSPARENT,
-                    disabled: Color::TRANSPARENT,
-                },
-                true,
-            ),
-            checked,
-            enabled,
-            label,
-        );
-    }
+    let sz = config
+        .container_size
+        .unwrap_or(IconButtonDefaults::CONTAINER_SIZE);
+    let border = if checked {
+        None
+    } else {
+        Some((Dp(1.0), content))
+    };
     toggle_semantics(
-        OutlinedIconButton(icon, move || on_checked_change(!checked), config),
+        icon_button_render(
+            icon,
+            move || on_checked_change(!checked),
+            &config,
+            config.colors,
+            sz,
+            Some(container),
+            border,
+            StateColors {
+                default: Color::TRANSPARENT,
+                hovered: Color::TRANSPARENT,
+                focused: Color::TRANSPARENT,
+                pressed: Color::TRANSPARENT,
+                dragged: Color::TRANSPARENT,
+                disabled: Color::TRANSPARENT,
+            },
+            true,
+        ),
         checked,
         enabled,
         label,

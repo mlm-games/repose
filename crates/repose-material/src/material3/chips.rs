@@ -186,6 +186,7 @@ struct ChipAnim {
 struct ChipContent {
     label: View,
     leading: Option<View>,
+    avatar: Option<View>,
     trailing: Option<View>,
     leading_gap: Dp,
     trailing_gap: Dp,
@@ -215,10 +216,13 @@ fn chip_impl(
     let ChipContent {
         label,
         leading: leading_icon,
+        avatar,
         trailing: trailing_icon,
         leading_gap,
         trailing_gap,
     } = content;
+    let has_avatar = avatar.is_some();
+    let has_leading = leading_icon.is_some();
     let th = theme();
     let is_enabled = config.enabled;
     let colors = &config.colors;
@@ -286,9 +290,31 @@ fn chip_impl(
     m = apply_m3_clickable(m, &ch_source, label_color, is_enabled, on_click);
     m = with_button_semantics(m, is_enabled);
 
-    let lead_slot = leading_icon
-        .as_ref()
-        .map(|v| chip_icon_slot(v.clone(), leading_color, leading_gap, true));
+    let lead_slot = if let Some(v) = avatar.as_ref() {
+        let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+        let pad_end = leading_gap;
+        Some(
+            Box(Modifier::new()
+                .padding_values(PaddingValues {
+                    left: if rtl { pad_end } else { Dp::ZERO },
+                    right: if rtl { Dp::ZERO } else { pad_end },
+                    top: Dp::ZERO,
+                    bottom: Dp::ZERO,
+                })
+                .alpha(if is_enabled { 1.0 } else { 0.38 }))
+            .child(
+                Box(Modifier::new()
+                    .size(Dp(24.0), Dp(24.0))
+                    .clip_rounded(Dp(12.0))
+                    .content_alignment(Alignment::Center))
+                .child(v.clone()),
+            ),
+        )
+    } else {
+        leading_icon
+            .as_ref()
+            .map(|v| chip_icon_slot(v.clone(), leading_color, leading_gap, true))
+    };
     let trail_slot = trailing_icon
         .as_ref()
         .map(|v| chip_icon_slot(v.clone(), trailing_color, trailing_gap, false));
@@ -306,7 +332,7 @@ fn chip_impl(
                 .or_else(|| lead_retained.borrow().clone())
                 .unwrap_or_else(|| Box(Modifier::new()));
             let lead = AnimatedVisibility(
-                leading_icon.is_some(),
+                has_avatar || has_leading,
                 lead_content,
                 AnimatedVisibilityConfig {
                     key: format!("{}-lead-{id}", anim.prefix, id = anim.id),
@@ -392,6 +418,7 @@ pub fn AssistChip(
         on_click,
         ChipContent {
             label,
+            avatar: None,
             leading: leading_icon,
             trailing: trailing_icon,
             leading_gap: Dp(8.0),
@@ -441,6 +468,7 @@ pub fn ElevatedAssistChip(
         on_click,
         ChipContent {
             label,
+            avatar: None,
             leading: leading_icon,
             trailing: trailing_icon,
             leading_gap: Dp(8.0),
@@ -474,6 +502,7 @@ pub fn FilterChip(
         on_click,
         ChipContent {
             label,
+            avatar: None,
             leading: leading_icon,
             trailing: trailing_icon,
             leading_gap: Dp(8.0),
@@ -509,6 +538,7 @@ pub fn ElevatedFilterChip(
         on_click,
         ChipContent {
             label,
+            avatar: None,
             leading: leading_icon,
             trailing: trailing_icon,
             leading_gap: Dp(8.0),
@@ -531,6 +561,7 @@ pub fn SuggestionChip(
         on_click,
         ChipContent {
             label,
+            avatar: None,
             leading: icon,
             trailing: None,
             leading_gap: Dp(8.0),
@@ -555,6 +586,7 @@ pub fn ElevatedSuggestionChip(
         on_click,
         ChipContent {
             label,
+            avatar: None,
             leading: icon,
             trailing: None,
             leading_gap: Dp(8.0),
@@ -609,7 +641,8 @@ pub fn InputChip(
         on_click,
         ChipContent {
             label,
-            leading: avatar.or(leading_icon),
+            avatar,
+            leading: leading_icon,
             trailing: trailing_icon,
             leading_gap: Dp(4.0),
             trailing_gap: Dp(4.0),
