@@ -1632,7 +1632,7 @@ pub fn DateRangePicker(
                         scene.nodes.push(SceneNode::Rect {
                             rect: Rect {
                                 x: rect.x + x0,
-                                y: rect.y + band_top.to_px().0,
+                                y: rect.y + Px(band_top).to_px().0,
                                 w: x1 - x0,
                                 h: band_h.to_px().0,
                             },
