@@ -230,17 +230,19 @@ fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxCon
             config.disabled_indeterminate_border_color,
         ),
     };
-    let check_col = animate_color(
-        format!("cb_cc_{id}"),
-        if !filled {
-            Color::TRANSPARENT
-        } else if config.enabled {
-            config.checkmark_color
-        } else {
-            config.disabled_checkmark_color
-        },
-        spec,
-    );
+    let check_target = if !filled {
+        Color::TRANSPARENT
+    } else if config.enabled {
+        config.checkmark_color
+    } else {
+        config.disabled_checkmark_color
+    };
+    // Compose snaps every color when the checkbox is disabled.
+    let check_col = if config.enabled {
+        animate_color(format!("cb_cc_{id}"), check_target, spec)
+    } else {
+        check_target
+    };
     let mark_spec = if filled {
         th.motion.default_spatial
     } else {
@@ -316,7 +318,12 @@ fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxCon
         box_mod = box_mod.border(stroke, border, CheckboxDefaults::CORNER_RADIUS);
         if fill.3 != 0 {
             let inner = sz - stroke * 2.0;
-            children.push(Box(Modifier::new().size(inner, inner).background(fill)));
+            children.push(Box(Modifier::new()
+                .size(inner, inner)
+                .background(fill)
+                .clip_rounded(Dp(
+                    (CheckboxDefaults::CORNER_RADIUS.0 - stroke.0).max(0.0)
+                ))));
         }
     }
     children.push(checkbox_check(check_fraction, gravitation, check_col));
@@ -357,7 +364,9 @@ impl From<bool> for TriState {
     }
 }
 
-/// M3 Tri-State Checkbox - cycles through Checked -> Indeterminate -> Unchecked.
+/// M3 Tri-State Checkbox. The callback receives the toggled state the way a
+/// parent checkbox behaves: Indeterminate becomes Checked, and Checked becomes
+/// Unchecked.
 /// Indeterminate shows a dash instead of a checkmark.
 pub fn TriStateCheckbox(
     state: TriState,
@@ -449,15 +458,17 @@ fn radio_button(
     } else {
         config.disabled_unselected_color
     };
-    let dot_size = animate_f32(
-        format!("rb_dot_{}", id),
-        if selected {
-            (RadioButtonDefaults::DOT_RADIUS * 2.0 + RadioButtonDefaults::STROKE_WIDTH).0
-        } else {
-            0.0
-        },
-        spring,
-    ) - RadioButtonDefaults::STROKE_WIDTH.0;
+    let dot_target = if selected {
+        (RadioButtonDefaults::DOT_RADIUS * 2.0 + RadioButtonDefaults::STROKE_WIDTH).0
+    } else {
+        0.0
+    };
+    // Disabled radios snap both ring and dot.
+    let dot_size = if config.enabled {
+        animate_f32(format!("rb_dot_{}", id), dot_target, spring)
+    } else {
+        dot_target
+    } - RadioButtonDefaults::STROKE_WIDTH.0;
 
     let visual_layout = d + Dp(4.0);
     let interactive = on_select.is_some();
@@ -614,16 +625,17 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         .map(Rc::new)
         .unwrap_or_else(|| remember(MutableInteractionSource::new));
 
-    let has_content = config.thumb_content.as_ref().is_some_and(|v| {
-        let mut engine = repose_ui::layout::LayoutEngine::new();
-        let (w, h) = engine.intrinsic_size(v, repose_ui::layout::IntrinsicSizeMode::MaxContent);
-        w > 0.5 && h > 0.5
-    });
+    // Compose keys the handle geometry off `thumbContent != null`, not off
+    // what the content measures.
+    let has_content = config.thumb_content.is_some();
     // Compose grows the handle while pressed or dragged, and both the size
     // and the offset animate, so a press never snaps the thumb.
     let pressed = config.enabled && sw_source.source().collect_is_pressed();
     let drag_offset = remember_mutable_with_key(format!("sw_drag_{}", id), || 0.0f32);
     let drag_dirty = remember_mutable_with_key(format!("sw_drag0_{}", id), || false);
+    let drag_start = remember_with_key(format!("sw_dragt_{}", id), || {
+        Cell::new(None::<web_time::Instant>)
+    });
 
     let max_bound = (track_w - SwitchDefaults::THUMB_CHECKED_SIZE - Dp(4.0)).0;
     let min_bound = if has_content { 4.0 } else { 8.0 };
@@ -643,12 +655,16 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
     } else {
         SwitchDefaults::THUMB_UNCHECKED_SIZE.0
     };
-    let thumb_d = animate_f32_snapping(
-        format!("sw_d_{}", id),
-        thumb_target_d,
-        false,
-        th.motion.fast_spatial,
-    );
+    let thumb_d = if config.enabled {
+        animate_f32_snapping(
+            format!("sw_d_{}", id),
+            thumb_target_d,
+            false,
+            th.motion.fast_spatial,
+        )
+    } else {
+        thumb_target_d
+    };
     let logical_pos = animate_f32_snapping(
         format!("sw_pos_{}", id),
         rest_pos,
@@ -731,6 +747,9 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                     let drag_offset = drag_offset.clone();
                     let drag_dirty = drag_dirty.clone();
                     move |delta| {
+                        if !*drag_dirty.get() {
+                            drag_start.set(Some(web_time::Instant::now()));
+                        }
                         drag_dirty.set(true);
                         let dx = if is_rtl { -delta.x } else { delta.x };
                         let dx = Px(dx).to_dp().0;
@@ -740,6 +759,7 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                 {
                     let drag_offset = drag_offset.clone();
                     let drag_dirty = drag_dirty.clone();
+                    let drag_start = drag_start.clone();
                     let cb = on_change.clone();
                     move || {
                         if !*drag_dirty.get() {
@@ -751,10 +771,19 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                             drag_offset.set(0.0);
                             t
                         };
+                        // A quick flick toggles even under the positional
+                        // threshold, like AnchoredDraggable's fling behavior.
+                        let velocity = drag_start.take().map_or(0.0, |start| {
+                            let dt = start.elapsed().as_secs_f32().max(0.008);
+                            travelled / dt
+                        });
                         let threshold = (max_bound - min_bound) * 0.3;
-                        if !checked && travelled > threshold {
+                        let velocity_threshold = 125.0;
+                        if !checked && (travelled > threshold || velocity > velocity_threshold) {
                             cb(true);
-                        } else if checked && travelled < -threshold {
+                        } else if checked
+                            && (travelled < -threshold || velocity < -velocity_threshold)
+                        {
                             cb(false);
                         }
                     }

@@ -169,7 +169,15 @@ pub(crate) fn alert_dialog_body(
             })
             .flex_wrap(FlexWrap::Wrap)
             .justify_content(JustifyContent::FLEX_START)
-            .gap(Dp(8.0)))
+            .column_gap(Dp(8.0))
+            .row_gap({
+                // Each button already reserves the interactive size, so the
+                // cross-axis gap shrinks by that reserve (Compose's
+                // buttonPaddingFromMICS).
+                let local = repose_core::locals::minimum_interactive_component_size().0;
+                let mics_pad = (local.height.0 - ButtonDefaults::MIN_HEIGHT.0).max(0.0);
+                Dp((12.0 - mics_pad).clamp(0.0, 12.0))
+            }))
         .with_children(button_views);
         let pad24 = Dp(24.0).to_px().0;
         let content_w = (viewport.x - horizontal_padding.to_px().0 * 2.0).max(0.0);
@@ -190,9 +198,12 @@ pub(crate) fn alert_dialog_body(
         let title_h = measure(&title_box, content_w);
         let buttons_h = measure(&buttons, content_w);
         let text_h = measure(&text, content_w);
+        let insets = repose_core::locals::window_insets();
         let window_h = Dp(repose_core::locals::get_window_container_height())
             .to_px()
-            .0;
+            .0
+            - insets.bottom
+            - insets.ime_bottom;
         let avail_h = if window_h > 0.5 { window_h } else { viewport.y };
         let title_gap = if title_h > 0.5 {
             Dp(16.0).to_px().0

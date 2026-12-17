@@ -323,6 +323,8 @@ fn slider_impl(
     let max = range.1;
     let oc = Rc::new(on_change);
     let range_size = (max - min).max(1e-6);
+    // f32::clamp propagates NaN, which would poison every downstream size.
+    let value = if value.is_finite() { value } else { min };
     let t = ((value - min) / range_size).clamp(0.0, 1.0);
 
     let is_enabled = config.enabled;
@@ -747,6 +749,8 @@ pub fn RangeSlider(
     let max = range.1;
     let oc = Rc::new(on_change);
     let range_size = (max - min).max(1e-6);
+    let start = if start.is_finite() { start } else { min };
+    let end = if end.is_finite() { end } else { min };
     let t0 = ((start - min) / range_size).clamp(0.0, 1.0);
     let t1 = ((end - min) / range_size).clamp(0.0, 1.0);
     let is_enabled = config.enabled;

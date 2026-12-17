@@ -38,10 +38,10 @@ fn line_px(thickness: Dp) -> Dp {
 /// growing a filled band around it.
 pub fn HorizontalDivider(config: DividerConfig) -> View {
     Box(Modifier::new()
-        .then(config.modifier)
         .height(line_px(config.thickness))
         .fill_max_width()
-        .background(config.color))
+        .background(config.color)
+        .then(config.modifier))
 }
 
 #[deprecated(since = "0.19.5", note = "renamed to HorizontalDivider")]
@@ -52,8 +52,8 @@ pub fn Divider(config: DividerConfig) -> View {
 /// M3 Vertical Divider - a thin 1dp vertical line.
 pub fn VerticalDivider(config: DividerConfig) -> View {
     Box(Modifier::new()
-        .then(config.modifier)
         .width(line_px(config.thickness))
         .fill_max_height()
-        .background(config.color))
+        .background(config.color)
+        .then(config.modifier))
 }

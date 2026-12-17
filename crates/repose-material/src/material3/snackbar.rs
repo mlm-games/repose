@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::{Icon, Symbol};
 use repose_core::*;
 use repose_ui::{
-    Box, Column, Row, Spacer, Text, TextStyle, ViewExt,
+    Box, Column, Row, Text, TextStyle, ViewExt,
     anim::animate_f32_from,
     overlay::{SnackbarAction, SnackbarController, SnackbarRequest},
 };
@@ -212,16 +212,19 @@ pub fn Snackbar(
             })
             .align_items(repose_core::AlignItems::CENTER))
         .child((
-            Text(msg)
-                .modifier(Modifier::new().padding_values(PaddingValues {
-                    left: Dp(0.0),
-                    right: Dp(0.0),
-                    top: Dp(14.0),
-                    bottom: Dp(14.0),
-                }))
-                .color(fg)
-                .size(th.typography.body_medium),
-            Spacer().modifier(Modifier::new().weight(1.0)),
+            // The message owns the leftover width, so actions keep their
+            // intrinsic size and the text wraps instead of pushing them out.
+            Box(Modifier::new().weight(1.0)).child(
+                Text(msg)
+                    .modifier(Modifier::new().padding_values(PaddingValues {
+                        left: Dp(0.0),
+                        right: Dp(0.0),
+                        top: Dp(14.0),
+                        bottom: Dp(14.0),
+                    }))
+                    .color(fg)
+                    .size(th.typography.body_medium),
+            ),
             action
                 .map(|a| {
                     let label = a.label.clone();

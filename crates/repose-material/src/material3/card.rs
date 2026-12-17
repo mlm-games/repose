@@ -245,6 +245,9 @@ pub fn ClickableOutlinedCard(
 ) -> View {
     let th = theme();
     let mut config = config;
+    if config.disabled_container_color == CardDefaults::disabled_container_color() {
+        config.disabled_container_color = th.surface;
+    }
     if config.border.is_none() {
         config.border = Some((Dp(1.0), outlined_border_color(config.enabled)));
     }
