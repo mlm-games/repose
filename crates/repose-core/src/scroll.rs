@@ -874,12 +874,12 @@ pub struct ScrollState {
     content_height: Signal<f32>,
     physics: Rc<RefCell<ScrollPhysics>>,
     overscroll: Signal<f32>,
-    overscroll_enabled: Cell<bool>,
+    overscroll_enabled: Rc<Cell<bool>>,
     pub(crate) parent_connection: Rc<RefCell<Option<NestedScrollConnection>>>,
     show_scrollbar: Cell<bool>,
     reversed: Rc<Cell<bool>>,
-    prev_tick: Cell<Instant>,
-    fling_dispatched: Cell<bool>,
+    prev_tick: Rc<Cell<Instant>>,
+    fling_dispatched: Rc<Cell<bool>>,
 }
 
 impl Default for ScrollState {
@@ -896,12 +896,12 @@ impl ScrollState {
             content_height: signal(0.0),
             physics: Rc::new(RefCell::new(ScrollPhysics::new())),
             overscroll: signal(0.0),
-            overscroll_enabled: Cell::new(true),
+            overscroll_enabled: Rc::new(Cell::new(true)),
             parent_connection: Rc::new(RefCell::new(None)),
             show_scrollbar: Cell::new(false),
             reversed: Rc::new(Cell::new(false)),
-            prev_tick: Cell::new(Instant::now()),
-            fling_dispatched: Cell::new(false),
+            prev_tick: Rc::new(Cell::new(Instant::now())),
+            fling_dispatched: Rc::new(Cell::new(false)),
         }
     }
 
@@ -1239,12 +1239,12 @@ pub struct HorizontalScrollState {
     content_width: Signal<f32>,
     physics: Rc<RefCell<ScrollPhysics>>,
     overscroll: Signal<f32>,
-    overscroll_enabled: Cell<bool>,
+    overscroll_enabled: Rc<Cell<bool>>,
     pub(crate) parent_connection: Rc<RefCell<Option<NestedScrollConnection>>>,
     show_scrollbar: Cell<bool>,
     reversed: Rc<Cell<bool>>,
-    prev_tick: Cell<Instant>,
-    fling_dispatched: Cell<bool>,
+    prev_tick: Rc<Cell<Instant>>,
+    fling_dispatched: Rc<Cell<bool>>,
 }
 
 impl Default for HorizontalScrollState {
@@ -1261,12 +1261,12 @@ impl HorizontalScrollState {
             content_width: signal(0.0),
             physics: Rc::new(RefCell::new(ScrollPhysics::new())),
             overscroll: signal(0.0),
-            overscroll_enabled: Cell::new(true),
+            overscroll_enabled: Rc::new(Cell::new(true)),
             parent_connection: Rc::new(RefCell::new(None)),
             show_scrollbar: Cell::new(false),
             reversed: Rc::new(Cell::new(false)),
-            prev_tick: Cell::new(Instant::now()),
-            fling_dispatched: Cell::new(false),
+            prev_tick: Rc::new(Cell::new(Instant::now())),
+            fling_dispatched: Rc::new(Cell::new(false)),
         }
     }
 
@@ -1584,13 +1584,13 @@ pub struct ScrollStateXY {
     physics_y: Rc<RefCell<ScrollPhysics>>,
     os_x: Signal<f32>,
     os_y: Signal<f32>,
-    overscroll_enabled: Cell<bool>,
+    overscroll_enabled: Rc<Cell<bool>>,
     pub(crate) parent_connection: Rc<RefCell<Option<NestedScrollConnection>>>,
     show_scrollbar: Cell<bool>,
     reversed_x: Rc<Cell<bool>>,
     reversed_y: Rc<Cell<bool>>,
-    prev_tick: Cell<Instant>,
-    fling_dispatched: Cell<bool>,
+    prev_tick: Rc<Cell<Instant>>,
+    fling_dispatched: Rc<Cell<bool>>,
 }
 
 impl Default for ScrollStateXY {
@@ -1612,13 +1612,13 @@ impl ScrollStateXY {
             physics_y: Rc::new(RefCell::new(ScrollPhysics::new())),
             os_x: signal(0.0),
             os_y: signal(0.0),
-            overscroll_enabled: Cell::new(true),
+            overscroll_enabled: Rc::new(Cell::new(true)),
             parent_connection: Rc::new(RefCell::new(None)),
             show_scrollbar: Cell::new(false),
             reversed_x: Rc::new(Cell::new(false)),
             reversed_y: Rc::new(Cell::new(false)),
-            prev_tick: Cell::new(Instant::now()),
-            fling_dispatched: Cell::new(false),
+            prev_tick: Rc::new(Cell::new(Instant::now())),
+            fling_dispatched: Rc::new(Cell::new(false)),
         }
     }
 
