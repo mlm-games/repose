@@ -700,9 +700,9 @@ pub(crate) fn render_dropdown_item(
         );
     }
     Row(modifier.semantics(Semantics {
-        role: Role::MenuItem,
         enabled: item.enabled,
         selected: Some(item.selected),
+        label: Some(item.text.clone()),
         ..Default::default()
     }))
     .child(row_children)

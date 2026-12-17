@@ -14,7 +14,7 @@ use repose_ui::{
 };
 
 use super::l10n::{self, MaterialString};
-use super::util::apply_tonal_elevation;
+use super::util::{apply_m3_clickable_without_indication, apply_tonal_elevation};
 use super::*;
 
 /// Configuration for [`BottomSheet`] / `ModalBottomSheet`.
@@ -1585,13 +1585,16 @@ pub fn DragHandle(modifier: Modifier, color: Option<Color>) -> View {
 }
 
 pub fn Scrim(on_click: impl Fn() + 'static, color: Color, modifier: Modifier) -> View {
-    let on_click = Rc::new(on_click);
-    Box(Modifier::new()
-        .fill_max_size()
-        .background(color)
-        .clickable()
-        .on_click(move || on_click())
-        .then(modifier))
+    let source: Rc<MutableInteractionSource> = remember(MutableInteractionSource::new);
+    let m = apply_m3_clickable_without_indication(
+        Modifier::new().fill_max_size().background(color).semantics(
+            Semantics::new(Role::Button).with_label(l10n::get(MaterialString::CloseSheet)),
+        ),
+        &source,
+        true,
+        on_click,
+    );
+    Box(m.then(modifier))
 }
 
 pub fn BottomSheetScaffold(
@@ -1618,8 +1621,20 @@ pub fn BottomSheetScaffold(
     let state = sheet_state.clone();
     let drag_y = remember_mutable_with_key(state.key("scaffold-drag"), || 0.0f32);
     let drag_dirty = remember_mutable_with_key(state.key("scaffold-drag-dirty"), || false);
+    let sheet_h = remember_mutable_with_key(state.key("scaffold-height"), || 0.0f32);
+    let anchor = state.current_anchor();
+    let distance_px = (*sheet_h.get()).max(0.0);
+    let peek_px = peek.to_px().0;
+    let partial_px = (distance_px - peek_px).max(0.0);
+    let target_offset = state.anchor_offset(anchor, partial_px, distance_px);
+    let offset = animate_f32_from(
+        state.key("scaffold-offset"),
+        target_offset,
+        target_offset,
+        theme().motion.default_spatial,
+    );
     let sheet = BottomSheet(
-        sheet_state.is_visible(),
+        state.is_visible(),
         {
             let state = state.clone();
             move || state.dismiss()
@@ -1630,14 +1645,22 @@ pub fn BottomSheetScaffold(
     );
     let sheet_wrapped = Box(Modifier::new()
         .fill_max_width()
-        .translate(0.0, *drag_y.get())
+        .on_size_changed({
+            let sheet_h = sheet_h.clone();
+            move |size| {
+                if size.y.is_finite() && size.y > 0.0 {
+                    sheet_h.set_neq(size.y);
+                }
+            }
+        })
+        .translate(0.0, offset + *drag_y.get())
         .draggable_with_end(
             {
                 let drag_y = drag_y.clone();
                 let drag_dirty = drag_dirty.clone();
                 move |delta| {
                     drag_dirty.set(true);
-                    drag_y.update(|y| *y = (*y + delta.y).max(-200.0));
+                    drag_y.update(|y| *y = *y + delta.y);
                 }
             },
             {
