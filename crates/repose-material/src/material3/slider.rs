@@ -26,7 +26,6 @@ fn schedule_wheel_finish(
     }
 }
 
-#[derive(Clone, Copy)]
 /// Pointer position along a slider's value axis. A vertical slider is a
 /// horizontal one rotated -90 degrees around its center, so window y maps to
 /// local x from the bottom up; everything else (track rect, value math, RTL)
@@ -41,6 +40,7 @@ fn axis_pointer_x(position: Vec2, rect: Rect, vertical: bool) -> f32 {
     }
 }
 
+#[derive(Clone, Copy)]
 struct SliderAxis {
     min: f32,
     max: f32,
