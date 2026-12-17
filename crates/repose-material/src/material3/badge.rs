@@ -125,10 +125,15 @@ pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
         let parent_w = viewport.x.max(0.0);
         let ltr_left = (parent_w - offset_x_px).min(parent_w - badge_w_px);
         let edge_dp = Px(ltr_left).to_dp();
+        // Compose places with placeRelative, so RTL mirrors the LTR x: the
+        // badge stays on the top-end corner, which is the left side in RTL.
         let badge_mod = if rtl {
-            Modifier::new()
-                .absolute()
-                .inset(None, Some(top), Some(edge_dp), None)
+            Modifier::new().absolute().inset(
+                Some(Px((offset_x_px - badge_w_px).max(0.0)).to_dp()),
+                Some(top),
+                None,
+                None,
+            )
         } else {
             Modifier::new()
                 .absolute()
