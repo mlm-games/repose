@@ -420,6 +420,7 @@ fn tooltip_caret(
     container: Color,
     side: CaretSide,
     popup: Vec2,
+    popup_y: f32,
     anchor: Rect,
     window_w: f32,
 ) -> Option<View> {
@@ -435,11 +436,15 @@ fn tooltip_caret(
     if !(w_px > 0.0 && h_px > 0.0) {
         return None;
     }
+    // Side carets track the anchor's vertical midpoint, clamped inside the
+    // popup, since the popup itself may have been shifted into the window.
+    let side_top = ((anchor.y + anchor.h / 2.0) - popup_y - h_dp.0 / 2.0)
+        .clamp(0.0, (popup.y - h_dp.0).max(0.0));
     let (left, top) = match side {
         CaretSide::Bottom => (caret_x(popup.x, window_w, anchor) - w_dp.0 / 2.0, popup.y),
         CaretSide::Top => (caret_x(popup.x, window_w, anchor) - w_dp.0 / 2.0, -h_dp.0),
-        CaretSide::Right => (popup.x, popup.y / 2.0 - h_dp.0 / 2.0),
-        CaretSide::Left => (-w_dp.0, popup.y / 2.0 - h_dp.0 / 2.0),
+        CaretSide::Right => (popup.x, side_top),
+        CaretSide::Left => (-w_dp.0, side_top),
     };
     let mesh = caret_mesh(side, w_px, h_px, container);
     let caret = repose_canvas::Canvas(Modifier::new().size(w_dp, h_dp), move |s| {
@@ -555,7 +560,8 @@ pub fn RichTooltip(
             .clickable()
             .on_click(move || {
                 on_click();
-            }))
+            })
+            .semantics(Semantics::new(Role::Button)))
         .child(
             Text(label)
                 .color(action_color)
@@ -860,7 +866,7 @@ fn tooltip_box_impl(
                                 .container_color
                                 .resolve(TooltipDefaults::rich_container_color()),
                         };
-                        let caret = tooltip_caret(&config, container, side, real, anchor, win_w);
+                        let caret = tooltip_caret(&config, container, side, real, y, anchor, win_w);
                         let popup_size = popup_size.clone();
                         let body = Box(Modifier::new().on_size_changed(move |s| {
                             let s = super::util::measured_size_dp(s);
