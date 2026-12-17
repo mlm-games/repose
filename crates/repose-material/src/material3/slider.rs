@@ -382,7 +382,11 @@ fn slider_impl(
     if !is_enabled {
         host = host.enabled(false);
     }
-    let axis = SliderAxis::new(min, max, step);
+    let mut axis = SliderAxis::new(min, max, step);
+    if vertical {
+        // A vertical slider never mirrors: bottom is always the minimum.
+        axis.rtl = false;
+    }
     host = host.focusable(is_enabled);
     Box(host
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
