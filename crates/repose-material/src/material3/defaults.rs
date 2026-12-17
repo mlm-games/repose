@@ -957,6 +957,15 @@ impl ChipDefaults {
             .with_alpha_f32(0.12)
             .composite_over(theme().secondary_container)
     }
+    pub fn disabled_selected_label_color() -> Color {
+        theme().on_surface.with_alpha_f32(0.38)
+    }
+    pub fn disabled_selected_leading_icon_color() -> Color {
+        theme().on_surface.with_alpha_f32(0.38)
+    }
+    pub fn disabled_selected_trailing_icon_color() -> Color {
+        theme().on_surface.with_alpha_f32(0.38)
+    }
 
     // Border colors
     pub fn border_color() -> Color {

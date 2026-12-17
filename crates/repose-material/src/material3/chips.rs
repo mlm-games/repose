@@ -31,6 +31,9 @@ pub struct ChipColors {
     pub selected_leading_icon_color: Color,
     pub selected_trailing_icon_color: Color,
     pub disabled_selected_container_color: Color,
+    pub disabled_selected_label_color: Color,
+    pub disabled_selected_leading_icon_color: Color,
+    pub disabled_selected_trailing_icon_color: Color,
 }
 
 impl ChipColors {
@@ -44,7 +47,11 @@ impl ChipColors {
     }
     pub fn label(&self, enabled: bool, selected: bool) -> Color {
         if !enabled {
-            self.disabled_label_color
+            if selected {
+                self.disabled_selected_label_color
+            } else {
+                self.disabled_label_color
+            }
         } else if selected {
             self.selected_label_color
         } else {
@@ -53,7 +60,11 @@ impl ChipColors {
     }
     pub fn leading_icon(&self, enabled: bool, selected: bool) -> Color {
         if !enabled {
-            self.disabled_leading_icon_color
+            if selected {
+                self.disabled_selected_leading_icon_color
+            } else {
+                self.disabled_leading_icon_color
+            }
         } else if selected {
             self.selected_leading_icon_color
         } else {
@@ -62,7 +73,11 @@ impl ChipColors {
     }
     pub fn trailing_icon(&self, enabled: bool, selected: bool) -> Color {
         if !enabled {
-            self.disabled_trailing_icon_color
+            if selected {
+                self.disabled_selected_trailing_icon_color
+            } else {
+                self.disabled_trailing_icon_color
+            }
         } else if selected {
             self.selected_trailing_icon_color
         } else {
@@ -147,6 +162,11 @@ impl Default for ChipConfig {
                 selected_trailing_icon_color: ChipDefaults::selected_trailing_icon_color(),
                 disabled_selected_container_color: ChipDefaults::disabled_selected_container_color(
                 ),
+                disabled_selected_label_color: ChipDefaults::disabled_selected_label_color(),
+                disabled_selected_leading_icon_color:
+                    ChipDefaults::disabled_selected_leading_icon_color(),
+                disabled_selected_trailing_icon_color:
+                    ChipDefaults::disabled_selected_trailing_icon_color(),
             },
             elevation: ChipElevation::default(),
             border_width: ChipDefaults::BORDER_WIDTH,
