@@ -1493,7 +1493,7 @@ pub fn DateRangePicker(
             let h_gap = ((row_w - 7.0 * slot.0) / 8.0).max(0.0);
             let cell_center = |col: u32| (col as f32 + 1.0) * h_gap + (col as f32 + 0.5) * slot.0;
             let band_h = DatePickerDefaults::STATE_LAYER_HEIGHT;
-            let band_top = (slot.0 - band_h.0) * 0.5;
+            let band_top_px = (slot - band_h).to_px().0 * 0.5;
             let mut rows: Vec<View> = Vec::new();
             rows.push(
                 Row(Modifier::new()
@@ -1632,7 +1632,7 @@ pub fn DateRangePicker(
                         scene.nodes.push(SceneNode::Rect {
                             rect: Rect {
                                 x: rect.x + x0,
-                                y: rect.y + Px(band_top).to_px().0,
+                                y: rect.y + band_top_px,
                                 w: x1 - x0,
                                 h: band_h.to_px().0,
                             },
