@@ -130,16 +130,21 @@ pub fn OutlinedCard(config: CardConfig, content: impl FnOnce() -> View) -> View 
         config.disabled_container_color = th.surface;
     }
     if config.border.is_none() {
-        let border_color = if config.enabled {
-            CardDefaults::outlined_border_color()
-        } else {
-            th.outline
-                .with_alpha_f32(0.12)
-                .composite_over(th.surface_container_low)
-        };
-        config.border = Some((Dp(1.0), border_color));
+        config.border = Some((Dp(1.0), outlined_border_color(config.enabled)));
     }
     Card(config, content)
+}
+
+/// Shared outline for every outlined card variant.
+fn outlined_border_color(enabled: bool) -> Color {
+    let th = theme();
+    if enabled {
+        CardDefaults::outlined_border_color()
+    } else {
+        th.outline
+            .with_alpha_f32(0.12)
+            .composite_over(th.surface_container_low)
+    }
 }
 
 fn card_clickable_elevation() -> StateElevation {
@@ -179,7 +184,7 @@ fn clickable_card_impl(
             container_color: bg,
             ..config
         },
-        || Column(Modifier::new().fill_max_size()).child(content()),
+        || Column(Modifier::new().fill_max_width()).child(content()),
     )
 }
 
@@ -243,14 +248,7 @@ pub fn ClickableOutlinedCard(
     let th = theme();
     let mut config = config;
     if config.border.is_none() {
-        let border_color = if config.enabled {
-            th.outline_variant
-        } else {
-            th.outline
-                .with_alpha_f32(0.12)
-                .composite_over(th.surface_container_low)
-        };
-        config.border = Some((Dp(1.0), border_color));
+        config.border = Some((Dp(1.0), outlined_border_color(config.enabled)));
     }
     if config.state_elevation.is_none() {
         config.state_elevation = Some(card_clickable_elevation());
