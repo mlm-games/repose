@@ -54,6 +54,9 @@ fn field_affixes(
         theme().motion.fast_effects,
     )
     .clamp(0.0, 1.0);
+    // The gap between an affix and the text is on the text side, which
+    // mirrors with the row in RTL.
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
     let affix = |text: Option<&str>, color: Color, left: Dp, right: Dp| {
         let Some(text) = text.filter(|_| alpha > 0.0) else {
             return Box(Modifier::new());
@@ -64,8 +67,8 @@ fn field_affixes(
             .line_height(Sp(24.0))
             .single_line()
             .modifier(Modifier::new().alpha(alpha).padding_values(PaddingValues {
-                left,
-                right,
+                left: if rtl { right } else { left },
+                right: if rtl { left } else { right },
                 ..Default::default()
             }))
     };
@@ -1466,11 +1469,20 @@ pub fn TextField(
             if let Some(lbl) = label_str {
                 Box(Modifier::new()
                     .fill_max_width()
-                    .padding_values(PaddingValues {
-                        left: label_x,
-                        right: Dp(16.0),
-                        top: Dp(0.0),
-                        bottom: Dp(0.0),
+                    .padding_values(if locals::text_direction() == locals::TextDirection::Rtl {
+                        PaddingValues {
+                            left: Dp(16.0),
+                            right: label_x,
+                            top: Dp(0.0),
+                            bottom: Dp(0.0),
+                        }
+                    } else {
+                        PaddingValues {
+                            left: label_x,
+                            right: Dp(16.0),
+                            top: Dp(0.0),
+                            bottom: Dp(0.0),
+                        }
                     })
                     .absolute()
                     .inset(None, Some(label_y), None, None))
