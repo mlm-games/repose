@@ -372,13 +372,11 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
                 return false;
             }
             drag.active = true;
+            drag.start = pos;
+            drag.base = self.clamp_offset(*self.anim.borrow().get());
         }
         let delta_logical = self.logical_x(pos) - self.logical_x(drag.start);
-        let applied = if drag.start_immediately {
-            delta_logical
-        } else {
-            delta_logical.signum() * (delta_logical.abs() - slop).max(0.0)
-        };
+        let applied = delta_logical;
         let logical_pos = self.logical_x(pos);
         let now = Instant::now();
         drag.samples.push_back((now, logical_pos));

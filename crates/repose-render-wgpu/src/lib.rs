@@ -114,7 +114,7 @@ struct UploadRing {
 impl UploadRing {
     fn new(device: &wgpu::Device, label: &str, cap: u64, usage: wgpu::BufferUsages) -> Self {
         let max = device.limits().max_buffer_size;
-        let cap = cap.max(4).min(max).min(MAX_UPLOAD_RING_BYTES).max(4);
+        let cap = align_up(cap.max(4).min(max).min(MAX_UPLOAD_RING_BYTES).max(4), 4).unwrap_or(4);
         let buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
             size: cap,
@@ -11896,9 +11896,9 @@ impl WgpuSceneRenderer {
 
                         if scissor_stack.is_empty() || active_clips.is_empty() {
                             log::error!("PopClip does not match an active clip");
-                        } else {
-                            scissor_stack.pop();
+                            continue;
                         }
+                        scissor_stack.pop();
                         let clip = active_clips.pop();
                         let top = scissor_stack.last().copied().unwrap_or(root_clip_rect);
                         let scissor = to_scissor(
@@ -14065,6 +14065,8 @@ impl WgpuSceneRenderer {
                                     self.blend_ring.buf.slice(off..off + bytes),
                                 );
                                 rpass.draw(0..6, 0..n);
+                                let restore = active_scissor.unwrap_or((0, 0, tw, th));
+                                rpass.set_scissor_rect(restore.0, restore.1, restore.2, restore.3);
                             }
                         }
                     }
@@ -14242,6 +14244,7 @@ impl WgpuSceneRenderer {
                                     (0, 0, 1, 1)
                                 };
                                 rpass.set_scissor_rect(restore.0, restore.1, restore.2, restore.3);
+                                active_scissor = Some(restore);
                                 rpass.set_bind_group(0, &self.globals_bind, &[]);
                                 rpass.set_stencil_reference(STENCIL_BASE + clip_depth);
                             }

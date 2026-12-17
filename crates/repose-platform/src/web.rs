@@ -228,10 +228,6 @@ fn install_system_theme_observer() {
     let Some(window) = web_sys::window() else {
         return;
     };
-    let Ok(Some(dark_mql)) = window.match_media("(prefers-color-scheme: dark)") else {
-        return;
-    };
-    SYSTEM_DARK.with(|v| v.set(dark_mql.matches()));
     if let Ok(Some(motion_mql)) = window.match_media("(prefers-reduced-motion: reduce)") {
         SYSTEM_REDUCED_MOTION.with(|v| v.set(motion_mql.matches()));
         let motion_mql_cb = motion_mql.clone();
@@ -242,6 +238,10 @@ fn install_system_theme_observer() {
         let _ = motion_mql.add_listener_with_opt_callback(Some(motion_cb.as_ref().unchecked_ref()));
         std::mem::forget(motion_cb);
     }
+    let Ok(Some(dark_mql)) = window.match_media("(prefers-color-scheme: dark)") else {
+        return;
+    };
+    SYSTEM_DARK.with(|v| v.set(dark_mql.matches()));
     let dark_mql_cb = dark_mql.clone();
     let dark_cb = Closure::wrap(Box::new(move |_e: web_sys::Event| {
         SYSTEM_DARK.with(|v| v.set(dark_mql_cb.matches()));

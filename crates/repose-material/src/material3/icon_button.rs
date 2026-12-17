@@ -466,7 +466,7 @@ pub fn IconToggleButton(
         container_color: Color::TRANSPARENT,
         content_color: content,
         disabled_container_color: Color::TRANSPARENT,
-        disabled_content_color: content,
+        disabled_content_color: colors.disabled_content_color,
     };
     let enabled = config.enabled;
     toggle_semantics(

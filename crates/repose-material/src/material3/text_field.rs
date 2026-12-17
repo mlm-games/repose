@@ -192,11 +192,14 @@ fn accessible_value(
     value: &str,
     visual_transformation: Option<&Rc<dyn VisualTransformation>>,
 ) -> Option<String> {
-    visual_transformation.map(|transformation| {
-        transformation
-            .filter(&AnnotatedString::new(value.to_string(), vec![]))
-            .text
-            .text
+    Some(match visual_transformation {
+        Some(transformation) => {
+            transformation
+                .filter(&AnnotatedString::new(value.to_string(), vec![]))
+                .text
+                .text
+        }
+        None => value.to_string(),
     })
 }
 
@@ -1209,7 +1212,11 @@ pub fn TextField(
             } else {
                 th.on_surface_variant
             };
-            let bg = th.surface_container_highest;
+            let bg = if config.enabled {
+                th.surface_container_highest
+            } else {
+                th.on_surface.with_alpha_f32(0.04)
+            };
             (ind, lb, bg)
         };
 

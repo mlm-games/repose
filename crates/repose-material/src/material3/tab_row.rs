@@ -225,10 +225,7 @@ fn indicator_geometry(
 }
 
 /// M3 Tab Row. A single indicator slides and resizes between tabs, matching Compose.
-pub fn TabRow(selected_index: usize, tabs: Vec<Tab>, mut config: TabRowConfig) -> View {
-    if config.unselected_content_color == TabDefaults::unselected_content_color() {
-        config.unselected_content_color = config.selected_content_color;
-    }
+pub fn TabRow(selected_index: usize, tabs: Vec<Tab>, config: TabRowConfig) -> View {
     fixed_tab_row(selected_index, tabs, config, IndicatorWidth::Content)
 }
 
@@ -568,6 +565,7 @@ pub fn LeadingIconTab(
     config: TabRowConfig,
 ) -> View {
     let th = theme();
+    let label: String = label.into();
     let color = if selected {
         config.selected_content_color
     } else {
@@ -592,14 +590,14 @@ pub fn LeadingIconTab(
     Row(m.gap(Dp(8.0)))
         .child((
             tint_content(icon, color),
-            Text(label.into())
+            Text(label.clone())
                 .color(color)
                 .size(th.typography.title_small)
                 .single_line(),
         ))
         .semantics(
             Semantics::new(Role::Tab)
-                .with_label("")
+                .with_label(label)
                 .with_selected(selected),
         )
 }

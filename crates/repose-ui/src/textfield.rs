@@ -1707,9 +1707,16 @@ impl TextFieldState {
             self.text.replace_range(s..e, &text);
             anchor_start = s;
         } else {
-            let pos = clamp_to_char_boundary(&self.text, self.selection.start.min(self.text.len()));
-            self.text.insert_str(pos, &text);
-            anchor_start = pos;
+            let start =
+                clamp_to_char_boundary(&self.text, self.selection.start.min(self.text.len()));
+            let end = clamp_to_char_boundary(&self.text, self.selection.end.min(self.text.len()));
+            let (s, e) = if start <= end {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            self.text.replace_range(s..e, &text);
+            anchor_start = s;
         }
 
         self.composition = Some(anchor_start..(anchor_start + text.len()));
@@ -1739,27 +1746,37 @@ impl TextFieldState {
             self.preferred_x_px = None;
             self.reset_caret_blink();
             if !pre_text.is_empty() || !text.is_empty() {
-                self.record_edit(TextUndoOp {
-                    index: s,
-                    pre_text,
-                    post_text: text,
-                    pre_selection,
-                    post_selection: self.selection.clone(),
-                    time: Instant::now(),
-                    can_merge: true,
-                });
+                if pre_text != text {
+                    self.record_edit(TextUndoOp {
+                        index: s,
+                        pre_text,
+                        post_text: text,
+                        pre_selection,
+                        post_selection: self.selection.clone(),
+                        time: Instant::now(),
+                        can_merge: true,
+                    });
+                }
             }
         } else {
-            let pos = clamp_to_char_boundary(&self.text, self.selection.end.min(self.text.len()));
-            self.text.insert_str(pos, &text);
-            let new_pos = pos + text.len();
+            let start =
+                clamp_to_char_boundary(&self.text, self.selection.start.min(self.text.len()));
+            let end = clamp_to_char_boundary(&self.text, self.selection.end.min(self.text.len()));
+            let (s, e) = if start <= end {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            let pre_text = self.text[s..e].to_string();
+            self.text.replace_range(s..e, &text);
+            let new_pos = s + text.len();
             self.selection = new_pos..new_pos;
             self.preferred_x_px = None;
             self.reset_caret_blink();
-            if !text.is_empty() {
+            if !text.is_empty() && pre_text != text {
                 self.record_edit(TextUndoOp {
-                    index: pos,
-                    pre_text: String::new(),
+                    index: s,
+                    pre_text,
                     post_text: text,
                     pre_selection,
                     post_selection: self.selection.clone(),

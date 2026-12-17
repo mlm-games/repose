@@ -403,6 +403,7 @@ impl Throttler {
             .map(|t| saturating_add(t, self.period))
             .unwrap_or(now);
         if now >= edge {
+            replace_timer_slot(&self.pending, None);
             *self.last_fire.borrow_mut() = Some(now);
             cb();
         } else {

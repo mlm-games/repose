@@ -154,7 +154,8 @@ fn tick_appbar_settle(settle: &Rc<RefCell<Option<AppBarSettle>>>, off: &Signal<f
         off.set_neq(new_offset);
         let hit_limit = (new_offset - current + delta).abs() > 0.5;
         if !still_animating || hit_limit {
-            let fraction = (-new_offset / -state.max_collapse.max(f32::EPSILON)).clamp(0.0, 1.0);
+            let denom = (-state.max_collapse).max(f32::EPSILON);
+            let fraction = (-new_offset / denom).clamp(0.0, 1.0);
             let target = if fraction < 0.5 {
                 0.0
             } else {

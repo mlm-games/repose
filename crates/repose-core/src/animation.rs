@@ -1772,8 +1772,9 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
                 self.current = self.iteration_end_value(max - 1, &repeat);
                 return false;
             }
+            self.start_time = None;
             self.current = self.iteration_end_value(0, &repeat);
-            return true;
+            return false;
         }
         let cycle = duration + repeat.delay_between;
         if let Some(max) = iterations {

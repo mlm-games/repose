@@ -26,6 +26,7 @@ pub struct DeeplinkUri {
 impl DeeplinkUri {
     pub fn parse(uri: &str) -> Self {
         let uri = uri.trim();
+        let uri = uri.split('#').next().unwrap_or(uri);
 
         let has_scheme = uri.contains("://");
         let (scheme, rest) = if let Some(pos) = uri.find("://") {

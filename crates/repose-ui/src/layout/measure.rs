@@ -157,6 +157,11 @@ impl LayoutEngine {
                 let Some(child) = tree.get(child_id) else {
                     continue;
                 };
+                if matches!(child.modifier.position_type, Some(PositionType::Absolute))
+                    || child.modifier.match_parent_size
+                {
+                    continue;
+                }
                 let Some(&child_tid) = taffy_map.get(&child_id) else {
                     continue;
                 };
@@ -818,7 +823,8 @@ impl LayoutEngine {
                     continue;
                 };
                 let mut style = style.clone();
-                style.min_size.height = length(need);
+                let cur_min = Self::length_value(style.min_size.height).unwrap_or(0.0);
+                style.min_size.height = length(need.max(cur_min));
                 if taffy.set_style(row_tid, style).is_ok() {
                     grew = true;
                 }
@@ -969,6 +975,9 @@ impl LayoutEngine {
             let Ok(pl) = taffy.layout(parent_tid) else {
                 continue;
             };
+            let Ok(parent_style) = taffy.style(parent_tid) else {
+                continue;
+            };
             let main = if vertical {
                 pl.size.height
             } else {
@@ -977,6 +986,17 @@ impl LayoutEngine {
             if main <= 0.0 || !main.is_finite() {
                 continue;
             }
+            let pad_border = if vertical {
+                Self::length_percentage_value(parent_style.padding.top).unwrap_or(0.0)
+                    + Self::length_percentage_value(parent_style.padding.bottom).unwrap_or(0.0)
+                    + Self::length_percentage_value(parent_style.border.top).unwrap_or(0.0)
+                    + Self::length_percentage_value(parent_style.border.bottom).unwrap_or(0.0)
+            } else {
+                Self::length_percentage_value(parent_style.padding.left).unwrap_or(0.0)
+                    + Self::length_percentage_value(parent_style.padding.right).unwrap_or(0.0)
+                    + Self::length_percentage_value(parent_style.border.left).unwrap_or(0.0)
+                    + Self::length_percentage_value(parent_style.border.right).unwrap_or(0.0)
+            };
             let gap_dp = if vertical {
                 parent.modifier.row_gap.or(parent.modifier.gap)
             } else {
@@ -1007,7 +1027,7 @@ impl LayoutEngine {
                     };
                 }
             }
-            let avail = (main - fixed).max(0.0);
+            let avail = (main - pad_border - fixed).max(0.0);
             for &cid in parent.children.iter() {
                 let Some(&ctid) = taffy_map.get(&cid) else {
                     continue;
@@ -1031,7 +1051,7 @@ impl LayoutEngine {
                     continue;
                 };
                 let is_weighted = weighted.iter().any(|(id, _, _)| *id == cid);
-                if !is_weighted && orig.flex_grow <= 0.0 {
+                if !is_weighted {
                     continue;
                 }
                 let mut style = orig.clone();
@@ -1984,6 +2004,12 @@ impl LayoutEngine {
                 let target_h = known.height.unwrap_or(*intrinsic_h);
                 if target_w <= 0.0 || target_h <= 0.0 {
                     return taffy::geometry::Size::ZERO;
+                }
+                if known.width.is_some() != known.height.is_some() {
+                    return taffy::geometry::Size {
+                        width: target_w,
+                        height: target_h,
+                    };
                 }
                 let (scale_x, scale_y) =
                     fit.scale_factor((*intrinsic_w, *intrinsic_h), (target_w, target_h));

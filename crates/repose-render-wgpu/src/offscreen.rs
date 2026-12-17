@@ -308,9 +308,9 @@ impl OffscreenRenderer {
             let mapped = slice.get_mapped_range()?;
             let result = strip_padding(&mapped, self.width, self.height, self.padded_bytes_per_row);
             drop(mapped);
-            self.readback.unmap();
             result
         })();
+        self.readback.unmap();
         self.renderer.end_frame();
         result
     }
@@ -351,10 +351,10 @@ impl OffscreenRenderer {
             let result =
                 strip_padding(&*mapped, self.width, self.height, self.padded_bytes_per_row);
             drop(mapped);
-            self.readback.unmap();
             result
         }
         .await;
+        self.readback.unmap();
         self.renderer.end_frame();
         result
     }
