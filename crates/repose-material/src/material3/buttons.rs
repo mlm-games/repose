@@ -345,6 +345,9 @@ fn button_impl(
         m = m.state_elevation(se);
     }
     if let Some((w, c, r)) = border {
+        // An unspecified radius follows the animated shape, so a pressed
+        // shape morph moves the border with the fill.
+        let r = if r.0.is_finite() { r } else { shape_radius };
         m = m.border(w, c, r);
     }
     m = m
@@ -456,7 +459,7 @@ pub fn OutlinedButton(
         } else {
             th.outline_variant.with_alpha_f32(0.10)
         };
-        (Dp(1.0), c, config.shape_radius)
+        (Dp(1.0), c, Dp::UNSPECIFIED)
     });
     let pad = config.content_padding.unwrap_or(if config.leading_icon {
         ButtonDefaults::ICON_CONTENT_PADDING

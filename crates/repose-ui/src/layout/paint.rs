@@ -1524,6 +1524,10 @@ impl LayoutEngine {
                     (cr.right.to_px().0 - cr.left.to_px().0).max(0.0),
                 )
             };
+            // The region never extends past the node horizontally: the
+            // outlined-text-field label cutout is sized from text and would
+            // otherwise run into whatever sits beside the field.
+            let w = w.min((rect.w - (x - rect.x)).max(0.0));
             // A rounded clip is a real shape, so it cannot extend past the
             // node the way the square border cutout deliberately does.
             let (clip_top, clip_bottom) = if cr.radii.is_some() {
