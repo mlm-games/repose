@@ -128,7 +128,8 @@ impl Default for BadgedBoxConfig {
 /// The badge is measured before layout (Compose's ruler-based placement), so
 /// it lands in the right spot on the first frame. Placement mirrors under RTL
 /// and clamps to the enclosing item's bounds when a [`BadgeRuler`] is given,
-/// like Compose's `BadgeEndRuler` / `BadgeTopRuler`.
+/// like Compose's `BadgeEndRuler` / `BadgeTopRuler`; without one the badge may
+/// extend past the anchor, exactly like Compose's infinite default rulers.
 pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
     let mut measurer = repose_ui::layout::LayoutEngine::new();
     let (w_px, h_px) =
