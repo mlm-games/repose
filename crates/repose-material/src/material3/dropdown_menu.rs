@@ -85,6 +85,8 @@ pub struct DropdownMenuItem {
     pub on_click: Rc<dyn Fn()>,
     pub enabled: bool,
     pub selected: bool,
+    /// Semantics role; `None` means an ordinary button.
+    pub role: Option<Role>,
 }
 
 impl DropdownMenuItem {
@@ -97,6 +99,38 @@ impl DropdownMenuItem {
             on_click: Rc::new(on_click),
             enabled: true,
             selected: false,
+            role: None,
+        }
+    }
+
+    /// Compose `CheckableDropdownMenuItem`: a checkbox item that toggles.
+    pub fn checkable(
+        text: impl Into<String>,
+        checked: bool,
+        on_checked_change: impl Fn(bool) + 'static,
+        checked_leading_icon: Option<View>,
+    ) -> Self {
+        Self {
+            role: Some(Role::Checkbox),
+            selected: checked,
+            selected_leading_icon: checked_leading_icon,
+            on_click: Rc::new(move || on_checked_change(!checked)),
+            ..Self::new(text, || {})
+        }
+    }
+
+    /// Compose `SelectableDropdownMenuItem`: a radio item.
+    pub fn selectable(
+        text: impl Into<String>,
+        selected: bool,
+        on_click: impl Fn() + 'static,
+        selected_leading_icon: Option<View>,
+    ) -> Self {
+        Self {
+            role: Some(Role::RadioButton),
+            selected,
+            selected_leading_icon,
+            ..Self::new(text, on_click)
         }
     }
 
@@ -726,7 +760,7 @@ pub(crate) fn render_dropdown_item(
         ));
     }
     Row(modifier.semantics(Semantics {
-        role: Role::Button,
+        role: item.role.unwrap_or(Role::Button),
         enabled: item.enabled,
         selected: Some(item.selected),
         label: Some(item.text.clone()),
