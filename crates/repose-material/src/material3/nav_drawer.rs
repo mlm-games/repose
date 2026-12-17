@@ -332,6 +332,9 @@ pub struct NavigationDrawerItemConfig {
     pub selected_label_color: Color,
     pub unselected_icon_color: Color,
     pub unselected_label_color: Color,
+    pub disabled_container_color: Color,
+    pub disabled_icon_color: Color,
+    pub disabled_label_color: Color,
 }
 
 impl Default for NavigationDrawerItemConfig {
@@ -349,6 +352,9 @@ impl Default for NavigationDrawerItemConfig {
             selected_label_color: NavigationDrawerDefaults::item_selected_label_color(),
             unselected_icon_color: NavigationDrawerDefaults::item_unselected_icon_color(),
             unselected_label_color: NavigationDrawerDefaults::item_unselected_label_color(),
+            disabled_container_color: NavigationDrawerDefaults::item_disabled_container_color(),
+            disabled_icon_color: NavigationDrawerDefaults::item_disabled_icon_color(),
+            disabled_label_color: NavigationDrawerDefaults::item_disabled_label_color(),
         }
     }
 }
@@ -360,17 +366,23 @@ pub fn NavigationDrawerItem(
     config: NavigationDrawerItemConfig,
 ) -> View {
     let th = theme();
-    let bg = if selected {
+    let bg = if !config.enabled {
+        config.disabled_container_color
+    } else if selected {
         config.selected_container_color
     } else {
         config.unselected_container_color
     };
-    let fg_icon = if selected {
+    let fg_icon = if !config.enabled {
+        config.disabled_icon_color
+    } else if selected {
         config.selected_icon_color
     } else {
         config.unselected_icon_color
     };
-    let fg_label = if selected {
+    let fg_label = if !config.enabled {
+        config.disabled_label_color
+    } else if selected {
         config.selected_label_color
     } else {
         config.unselected_label_color

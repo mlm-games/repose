@@ -1086,6 +1086,18 @@ impl NavigationDrawerDefaults {
     pub fn item_unselected_label_color() -> Color {
         theme().on_surface_variant
     }
+    pub fn item_disabled_container_color() -> Color {
+        theme()
+            .on_surface
+            .with_alpha_f32(0.12)
+            .composite_over(theme().surface)
+    }
+    pub fn item_disabled_icon_color() -> Color {
+        theme().on_surface.with_alpha_f32(0.38)
+    }
+    pub fn item_disabled_label_color() -> Color {
+        theme().on_surface.with_alpha_f32(0.38)
+    }
 }
 
 pub struct BottomSheetDefaults;
