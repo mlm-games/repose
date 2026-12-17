@@ -41,7 +41,7 @@ pub(crate) static FILTERCHIP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// the overlay is composited over the container so the base tint is preserved.
 pub(crate) fn apply_tonal_elevation(m: Modifier, elevation: Dp, container: Color) -> Modifier {
     let elevation = elevation.0;
-    if elevation <= 0.0 {
+    if elevation <= 0.0 || !locals::tonal_elevation_enabled() {
         return m;
     }
     let th = theme();
@@ -179,12 +179,44 @@ pub(crate) fn with_button_semantics(m: Modifier, enabled: bool) -> Modifier {
 /// Reserve the Compose minimum interactive size around `inner`, centering
 /// components whose visual box is smaller than the touch target. Reads
 /// `LocalMinimumInteractiveComponentSize`; a zero size disables the reserve.
-pub(crate) fn min_interactive_wrap(inner: View) -> View {
+pub(crate) fn min_interactive_wrap(mut inner: View) -> View {
     let local = repose_core::locals::minimum_interactive_component_size().0;
     if local.width.0 <= 0.0 && local.height.0 <= 0.0 {
         return inner;
     }
-    Box(Modifier::new()
+    let m = &mut inner.modifier;
+    let mut outer = Modifier::new();
+    // Placement and flex-slot properties belong to the interactive slot, not
+    // the visual inside it, or a Button could not be weighted, aligned or
+    // positioned by its caller.
+    outer.key = m.key.take();
+    outer.z_index = m.z_index.take();
+    outer.render_z_index = m.render_z_index.take();
+    outer.align_self = m.align_self.take();
+    outer.margin_left = m.margin_left.take();
+    outer.margin_right = m.margin_right.take();
+    outer.margin_top = m.margin_top.take();
+    outer.margin_bottom = m.margin_bottom.take();
+    outer.position_type = m.position_type.take();
+    outer.offset_left = m.offset_left.take();
+    outer.offset_top = m.offset_top.take();
+    outer.offset_right = m.offset_right.take();
+    outer.offset_bottom = m.offset_bottom.take();
+    outer.weight_value = m.weight_value.take();
+    outer.weight_fill = m.weight_fill;
+    // Sizing is mirrored: the slot takes the requested size from the parent,
+    // and the visual fills the slot so the surface paints edge to edge.
+    outer.width = m.width;
+    outer.height = m.height;
+    outer.size = m.size;
+    outer.fill_max = m.fill_max;
+    outer.fill_max_w = m.fill_max_w;
+    outer.fill_max_h = m.fill_max_h;
+    outer.required_size = m.required_size;
+    outer.flex_grow = m.flex_grow;
+    outer.flex_shrink = m.flex_shrink;
+    outer.flex_basis = m.flex_basis;
+    Box(outer
         .min_width(local.width)
         .min_height(local.height)
         .align_items(AlignItems::CENTER)

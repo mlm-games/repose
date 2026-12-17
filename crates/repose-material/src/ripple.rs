@@ -70,27 +70,11 @@ pub fn ripple(config: RippleConfig) -> Rc<dyn IndicationNodeFactory> {
     Rc::new(RippleNodeFactory { config })
 }
 
-/// Default factory for `LocalIndication`: captures the composition-time
-/// `LocalContentColor` and honors `LocalRippleConfiguration`.
+/// Default factory for `LocalIndication`. Every ripple, this one included,
+/// reads `LocalRippleConfiguration` and `LocalContentColor` at draw time
+/// (Compose's `DelegatingThemeAwareRippleNode`).
 pub fn default_ripple() -> Rc<dyn IndicationNodeFactory> {
-    let cfg = repose_core::locals::ripple_configuration();
-    let color = cfg
-        .color
-        .or_else(|| Some(repose_core::locals::content_color()));
-    if !cfg.enabled {
-        return ripple(RippleConfig {
-            enable_press: false,
-            enable_focus: false,
-            enable_hover: false,
-            enable_drag: false,
-            ..Default::default()
-        });
-    }
-    ripple(RippleConfig {
-        color,
-        alpha_scale: cfg.ripple_alpha.unwrap_or(1.0).clamp(0.0, 1.0),
-        ..Default::default()
-    })
+    ripple(RippleConfig::default())
 }
 
 #[derive(Clone, Debug)]
@@ -167,9 +151,14 @@ impl RippleDrawNode {
 
 impl IndicationDrawNode for RippleDrawNode {
     fn draw(&self, scene: &mut Scene, rect: Rect, radius: [Px; 4], alpha: f32) {
+        let local_cfg = repose_core::locals::ripple_configuration();
+        if !local_cfg.enabled {
+            return;
+        }
         let base_color = self
             .config
             .color
+            .or(local_cfg.color)
             .unwrap_or_else(repose_core::locals::content_color);
 
         let bounded = self.config.bounded;
@@ -191,7 +180,8 @@ impl IndicationDrawNode for RippleDrawNode {
         let enable_hover = self.config.enable_hover;
         let enable_focus = self.config.enable_focus;
         let enable_drag = self.config.enable_drag;
-        let alpha_scale = self.config.alpha_scale.clamp(0.0, 1.0);
+        let alpha_scale =
+            (self.config.alpha_scale * local_cfg.ripple_alpha.unwrap_or(1.0)).clamp(0.0, 1.0);
         let target_layer_alpha =
             match self
                 .interaction_source

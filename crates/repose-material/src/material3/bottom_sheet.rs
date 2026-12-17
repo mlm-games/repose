@@ -14,6 +14,7 @@ use repose_ui::{
 };
 
 use super::l10n::{self, MaterialString};
+use super::util::apply_tonal_elevation;
 use super::*;
 
 /// Configuration for [`BottomSheet`] / `ModalBottomSheet`.
@@ -96,11 +97,16 @@ pub fn BottomSheet(
     if !visible && opacity <= 0.01 {
         return Box(Modifier::new());
     }
-    let sheet = Box(modifier
+    let absolute_tonal = locals::absolute_tonal_elevation() + config.tonal_elevation;
+    let mut sheet_m = modifier
         .fill_max_width()
         .max_width(config.max_width)
         .alpha(opacity)
-        .background(config.container_color)
+        .background(config.container_color);
+    if absolute_tonal.0 > 0.0 {
+        sheet_m = apply_tonal_elevation(sheet_m, absolute_tonal, config.container_color);
+    }
+    let sheet = Box(sheet_m
         .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
         .shadow_rounded(config.shape_radius)
         .padding_values(PaddingValues {
@@ -761,7 +767,17 @@ pub fn ModalBottomSheet(
                         .max_width(config.max_width)
                         .align_self(AlignSelf::CENTER)
                         .translate(0.0, off)
-                        .background(config.container_color)
+                        .background(config.container_color);
+                    let absolute_tonal =
+                        locals::absolute_tonal_elevation() + config.tonal_elevation;
+                    if absolute_tonal.0 > 0.0 {
+                        sheet_mod = apply_tonal_elevation(
+                            sheet_mod,
+                            absolute_tonal,
+                            config.container_color,
+                        );
+                    }
+                    sheet_mod = sheet_mod
                         .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
                         .shadow_rounded(config.shape_radius)
                         .clip_rounded_radii([

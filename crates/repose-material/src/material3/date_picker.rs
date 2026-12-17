@@ -340,6 +340,10 @@ pub trait SelectableDates {
         let _ = (year, month, day);
         true
     }
+    fn is_selectable_year(&self, year: i32) -> bool {
+        let _ = year;
+        true
+    }
 }
 
 /// Function-backed [`SelectableDates`] for simple closures.
@@ -821,6 +825,17 @@ pub fn DatePicker(
                             let selected = y == year;
                             let s = state.clone();
                             let yp = year_picker_open.clone();
+                            let is_selectable = config
+                                .selectable_dates
+                                .as_ref()
+                                .is_none_or(|rules| rules.is_selectable_year(y));
+                            let year_fg = if !is_selectable {
+                                unsel_fg.with_alpha_f32(0.38)
+                            } else if selected {
+                                sel_fg
+                            } else {
+                                unsel_fg
+                            };
                             let mut m = Modifier::new()
                                 .size(
                                     DatePickerDefaults::YEAR_CELL_WIDTH,
@@ -834,23 +849,22 @@ pub fn DatePicker(
                                     color: Some(theme().on_surface),
                                     bounded: true,
                                     ..Default::default()
-                                }))
-                                .clickable()
-                                .on_click(move || {
-                                    let (_, m) = s.displayed_month_date();
-                                    s.set_displayed_month(y, m);
-                                    yp.set_neq(false);
-                                })
-                                .semantics(Semantics {
-                                    role: Role::Button,
-                                    label: Some(l10n::get_with_arg(
-                                        MaterialString::DatePickerNavigateToYearDescription,
-                                        &y.to_string(),
-                                    )),
-                                    enabled: true,
-                                    selected: Some(selected),
-                                    ..Default::default()
-                                });
+                                }));
+                            m = super::util::apply_enabled_click(m, is_selectable, move || {
+                                let (_, m) = s.displayed_month_date();
+                                s.set_displayed_month(y, m);
+                                yp.set_neq(false);
+                            });
+                            m = m.semantics(Semantics {
+                                role: Role::Button,
+                                label: Some(l10n::get_with_arg(
+                                    MaterialString::DatePickerNavigateToYearDescription,
+                                    &y.to_string(),
+                                )),
+                                enabled: is_selectable,
+                                selected: Some(selected),
+                                ..Default::default()
+                            });
                             if y == current_year && !selected {
                                 m = m.border(
                                     DatePickerDefaults::TODAY_BORDER_WIDTH,
@@ -861,7 +875,7 @@ pub fn DatePicker(
                             Box(m).child(
                                 Text(y.to_string())
                                     .size(th.typography.body_large)
-                                    .color(if selected { sel_fg } else { unsel_fg }),
+                                    .color(year_fg),
                             )
                         })
                         .collect();
@@ -1028,11 +1042,6 @@ pub fn DatePicker(
                                         },
                                         th.motion.color,
                                     );
-                                    let cell_fg = animate_color(
-                                        s.key(&format!("fg-{}-{}-{}", year, month, day_num)),
-                                        day_color,
-                                        th.motion.color,
-                                    );
                                     let is_selectable =
                                         config.selectable_dates.as_ref().is_none_or(|rules| {
                                             rules.is_selectable_date(year, month, day_num as u32)
@@ -1060,21 +1069,23 @@ pub fn DatePicker(
                                             },
                                         ))
                                         .align_items(AlignItems::CENTER)
-                                        .justify_content(JustifyContent::CENTER)
-                                        .enabled(is_selectable)
-                                        .clickable()
-                                        .on_click(move || {
+                                        .justify_content(JustifyContent::CENTER);
+                                    cell_mod = super::util::apply_enabled_click(
+                                        cell_mod,
+                                        is_selectable,
+                                        move || {
                                             let (y, m) = s.displayed_month_date();
                                             s.set_date(y, m, day_num as u32);
-                                        })
-                                        .semantics(Semantics {
-                                            role: Role::Button,
-                                            label: Some(day_label),
-                                            enabled: is_selectable,
-                                            selected: Some(is_selected),
-                                            value: Some(day_value),
-                                            ..Default::default()
-                                        });
+                                        },
+                                    );
+                                    cell_mod = cell_mod.semantics(Semantics {
+                                        role: Role::Button,
+                                        label: Some(day_label),
+                                        enabled: is_selectable,
+                                        selected: Some(is_selected),
+                                        value: Some(day_value),
+                                        ..Default::default()
+                                    });
                                     if is_today && !is_selected {
                                         cell_mod = cell_mod.border(
                                             DatePickerDefaults::TODAY_BORDER_WIDTH,

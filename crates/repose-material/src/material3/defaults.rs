@@ -171,8 +171,8 @@ impl ButtonDefaults {
     pub fn text_content_color() -> Color {
         theme().primary
     }
-    pub const HEIGHT: Dp = Dp(48.0);
-    pub const MIN_HEIGHT: Dp = Dp(48.0);
+    pub const HEIGHT: Dp = Dp(40.0);
+    pub const MIN_HEIGHT: Dp = Dp(40.0);
     pub const MIN_WIDTH: Dp = Dp(58.0);
     pub const HORIZONTAL_PADDING: Dp = Dp(24.0);
     pub const TEXT_HORIZONTAL_PADDING: Dp = Dp(12.0);

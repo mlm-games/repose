@@ -1018,7 +1018,11 @@ pub fn SearchBar(
         .clip_rounded(config.shape_radius)
         .then(track_collapsed_layout(&state));
 
-    bar_m = apply_tonal_elevation(bar_m, config.tonal_elevation, bar_color);
+    bar_m = apply_tonal_elevation(
+        bar_m,
+        locals::absolute_tonal_elevation() + config.tonal_elevation,
+        bar_color,
+    );
 
     let mut bar_children: Vec<View> = Vec::new();
     if let Some(icon) = leading_icon {
@@ -1110,7 +1114,11 @@ pub fn SearchBarWithContent(
         .background(bar_bg)
         .clip_rounded(shape);
 
-    bar_m = apply_tonal_elevation(bar_m, config.tonal_elevation, bar_bg);
+    bar_m = apply_tonal_elevation(
+        bar_m,
+        locals::absolute_tonal_elevation() + config.tonal_elevation,
+        bar_bg,
+    );
 
     let mut bar_children: Vec<View> = Vec::new();
     if let Some(icon) = leading_icon {
@@ -1251,7 +1259,11 @@ pub fn DockedSearchBar(
             config.shape_radius
         });
 
-    bar_m = apply_tonal_elevation(bar_m, config.tonal_elevation, bar_bg);
+    bar_m = apply_tonal_elevation(
+        bar_m,
+        locals::absolute_tonal_elevation() + config.tonal_elevation,
+        bar_bg,
+    );
 
     let mut bar_children: Vec<View> = Vec::new();
     if let Some(icon) = leading_icon {
@@ -1581,20 +1593,18 @@ fn expanded_full_screen_search_bar(
                     } else {
                         config.colors.container_color
                     };
-                    let surface = Box(Modifier::new()
+                    let mut surface_m = Modifier::new()
                         .absolute()
                         .inset(Some(Dp(surf_x)), Some(Dp(surf_y)), None, None)
                         .size(Dp(surf_w), Dp(surf_h))
                         .background(surface_bg)
-                        .clip_rounded(Dp(config.collapsed_shape_radius.0 * (1.0 - alpha)))
-                        .state_elevation(StateElevation {
-                            default: config.tonal_elevation,
-                            hovered: config.tonal_elevation,
-                            focused: config.tonal_elevation,
-                            pressed: config.tonal_elevation,
-                            dragged: config.tonal_elevation,
-                            disabled: Dp::ZERO,
-                        })
+                        .clip_rounded(Dp(config.collapsed_shape_radius.0 * (1.0 - alpha)));
+                    surface_m = apply_tonal_elevation(
+                        surface_m,
+                        locals::absolute_tonal_elevation() + config.tonal_elevation,
+                        surface_bg,
+                    );
+                    let surface = Box(surface_m
                         .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
                         .shadow_rounded(config.collapsed_shape_radius)
                         .alpha(if contained { alpha } else { 1.0 }));
@@ -1858,15 +1868,6 @@ fn expanded_docked_search_bar(
                         }
                     }
 
-                    let elevation = StateElevation {
-                        default: config.tonal_elevation,
-                        hovered: config.tonal_elevation,
-                        focused: config.tonal_elevation,
-                        pressed: config.tonal_elevation,
-                        dragged: config.tonal_elevation,
-                        disabled: Dp::ZERO,
-                    };
-
                     let max_h = get_window_container_height()
                         * if with_gap {
                             SearchBarDefaults::DOCKED_WITH_GAP_HEIGHT_RATIO
@@ -1880,12 +1881,17 @@ fn expanded_docked_search_bar(
                         .min(upper);
 
                     let col = if with_gap {
-                        let header = Box(Modifier::new()
+                        let mut header_m = Modifier::new()
                             .fill_max_width()
                             .height(SearchBarDefaults::HEIGHT)
                             .background(config.colors.container_color)
-                            .clip_rounded(config.shape_radius)
-                            .state_elevation(elevation)
+                            .clip_rounded(config.shape_radius);
+                        header_m = apply_tonal_elevation(
+                            header_m,
+                            locals::absolute_tonal_elevation() + config.tonal_elevation,
+                            config.colors.container_color,
+                        );
+                        let header = Box(header_m
                             .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
                             .shadow_rounded(config.shape_radius))
                         .child(inp);
@@ -1902,7 +1908,7 @@ fn expanded_docked_search_bar(
                         if shown || (slide > 0.0 && c_alpha > 0.0) {
                             let gap = config.dropdown_gap_size;
                             let shift = *height.get() * (slide - 1.0) * 0.5;
-                            let dropdown = Box(Modifier::new()
+                            let mut dropdown_m = Modifier::new()
                                 .fill_max_width()
                                 .on_size_changed(move |size| height.set_neq(size.y))
                                 .translate(0.0, shift)
@@ -1910,8 +1916,13 @@ fn expanded_docked_search_bar(
                                 .min_height(Dp((lower - gap.0).max(0.0)))
                                 .alpha(c_alpha)
                                 .clip_rounded(config.dropdown_shape_radius)
-                                .background(config.colors.container_color)
-                                .state_elevation(elevation)
+                                .background(config.colors.container_color);
+                            dropdown_m = apply_tonal_elevation(
+                                dropdown_m,
+                                locals::absolute_tonal_elevation() + config.tonal_elevation,
+                                config.colors.container_color,
+                            );
+                            let dropdown = Box(dropdown_m
                                 .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
                                 .shadow_rounded(config.shape_radius))
                             .child(content);
@@ -1923,13 +1934,16 @@ fn expanded_docked_search_bar(
                             header
                         }
                     } else {
-                        Box(Modifier::new()
-                            .fill_max_width()
-                            .background(config.colors.container_color)
-                            .clip_rounded(config.shape_radius)
-                            .state_elevation(elevation)
-                            .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
-                            .shadow_rounded(config.shape_radius))
+                        Box(apply_tonal_elevation(
+                            Modifier::new()
+                                .fill_max_width()
+                                .background(config.colors.container_color)
+                                .clip_rounded(config.shape_radius),
+                            locals::absolute_tonal_elevation() + config.tonal_elevation,
+                            config.colors.container_color,
+                        )
+                        .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
+                        .shadow_rounded(config.shape_radius))
                         .child(
                             Column(Modifier::new().fill_max_width()).child((
                                 Box(Modifier::new()
@@ -2100,15 +2114,13 @@ pub fn AppBarWithSearch(
     let mut bar_m = Modifier::new()
         .fill_max_width()
         .height(slot_height)
-        .background(app_bar_bg)
-        .state_elevation(StateElevation {
-            default: tonal_elevation,
-            hovered: tonal_elevation,
-            focused: tonal_elevation,
-            pressed: tonal_elevation,
-            dragged: tonal_elevation,
-            disabled: Dp::ZERO,
-        })
+        .background(app_bar_bg);
+    bar_m = apply_tonal_elevation(
+        bar_m,
+        locals::absolute_tonal_elevation() + tonal_elevation,
+        app_bar_bg,
+    );
+    let mut bar_m = bar_m
         .then(config.modifier.clone())
         .semantics(Semantics::new(Role::Container).with_selectable_group());
 

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use repose_core::*;
 use repose_ui::{
-    Box, Column, Row, Text, TextStyle, ViewExt,
+    Box, Column, Row, Text, TextStyle, ViewExt, ZStack,
     anim::{animate_color_directional, animate_f32_from},
     textfield::{TextMeasureConfig, measure_text},
     tint_content,
@@ -273,7 +273,7 @@ fn fixed_tab_row(
         .collect();
     let (left, width) = indicator_geometry(&cells, &content_widths, selected_index, mode);
 
-    let mut children: Vec<View> = tabs
+    let children: Vec<View> = tabs
         .into_iter()
         .enumerate()
         .map(|(i, tab)| {
@@ -289,21 +289,47 @@ fn fixed_tab_row(
             )
         })
         .collect();
-    children.push(config.divider.clone().unwrap_or_else(tab_divider));
-    children.push(
-        config
-            .indicator
-            .clone()
-            .unwrap_or_else(|| indicator_view(*id, left, width, &config, mode)),
-    );
+    let divider = config.divider.clone().unwrap_or_else(tab_divider);
+    let indicator = config
+        .indicator
+        .clone()
+        .unwrap_or_else(|| indicator_view(*id, left, width, &config, mode));
 
-    Row(Modifier::new()
-        .fill_max_width()
-        .height(row_height)
-        .background(config.container_color)
-        .then(config.modifier)
-        .semantics(Semantics::new(Role::Container).with_selectable_group()))
-    .with_children(children)
+    ZStack(
+        Modifier::new()
+            .fill_max_width()
+            .height(row_height)
+            .background(config.container_color)
+            .then(config.modifier)
+            .semantics(Semantics::new(Role::Container).with_selectable_group()),
+    )
+    .child((
+        Row(Modifier::new().fill_max_size()).with_children(children),
+        Box(Modifier::new()
+            .absolute()
+            .inset(Some(Dp::ZERO), None, Some(Dp::ZERO), Some(Dp::ZERO))
+            .height(divider_height(&divider))
+            .hit_passthrough())
+        .child(divider),
+        Box(Modifier::new()
+            .absolute()
+            .inset(
+                Some(Dp::ZERO),
+                Some(Dp::ZERO),
+                Some(Dp::ZERO),
+                Some(Dp::ZERO),
+            )
+            .hit_passthrough())
+        .child(indicator),
+    ))
+}
+
+/// Rows place the divider as a bottom hairline regardless of the view's own
+/// sizing, so the overlay gives it the row width and its natural height.
+fn divider_height(divider: &View) -> Dp {
+    let mut engine = repose_ui::layout::LayoutEngine::new();
+    let (_, h) = engine.intrinsic_size(divider, repose_ui::layout::IntrinsicSizeMode::MaxContent);
+    Px(h).to_dp()
 }
 
 pub fn PrimaryTabRow(selected_index: usize, tabs: Vec<Tab>, config: TabRowConfig) -> View {
@@ -482,22 +508,44 @@ pub fn ScrollableTabRow(
             )
         })
         .collect();
-    children.push(config.divider.clone().unwrap_or_else(tab_divider));
-    children.push(config.indicator.clone().unwrap_or_else(|| {
+    let divider = config.divider.clone().unwrap_or_else(tab_divider);
+    let indicator = config.indicator.clone().unwrap_or_else(|| {
         indicator_view(*id, left + edge_px, width, &base, IndicatorWidth::Content)
-    }));
+    });
+
+    // Edge padding as spacers keeps the tab row's content box equal to the
+    // full scrolled width, so the divider and indicator overlay the whole row
+    // (Compose places them in the scrolled layout, not between tabs).
+    let mut row_children: Vec<View> = Vec::with_capacity(children.len() + 4);
+    row_children.push(Box(Modifier::new().width(config.edge_padding)));
+    row_children.extend(children);
+    row_children.push(Box(Modifier::new().width(config.edge_padding)));
+    row_children.push(
+        Box(Modifier::new()
+            .absolute()
+            .inset(Some(Dp::ZERO), None, Some(Dp::ZERO), Some(Dp::ZERO))
+            .height(divider_height(&divider))
+            .hit_passthrough())
+        .child(divider),
+    );
+    row_children.push(
+        Box(Modifier::new()
+            .absolute()
+            .inset(
+                Some(Dp::ZERO),
+                Some(Dp::ZERO),
+                Some(Dp::ZERO),
+                Some(Dp::ZERO),
+            )
+            .hit_passthrough())
+        .child(indicator),
+    );
 
     let row = Row(Modifier::new()
         .fill_max_height()
         .background(config.container_color)
-        .padding_values(PaddingValues {
-            left: config.edge_padding,
-            right: config.edge_padding,
-            top: Dp::ZERO,
-            bottom: Dp::ZERO,
-        })
         .semantics(Semantics::new(Role::Container).with_selectable_group()))
-    .with_children(children);
+    .with_children(row_children);
 
     repose_ui::scroll::HorizontalScrollArea(
         Modifier::new()

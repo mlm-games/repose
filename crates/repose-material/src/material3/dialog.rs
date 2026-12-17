@@ -12,6 +12,7 @@ use web_time::Duration;
 use super::AlertDialogDefaults;
 use super::DatePickerDefaults;
 use super::l10n::{self, MaterialString};
+use super::util::apply_tonal_elevation;
 use super::{DatePicker, DatePickerConfig, DatePickerState};
 use super::{TimePicker, TimePickerConfig, TimePickerDisplayMode, TimePickerState};
 
@@ -830,15 +831,19 @@ pub fn AlertDialog(
 ) -> View {
     state.set_scrim_color(Some(config.scrim_color));
 
-    let content = Box(Modifier::new()
+    let absolute_tonal = locals::absolute_tonal_elevation() + config.tonal_elevation;
+    let mut content_m = Modifier::new()
         .fill_max_width()
         .background(config.container_color)
         .clip_rounded(
             config
                 .shape_radius
                 .unwrap_or_else(|| theme().shapes.extra_large),
-        ))
-    .child(super::alert_dialog_body(
+        );
+    if absolute_tonal.0 > 0.0 {
+        content_m = apply_tonal_elevation(content_m, absolute_tonal, config.container_color);
+    }
+    let content = Box(content_m).child(super::alert_dialog_body(
         title,
         text,
         confirm_button,

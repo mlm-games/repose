@@ -270,8 +270,7 @@ pub fn PullToRefresh(
                 Some(Dp::ZERO),
                 Some(Dp::ZERO),
             )
-            .align_items(AlignItems::CENTER)
-            .justify_content(JustifyContent::FLEX_START)
+            .content_alignment(Alignment::TopCenter)
             .clip_rect(
                 Dp(-100_000.0),
                 Dp(0.0),

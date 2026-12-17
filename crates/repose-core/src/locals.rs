@@ -110,9 +110,10 @@ pub(crate) enum LocalId {
     AbsoluteTonalElevation,
     TextSelectionColors,
     RippleConfiguration,
+    TonalElevationEnabled,
 }
 
-const LOCAL_COUNT: usize = LocalId::RippleConfiguration as usize + 1;
+const LOCAL_COUNT: usize = LocalId::TonalElevationEnabled as usize + 1;
 
 impl LocalId {
     fn index(self) -> usize {
@@ -1231,6 +1232,31 @@ pub fn absolute_tonal_elevation() -> Dp {
     value
 }
 
+/// Compose `LocalTonalElevationEnabled`: when false, surfaces skip the
+/// tonal elevation overlay.
+#[derive(Clone, Copy, Debug)]
+pub struct TonalElevationEnabled(pub bool);
+
+pub fn with_tonal_elevation_enabled<R>(enabled: bool, f: impl FnOnce() -> R) -> R {
+    with_locals_frame(|| {
+        set_local_boxed(
+            TypeId::of::<TonalElevationEnabled>(),
+            Box::new(TonalElevationEnabled(enabled)),
+        );
+        f()
+    })
+}
+
+pub fn tonal_elevation_enabled() -> bool {
+    let value = get_local::<TonalElevationEnabled>()
+        .map(|v| v.0)
+        .unwrap_or(true);
+    record_local(LocalId::TonalElevationEnabled, &value, |v| {
+        fingerprint_f32(if *v { 1.0 } else { 0.0 })
+    });
+    value
+}
+
 pub fn content_color() -> Color {
     let value = get_local::<ContentColor>()
         .map(|color| color.0)
@@ -1717,6 +1743,16 @@ pub(crate) fn local_fingerprint(id: usize) -> u64 {
             format!("{v:?}").hash(&mut hasher);
             hasher.finish()
         }
+        id if id == LocalId::TonalElevationEnabled.index() => fingerprint_f32(
+            if get_local::<TonalElevationEnabled>()
+                .map(|v| v.0)
+                .unwrap_or(true)
+            {
+                1.0
+            } else {
+                0.0
+            },
+        ),
         id if id == LocalId::TextSelectionColors.index() => {
             let v = get_local::<TextSelectionColors>().unwrap_or_default();
             fingerprint_color(&v.handle) ^ fingerprint_color(&v.background).rotate_left(17)

@@ -100,15 +100,15 @@ pub fn SegmentedButton(
             [shape_r, shape_r, shape_r, shape_r]
         } else if i == 0 {
             if rtl {
-                [Dp::ZERO, Dp::ZERO, shape_r, shape_r]
+                [Dp::ZERO, shape_r, shape_r, Dp::ZERO]
             } else {
-                [shape_r, Dp::ZERO, Dp::ZERO, Dp::ZERO]
+                [shape_r, Dp::ZERO, Dp::ZERO, shape_r]
             }
         } else if i == count - 1 {
             if rtl {
-                [shape_r, Dp::ZERO, Dp::ZERO, Dp::ZERO]
+                [shape_r, Dp::ZERO, Dp::ZERO, shape_r]
             } else {
-                [Dp::ZERO, Dp::ZERO, shape_r, shape_r]
+                [Dp::ZERO, shape_r, shape_r, Dp::ZERO]
             }
         } else {
             [Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp::ZERO]
@@ -156,9 +156,8 @@ pub fn SegmentedButton(
 
                     let state_colors = config.state_colors;
                     let content_modifier = Modifier::new()
+                        .weight(1.0)
                         .min_width(Dp(58.0))
-                        .flex_basis(Dp::ZERO)
-                        .flex_grow(1.0)
                         .fill_max_height()
                         .clip_rounded_radii(radii)
                         .background(bg)

@@ -540,30 +540,61 @@ fn top_app_bar_layout(
             )
             .0)
         .to_dp();
-        let start = content_padding.left + nav_w;
-        let end = content_padding.right + actions_w;
-        let title_max = (Dp(locals::get_window_container_width()) - start - end).max(Dp(0.0));
-        ZStack(root_m.then(config.modifier)).child((
-            Row(Modifier::new()
-                .fill_max_size()
-                .align_items(AlignItems::CENTER)
-                .padding_values(content_padding))
-            .child((nav, Box(Modifier::new().weight(1.0)), actions_row)),
-            Box(Modifier::new()
-                .absolute()
-                .inset(Some(Dp(0.0)), Some(Dp(0.0)), Some(Dp(0.0)), Some(Dp(0.0)))
-                .fill_max_width()
-                .padding_values(PaddingValues {
-                    left: content_padding.left,
-                    right: content_padding.right,
-                    top: content_padding.top,
-                    bottom: content_padding.bottom,
-                })
-                .justify_content(JustifyContent::CENTER)
-                .align_items(AlignItems::CENTER)
-                .hit_passthrough())
-            .child(Box(Modifier::new().max_width(title_max)).child(title_column)),
-        ))
+        let start_px = content_padding.left.to_px().0 + nav_w.to_px().0;
+        let end_px = content_padding.right.to_px().0 + actions_w.to_px().0;
+        let start_pad_px = content_padding.left.to_px().0;
+        let title_natural_px = measurer
+            .intrinsic_size(
+                &title_column,
+                repose_ui::layout::IntrinsicSizeMode::MaxContent,
+            )
+            .0;
+
+        let nav_row = Row(Modifier::new()
+            .fill_max_size()
+            .align_items(AlignItems::CENTER)
+            .padding_values(content_padding))
+        .child((nav, Box(Modifier::new().weight(1.0)), actions_row));
+        let title_for_layout = title_column;
+        let overlay_pad = (content_padding.top, content_padding.bottom);
+        let mut root = root_m.then(config.modifier);
+        root.layout_content = Some(std::rc::Rc::new(move |viewport, _measure| {
+            let bar_w = viewport.x.max(0.0);
+            let title_max = (bar_w - start_px - end_px).max(0.0);
+            let title_w = title_natural_px.min(title_max);
+            let mut title_x = (bar_w - title_w) * 0.5;
+            if title_x < start_px {
+                title_x += start_pad_px + (start_px - title_x);
+            } else if title_x + title_w > bar_w - end_px {
+                title_x += start_pad_px + ((bar_w - end_px) - (title_x + title_w));
+            }
+            vec![
+                nav_row.clone(),
+                Box(Modifier::new()
+                    .absolute()
+                    .inset(
+                        Some(Dp::ZERO),
+                        Some(Dp::ZERO),
+                        Some(Dp::ZERO),
+                        Some(Dp::ZERO),
+                    )
+                    .fill_max_width()
+                    .padding_values(PaddingValues {
+                        left: Px(title_x.max(0.0)).to_dp(),
+                        right: Dp::ZERO,
+                        top: overlay_pad.0,
+                        bottom: overlay_pad.1,
+                    })
+                    .justify_content(JustifyContent::FLEX_START)
+                    .align_items(AlignItems::CENTER)
+                    .hit_passthrough())
+                .child(
+                    Box(Modifier::new().max_width(Px(title_max).to_dp()))
+                        .child(title_for_layout.clone()),
+                ),
+            ]
+        }));
+        ZStack(root)
     } else {
         Row(root_m
             .padding_values(content_padding)
@@ -676,23 +707,26 @@ fn flexible_app_bar(
     )
     .interpolate(fraction);
 
+    let expanded_row_height = Dp((height.0 - bar_height.0).max(0.0));
     let expanded_title_row = Box(Modifier::new()
         .fill_max_width()
-        .height(expanded_height)
+        .height(expanded_row_height)
         .padding_values(PaddingValues {
             left: content_padding.left,
             right: content_padding.right,
             top: Dp::ZERO,
-            bottom: expanded_title_bottom_padding,
+            bottom: Dp(expanded_title_bottom_padding.0.min(expanded_row_height.0)),
         })
         .justify_content(JustifyContent::FLEX_END)
         .align_items(AlignItems::START))
     .child(
-        Text(title.clone())
-            .size(Sp(
-                expanded_title.0 + (collapsed_title.0 - expanded_title.0) * fraction
-            ))
-            .color(colors.title_content_color),
+        Box(Modifier::new().alpha(1.0 - fraction)).child(
+            Text(title.clone())
+                .size(Sp(
+                    expanded_title.0 + (collapsed_title.0 - expanded_title.0) * fraction
+                ))
+                .color(colors.title_content_color),
+        ),
     );
 
     let pinned_row = Row(Modifier::new()
@@ -710,8 +744,7 @@ fn flexible_app_bar(
                 top: Dp(0.0),
                 bottom: Dp(0.0),
             })
-            .align_items(AlignItems::CENTER)
-            .justify_content(JustifyContent::CENTER))
+            .content_alignment(Alignment::CenterStart))
         .child(
             Box(Modifier::new().alpha(collapsed_alpha)).child(
                 Text(title)
@@ -724,16 +757,17 @@ fn flexible_app_bar(
 
     Column(
         root_m
+            .clip_to_bounds()
             .padding_values(PaddingValues {
                 left: Dp::ZERO,
                 right: Dp::ZERO,
                 top: top_inset,
                 bottom: Dp::ZERO,
             })
-            .justify_content(JustifyContent::FLEX_END)
+            .justify_content(JustifyContent::FLEX_START)
             .then(config.modifier),
     )
-    .child((expanded_title_row, pinned_row))
+    .child((pinned_row, expanded_title_row))
 }
 
 pub fn MediumTopAppBar(
