@@ -12505,8 +12505,8 @@ impl WgpuSceneRenderer {
                         ) {
                             continue;
                         }
-                        let fill_pass_id = *next_pass_id;
-                        *next_pass_id += 1;
+                        let fill_pass_id = next_pass_id;
+                        next_pass_id += 1;
                         passes.push(Pass {
                             id: fill_pass_id,
                             target: PassTarget::Layer(source_id),
