@@ -1474,12 +1474,7 @@ impl LayoutEngine {
                     .round() as u8;
                 scene.nodes.push(SceneNode::Shadow {
                     rect,
-                    radius: [
-                        round_clip_px[1],
-                        round_clip_px[3],
-                        round_clip_px[2],
-                        round_clip_px[0],
-                    ],
+                    radius: round_clip_px,
                     elevation: Dp(elev_dp).to_px(),
                     color: Color(0, 0, 0, shadow_alpha),
                 });

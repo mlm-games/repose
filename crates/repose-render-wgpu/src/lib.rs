@@ -378,6 +378,8 @@ pub struct WgpuSceneRenderer {
     /// those ids; it only ever grows, so a freed slot's id is never reissued.
     blur_scratch_ids: HashMap<(u32, u32), u32>,
     blur_scratch_next: u32,
+    shadow_source_ids: HashMap<(u32, u32), u32>,
+    shadow_source_used: HashSet<u32>,
 
     /// Backdrop snapshots keyed by isolated-blend layer id. Filled during
     /// translation (texture allocated) and populated by a texture copy at
@@ -4203,6 +4205,8 @@ impl WgpuSceneRenderer {
             flatten_layer_ids: Vec::new(),
             blur_scratch_ids: HashMap::new(),
             blur_scratch_next: 0,
+            shadow_source_ids: HashMap::new(),
+            shadow_source_used: HashSet::new(),
             blend_snapshots: std::collections::HashMap::new(),
             blend_snapshot_pool: HashMap::new(),
             blend_copies: Vec::new(),
@@ -12480,17 +12484,37 @@ impl WgpuSceneRenderer {
                         }
                         let shadow_w = layer_rect.w;
                         let shadow_h = layer_rect.h;
-                        let source_id = BLUR_SCRATCH_ID_BASE.wrapping_add(self.blur_scratch_next);
-                        self.blur_scratch_next = self.blur_scratch_next.wrapping_add(1);
+                        let shadow_key = (shadow_w as u32, shadow_h as u32);
+                        let existing_source = self.shadow_source_ids.get(&shadow_key).copied();
+                        let source_id = match existing_source {
+                            Some(id) => id,
+                            None => {
+                                let id = BLUR_SCRATCH_ID_BASE.wrapping_add(self.blur_scratch_next);
+                                self.blur_scratch_next = self.blur_scratch_next.wrapping_add(1);
+                                self.shadow_source_ids.insert(shadow_key, id);
+                                id
+                            }
+                        };
+                        self.shadow_source_used.insert(source_id);
                         if !self.get_or_create_layer(
                             source_id,
-                            shadow_w as u32,
-                            shadow_h as u32,
+                            shadow_key.0,
+                            shadow_key.1,
                             layer_rect,
                             true,
                         ) {
                             continue;
                         }
+                        let fill_pass_id = *next_pass_id;
+                        *next_pass_id += 1;
+                        passes.push(Pass {
+                            id: fill_pass_id,
+                            target: PassTarget::Layer(source_id),
+                            initial_scissor: (0, 0, shadow_key.0, shadow_key.1),
+                            active_scissor: Some((0, 0, shadow_key.0, shadow_key.1)),
+                            clear_color: Some([1.0, 1.0, 1.0, 1.0]),
+                            cmds: Vec::new(),
+                        });
                         let shape = radius.map(|r| r.0.clamp(0.0, 0.5 * shadow_w.min(shadow_h)));
                         let scratch_id = self.emit_separable_blur(
                             source_id,
@@ -14206,11 +14230,16 @@ impl WgpuSceneRenderer {
 
         let transient_ids: HashSet<u32> = flatten_ids_used.iter().copied().collect();
         let producer_ids = std::mem::take(&mut self.producer_layer_ids);
+        let shadow_used = std::mem::take(&mut self.shadow_source_used);
+        self.shadow_source_ids
+            .retain(|_, id| shadow_used.contains(id));
+        let live_shadow: HashSet<u32> = self.shadow_source_ids.values().copied().collect();
         // A blur scratch stays bound while its source layer is live, so a stable
         // layer reuses its allocation instead of reallocating each frame. Once
         // the source is swept the scratch id is forgotten and goes with it.
-        self.blur_scratch_ids
-            .retain(|&(source, _), _| producer_ids.contains(&source));
+        self.blur_scratch_ids.retain(|&(source, _), _| {
+            producer_ids.contains(&source) || live_shadow.contains(&source)
+        });
         let live_scratch: HashSet<u32> = self.blur_scratch_ids.values().copied().collect();
         let stale_layers: Vec<u32> = self
             .layer_pool
@@ -14218,7 +14247,8 @@ impl WgpuSceneRenderer {
             .filter_map(|id| {
                 (!producer_ids.contains(id)
                     && !transient_ids.contains(id)
-                    && !live_scratch.contains(id))
+                    && !live_scratch.contains(id)
+                    && !live_shadow.contains(id))
                 .then_some(*id)
             })
             .collect();
