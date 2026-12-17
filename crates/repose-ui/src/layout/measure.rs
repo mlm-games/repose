@@ -1318,7 +1318,9 @@ impl LayoutEngine {
                                 font_weight: fw,
                                 font_style: fs,
                                 letter_spacing: letter_spacing_px,
-                                font_variation_settings: font_variation_settings.as_deref().map(str::to_owned),
+                                font_variation_settings: font_variation_settings
+                                    .as_deref()
+                                    .map(str::to_owned),
                                 ..Default::default()
                             },
                         )
@@ -1346,7 +1348,9 @@ impl LayoutEngine {
                                             font_weight: fw,
                                             font_style: fs,
                                             letter_spacing: letter_spacing_px,
-                                            font_variation_settings: font_variation_settings.as_deref().map(str::to_owned),
+                                            font_variation_settings: font_variation_settings
+                                                .as_deref()
+                                                .map(str::to_owned),
                                             ..Default::default()
                                         },
                                     )
@@ -1369,7 +1373,15 @@ impl LayoutEngine {
                                         font_weight: seg_fw,
                                         font_style: seg_fs,
                                         letter_spacing: font_px(seg_ls),
-                                        font_variation_settings: span.style.font_variation_settings.clone().or_else(|| font_variation_settings.as_deref().map(str::to_owned)),
+                                        font_variation_settings: span
+                                            .style
+                                            .font_variation_settings
+                                            .clone()
+                                            .or_else(|| {
+                                                font_variation_settings
+                                                    .as_deref()
+                                                    .map(str::to_owned)
+                                            }),
                                         ..Default::default()
                                     },
                                 )
@@ -1401,7 +1413,9 @@ impl LayoutEngine {
                                         font_weight: fw,
                                         font_style: fs,
                                         letter_spacing: letter_spacing_px,
-                                        font_variation_settings: font_variation_settings.as_deref().map(str::to_owned),
+                                        font_variation_settings: font_variation_settings
+                                            .as_deref()
+                                            .map(str::to_owned),
                                         ..Default::default()
                                     },
                                 )
@@ -1434,7 +1448,9 @@ impl LayoutEngine {
                             font_weight: fw,
                             font_style: fs,
                             letter_spacing: letter_spacing_px,
-                            font_variation_settings: font_variation_settings.as_deref().map(str::to_owned),
+                            font_variation_settings: font_variation_settings
+                                .as_deref()
+                                .map(str::to_owned),
                             ..Default::default()
                         },
                     )
@@ -1469,7 +1485,9 @@ impl LayoutEngine {
                                 font_weight: fw,
                                 font_style: fs,
                                 letter_spacing: letter_spacing_px,
-                                font_variation_settings: font_variation_settings.as_deref().map(str::to_owned),
+                                font_variation_settings: font_variation_settings
+                                    .as_deref()
+                                    .map(str::to_owned),
                                 ..Default::default()
                             },
                         )
@@ -1732,7 +1750,9 @@ impl LayoutEngine {
                                     font_weight: fw,
                                     font_style: fs,
                                     letter_spacing: letter_spacing_px,
-                                    font_variation_settings: font_variation_settings.as_deref().map(str::to_owned),
+                                    font_variation_settings: font_variation_settings
+                                        .as_deref()
+                                        .map(str::to_owned),
                                     ..Default::default()
                                 },
                             )
