@@ -1426,7 +1426,7 @@ pub fn DateRangePicker(
     let grid_state = state.clone();
     // Grid position of a date inside the displayed month, and whether the
     // selected range reaches past the grid, for the continuous range band.
-    let cell_pos = |date: CalendarDate| -> (u32, u32) {
+    let cell_pos = move |date: CalendarDate| -> (u32, u32) {
         let idx = start_dow + date.2 - 1;
         (idx / 7, idx % 7)
     };
