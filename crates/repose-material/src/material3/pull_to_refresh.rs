@@ -98,7 +98,7 @@ impl PullToRefreshState {
 
     /// Trigger a refresh if the gesture ended past the threshold.
     pub fn on_release(&self, on_refresh: impl Fn()) {
-        if !self.refreshing.get() && self.pull_offset() * 0.5 >= self.threshold.get() {
+        if !self.refreshing.get() && self.pull_offset() * 0.5 > self.threshold.get() {
             self.triggered.set(true);
             self.refreshing.set_neq(true);
             on_refresh();
@@ -109,7 +109,7 @@ impl PullToRefreshState {
 impl Drop for PullToRefreshState {
     fn drop(&mut self) {
         repose_core::animation_driver::unregister(&format!("anim:f32:{}", self.key("fraction")));
-        repose_core::animation_driver::unregister(&format!("anim:f32:{}", self.key("spin")));
+        repose_core::animation_driver::unregister(&format!("anim:f32:{}", self.key("alpha")));
     }
 }
 
@@ -152,7 +152,6 @@ pub fn PullToRefresh(
     } else {
         animated_fraction
     };
-    let adjusted_percent = (distance_fraction.min(1.0) - 0.4).max(0.0) * 5.0 / 3.0;
     let overshoot_percent = (distance_fraction - 1.0).max(0.0);
     let linear_tension = overshoot_percent.min(2.0);
     let tension_percent = linear_tension - linear_tension.powi(2) / 4.0;
@@ -163,25 +162,27 @@ pub fn PullToRefresh(
     } else {
         threshold + threshold * tension_percent
     };
-    let disp_dp = Px(disp_px).to_dp().0;
-    let rotation_turns = (-0.25 + 0.4 * adjusted_percent + tension_percent) * 0.5;
-    let spinner_rotation_rad = rotation_turns * std::f32::consts::TAU;
-    let comp_scale = adjusted_percent.min(1.0);
-    let rotation = if refreshing {
-        0.0
+    let progress = if threshold > 0.0 {
+        disp_px / threshold
     } else {
-        spinner_rotation_rad
+        0.0
     };
-    let alpha_target = if refreshing || distance_fraction >= 1.0 {
+    let adjusted_percent = (progress.min(1.0) - 0.4).max(0.0) * 5.0 / 3.0;
+    let glyph_overshoot = (progress - 1.0).max(0.0);
+    let glyph_linear = glyph_overshoot.min(2.0);
+    let glyph_tension = glyph_linear - glyph_linear.powi(2) / 4.0;
+    let rotation_turns = (-0.25 + 0.4 * adjusted_percent + glyph_tension) * 0.5;
+    let alpha_target = if refreshing || progress >= 1.0 {
         1.0
     } else {
         0.3
     };
-    let alpha = if refreshing || distance_fraction >= 1.0 {
+    let alpha = if refreshing || progress >= 1.0 {
         1.0
     } else {
         animate_f32_from(state.key("alpha"), 0.3, alpha_target, theme().motion.color)
     };
+    let indicator_y = Px(progress * Dp(80.0).to_px().0 - Dp(40.0).to_px().0).to_dp();
 
     let glyph: View = if refreshing {
         CircularProgressIndicator(
@@ -197,11 +198,8 @@ pub fn PullToRefresh(
         )
     } else {
         let arrow_color = config.indicator_color.with_alpha_f32(alpha);
-        let sweep_frac = (0.75 * comp_scale).clamp(0.0, 0.75);
-        Box(Modifier::new()
-            .size(Dp(24.0), Dp(24.0))
-            .rotate(rotation)
-            .painter(move |scene: &mut Scene, rect: Rect, _alpha: f32| {
+        Box(Modifier::new().size(Dp(16.0), Dp(16.0)).painter(
+            move |scene: &mut Scene, rect: Rect, _alpha: f32| {
                 let stroke_px = Dp(2.5).to_px().0;
                 let cx = rect.x + rect.w * 0.5;
                 let cy = rect.y + rect.h * 0.5;
@@ -212,48 +210,61 @@ pub fn PullToRefresh(
                     w: r * 2.0,
                     h: r * 2.0,
                 };
-                let sweep = std::f32::consts::TAU * sweep_frac;
-                let start_angle = -std::f32::consts::FRAC_PI_2 - sweep * 0.5;
+                let canvas_deg = rotation_turns;
+                let start_deg = rotation_turns * 360.0 + canvas_deg;
+                let sweep_deg = adjusted_percent * 0.8 * 360.0;
                 scene.nodes.push(SceneNode::Arc {
                     rect: circle_rect,
-                    start_angle,
-                    sweep_angle: sweep,
+                    start_angle: start_deg.to_radians(),
+                    sweep_angle: sweep_deg.to_radians(),
                     stroke_width: Px(stroke_px),
                     brush: Brush::Solid(arrow_color),
-                    cap: StrokeCap::Round,
+                    cap: StrokeCap::Butt,
                 });
-                let end = start_angle + sweep;
-                let (dx, dy) = (end.cos(), end.sin());
-                let (tx, ty) = (-dy, dx);
-                let arrow_scale = 0.7 + 0.45 * comp_scale;
-                let along = Dp(5.0).to_px().0 * arrow_scale;
-                let half_w = Dp(5.0).to_px().0 * arrow_scale;
-                let tip = (cx + dx * r + tx * along, cy + dy * r + ty * along);
-                let back = (cx + dx * r - tx * along, cy + dy * r - ty * along);
-                let b1 = (back.0 + dx * half_w, back.1 + dy * half_w);
-                let b2 = (back.0 - dx * half_w, back.1 - dy * half_w);
-                let lp = |p: (f32, f32)| (Px(p.0 - rect.x).to_dp(), Px(p.1 - rect.y).to_dp());
-                let (t1, t2) = lp(tip);
-                let (a1, a2) = lp(b1);
-                let (a3, a4) = lp(b2);
-                let path = ShapePath::new()
-                    .move_to(t1, t2)
-                    .line_to(a1, a2)
-                    .line_to(a3, a4)
-                    .close();
-                scene.nodes.push(SceneNode::ShapeRect {
-                    rect,
-                    resolved: Shape::path(path).resolve(rect),
-                    brush: Brush::Solid(arrow_color),
-                });
-            }))
+                let scale = adjusted_percent.min(1.0);
+                if scale > 0.001 {
+                    let arrow_w = Dp(10.0).to_px().0 * scale;
+                    let arrow_h = Dp(5.0).to_px().0 * scale;
+                    let inset = arrow_w * 0.5;
+                    let ax = cx + r - inset;
+                    let ay = cy - stroke_px;
+                    let pts = [
+                        (ax, ay),
+                        (ax + arrow_w * 0.5, ay + arrow_h),
+                        (ax + arrow_w, ay),
+                    ];
+                    let end_deg = (rotation_turns + adjusted_percent * 0.8) * 360.0;
+                    let rot = (end_deg - stroke_px + canvas_deg).to_radians();
+                    let (sin, cos) = rot.sin_cos();
+                    let rot_pt = |(x, y): (f32, f32)| {
+                        let dx = x - cx;
+                        let dy = y - cy;
+                        (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+                    };
+                    let lp = |p: (f32, f32)| (Px(p.0 - rect.x).to_dp(), Px(p.1 - rect.y).to_dp());
+                    let a = lp(rot_pt(pts[0]));
+                    let b = lp(rot_pt(pts[1]));
+                    let c = lp(rot_pt(pts[2]));
+                    let path = ShapePath::new()
+                        .move_to(a.0, a.1)
+                        .line_to(b.0, b.1)
+                        .line_to(c.0, c.1);
+                    scene.nodes.push(SceneNode::ShapeBorder {
+                        rect,
+                        resolved: Shape::path(path).resolve(rect),
+                        brush: Brush::Solid(arrow_color),
+                        width: Px(stroke_px),
+                    });
+                }
+            },
+        ))
     };
 
     let indicator: View = if refreshing || distance_fraction > 0.01 {
         let lift = theme().elevation.level2;
         Box(Modifier::new()
             .absolute()
-            .inset(None, Some(Dp(disp_dp - 40.0)), None, None)
+            .inset(None, Some(indicator_y), None, None)
             .fill_max_width()
             .height(Dp(40.0))
             .align_items(AlignItems::CENTER)
@@ -273,7 +284,7 @@ pub fn PullToRefresh(
                     disabled: Dp::ZERO,
                 })
                 .content_alignment(Alignment::Center))
-            .child(Box(Modifier::new().alpha(alpha)).child(glyph)),
+            .child(glyph),
         )
     } else {
         Box(Modifier::new())

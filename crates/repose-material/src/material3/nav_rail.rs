@@ -71,46 +71,37 @@ static NAVRAIL_COUNTER: AtomicU64 = AtomicU64::new(0);
 ///
 /// Typically placed on the left side of the screen. Contains navigation items
 /// (icon + label) with animated selection indicator.
-fn rail_top_children(
-    header: Option<View>,
-    fab: Option<View>,
-    horizontal: Dp,
-    centered: bool,
-) -> Vec<View> {
-    let mut children: Vec<View> = Vec::new();
-    let has_header = header.is_some();
-    let has_fab = fab.is_some();
-    let align = |m: Modifier| {
-        if centered {
-            m.align_self(AlignSelf::CENTER)
-        } else {
-            m
+fn rail_insets(config: &NavigationRailConfig) -> (Dp, Dp, Dp, Dp) {
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+    let insets = config.window_insets.unwrap_or_else(|| {
+        let current = locals::window_insets();
+        locals::WindowInsets {
+            top: current.top,
+            bottom: current.bottom,
+            left: if rtl { 0.0 } else { current.left },
+            right: if rtl { current.right } else { 0.0 },
+            ime_bottom: 0.0,
+            corner_radius: 0.0,
         }
-    };
+    });
+    (
+        Px(insets.left).to_dp(),
+        Px(insets.right).to_dp(),
+        Px(insets.top).to_dp(),
+        Px(insets.bottom).to_dp(),
+    )
+}
+
+fn rail_top_children(header: Option<View>, fab: Option<View>) -> Vec<View> {
+    let mut children: Vec<View> = Vec::new();
     if let Some(h) = header {
-        children.push(
-            Box(align(Modifier::new().padding_values(PaddingValues {
-                left: horizontal,
-                right: horizontal,
-                top: Dp(12.0),
-                bottom: Dp(12.0),
-            })))
-            .child(h),
-        );
+        children.push(h);
     }
     if let Some(f) = fab {
-        children.push(
-            Box(align(Modifier::new().padding_values(PaddingValues {
-                left: horizontal,
-                right: horizontal,
-                top: Dp(8.0),
-                bottom: Dp(8.0),
-            })))
-            .child(f),
-        );
+        children.push(f);
     }
-    if has_header || has_fab {
-        children.push(Box(Modifier::new().fill_max_width().height(Dp(8.0))));
+    if !children.is_empty() {
+        children.push(Box(Modifier::new().fill_max_width().height(Dp(40.0))));
     }
     children
 }
@@ -297,19 +288,9 @@ pub fn NavigationRail(
         item_views.push(Column(item_m).with_children(content_children));
     }
 
-    let insets = config.window_insets.unwrap_or_else(|| {
-        let current = locals::window_insets();
-        locals::WindowInsets {
-            top: current.top,
-            bottom: 0.0,
-            left: current.left,
-            right: 0.0,
-            ime_bottom: 0.0,
-            corner_radius: 0.0,
-        }
-    });
-    let top_pad = Dp(4.0) + Px(insets.top).to_dp();
-    let left_pad = Px(insets.left).to_dp();
+    let (left_inset, right_inset, top_inset, bottom_inset) = rail_insets(&config);
+    let top_pad = Dp(4.0) + top_inset;
+    let bottom_pad = Dp(4.0) + bottom_inset;
 
     let mut children: Vec<View> = Vec::new();
     let has_top = header.is_some() || fab.is_some();
@@ -328,10 +309,10 @@ pub fn NavigationRail(
         Column(
             Modifier::new()
                 .padding_values(PaddingValues {
-                    left: left_pad,
+                    left: left_inset,
                     top: top_pad,
-                    bottom: Dp(4.0),
-                    right: Dp::ZERO,
+                    bottom: bottom_pad,
+                    right: right_inset,
                 })
                 .min_width(config.width)
                 .fill_max_height()
@@ -360,8 +341,9 @@ fn wide_expanded_rail(
     let id = remember(|| NAVRAIL_COUNTER.fetch_add(1, Ordering::Relaxed));
     let default_effects = th.motion.default_effects;
     let width = Dp(config.width.0.clamp(220.0, 360.0));
-
-    let top_children = rail_top_children(header, fab, Dp(16.0), false);
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+    let (left_inset, right_inset, top_inset, bottom_inset) = rail_insets(&config);
+    let top_children = rail_top_children(header, fab);
 
     let mut item_views: Vec<View> = Vec::new();
     for (i, item) in items.into_iter().enumerate() {
@@ -393,25 +375,12 @@ fn wide_expanded_rail(
         }
         let mut item_m = Modifier::new()
             .fill_max_width()
-            .min_height(Dp(56.0))
-            .clip_rounded(Dp(28.0))
+            .height(Dp(56.0))
             .semantics(sem);
         item_m =
-            super::util::apply_m3_clickable(item_m, &wr_source, fg_icon, is_enabled, move || cb());
-        let row_children: View = Row(Modifier::new()
-            .fill_max_width()
-            .align_items(AlignItems::CENTER)
-            .padding_values(PaddingValues {
-                left: Dp(20.0),
-                right: Dp(20.0),
-                top: Dp::ZERO,
-                bottom: Dp::ZERO,
-            }))
-        .child((
-            Box(Modifier::new()
-                .size(Dp(56.0), Dp(56.0))
-                .content_alignment(Alignment::Center))
-            .child(tint_content(item.icon, fg_icon)),
+            apply_m3_clickable_without_indication(item_m, &wr_source, is_enabled, move || cb());
+        let pill_children: Vec<View> = vec![
+            tint_content(item.icon, fg_icon),
             Box(Modifier::new().width(Dp(8.0))),
             label
                 .map(|l| {
@@ -430,58 +399,65 @@ fn wide_expanded_rail(
                     .child(b)
                 })
                 .unwrap_or(Box(Modifier::new())),
-        ));
-        item_views.push(
-            Box(item_m).child((
-                Box(Modifier::new()
-                    .absolute()
-                    .inset(
-                        Some(Dp::ZERO),
-                        Some(Dp::ZERO),
-                        Some(Dp::ZERO),
-                        Some(Dp::ZERO),
-                    )
-                    .fill_max_size()
-                    .background(bg)
-                    .clip_rounded(Dp(28.0))),
-                row_children,
-            )),
-        );
+        ];
+        let pill = Row(Modifier::new()
+            .height(Dp(56.0))
+            .clip_rounded(Dp(28.0))
+            .background(bg)
+            .interaction_source(&wr_source)
+            .indication(ripple(RippleConfig {
+                color: Some(config.content_color),
+                bounded: true,
+                ..Default::default()
+            }))
+            .align_items(AlignItems::CENTER)
+            .padding_values(PaddingValues {
+                left: Dp(16.0),
+                right: Dp(16.0),
+                top: Dp::ZERO,
+                bottom: Dp::ZERO,
+            }))
+        .with_children(pill_children);
+        let row = Row(Modifier::new()
+            .fill_max_width()
+            .height(Dp(56.0))
+            .align_items(AlignItems::CENTER)
+            .padding_values(PaddingValues {
+                left: if rtl { Dp::ZERO } else { Dp(20.0) },
+                right: if rtl { Dp(20.0) } else { Dp::ZERO },
+                top: Dp::ZERO,
+                bottom: Dp::ZERO,
+            }))
+        .child(pill);
+        item_views.push(Box(item_m).child(row));
     }
 
-    Column(
-        Modifier::new()
-            .padding_values(PaddingValues {
-                top: Dp(4.0),
-                ..PaddingValues::default()
-            })
-            .width(width)
-            .fill_max_height()
-            .background(config.container_color)
-            .align_items(AlignItems::START)
-            .semantics(
-                Semantics::new(Role::Container)
-                    .with_selectable_group()
-                    .with_pane_title(l10n::get(MaterialString::WideNavigationRailPaneTitle)),
-            )
-            .then(config.modifier),
-    )
-    .child((
-        Column(Modifier::new()).with_children(top_children),
-        Box(Modifier::new().flex_grow(1.0)).child(
-            Column(
-                Modifier::new()
-                    .fill_max_width()
-                    .gap(config.item_spacing)
-                    .padding_values(PaddingValues {
-                        left: Dp(12.0),
-                        right: Dp(12.0),
-                        ..PaddingValues::default()
-                    }),
-            )
-            .with_children(item_views),
-        ),
-    ))
+    with_content_color(config.content_color, move || {
+        Column(
+            Modifier::new()
+                .padding_values(PaddingValues {
+                    left: left_inset,
+                    right: right_inset,
+                    top: Dp(44.0) + top_inset,
+                    bottom: bottom_inset,
+                })
+                .width(width)
+                .fill_max_height()
+                .background(config.container_color)
+                .align_items(AlignItems::START)
+                .semantics(
+                    Semantics::new(Role::Container)
+                        .with_selectable_group()
+                        .with_traversal_group(),
+                )
+                .then(config.modifier),
+        )
+        .child((
+            Column(Modifier::new()).with_children(top_children),
+            Box(Modifier::new().flex_grow(1.0))
+                .child(Column(Modifier::new().fill_max_width()).with_children(item_views)),
+        ))
+    })
 }
 
 pub fn WideNavigationRail(
@@ -562,13 +538,50 @@ pub fn ModalWideNavigationRail(
     if expanded_config.width < NavigationRailDefaults::EXPANDED_MIN_WIDTH {
         expanded_config.width = NavigationRailDefaults::EXPANDED_MIN_WIDTH;
     }
-    let panel = wide_expanded_rail(selected_index, items, header, fab, expanded_config);
+    let panel = Box(Modifier::new().fill_max_height().semantics(
+        Semantics::new(Role::Container)
+            .with_pane_title(l10n::get(MaterialString::WideNavigationRailPaneTitle)),
+    ))
+    .child(wide_expanded_rail(
+        selected_index,
+        items,
+        header,
+        fab,
+        expanded_config,
+    ));
     let collapse_state = state.clone();
-    let scrim = Box(Modifier::new()
+    let scrim_source = remember(MutableInteractionSource::new);
+    let mut scrim_m = Modifier::new()
         .fill_max_size()
         .background(theme().scrim.with_alpha(82))
-        .semantics(Semantics::new(Role::Button).with_label(l10n::get(MaterialString::CloseRail)))
-        .clickable()
-        .on_click(move || collapse_state.collapse()));
-    repose_ui::ZStack(Modifier::new().fill_max_size().then(config.modifier)).child((scrim, panel))
+        .semantics(Semantics::new(Role::Button).with_label(l10n::get(MaterialString::CloseRail)));
+    scrim_m = apply_m3_clickable_without_indication(scrim_m, &scrim_source, true, {
+        let collapse_state = collapse_state.clone();
+        move || collapse_state.collapse()
+    });
+    let scrim = Box(scrim_m);
+    let key_state = state.clone();
+    repose_ui::ZStack(
+        Modifier::new()
+            .fill_max_size()
+            .on_key_event(move |ev| {
+                let action = repose_core::shortcuts::resolve_action(
+                    repose_core::shortcuts::KeyChord::new(ev.key.clone(), ev.modifiers),
+                );
+                let is_back = ev.key == Key::Escape
+                    || matches!(action, Some(repose_core::shortcuts::Action::Back));
+                if is_back
+                    && ev.event_type == KeyEventType::Down
+                    && !ev.is_repeat
+                    && key_state.is_expanded()
+                {
+                    key_state.collapse();
+                    true
+                } else {
+                    false
+                }
+            })
+            .then(config.modifier),
+    )
+    .child((scrim, panel))
 }
