@@ -10329,6 +10329,7 @@ impl WgpuSceneRenderer {
                 () => {{
                     flush_image_runs!();
                     flush_primitives!();
+                    current_prim = None;
                 }};
             }
             let mut pending_layer_composite: Option<Cmd> = None;
@@ -11950,36 +11951,6 @@ impl WgpuSceneRenderer {
                             None => {}
                             _ => {}
                         }
-                    }
-                    SceneNode::Shadow {
-                        rect,
-                        radius,
-                        elevation: _,
-                        color,
-                    } => {
-                        let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                        if !visible(affine_aabb(current_transform, rect), clip) {
-                            continue;
-                        }
-                        flush_if_prim_changed!("rect", &self.rects);
-                        let (ndc, fwd_mat) = rect_to_instance_ndc(
-                            *rect,
-                            current_transform,
-                            current_target_size.0,
-                            current_target_size.1,
-                        );
-                        let (_brush_type, color0, _color1, _grad_p0, _grad_p1) =
-                            brush_to_instance_fields(&Brush::Solid(*color));
-                        batch.rects.push(RectInstance {
-                            xywh: ndc,
-                            radii: radius.map(|r| r.0),
-                            color0,
-                            color1: [0.0; 4],
-                            fwd_mat,
-                            grad: [0.0; 4],
-                            bits: 0,
-                            _pad: [0.0; 3],
-                        });
                     }
                     SceneNode::PushTransform { transform } => {
                         flush_batch!(); // flush before transform change
