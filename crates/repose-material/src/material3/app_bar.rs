@@ -16,9 +16,13 @@ pub struct TopAppBarColors {
     pub container_color: Color,
     pub scrolled_container_color: Color,
     pub navigation_icon_content_color: Color,
+    pub scrolled_navigation_icon_content_color: Color,
     pub title_content_color: Color,
+    pub scrolled_title_content_color: Color,
     pub subtitle_content_color: Color,
+    pub scrolled_subtitle_content_color: Color,
     pub action_icon_content_color: Color,
+    pub scrolled_action_icon_content_color: Color,
 }
 
 impl TopAppBarColors {
@@ -29,6 +33,46 @@ impl TopAppBarColors {
             Easing::FastOutLinearIn.interpolate(scroll_fraction.clamp(0.0, 1.0)),
         )
     }
+
+    fn content_color(&self, plain: Color, scrolled: Color, scroll_fraction: f32) -> Color {
+        lerp_color(
+            plain,
+            scrolled,
+            Easing::FastOutLinearIn.interpolate(scroll_fraction.clamp(0.0, 1.0)),
+        )
+    }
+
+    pub fn navigation_icon(&self, scroll_fraction: f32) -> Color {
+        self.content_color(
+            self.navigation_icon_content_color,
+            self.scrolled_navigation_icon_content_color,
+            scroll_fraction,
+        )
+    }
+
+    pub fn title(&self, scroll_fraction: f32) -> Color {
+        self.content_color(
+            self.title_content_color,
+            self.scrolled_title_content_color,
+            scroll_fraction,
+        )
+    }
+
+    pub fn subtitle(&self, scroll_fraction: f32) -> Color {
+        self.content_color(
+            self.subtitle_content_color,
+            self.scrolled_subtitle_content_color,
+            scroll_fraction,
+        )
+    }
+
+    pub fn action_icon(&self, scroll_fraction: f32) -> Color {
+        self.content_color(
+            self.action_icon_content_color,
+            self.scrolled_action_icon_content_color,
+            scroll_fraction,
+        )
+    }
 }
 
 impl Default for TopAppBarColors {
@@ -37,9 +81,14 @@ impl Default for TopAppBarColors {
             container_color: TopAppBarDefaults::container_color(),
             scrolled_container_color: TopAppBarDefaults::scrolled_container_color(),
             navigation_icon_content_color: TopAppBarDefaults::navigation_icon_content_color(),
+            scrolled_navigation_icon_content_color:
+                TopAppBarDefaults::navigation_icon_content_color(),
             title_content_color: TopAppBarDefaults::title_content_color(),
+            scrolled_title_content_color: TopAppBarDefaults::title_content_color(),
             subtitle_content_color: TopAppBarDefaults::subtitle_content_color(),
+            scrolled_subtitle_content_color: TopAppBarDefaults::subtitle_content_color(),
             action_icon_content_color: TopAppBarDefaults::action_icon_content_color(),
+            scrolled_action_icon_content_color: TopAppBarDefaults::action_icon_content_color(),
         }
     }
 }
@@ -477,7 +526,7 @@ fn top_app_bar_layout(
         .semantics(Semantics::new(Role::Container));
 
     let nav = navigation_icon
-        .map(|icon| tint_content(icon, colors.navigation_icon_content_color))
+        .map(|icon| tint_content(icon, colors.navigation_icon(scroll_fraction)))
         .unwrap_or(Box(Modifier::new().width(Dp(8.0))));
 
     let actions_row = Row(Modifier::new()
@@ -486,7 +535,7 @@ fn top_app_bar_layout(
     .child(
         actions
             .into_iter()
-            .map(|a| tint_content(a.clone(), colors.action_icon_content_color))
+            .map(|a| tint_content(a.clone(), colors.action_icon(scroll_fraction)))
             .collect::<Vec<_>>(),
     );
 
@@ -502,12 +551,12 @@ fn top_app_bar_layout(
     let title_column = Column(title_width.clone().content_alignment(Alignment::Center)).child({
         let mut children = vec![title_slot(repose_ui::tint_content(
             title,
-            colors.title_content_color,
+            colors.title(scroll_fraction),
         ))];
         if let Some(subtitle) = subtitle {
             children.push(title_slot(repose_ui::tint_content(
                 subtitle,
-                colors.subtitle_content_color,
+                colors.subtitle(scroll_fraction),
             )));
         }
         children
@@ -684,7 +733,7 @@ fn flexible_app_bar(
         .semantics(Semantics::new(Role::Container));
 
     let nav = navigation_icon
-        .map(|icon| tint_content(icon, colors.navigation_icon_content_color))
+        .map(|icon| tint_content(icon, colors.navigation_icon(scroll_fraction)))
         .unwrap_or(Box(Modifier::new().width(Dp(8.0))));
     let actions_row = Row(Modifier::new()
         .align_items(AlignItems::CENTER)
@@ -692,7 +741,7 @@ fn flexible_app_bar(
     .child(
         actions
             .into_iter()
-            .map(|a| tint_content(a, colors.action_icon_content_color))
+            .map(|a| tint_content(a, colors.action_icon(scroll_fraction)))
             .collect::<Vec<_>>(),
     );
     let content_padding = PaddingValues {
@@ -726,7 +775,7 @@ fn flexible_app_bar(
                 .size(Sp(
                     expanded_title.0 + (collapsed_title.0 - expanded_title.0) * fraction
                 ))
-                .color(colors.title_content_color),
+                .color(colors.title(scroll_fraction)),
         ),
     );
 
@@ -750,7 +799,7 @@ fn flexible_app_bar(
             Box(Modifier::new().alpha(collapsed_alpha)).child(
                 Text(title)
                     .size(collapsed_title)
-                    .color(colors.title_content_color),
+                    .color(colors.title(scroll_fraction)),
             ),
         ),
         actions_row,

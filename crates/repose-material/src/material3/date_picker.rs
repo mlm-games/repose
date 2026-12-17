@@ -1352,6 +1352,10 @@ pub struct DateRangePickerConfig {
     pub colors: DatePickerColors,
     pub confirm_label: String,
     pub dismiss_label: String,
+    /// Optional date selectability rules (Compose `selectableDates`).
+    pub selectable_dates: Option<Rc<dyn SelectableDates>>,
+    /// Optional selectable year window (Compose `yearRange`).
+    pub year_range: Option<(i32, i32)>,
 }
 
 impl Default for DateRangePickerConfig {
@@ -1361,6 +1365,8 @@ impl Default for DateRangePickerConfig {
             colors: DatePickerColors::default(),
             confirm_label: DatePickerDefaults::CONFIRM_LABEL.to_string(),
             dismiss_label: DatePickerDefaults::DISMISS_LABEL.to_string(),
+            selectable_dates: None,
+            year_range: None,
         }
     }
 }
@@ -1413,8 +1419,11 @@ pub fn DateRangePicker(
             s.month.set_neq(next_m);
         }
     };
-    let prev_enabled = !(year == YEAR_RANGE_FIRST && month == 1);
-    let next_enabled = !(year == YEAR_RANGE_LAST && month == 12);
+    let (range_start, range_end) = config
+        .year_range
+        .unwrap_or((YEAR_RANGE_FIRST, YEAR_RANGE_LAST));
+    let prev_enabled = !(year <= range_start && month == 1);
+    let next_enabled = !(year >= range_end && month == 12);
 
     let fmt = |d: CalendarDate| format!("{:04}-{:02}-{:02}", d.0, d.1, d.2);
     let value = match (lo, hi) {
@@ -1550,7 +1559,14 @@ pub fn DateRangePicker(
                             };
                             let is_today = today == date;
                             let s = state.clone();
-                            let day_color = if is_endpoint {
+                            let is_selectable =
+                                config.selectable_dates.as_ref().is_none_or(|rules| {
+                                    rules.is_selectable_date(year, month, day_num as u32)
+                                }) && year >= range_start
+                                    && year <= range_end;
+                            let day_color = if !is_selectable {
+                                config.colors.day_color.with_alpha_f32(0.38)
+                            } else if is_endpoint {
                                 config.colors.selected_day_color
                             } else if in_range {
                                 range_fg
@@ -1584,17 +1600,20 @@ pub fn DateRangePicker(
                                     ..Default::default()
                                 }))
                                 .align_items(AlignItems::CENTER)
-                                .justify_content(JustifyContent::CENTER)
-                                .clickable()
-                                .on_click(move || s.select(date))
-                                .semantics(Semantics {
-                                    role: Role::Button,
-                                    label: Some(day_num.to_string()),
-                                    enabled: true,
-                                    selected: Some(is_endpoint || in_range),
-                                    value: Some(fmt(date)),
-                                    ..Default::default()
-                                });
+                                .justify_content(JustifyContent::CENTER);
+                            inner_mod = super::util::apply_enabled_click(
+                                inner_mod,
+                                is_selectable,
+                                move || s.select(date),
+                            );
+                            inner_mod = inner_mod.semantics(Semantics {
+                                role: Role::Button,
+                                label: Some(day_num.to_string()),
+                                enabled: is_selectable,
+                                selected: Some(is_endpoint || in_range),
+                                value: Some(fmt(date)),
+                                ..Default::default()
+                            });
                             if is_today && !is_endpoint {
                                 inner_mod = inner_mod.border(
                                     DatePickerDefaults::TODAY_BORDER_WIDTH,

@@ -29,6 +29,10 @@ pub struct DropdownMenuConfig {
     pub container_color: Color,
     pub item_text_color: Color,
     pub disabled_item_text_color: Color,
+    pub leading_icon_color: Color,
+    pub trailing_icon_color: Color,
+    pub disabled_leading_icon_color: Color,
+    pub disabled_trailing_icon_color: Color,
     pub divider_color: Color,
     pub min_width: Dp,
     pub item_height: Dp,
@@ -51,6 +55,10 @@ impl Default for DropdownMenuConfig {
             container_color: DropdownMenuDefaults::container_color(),
             item_text_color: DropdownMenuDefaults::item_text_color(),
             disabled_item_text_color: DropdownMenuDefaults::disabled_item_text_color(),
+            leading_icon_color: DropdownMenuDefaults::leading_icon_color(),
+            trailing_icon_color: DropdownMenuDefaults::trailing_icon_color(),
+            disabled_leading_icon_color: DropdownMenuDefaults::disabled_leading_icon_color(),
+            disabled_trailing_icon_color: DropdownMenuDefaults::disabled_trailing_icon_color(),
             divider_color: DropdownMenuDefaults::divider_color(),
             min_width: DropdownMenuDefaults::MIN_WIDTH,
             item_height: DropdownMenuDefaults::ITEM_HEIGHT,
@@ -606,6 +614,14 @@ pub(crate) fn render_dropdown_item(
     } else {
         config.disabled_item_text_color
     };
+    let (leading_icon_color, trailing_icon_color) = if item.enabled {
+        (config.leading_icon_color, config.trailing_icon_color)
+    } else {
+        (
+            config.disabled_leading_icon_color,
+            config.disabled_trailing_icon_color,
+        )
+    };
     let on_click = item.on_click.clone();
     let state = state.clone();
     let item_source: Rc<MutableInteractionSource> = remember(MutableInteractionSource::new);
@@ -653,7 +669,7 @@ pub(crate) fn render_dropdown_item(
     ) {
         (None, Some(selected_icon)) => {
             let slot = Box(Modifier::new().min_width(Dp(24.0))).child(
-                super::util::icon_content_with_color(text_color, selected_icon),
+                super::util::icon_content_with_color(leading_icon_color, selected_icon),
             );
             row_children.push(AnimatedVisibility(
                 item.selected,
@@ -681,17 +697,15 @@ pub(crate) fn render_dropdown_item(
             } else {
                 leading.unwrap_or_else(|| Box(Modifier::new()))
             };
-            row_children.push(
-                Box(Modifier::new().min_width(Dp(24.0)))
-                    .child(super::util::icon_content_with_color(text_color, icon)),
-            );
+            row_children.push(Box(Modifier::new().min_width(Dp(24.0))).child(
+                super::util::icon_content_with_color(leading_icon_color, icon),
+            ));
             row_children.push(Box(Modifier::new().width(DDM_ITEM_H_PAD)));
         }
         (Some(icon), None) => {
-            row_children.push(
-                Box(Modifier::new().min_width(Dp(24.0)))
-                    .child(super::util::icon_content_with_color(text_color, icon)),
-            );
+            row_children.push(Box(Modifier::new().min_width(Dp(24.0))).child(
+                super::util::icon_content_with_color(leading_icon_color, icon),
+            ));
             row_children.push(Box(Modifier::new().width(DDM_ITEM_H_PAD)));
         }
         (None, None) => {}
@@ -707,10 +721,9 @@ pub(crate) fn render_dropdown_item(
     );
     if let Some(icon) = item.trailing_icon.clone() {
         row_children.push(Box(Modifier::new().width(DDM_ITEM_H_PAD)));
-        row_children.push(
-            Box(Modifier::new().min_width(Dp(24.0)))
-                .child(super::util::icon_content_with_color(text_color, icon)),
-        );
+        row_children.push(Box(Modifier::new().min_width(Dp(24.0))).child(
+            super::util::icon_content_with_color(trailing_icon_color, icon),
+        ));
     }
     Row(modifier.semantics(Semantics {
         role: Role::Button,

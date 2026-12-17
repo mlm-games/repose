@@ -492,6 +492,17 @@ pub fn Dialog(
     dialog_impl(state, modifier, properties, content, false)
 }
 
+/// Compose `BasicAlertDialog`: a dialog hosting arbitrary content with no
+/// Material surface of its own.
+pub fn BasicAlertDialog(
+    state: Rc<DialogState>,
+    modifier: Modifier,
+    properties: DialogProperties,
+    content: View,
+) -> View {
+    dialog_impl(state, modifier, properties, content, false)
+}
+
 fn dialog_impl(
     state: Rc<DialogState>,
     modifier: Modifier,

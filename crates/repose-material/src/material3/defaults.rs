@@ -1181,6 +1181,18 @@ impl DropdownMenuDefaults {
     pub fn disabled_item_text_color() -> Color {
         theme().on_surface.with_alpha_f32(0.38)
     }
+    pub fn leading_icon_color() -> Color {
+        theme().on_surface_variant
+    }
+    pub fn trailing_icon_color() -> Color {
+        theme().on_surface_variant
+    }
+    pub fn disabled_leading_icon_color() -> Color {
+        theme().on_surface_variant.with_alpha_f32(0.38)
+    }
+    pub fn disabled_trailing_icon_color() -> Color {
+        theme().on_surface_variant.with_alpha_f32(0.38)
+    }
     pub fn divider_color() -> Color {
         theme().outline_variant
     }
