@@ -882,6 +882,54 @@ impl Default for FloatingToolbarConfig {
 /// in beside it; expanded, leading and trailing slots flank the content.
 /// A collapsed toolbar never disappears entirely (Compose keeps the content
 /// visible), and only the trailing slot is hidden.
+/// Scroll/offset state of a floating toolbar (Compose `FloatingToolbarState`).
+#[derive(Clone, Default)]
+pub struct FloatingToolbarState {
+    offset: Rc<Cell<f32>>,
+    content_offset: Rc<Cell<f32>>,
+    offset_limit: Rc<Cell<f32>>,
+}
+
+impl FloatingToolbarState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn offset(&self) -> f32 {
+        self.offset.get()
+    }
+
+    pub fn content_offset(&self) -> f32 {
+        self.content_offset.get()
+    }
+
+    pub fn offset_limit(&self) -> f32 {
+        self.offset_limit.get()
+    }
+
+    pub fn set_offset(&self, value: f32) {
+        self.offset.set(value);
+    }
+
+    pub fn set_content_offset(&self, value: f32) {
+        self.content_offset.set(value);
+    }
+
+    pub fn set_offset_limit(&self, value: f32) {
+        self.offset_limit.set(value);
+    }
+
+    /// Reveal fraction implied by the current offset.
+    pub fn expanded_fraction(&self) -> f32 {
+        let limit = self.offset_limit();
+        if limit.abs() <= 1e-6 {
+            1.0
+        } else {
+            (1.0 + self.offset() / limit).clamp(0.0, 1.0)
+        }
+    }
+}
+
 pub fn HorizontalFloatingToolbar(
     expanded: bool,
     fab: Option<View>,
@@ -898,7 +946,39 @@ pub fn HorizontalFloatingToolbar(
         th.motion.fast_spatial,
     )
     .clamp(0.0, 1.0);
-    let gap = Dp(4.0 * (1.0 - reveal.clamp(0.0, 1.0)));
+    horizontal_floating_toolbar(reveal, fab, config, leading, content, trailing)
+}
+
+/// [`HorizontalFloatingToolbar`] whose reveal follows a hoisted
+/// [`FloatingToolbarState`] instead of a boolean.
+pub fn HorizontalFloatingToolbarWithState(
+    state: Rc<FloatingToolbarState>,
+    fab: Option<View>,
+    config: FloatingToolbarConfig,
+    leading: Option<View>,
+    content: View,
+    trailing: Option<View>,
+) -> View {
+    horizontal_floating_toolbar(
+        state.expanded_fraction(),
+        fab,
+        config,
+        leading,
+        content,
+        trailing,
+    )
+}
+
+fn horizontal_floating_toolbar(
+    reveal: f32,
+    fab: Option<View>,
+    config: FloatingToolbarConfig,
+    leading: Option<View>,
+    content: View,
+    trailing: Option<View>,
+) -> View {
+    let reveal = reveal.clamp(0.0, 1.0);
+    let gap = Dp(4.0 * (1.0 - reveal));
     let lead_alpha = reveal.clamp(0.0, 1.0);
     let trailing_alpha = reveal.clamp(0.0, 1.0);
     let fab_w = fab

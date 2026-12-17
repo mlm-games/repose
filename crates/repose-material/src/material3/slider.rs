@@ -294,6 +294,83 @@ pub fn Slider(
     slider_impl(value, range, step, on_change, config, false)
 }
 
+/// Hoisted value state for [`SliderFromState`] (Compose `SliderState`).
+pub struct SliderState {
+    value: Signal<f32>,
+    /// Number of discrete values between the range endpoints; 0 is continuous.
+    pub steps: usize,
+    pub value_range: (f32, f32),
+    on_value_change_finished: Option<Rc<dyn Fn()>>,
+    is_dragging: Cell<bool>,
+}
+
+impl SliderState {
+    pub fn new(value: f32, steps: usize, value_range: (f32, f32)) -> Self {
+        Self {
+            value: signal(value),
+            steps,
+            value_range,
+            on_value_change_finished: None,
+            is_dragging: Cell::new(false),
+        }
+    }
+
+    pub fn with_on_value_change_finished(mut self, f: Rc<dyn Fn()>) -> Self {
+        self.on_value_change_finished = Some(f);
+        self
+    }
+
+    pub fn value(&self) -> f32 {
+        self.value.get()
+    }
+
+    pub fn set_value(&self, value: f32) {
+        self.value.set(value);
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.is_dragging.get()
+    }
+
+    fn step_size(&self) -> Option<f32> {
+        if self.steps == 0 {
+            None
+        } else {
+            Some((self.value_range.1 - self.value_range.0) / (self.steps as f32 + 1.0))
+        }
+    }
+}
+
+/// [`Slider`] driven by a hoisted [`SliderState`] (Compose `Slider(state)`).
+pub fn SliderFromState(state: Rc<SliderState>, config: SliderConfig) -> View {
+    let state_for_change = state.clone();
+    let state_for_finish = state.clone();
+    let finished = state.on_value_change_finished.clone();
+    let mut config = config;
+    let existing_finished = config.on_value_change_finished.take();
+    config.on_value_change_finished = Some(Rc::new(move || {
+        state_for_finish.is_dragging.set(false);
+        if let Some(f) = &finished {
+            f();
+        }
+        if let Some(f) = &existing_finished {
+            f();
+        }
+    }));
+    let slider = slider_impl(
+        state.value(),
+        state.value_range,
+        state.step_size(),
+        move |v| {
+            state_for_change.is_dragging.set(true);
+            state_for_change.set_value(v);
+        },
+        config,
+        false,
+    );
+    slider
+}
+
 fn slider_impl(
     value: f32,
     range: (f32, f32),

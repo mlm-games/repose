@@ -488,6 +488,11 @@ pub struct OutlinedTextFieldConfig {
     pub suffix: Option<String>,
     /// Called when the user presses Enter on a single-line field.
     pub on_submit: Option<Rc<dyn Fn(String)>>,
+    /// Software keyboard options (Compose `keyboardOptions`): keyboard type,
+    /// capitalization, IME action, auto-correct and spellcheck hints.
+    pub keyboard_options: KeyboardOptions,
+    /// Per-IME-action callbacks (Compose `keyboardActions`).
+    pub keyboard_actions: Option<KeyboardActions>,
     /// Colors for all text field UI elements.
     pub colors: Option<TextFieldColors>,
     /// Optional external focus tracker. When `None`, an internal focus tracker
@@ -522,6 +527,8 @@ impl Default for OutlinedTextFieldConfig {
             prefix: None,
             suffix: None,
             on_submit: None,
+            keyboard_options: KeyboardOptions::DEFAULT,
+            keyboard_actions: None,
             colors: None,
             focus_tracker: None,
             center_placeholder_when_empty: false,
@@ -603,6 +610,12 @@ pub fn OutlinedTextField(
                     let f = f.clone();
                     Rc::new(move |s| f(s)) as Rc<dyn Fn(String)>
                 }),
+                keyboard_type: config.keyboard_options.keyboard_type,
+                capitalization: config.keyboard_options.capitalization,
+                ime_action: config.keyboard_options.ime_action,
+                auto_correct_enabled: config.keyboard_options.auto_correct_enabled,
+                spellcheck_enabled: config.keyboard_options.spellcheck_enabled,
+                keyboard_actions: config.keyboard_actions.clone(),
                 focus_tracker: Some(focus_tracker),
                 value: value.clone(),
                 center_hint_when_empty: config.center_placeholder_when_empty,
@@ -721,6 +734,7 @@ pub fn OutlinedTextFieldState(
             ),
             on_change: Some(Rc::new(on_value_change)),
             on_submit: config.on_submit.clone(),
+            keyboard_options: config.keyboard_options,
             focus_tracker: Some(focus_tracker),
             enabled: config.enabled,
             read_only: config.read_only,
@@ -1105,6 +1119,10 @@ pub struct TextFieldConfig {
     /// Static text suffix inside the field, after the input.
     pub suffix: Option<String>,
     pub on_submit: Option<Rc<dyn Fn(String)>>,
+    /// Software keyboard options (Compose `keyboardOptions`).
+    pub keyboard_options: KeyboardOptions,
+    /// Per-IME-action callbacks (Compose `keyboardActions`).
+    pub keyboard_actions: Option<KeyboardActions>,
     pub colors: Option<TextFieldColors>,
     pub center_placeholder_when_empty: bool,
 }
@@ -1129,6 +1147,8 @@ impl Default for TextFieldConfig {
             prefix: None,
             suffix: None,
             on_submit: None,
+            keyboard_options: KeyboardOptions::DEFAULT,
+            keyboard_actions: None,
             colors: None,
             center_placeholder_when_empty: false,
         }
@@ -1351,6 +1371,12 @@ pub fn TextField(
                     let f = f.clone();
                     Rc::new(move |s| f(s)) as Rc<dyn Fn(String)>
                 }),
+                keyboard_type: config.keyboard_options.keyboard_type,
+                capitalization: config.keyboard_options.capitalization,
+                ime_action: config.keyboard_options.ime_action,
+                auto_correct_enabled: config.keyboard_options.auto_correct_enabled,
+                spellcheck_enabled: config.keyboard_options.spellcheck_enabled,
+                keyboard_actions: config.keyboard_actions.clone(),
                 focus_tracker: Some(focus_tracker),
                 value: value.clone(),
                 center_hint_when_empty: config.center_placeholder_when_empty,
