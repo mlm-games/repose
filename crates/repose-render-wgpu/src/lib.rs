@@ -12495,7 +12495,6 @@ impl WgpuSceneRenderer {
                             || !layer_rect.h.is_finite()
                             || layer_rect.w > max_dimension
                             || layer_rect.h > max_dimension
-                            || !visible(layer_rect, top_clip)
                         {
                             continue;
                         }
