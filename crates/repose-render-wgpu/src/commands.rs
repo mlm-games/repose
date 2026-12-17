@@ -124,11 +124,11 @@ pub fn apply_render_commands(
                 w,
                 h,
             } => {
-                let result = match texture.0.downcast::<crate::ExternalTexturePayload>() {
-                    Ok(payload) => {
+                let result = match texture.0.downcast_ref::<crate::ExternalTexturePayload>() {
+                    Some(payload) => {
                         renderer.set_image_external_texture(handle, payload.texture.clone(), w, h)
                     }
-                    Err(_) => Err(anyhow::anyhow!("external texture payload type mismatch")),
+                    None => Err(anyhow::anyhow!("external texture payload type mismatch")),
                 };
                 ("SetImageExternalTexture", handle, result)
             }
