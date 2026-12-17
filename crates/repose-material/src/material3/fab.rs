@@ -225,19 +225,34 @@ fn extended_fab_impl(
         })
         .state_elevation(elev)
         .clip_rounded(config.shape_radius)
-        .padding_values(PaddingValues {
-            left: if expanded {
-                if has_icon {
-                    pad_start_icon
-                } else {
-                    pad_start_no_icon
+        .padding_values({
+            let (start, end) = if expanded {
+                (
+                    if has_icon {
+                        pad_start_icon
+                    } else {
+                        pad_start_no_icon
+                    },
+                    pad_end,
+                )
+            } else {
+                (Dp::ZERO, Dp::ZERO)
+            };
+            if locals::text_direction() == locals::TextDirection::Rtl {
+                PaddingValues {
+                    left: end,
+                    right: start,
+                    top: Dp::ZERO,
+                    bottom: Dp::ZERO,
                 }
             } else {
-                Dp::ZERO
-            },
-            right: if expanded { pad_end } else { Dp::ZERO },
-            top: Dp::ZERO,
-            bottom: Dp::ZERO,
+                PaddingValues {
+                    left: start,
+                    right: end,
+                    top: Dp::ZERO,
+                    bottom: Dp::ZERO,
+                }
+            }
         })
         .align_items(AlignItems::CENTER);
 

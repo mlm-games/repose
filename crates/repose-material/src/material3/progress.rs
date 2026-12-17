@@ -3120,8 +3120,14 @@ pub fn LoadingIndicator(progress: Option<f32>, config: LoadingIndicatorConfig) -
             let sample = |shape: &Vec<(f32, f32)>, angle: f32| -> f32 {
                 loading_polygon_radius(shape, angle).max(0.0)
             };
-            let a = &shapes[0];
-            let b = &shapes[shapes.len() - 1];
+            // Cycle through every custom polygon, not just the first and last.
+            let cycle_index = morph_driver
+                .as_ref()
+                .map(|d| d.get().rem_euclid(28.0).floor() as usize)
+                .unwrap_or(0);
+            let idx = cycle_index % shapes.len();
+            let a = &shapes[idx];
+            let b = &shapes[(idx + 1) % shapes.len()];
             let mut pts = Vec::with_capacity(LOADING_SAMPLES);
             for i in 0..LOADING_SAMPLES {
                 let angle = i as f32 * std::f32::consts::TAU / LOADING_SAMPLES as f32;

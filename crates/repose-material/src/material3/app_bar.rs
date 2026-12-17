@@ -847,7 +847,8 @@ pub fn HorizontalFloatingToolbar(
         format!("floating-toolbar:{id}:reveal"),
         if expanded { 1.0 } else { 0.0 },
         th.motion.fast_spatial,
-    );
+    )
+    .clamp(0.0, 1.0);
     let gap = Dp(4.0 * (1.0 - reveal.clamp(0.0, 1.0)));
     let lead_alpha = reveal.clamp(0.0, 1.0);
     let trailing_alpha = reveal.clamp(0.0, 1.0);
