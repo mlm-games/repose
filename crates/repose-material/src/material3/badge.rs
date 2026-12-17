@@ -1,5 +1,8 @@
 #![allow(non_snake_case)]
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use repose_core::*;
 use repose_ui::{Box, Text, TextStyle as _, ViewExt};
 
@@ -67,6 +70,27 @@ pub fn TextBadge(label: impl Into<String>, config: BadgeConfig) -> View {
     )
 }
 
+/// Size of the enclosing navigation item in px, shared with the badges it
+/// contains (Compose's `BadgeEndRuler` / `BadgeTopRuler`).
+#[derive(Clone, Default)]
+pub struct BadgeRuler {
+    size: Rc<Cell<(f32, f32)>>,
+}
+
+impl BadgeRuler {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set(&self, width_px: f32, height_px: f32) {
+        self.size.set((width_px, height_px));
+    }
+
+    pub fn get(&self) -> (f32, f32) {
+        self.size.get()
+    }
+}
+
 /// Configuration for [`BadgedBox`].
 #[derive(Clone, Debug)]
 pub struct BadgedBoxConfig {
@@ -81,6 +105,8 @@ pub struct BadgedBoxConfig {
     pub content_offset_y: Dp,
     /// When true, use `content_offset_*` (labeled badge). When false, use `dot_offset_*`.
     pub has_content: bool,
+    /// Bounds of the enclosing navigation item, when there is one.
+    pub ruler: Option<BadgeRuler>,
 }
 
 impl Default for BadgedBoxConfig {
@@ -92,6 +118,7 @@ impl Default for BadgedBoxConfig {
             content_offset_x: BadgeDefaults::CONTENT_OFFSET_X,
             content_offset_y: BadgeDefaults::CONTENT_OFFSET_Y,
             has_content: false,
+            ruler: None,
         }
     }
 }
@@ -100,7 +127,8 @@ impl Default for BadgedBoxConfig {
 ///
 /// The badge is measured before layout (Compose's ruler-based placement), so
 /// it lands in the right spot on the first frame. Placement mirrors under RTL
-/// and clamps to the parent's end edge like Compose's BadgeEndRuler.
+/// and clamps to the enclosing item's bounds when a [`BadgeRuler`] is given,
+/// like Compose's `BadgeEndRuler` / `BadgeTopRuler`.
 pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
     let mut measurer = repose_ui::layout::LayoutEngine::new();
     let (w_px, h_px) =
@@ -114,27 +142,51 @@ pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
         (config.dot_offset_x, config.dot_offset_y)
     };
     let rtl = locals::text_direction() == locals::TextDirection::Rtl;
-    // The badge is allowed to poke past the anchor: Compose's rulers default to
-    // infinity and are only supplied by an enclosing navigation item.
-    let top = offset_y - measured_h;
     let offset_x_px = offset_x.to_px().0;
+    let offset_y_px = offset_y.to_px().0;
+    let measured_h_px = measured_h.to_px().0;
     let badge_w_px = w_px.max(1.0);
+    let badge_h_px = h_px.max(1.0);
+    let ruler = config.ruler.clone();
     let content_child = content;
     let badge_child = badge;
     let mut outer = Modifier::new().flex_shrink(0.0).then(config.modifier);
     outer.layout_content = Some(std::rc::Rc::new(move |viewport, _measure| {
         let parent_w = viewport.x.max(0.0);
+        // Compose's rulers are supplied by the enclosing item and default to
+        // infinity; the anchor is centered inside a navigation item.
+        let (end_bound, top_bound) = match &ruler {
+            Some(ruler) => {
+                let (cw, ch) = ruler.get();
+                if cw > 0.5 {
+                    (
+                        (cw + w_px) * 0.5 - badge_w_px,
+                        if ch > 0.5 {
+                            -(ch - badge_h_px) * 0.5
+                        } else {
+                            f32::NEG_INFINITY
+                        },
+                    )
+                } else {
+                    (f32::INFINITY, f32::NEG_INFINITY)
+                }
+            }
+            None => (f32::INFINITY, f32::NEG_INFINITY),
+        };
+        let top = (offset_y_px - measured_h_px).max(top_bound);
         // Compose places with placeRelative, so RTL mirrors the LTR x: the
         // badge stays on the top-end corner, which is the left side in RTL.
         let left = if rtl {
-            offset_x_px - badge_w_px
+            (offset_x_px - badge_w_px).max(parent_w - end_bound)
         } else {
-            parent_w - offset_x_px
+            (parent_w - offset_x_px).min(end_bound)
         };
-        let badge_mod =
-            Modifier::new()
-                .absolute()
-                .inset(Some(Px(left).to_dp()), Some(top), None, None);
+        let badge_mod = Modifier::new().absolute().inset(
+            Some(Px(left).to_dp()),
+            Some(Px(top).to_dp()),
+            None,
+            None,
+        );
         vec![
             content_child.clone(),
             Box(badge_mod.flex_shrink(0.0).hit_passthrough()).child(badge_child.clone()),

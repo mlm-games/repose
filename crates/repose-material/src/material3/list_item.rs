@@ -271,63 +271,18 @@ pub fn ListItem(
             .intrinsic_size(view, repose_ui::layout::IntrinsicSizeMode::MaxContent)
             .0
     };
-    // The item's own width is the only correct constraint for supporting-text
-    // wrapping; the window width is wrong inside dialogs, cards and panes. The
-    // first frame falls back to it, then the measured width takes over.
-    let item_width = remember_mutable_with_key(format!("li_w_{}", id), || 0.0f32);
-    let measured_w = *item_width.get();
-    let outer_w = if measured_w > 0.5 {
-        measured_w
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+    let pad_left = if rtl {
+        config.trailing_padding
     } else {
-        Dp(locals::get_window_container_width()).to_px().0
+        config.horizontal_padding
     };
-    let avail_text_w = outer_w
-        - (config.horizontal_padding + config.trailing_padding + between_padding + between_padding)
-            .to_px()
-            .0
-        - measure_icon_w(&leading)
-        - measure_icon_w(&trailing);
-    // Compose counts a supporting line as multi-line when it wraps, and a
-    // wrapped supporting line turns a 2-line item into a 3-line one.
-    let supporting_multiline = supporting_text.as_ref().is_some_and(|st| {
-        let mut measurer = repose_ui::layout::LayoutEngine::new();
-        let max_w = avail_text_w.max(1.0);
-        let (natural_w, _) = measurer.intrinsic_size(
-            &Text(st.clone())
-                .size(
-                    config
-                        .supporting_font_size
-                        .unwrap_or(th.typography.body_medium),
-                )
-                .single_line(),
-            repose_ui::layout::IntrinsicSizeMode::MaxContent,
-        );
-        natural_w > max_w + 0.5
-    });
-    let supporting_extra =
-        supporting_multiline || config.supporting_max_lines.is_some_and(|n| n > 1);
-    let line_count = match (overline_text.is_some(), supporting_text.is_some()) {
-        (true, true) => 3,
-        (true, false) => 2,
-        (false, true) if supporting_extra => 3,
-        (false, true) => 2,
-        (false, false) => 1,
-    };
-    let min_h = match line_count {
-        3 => config.three_line_height,
-        2 => config.two_line_height,
-        _ => config.one_line_height,
-    };
-    let top_bottom_padding = match line_count {
-        3 => 12.0,
-        _ => 8.0,
-    };
-
-    let vert_align = if min_h >= config.three_line_height {
-        AlignItems::START
+    let pad_right = if rtl {
+        config.horizontal_padding
     } else {
-        AlignItems::CENTER
+        config.trailing_padding
     };
+    let icon_w = measure_icon_w(&leading) + measure_icon_w(&trailing);
 
     let li_source: Rc<MutableInteractionSource> = config
         .interaction_source
@@ -335,15 +290,7 @@ pub fn ListItem(
         .map(Rc::new)
         .unwrap_or_else(|| remember(MutableInteractionSource::new));
 
-    let mut modifier = Modifier::new()
-        .fill_max_width()
-        .min_height(min_h)
-        .on_size_changed(move |size| {
-            if size.x.is_finite() && size.x > 0.0 {
-                item_width.set_neq(size.x);
-            }
-        })
-        .background(bg);
+    let mut modifier = Modifier::new().fill_max_width().background(bg);
     match config.shape_radii {
         Some(r) => modifier = modifier.clip_rounded_radii(r),
         None => {
@@ -373,24 +320,8 @@ pub fn ListItem(
             modifier = modifier.clip_rounded(radius);
         }
     }
-    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
     modifier = modifier
         .state_colors(config.state_colors)
-        .padding_values(PaddingValues {
-            left: if rtl {
-                config.trailing_padding
-            } else {
-                config.horizontal_padding
-            },
-            right: if rtl {
-                config.horizontal_padding
-            } else {
-                config.trailing_padding
-            },
-            top: Dp(top_bottom_padding),
-            bottom: Dp(top_bottom_padding),
-        })
-        .align_items(vert_align)
         .interaction_source(&li_source)
         .then(config.modifier);
 
@@ -443,64 +374,122 @@ pub fn ListItem(
     let supporting_max_lines = config.supporting_max_lines;
     let supporting_ellipsis = config.supporting_ellipsis;
 
-    Row(modifier).child((
-        leading
-            .map(|v| {
-                Box(Modifier::new().padding_values(PaddingValues {
-                    left: if rtl { between_padding } else { Dp(0.0) },
-                    right: if rtl { Dp(0.0) } else { between_padding },
-                    top: Dp(0.0),
-                    bottom: Dp(0.0),
-                }))
-                .child(wrap_icon(ld_col, v))
+    // Line count depends on whether the supporting text wraps, which is only
+    // known from the item's real width: compute the children inside layout.
+    let mut outer = modifier;
+    outer.layout_content = Some(Rc::new(move |viewport, _measure| {
+        let avail_text_w = (viewport.x
+            - (pad_left + pad_right + between_padding + between_padding)
+                .to_px()
+                .0
+            - icon_w)
+            .max(0.0);
+        let supporting_multiline = supporting_text.as_ref().is_some_and(|st| {
+            let mut measurer = repose_ui::layout::LayoutEngine::new();
+            let max_w = avail_text_w.max(1.0);
+            let (natural_w, _) = measurer.intrinsic_size(
+                &Text(st.clone()).size(supporting_size).single_line(),
+                repose_ui::layout::IntrinsicSizeMode::MaxContent,
+            );
+            natural_w > max_w + 0.5
+        });
+        let supporting_extra = supporting_multiline || supporting_max_lines.is_some_and(|n| n > 1);
+        let line_count = match (overline_text.is_some(), supporting_text.is_some()) {
+            (true, true) => 3,
+            (true, false) => 2,
+            (false, true) if supporting_extra => 3,
+            (false, true) => 2,
+            (false, false) => 1,
+        };
+        let min_h = match line_count {
+            3 => config.three_line_height,
+            2 => config.two_line_height,
+            _ => config.one_line_height,
+        };
+        let top_bottom_padding = match line_count {
+            3 => 12.0,
+            _ => 8.0,
+        };
+        let vert_align = if min_h >= config.three_line_height {
+            AlignItems::START
+        } else {
+            AlignItems::CENTER
+        };
+        let row = Row(Modifier::new()
+            .fill_max_width()
+            .min_height(min_h)
+            .padding_values(PaddingValues {
+                left: pad_left,
+                right: pad_right,
+                top: Dp(top_bottom_padding),
+                bottom: Dp(top_bottom_padding),
             })
-            .unwrap_or(Box(Modifier::new())),
-        Column(
-            Modifier::new()
-                .weight(1.0)
-                .justify_content(JustifyContent::CENTER),
-        )
+            .align_items(vert_align))
         .child((
-            overline_text
-                .map(|ot| {
-                    Text(ot)
-                        .color(ol_col)
-                        .size(th.typography.label_small)
-                        .single_line()
+            leading
+                .clone()
+                .map(|v| {
+                    Box(Modifier::new().padding_values(PaddingValues {
+                        left: if rtl { between_padding } else { Dp(0.0) },
+                        right: if rtl { Dp(0.0) } else { between_padding },
+                        top: Dp(0.0),
+                        bottom: Dp(0.0),
+                    }))
+                    .child(wrap_icon(ld_col, v))
                 })
                 .unwrap_or(Box(Modifier::new())),
-            Text(headline)
-                .color(hd_col)
-                .size(th.typography.body_large)
-                .single_line(),
-            supporting_text
-                .map(|st| {
-                    let mut text = Text(st).color(sp_col).size(supporting_size);
-                    if let Some(line_height) = supporting_line_height {
-                        text = text.line_height(line_height);
-                    }
-                    if let Some(max_lines) = supporting_max_lines {
-                        text = text.max_lines(max_lines);
-                    }
-                    if supporting_ellipsis {
-                        text = text.overflow_ellipsize();
-                    }
-                    text
+            Column(
+                Modifier::new()
+                    .weight(1.0)
+                    .justify_content(JustifyContent::CENTER),
+            )
+            .child((
+                overline_text
+                    .clone()
+                    .map(|ot| {
+                        Text(ot)
+                            .color(ol_col)
+                            .size(th.typography.label_small)
+                            .single_line()
+                    })
+                    .unwrap_or(Box(Modifier::new())),
+                Text(headline.clone())
+                    .color(hd_col)
+                    .size(th.typography.body_large)
+                    .single_line(),
+                supporting_text
+                    .clone()
+                    .map(|st| {
+                        let mut text = Text(st).color(sp_col).size(supporting_size);
+                        if let Some(line_height) = supporting_line_height {
+                            text = text.line_height(line_height);
+                        }
+                        if let Some(max_lines) = supporting_max_lines {
+                            text = text.max_lines(max_lines);
+                        }
+                        if supporting_ellipsis {
+                            text = text.overflow_ellipsize();
+                        }
+                        text
+                    })
+                    .unwrap_or(Box(Modifier::new())),
+            )),
+            trailing
+                .clone()
+                .map(|v| {
+                    Box(Modifier::new().padding_values(PaddingValues {
+                        left: if rtl { Dp(0.0) } else { between_padding },
+                        right: if rtl { between_padding } else { Dp(0.0) },
+                        top: Dp(0.0),
+                        bottom: Dp(0.0),
+                    }))
+                    .child(wrap_icon(tr_col, v))
                 })
                 .unwrap_or(Box(Modifier::new())),
-        )),
-        trailing
-            .map(|v| {
-                Box(Modifier::new().padding_values(PaddingValues {
-                    left: if rtl { Dp(0.0) } else { between_padding },
-                    right: if rtl { between_padding } else { Dp(0.0) },
-                    top: Dp(0.0),
-                    bottom: Dp(0.0),
-                }))
-                .child(wrap_icon(tr_col, v))
-            })
-            .unwrap_or(Box(Modifier::new())),
-    ))
+        ));
+        vec![row]
+    }));
+    Box(outer)
 }
 
 /// M3 Selectable List Item -> single-selection variant with `selected` state and

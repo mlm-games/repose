@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use repose_core::*;
 use repose_ui::{
-    Box, Column, Row, Text, TextStyle, ViewExt, ZStack,
+    Box, Column, Row, Text, TextStyle, ViewExt,
     anim::{animate_color_directional, animate_f32_from},
     textfield::{TextMeasureConfig, measure_text},
     tint_content,
@@ -257,24 +257,6 @@ fn fixed_tab_row(
     let widths: Vec<Mutable<f32>> = (0..tabs.len())
         .map(|i| remember_mutable_with_key(format!("tab_w_{}_{}", id, i), || 0.0f32))
         .collect();
-    let fallback_cell = (Dp(repose_core::locals::get_window_container_width())
-        .to_px()
-        .0
-        / (content_widths.len().max(1) as f32))
-        .max(1.0);
-    let cells: Vec<f32> = widths
-        .iter()
-        .enumerate()
-        .map(|(i, w)| {
-            let v = *w.get();
-            if v > 0.5 {
-                v
-            } else {
-                fallback_cell.max(content_widths.get(i).copied().unwrap_or(0.0))
-            }
-        })
-        .collect();
-    let (left, width) = indicator_geometry(&cells, &content_widths, selected_index, mode);
 
     let children: Vec<View> = tabs
         .into_iter()
@@ -293,38 +275,49 @@ fn fixed_tab_row(
         })
         .collect();
     let divider = config.divider.clone().unwrap_or_else(tab_divider);
-    let indicator = config
-        .indicator
-        .clone()
-        .unwrap_or_else(|| indicator_view(*id, left, width, &config, mode));
+    let custom_indicator = config.indicator.clone();
+    let indicator_config = config.clone();
+    let indicator_content_widths = content_widths.clone();
+    let count = children.len().max(1);
+    // The indicator is computed inside layout, where the row width is known:
+    // weight(1.0) makes every cell exactly viewport / count, so there is no
+    // frame-1 guess from the window width.
+    let mut indicator_slot_m = Modifier::new()
+        .absolute()
+        .inset(
+            Some(Dp::ZERO),
+            Some(Dp::ZERO),
+            Some(Dp::ZERO),
+            Some(Dp::ZERO),
+        )
+        .hit_passthrough();
+    indicator_slot_m.layout_content = Some(Rc::new(move |viewport, _| {
+        let cell = viewport.x / count as f32;
+        let cells = vec![cell; count];
+        let (left, width) =
+            indicator_geometry(&cells, &indicator_content_widths, selected_index, mode);
+        vec![
+            custom_indicator
+                .clone()
+                .unwrap_or_else(|| indicator_view(*id, left, width, &indicator_config, mode)),
+        ]
+    }));
 
-    ZStack(
-        Modifier::new()
-            .fill_max_width()
-            .height(row_height)
-            .background(config.container_color)
-            .then(config.modifier)
-            .semantics(Semantics::new(Role::Container).with_selectable_group()),
-    )
+    Row(Modifier::new()
+        .fill_max_width()
+        .height(row_height)
+        .background(config.container_color)
+        .then(config.modifier)
+        .semantics(Semantics::new(Role::Container).with_selectable_group()))
+    .with_children(children)
     .child((
-        Row(Modifier::new().fill_max_size()).with_children(children),
         Box(Modifier::new()
             .absolute()
             .inset(Some(Dp::ZERO), None, Some(Dp::ZERO), Some(Dp::ZERO))
             .height(divider_height(&divider))
             .hit_passthrough())
         .child(divider),
-        Box(Modifier::new()
-            .absolute()
-            .inset(
-                Some(Dp::ZERO),
-                Some(Dp::ZERO),
-                Some(Dp::ZERO),
-                Some(Dp::ZERO),
-            )
-            .content_alignment(Alignment::BottomStart)
-            .hit_passthrough())
-        .child(indicator),
+        Box(indicator_slot_m),
     ))
 }
 

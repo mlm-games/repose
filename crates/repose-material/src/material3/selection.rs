@@ -37,6 +37,9 @@ pub struct CheckboxConfig {
     pub disabled_indeterminate_border_color: Color,
     pub state_colors: StateColors,
     pub interaction_source: Option<MutableInteractionSource>,
+    /// Compose `ComposeMaterial3Flags.isCheckboxStylingFixEnabled`: use the
+    /// corrected checkmark geometry.
+    pub styling_fix: bool,
 }
 
 impl Default for CheckboxConfig {
@@ -58,6 +61,7 @@ impl Default for CheckboxConfig {
             disabled_indeterminate_border_color: CheckboxDefaults::disabled_checked_box_color(),
             state_colors: CheckboxDefaults::state_colors_default(),
             interaction_source: None,
+            styling_fix: false,
         }
     }
 }
@@ -152,15 +156,20 @@ fn check_stroke_path(a: (f32, f32), b: (f32, f32), c: Option<(f32, f32)>, half: 
     check_path_from_points(&pts)
 }
 
-fn checkbox_check(fraction: f32, gravitation: f32, color: Color) -> View {
+fn checkbox_check(fraction: f32, gravitation: f32, color: Color, styling_fix: bool) -> View {
     let size = CheckboxDefaults::BOX_SIZE.0;
     let g = gravitation.clamp(0.0, 1.0);
-    let p0 = (size * 0.2, size * 0.5);
+    let (left_x, cross_x, cross_y, right_x) = if styling_fix {
+        (0.25, 0.4, 0.65, 0.75)
+    } else {
+        (0.2, 0.5, 0.7, 0.8)
+    };
+    let p0 = (size * left_x, size * 0.5);
     let p1 = (
-        size * (0.4 + (0.5 - 0.4) * g),
-        size * (0.7 + (0.5 - 0.7) * g),
+        size * (cross_x + (0.5 - cross_x) * g),
+        size * (cross_y + (0.5 - cross_y) * g),
     );
-    let p2 = (size * 0.8, size * (0.3 + (0.5 - 0.3) * g));
+    let p2 = (size * right_x, size * (0.3 + (0.5 - 0.3) * g));
     let l1 = ((p1.0 - p0.0).powi(2) + (p1.1 - p0.1).powi(2)).sqrt();
     let l2 = ((p2.0 - p1.0).powi(2) + (p2.1 - p1.1).powi(2)).sqrt();
     let total = (l1 + l2).max(0.001);
@@ -326,7 +335,12 @@ fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxCon
                 ))));
         }
     }
-    children.push(checkbox_check(check_fraction, gravitation, check_col));
+    children.push(checkbox_check(
+        check_fraction,
+        gravitation,
+        check_col,
+        config.styling_fix,
+    ));
     let visual =
         repose_ui::ZStack(box_mod.content_alignment(Alignment::Center)).with_children(children);
     let visual = match &indication_source {

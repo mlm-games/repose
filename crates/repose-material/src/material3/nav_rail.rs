@@ -141,6 +141,14 @@ pub fn NavigationRail(
     let th = theme();
     let id = remember(|| NAVRAIL_COUNTER.fetch_add(1, Ordering::Relaxed));
     let default_effects = th.motion.default_effects;
+    let (side_left, side_right, _, _) = rail_insets(&config);
+    let badge_ruler = super::badge::BadgeRuler::new();
+    badge_ruler.set(
+        (config.width.max(NavigationRailDefaults::COLLAPSED_WIDTH) + side_left + side_right)
+            .to_px()
+            .0,
+        0.0,
+    );
 
     let mut item_views: Vec<View> = Vec::new();
 
@@ -255,9 +263,14 @@ pub fn NavigationRail(
 
         let icon_view = tint_content(item.icon, fg);
         let icon_view = match item.badge {
-            Some(b) => {
-                super::badge::BadgedBox(b, icon_view, super::badge::BadgedBoxConfig::default())
-            }
+            Some(b) => super::badge::BadgedBox(
+                b,
+                icon_view,
+                super::badge::BadgedBoxConfig {
+                    ruler: Some(badge_ruler.clone()),
+                    ..Default::default()
+                },
+            ),
             None => icon_view,
         };
         let icon_slot = Box(Modifier::new().on_size_changed({
