@@ -135,6 +135,27 @@ pub struct SliderConfig {
     pub interaction_source: Option<MutableInteractionSource>,
     /// Interaction source for the end thumb of `RangeSlider`.
     pub end_interaction_source: Option<MutableInteractionSource>,
+    /// Custom track drawing (Compose `track` slot). Replaces the default
+    /// active/inactive track, ticks and their visuals.
+    pub track_painter: Option<Rc<dyn Fn(&mut Scene, SliderPaintInfo)>>,
+    /// Custom thumb drawing (Compose `thumb` slot). Replaces the default
+    /// thumb visual.
+    pub thumb_painter: Option<Rc<dyn Fn(&mut Scene, SliderPaintInfo)>>,
+}
+
+/// Geometry and state handed to the [`SliderConfig`] track/thumb slots.
+#[derive(Clone, Copy, Debug)]
+pub struct SliderPaintInfo {
+    pub rect: Rect,
+    pub track_rect: Rect,
+    pub thumb_rect: Rect,
+    /// Thumb position as a fraction of the range.
+    pub fraction: f32,
+    pub alpha: f32,
+    pub visual_state: ControlVisualState,
+    pub active_color: Color,
+    pub inactive_color: Color,
+    pub thumb_color: Color,
 }
 
 impl std::fmt::Debug for SliderConfig {
@@ -172,6 +193,8 @@ impl std::fmt::Debug for SliderConfig {
             .field("active_track_visuals", &self.active_track_visuals)
             .field("inactive_track_visuals", &self.inactive_track_visuals)
             .field("thumb_visuals", &self.thumb_visuals)
+            .field("track_painter", &self.track_painter.is_some())
+            .field("thumb_painter", &self.thumb_painter.is_some())
             .field("state_colors", &self.state_colors)
             .field(
                 "on_value_change_finished",
@@ -208,6 +231,8 @@ impl Default for SliderConfig {
             active_track_visuals: ControlVisualSet::default(),
             inactive_track_visuals: ControlVisualSet::default(),
             thumb_visuals: ControlVisualSet::default(),
+            track_painter: None,
+            thumb_painter: None,
             state_colors: SliderDefaults::state_colors_default(),
             on_value_change_finished: None,
             interaction_source: None,
@@ -292,6 +317,46 @@ pub fn Slider(
     config: SliderConfig,
 ) -> View {
     slider_impl(value, range, step, on_change, config, false)
+}
+
+/// [`Slider`] whose active track runs from the middle of the track to the
+/// thumb (Compose's centered-track `Slider` sample).
+pub fn CenteredSlider(
+    value: f32,
+    range: (f32, f32),
+    step: Option<f32>,
+    on_change: impl Fn(f32) + 'static,
+    mut config: SliderConfig,
+) -> View {
+    config.track_painter = Some(Rc::new(|scene: &mut Scene, info: SliderPaintInfo| {
+        let cy = info.track_rect.y + info.track_rect.h * 0.5;
+        let center = info.track_rect.x + info.track_rect.w * 0.5;
+        let thumb_x = info.thumb_rect.x + info.thumb_rect.w * 0.5;
+        let radius = [Px(info.track_rect.h * 0.5); 4];
+        scene.nodes.push(SceneNode::Rect {
+            rect: info.track_rect,
+            brush: Brush::Solid(info.inactive_color),
+            radius,
+        });
+        let (x0, x1) = if thumb_x >= center {
+            (center, thumb_x)
+        } else {
+            (thumb_x, center)
+        };
+        if x1 - x0 > 1.0 {
+            scene.nodes.push(SceneNode::Rect {
+                rect: Rect {
+                    x: x0,
+                    y: cy - info.track_rect.h * 0.5,
+                    w: x1 - x0,
+                    h: info.track_rect.h,
+                },
+                brush: Brush::Solid(info.active_color),
+                radius,
+            });
+        }
+    }));
+    Slider(value, range, step, on_change, config)
 }
 
 /// Hoisted value state for [`SliderFromState`] (Compose `SliderState`).
@@ -451,6 +516,8 @@ fn slider_impl(
     let active_track_visuals = config.active_track_visuals.clone();
     let inactive_track_visuals = config.inactive_track_visuals.clone();
     let thumb_visuals = config.thumb_visuals.clone();
+    let track_painter = config.track_painter.clone();
+    let thumb_painter = config.thumb_painter.clone();
     // Compose's Slider track uses fillMaxWidth(), so the slider grows into
     // whatever horizontal space the parent gives it. Keep the 200dp floor.
     let mut host = Modifier::new()
@@ -516,85 +583,114 @@ fn slider_impl(
                 h: rect.h,
             };
 
-            let inactive_x = track_x.max(kx + gap);
-            let inactive_w = (track_x + track_w - inactive_x).max(0.0);
-            if inactive_w > corner {
-                paint_slider_part(
-                    scene,
-                    Rect {
-                        x: axis.left(rect, inactive_x, inactive_w),
-                        y: cy - track_h * 0.5,
-                        w: inactive_w,
-                        h: track_h,
-                    },
-                    &inactive_track_visuals,
-                    visual_state,
-                    mul_c(inact_trk),
-                    axis.corners(dot_r, corner),
-                );
-                let sx = track_x + track_w - corner;
-                scene.nodes.push(SceneNode::Ellipse {
-                    rect: Rect {
-                        x: axis.x(rect, sx) - dot_r,
-                        y: cy - dot_r,
-                        w: dot_r * 2.0,
-                        h: dot_r * 2.0,
-                    },
-                    brush: Brush::Solid(mul_c(act_trk)),
-                });
-            }
-            let fill_w = (kx - gap - track_x).max(0.0);
-            if fill_w > corner {
-                paint_slider_part(
-                    scene,
-                    Rect {
-                        x: axis.left(rect, track_x, fill_w),
-                        y: cy - track_h * 0.5,
-                        w: fill_w,
-                        h: track_h,
-                    },
-                    &active_track_visuals,
-                    visual_state,
-                    mul_c(act_trk),
-                    axis.corners(corner, dot_r),
-                );
-            }
-            let tick_start = track_x + corner;
-            let tick_end = track_x + track_w - corner;
-            for &tf in tick_frac.iter().take(tick_frac.len().saturating_sub(1)) {
-                let tx = tick_start + tf * (tick_end - tick_start);
-                if tx >= kx - gap && tx <= kx + gap {
-                    continue;
-                }
-                let on_active = tx <= kx - gap;
-                scene.nodes.push(SceneNode::Ellipse {
-                    rect: Rect {
-                        x: axis.x(rect, tx) - dot_r,
-                        y: cy - dot_r,
-                        w: dot_r * 2.0,
-                        h: dot_r * 2.0,
-                    },
-                    brush: Brush::Solid(mul_c(if on_active { act_tick } else { inact_tick })),
-                });
-            }
             let tw = if resize_thumb_on_drag && (da || visual_state.pressed) {
                 thumb_w * 0.5
             } else {
                 thumb_w
             };
-            paint_slider_part(
-                scene,
-                Rect {
+            let info = SliderPaintInfo {
+                rect,
+                track_rect: Rect {
+                    x: track_x,
+                    y: cy - track_h * 0.5,
+                    w: track_w,
+                    h: track_h,
+                },
+                thumb_rect: Rect {
                     x: axis.x(rect, kx) - tw * 0.5,
                     y: cy - thumb_h * 0.5,
                     w: tw,
                     h: thumb_h,
                 },
-                &thumb_visuals,
+                fraction: t,
+                alpha,
                 visual_state,
-                mul_c(thumb_col),
-                [Px(tw * 0.5); 4],
-            );
+                active_color: mul_c(act_trk),
+                inactive_color: mul_c(inact_trk),
+                thumb_color: mul_c(thumb_col),
+            };
+            if let Some(track_painter) = &track_painter {
+                track_painter(scene, info);
+            } else {
+                let inactive_x = track_x.max(kx + gap);
+                let inactive_w = (track_x + track_w - inactive_x).max(0.0);
+                if inactive_w > corner {
+                    paint_slider_part(
+                        scene,
+                        Rect {
+                            x: axis.left(rect, inactive_x, inactive_w),
+                            y: cy - track_h * 0.5,
+                            w: inactive_w,
+                            h: track_h,
+                        },
+                        &inactive_track_visuals,
+                        visual_state,
+                        mul_c(inact_trk),
+                        axis.corners(dot_r, corner),
+                    );
+                    let sx = track_x + track_w - corner;
+                    scene.nodes.push(SceneNode::Ellipse {
+                        rect: Rect {
+                            x: axis.x(rect, sx) - dot_r,
+                            y: cy - dot_r,
+                            w: dot_r * 2.0,
+                            h: dot_r * 2.0,
+                        },
+                        brush: Brush::Solid(mul_c(act_trk)),
+                    });
+                }
+                let fill_w = (kx - gap - track_x).max(0.0);
+                if fill_w > corner {
+                    paint_slider_part(
+                        scene,
+                        Rect {
+                            x: axis.left(rect, track_x, fill_w),
+                            y: cy - track_h * 0.5,
+                            w: fill_w,
+                            h: track_h,
+                        },
+                        &active_track_visuals,
+                        visual_state,
+                        mul_c(act_trk),
+                        axis.corners(corner, dot_r),
+                    );
+                }
+                let tick_start = track_x + corner;
+                let tick_end = track_x + track_w - corner;
+                for &tf in tick_frac.iter().take(tick_frac.len().saturating_sub(1)) {
+                    let tx = tick_start + tf * (tick_end - tick_start);
+                    if tx >= kx - gap && tx <= kx + gap {
+                        continue;
+                    }
+                    let on_active = tx <= kx - gap;
+                    scene.nodes.push(SceneNode::Ellipse {
+                        rect: Rect {
+                            x: axis.x(rect, tx) - dot_r,
+                            y: cy - dot_r,
+                            w: dot_r * 2.0,
+                            h: dot_r * 2.0,
+                        },
+                        brush: Brush::Solid(mul_c(if on_active { act_tick } else { inact_tick })),
+                    });
+                }
+            }
+            if let Some(thumb_painter) = &thumb_painter {
+                thumb_painter(scene, info);
+            } else {
+                paint_slider_part(
+                    scene,
+                    Rect {
+                        x: axis.x(rect, kx) - tw * 0.5,
+                        y: cy - thumb_h * 0.5,
+                        w: tw,
+                        h: thumb_h,
+                    },
+                    &thumb_visuals,
+                    visual_state,
+                    mul_c(thumb_col),
+                    [Px(tw * 0.5); 4],
+                );
+            }
         })
         .on_pointer_down({
             let oc = oc.clone();
