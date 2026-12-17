@@ -21,10 +21,8 @@ static TF_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn label_metrics(progress: f32) -> (Sp, Dp, TextMeasureConfig) {
     let typography = theme().typography;
-    let size =
-        Sp(typography.body_large.font_size.0
-            + (typography.body_small.font_size.0 - typography.body_large.font_size.0)
-                * progress);
+    let size = Sp(typography.body_large.font_size.0
+        + (typography.body_small.font_size.0 - typography.body_large.font_size.0) * progress);
     let style = locals::text_style().unwrap_or_default();
     let config = TextMeasureConfig {
         font_family: locals::font_family_default().or(Some("sans-serif")),
