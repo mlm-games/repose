@@ -27,6 +27,20 @@ fn schedule_wheel_finish(
 }
 
 #[derive(Clone, Copy)]
+/// Pointer position along a slider's value axis. A vertical slider is a
+/// horizontal one rotated -90 degrees around its center, so window y maps to
+/// local x from the bottom up; everything else (track rect, value math, RTL)
+/// stays in the slider's own coordinate space.
+fn axis_pointer_x(position: Vec2, rect: Rect, vertical: bool) -> f32 {
+    if vertical {
+        let cx = rect.x + rect.w * 0.5;
+        let cy = rect.y + rect.h * 0.5;
+        cx + (cy - position.y)
+    } else {
+        position.x
+    }
+}
+
 struct SliderAxis {
     min: f32,
     max: f32,
@@ -277,6 +291,17 @@ pub fn Slider(
     on_change: impl Fn(f32) + 'static,
     config: SliderConfig,
 ) -> View {
+    slider_impl(value, range, step, on_change, config, false)
+}
+
+fn slider_impl(
+    value: f32,
+    range: (f32, f32),
+    step: Option<f32>,
+    on_change: impl Fn(f32) + 'static,
+    config: SliderConfig,
+    vertical: bool,
+) -> View {
     assert!(range.0 <= range.1, "Slider range start must be <= end");
     if let Some(s) = step {
         assert!(s > 0.0, "Slider step must be positive");
@@ -504,7 +529,7 @@ pub fn Slider(
                 *active_pointer.borrow_mut() = Some(pe.id);
                 drag_active.set_neq(true);
                 let r = *track_rect.borrow();
-                (oc)(axis.value(pe.position_in_window().x, r));
+                (oc)(axis.value(axis_pointer_x(pe.position_in_window(), r, vertical), r));
                 pe.consume();
             }
         })
@@ -525,7 +550,7 @@ pub fn Slider(
                     return;
                 }
                 let r = *track_rect.borrow();
-                (oc)(axis.value(pe.position_in_window().x, r));
+                (oc)(axis.value(axis_pointer_x(pe.position_in_window(), r, vertical), r));
                 pe.consume();
             }
         })
@@ -661,7 +686,8 @@ pub fn VerticalSlider(
     config: SliderConfig,
 ) -> View {
     let cross = config.thumb_height;
-    let slider = Slider(
+    let outer_mod = config.modifier.clone();
+    let slider = slider_impl(
         value,
         range,
         step,
@@ -670,10 +696,12 @@ pub fn VerticalSlider(
             modifier: Modifier::new().width(length).height(cross),
             ..config
         },
+        true,
     );
     Box(Modifier::new()
         .width(cross)
         .height(length)
+        .then(outer_mod)
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER)
         .overflow(Overflow::Visible))
