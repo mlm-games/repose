@@ -182,7 +182,7 @@ pub fn PullToRefresh(
     } else {
         animate_f32_from(state.key("alpha"), 0.3, alpha_target, theme().motion.color)
     };
-    let indicator_y = Px(progress * Dp(80.0).to_px().0 - Dp(40.0).to_px().0).to_dp();
+    let indicator_y_px = progress * Dp(80.0).to_px().0 - Dp(40.0).to_px().0;
 
     let glyph: View = if refreshing {
         CircularProgressIndicator(
@@ -264,14 +264,25 @@ pub fn PullToRefresh(
         let lift = theme().elevation.level2;
         Box(Modifier::new()
             .absolute()
-            .inset(None, Some(indicator_y), None, None)
-            .fill_max_width()
-            .height(Dp(40.0))
+            .inset(
+                Some(Dp::ZERO),
+                Some(Dp::ZERO),
+                Some(Dp::ZERO),
+                Some(Dp::ZERO),
+            )
             .align_items(AlignItems::CENTER)
-            .justify_content(JustifyContent::CENTER)
+            .justify_content(JustifyContent::FLEX_START)
+            .clip_rect(
+                Dp(-100_000.0),
+                Dp(0.0),
+                Dp(100_000.0),
+                Dp(100_000.0),
+                ClipOp::Intersect,
+            )
             .hit_passthrough())
         .child(
             Box(Modifier::new()
+                .translate(0.0, indicator_y_px)
                 .size(Dp(40.0), Dp(40.0))
                 .clip_rounded(Dp(20.0))
                 .background(theme().surface_container_high)
@@ -299,13 +310,6 @@ pub fn PullToRefresh(
 
     Box(modifier
         .align_items(config.content_alignment)
-        .clip_rect(
-            Dp(-100_000.0),
-            Dp(0.0),
-            Dp(100_000.0),
-            Dp(100_000.0),
-            ClipOp::Intersect,
-        )
         .on_pointer_up(on_up))
     .child((content, indicator))
 }
