@@ -662,7 +662,7 @@ fn clock_face(
                     let hour = ((turns * 12.0).round() as i32).rem_euclid(12) as u32;
                     batch(|| {
                         if mode == DialMode::Hour24 {
-                            let inner = dx.hypot(dy) >= inner_threshold;
+                            let inner = dx.hypot(dy) < inner_threshold;
                             st.set_hour(if inner { hour + 12 } else { hour });
                         } else {
                             st.set_display_hour(hour);

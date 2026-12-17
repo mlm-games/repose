@@ -54,6 +54,8 @@ pub fn Icon(symbol: Symbol) -> View {
             "Material Symbols Outlined"
         })
         .size(Sp(24.0 / scale))
+        .line_height(Sp(24.0 / scale))
+        .letter_spacing(Sp::ZERO)
         .semantics(repose_core::Semantics::new(repose_core::Role::Image).with_hidden())
 }
 
@@ -104,6 +106,8 @@ pub fn DescribedIcon(symbol: Symbol, description: impl Into<String>) -> View {
             "Material Symbols Outlined"
         })
         .size(Sp(24.0 / scale))
+        .line_height(Sp(24.0 / scale))
+        .letter_spacing(Sp::ZERO)
         .semantics(
             repose_core::Semantics::new(repose_core::Role::Image).with_label(description.into()),
         )
