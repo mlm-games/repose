@@ -733,7 +733,7 @@ fn flexible_app_bar(
         .semantics(Semantics::new(Role::Container));
 
     let nav = navigation_icon
-        .map(|icon| tint_content(icon, colors.navigation_icon(scroll_fraction)))
+        .map(|icon| tint_content(icon, colors.navigation_icon(fraction)))
         .unwrap_or(Box(Modifier::new().width(Dp(8.0))));
     let actions_row = Row(Modifier::new()
         .align_items(AlignItems::CENTER)
@@ -741,7 +741,7 @@ fn flexible_app_bar(
     .child(
         actions
             .into_iter()
-            .map(|a| tint_content(a, colors.action_icon(scroll_fraction)))
+            .map(|a| tint_content(a, colors.action_icon(fraction)))
             .collect::<Vec<_>>(),
     );
     let content_padding = PaddingValues {
@@ -775,7 +775,7 @@ fn flexible_app_bar(
                 .size(Sp(
                     expanded_title.0 + (collapsed_title.0 - expanded_title.0) * fraction
                 ))
-                .color(colors.title(scroll_fraction)),
+                .color(colors.title(fraction)),
         ),
     );
 
@@ -799,7 +799,7 @@ fn flexible_app_bar(
             Box(Modifier::new().alpha(collapsed_alpha)).child(
                 Text(title)
                     .size(collapsed_title)
-                    .color(colors.title(scroll_fraction)),
+                    .color(colors.title(fraction)),
             ),
         ),
         actions_row,
