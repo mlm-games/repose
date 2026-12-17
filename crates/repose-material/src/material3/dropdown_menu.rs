@@ -732,7 +732,7 @@ pub(crate) fn render_dropdown_group(
     )
 }
 
-fn render_dropdown_item(
+pub(crate) fn render_dropdown_item(
     th: &Theme,
     item: &DropdownMenuItem,
     state: Rc<MenuState>,
