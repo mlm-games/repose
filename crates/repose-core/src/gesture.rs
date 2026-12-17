@@ -584,18 +584,18 @@ impl DragOrientation {
 
 pub struct TransformableState {
     on_transform: Rc<dyn Fn(f32, crate::Vec2, f32)>,
-    enabled: Cell<bool>,
-    lock_rotation_on_zoom_pan: Cell<bool>,
-    last_pinch: Cell<Option<Instant>>,
+    enabled: Rc<Cell<bool>>,
+    lock_rotation_on_zoom_pan: Rc<Cell<bool>>,
+    last_pinch: Rc<Cell<Option<Instant>>>,
 }
 
 impl TransformableState {
     pub fn new(on_transform: impl Fn(f32, crate::Vec2, f32) + 'static) -> Self {
         Self {
             on_transform: Rc::new(on_transform),
-            enabled: Cell::new(true),
-            lock_rotation_on_zoom_pan: Cell::new(false),
-            last_pinch: Cell::new(None),
+            enabled: Rc::new(Cell::new(true)),
+            lock_rotation_on_zoom_pan: Rc::new(Cell::new(false)),
+            last_pinch: Rc::new(Cell::new(None)),
         }
     }
 
@@ -649,9 +649,9 @@ impl Clone for TransformableState {
     fn clone(&self) -> Self {
         Self {
             on_transform: self.on_transform.clone(),
-            enabled: Cell::new(self.enabled.get()),
-            lock_rotation_on_zoom_pan: Cell::new(self.lock_rotation_on_zoom_pan.get()),
-            last_pinch: Cell::new(self.last_pinch.get()),
+            enabled: self.enabled.clone(),
+            lock_rotation_on_zoom_pan: self.lock_rotation_on_zoom_pan.clone(),
+            last_pinch: self.last_pinch.clone(),
         }
     }
 }
