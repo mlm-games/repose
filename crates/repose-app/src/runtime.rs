@@ -538,7 +538,10 @@ impl ReposeRuntime {
             semantics_nodes: f.semantics_nodes.len(),
         };
 
-        let wants_pointer = self.hover_id.is_some() || self.capture_id.is_some();
+        let wants_pointer = self.hover_id.is_some()
+            || self.capture_id.is_some()
+            || !self.touch_presses.is_empty()
+            || self.dnd_capture.is_some();
 
         let focused_hit = self
             .sched
@@ -3466,6 +3469,7 @@ where
         }
     }
 
+    let remaps = repose_core::runtime::take_focus_target_remaps();
     if repose_core::runtime::focus_capture().is_some() {
         sched.focused = repose_core::runtime::focus_capture();
     } else if let Some(fid) = sched.focused
@@ -3476,15 +3480,11 @@ where
         // that was pointing at the now-stale focused id has moved to a new id
         // that is in this frame's chain, follow it instead of dropping focus.
         // Dropping focus here hides the soft keyboard mid-edit on Android.
-        let remapped = repose_core::runtime::take_focus_target_remaps()
+        let remapped = remaps
             .into_iter()
             .find(|(old, new)| *old == fid && frame.focus_chain.contains(new))
             .map(|(_, new)| new);
         sched.focused = remapped;
-    } else {
-        // No stale focus, but still drain any remaps recorded this frame so
-        // they cannot leak into a later frame's reconciliation.
-        let _ = repose_core::runtime::take_focus_target_remaps();
     }
 
     frame

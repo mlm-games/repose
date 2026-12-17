@@ -489,6 +489,9 @@ pub fn os_scroll_axis(
 /// Decay one axis's rubber band back to rest. Returns true while it is active.
 pub fn tick_os_axis(os: &Signal<f32>, enabled: bool, dt: f32) -> bool {
     if !enabled {
+        if os.get() != 0.0 {
+            os.set(0.0);
+        }
         return false;
     }
     let v = os.get();
@@ -502,6 +505,9 @@ pub fn tick_os_axis(os: &Signal<f32>, enabled: bool, dt: f32) -> bool {
         request_frame();
         true
     } else {
+        if v != 0.0 {
+            os.set(0.0);
+        }
         false
     }
 }
@@ -945,7 +951,9 @@ impl ScrollState {
             )
             .on_post_fling(
                 move |_consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
-                    fling_target.fling(available);
+                    if available.x.abs() > 0.0 || available.y.abs() > 0.0 {
+                        fling_target.fling(available);
+                    }
                     available
                 },
             )
@@ -1125,10 +1133,12 @@ impl ScrollState {
             if touch_gesture_active() {
                 // Drag still in progress; post-fling dispatch waits for release.
             } else {
-                self.dispatch_post_fling(Vec2 {
-                    x: 0.0,
-                    y: clamped_velocity.unwrap_or(0.0),
-                });
+                if let Some(velocity) = clamped_velocity {
+                    self.dispatch_post_fling(Vec2 {
+                        x: 0.0,
+                        y: velocity,
+                    });
+                }
             }
             false
         }
@@ -1307,7 +1317,9 @@ impl HorizontalScrollState {
             )
             .on_post_fling(
                 move |_consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
-                    fling_target.fling(available);
+                    if available.x.abs() > 0.0 || available.y.abs() > 0.0 {
+                        fling_target.fling(available);
+                    }
                     available
                 },
             )
@@ -1464,10 +1476,12 @@ impl HorizontalScrollState {
             if touch_gesture_active() {
                 // Drag still in progress; post-fling dispatch waits for release.
             } else {
-                self.dispatch_post_fling(Vec2 {
-                    x: clamped_velocity.unwrap_or(0.0),
-                    y: 0.0,
-                });
+                if let Some(velocity) = clamped_velocity {
+                    self.dispatch_post_fling(Vec2 {
+                        x: velocity,
+                        y: 0.0,
+                    });
+                }
             }
             false
         }
@@ -1665,7 +1679,9 @@ impl ScrollStateXY {
             )
             .on_post_fling(
                 move |_consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
-                    fling_target.fling(available);
+                    if available.x.abs() > 0.0 || available.y.abs() > 0.0 {
+                        fling_target.fling(available);
+                    }
                     available
                 },
             )
@@ -1860,10 +1876,12 @@ impl ScrollStateXY {
             return false;
         }
 
-        if self.overscroll_enabled.get()
-            && (tick_os_axis(&self.os_x, true, dt) || tick_os_axis(&self.os_y, true, dt))
-        {
-            return true;
+        if self.overscroll_enabled.get() {
+            let dx = tick_os_axis(&self.os_x, true, dt);
+            let dy = tick_os_axis(&self.os_y, true, dt);
+            if dx || dy {
+                return true;
+            }
         }
 
         let max_x = (self.c_w.get() - self.vp_w.get()).max(0.0);
@@ -1887,7 +1905,7 @@ impl ScrollStateXY {
         if running {
             request_frame();
         }
-        if clamped_x.is_some() || clamped_y.is_some() || (!running && !touch_gesture_active()) {
+        if clamped_x.is_some() || clamped_y.is_some() {
             self.dispatch_post_fling(Vec2 {
                 x: clamped_x.unwrap_or(0.0),
                 y: clamped_y.unwrap_or(0.0),

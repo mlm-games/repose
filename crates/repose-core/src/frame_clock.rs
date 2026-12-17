@@ -90,13 +90,17 @@ pub fn request_present_globally() {
 /// Returns true if a compose was requested since last check, and clears the flag.
 #[inline]
 pub fn take_frame_request() -> bool {
-    NEEDS_COMPOSE.replace(false) || GLOBAL_COMPOSE.swap(false, Ordering::Relaxed)
+    let local = NEEDS_COMPOSE.replace(false);
+    let global = GLOBAL_COMPOSE.swap(false, Ordering::Relaxed);
+    local || global
 }
 
 /// Returns true if a present was requested since last check, and clears the flag.
 #[inline]
 pub fn take_present_request() -> bool {
-    NEEDS_PRESENT.replace(false) || GLOBAL_PRESENT.swap(false, Ordering::Relaxed)
+    let local = NEEDS_PRESENT.replace(false);
+    let global = GLOBAL_PRESENT.swap(false, Ordering::Relaxed);
+    local || global
 }
 
 #[inline]
@@ -126,7 +130,9 @@ pub fn signal_fired_globally() {
 /// Returns true if `signal_fired()` was called since last check, and clears it.
 #[inline]
 pub fn take_signal_fired() -> bool {
-    SIGNAL_FIRED.replace(false) || GLOBAL_SIGNAL.swap(false, Ordering::Relaxed)
+    let local = SIGNAL_FIRED.replace(false);
+    let global = GLOBAL_SIGNAL.swap(false, Ordering::Relaxed);
+    local || global
 }
 
 #[cfg(test)]
