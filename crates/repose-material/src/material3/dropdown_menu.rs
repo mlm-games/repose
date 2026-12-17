@@ -557,10 +557,22 @@ fn place_submenu_popup(
 ) -> (f32, f32, f32) {
     let vertical_margin = config.vertical_margin.0;
     let menu_w = menu_w.min((win_w - horizontal_margin * 2.0).max(1.0));
-    let mut x = anchor.x + anchor.w + config.offset_x.0;
-    if x + menu_w > win_w - horizontal_margin {
-        x = (anchor.x - menu_w - config.offset_x.0).max(horizontal_margin);
-    }
+    let rtl = repose_core::locals::text_direction() == repose_core::locals::TextDirection::Rtl;
+    let after = anchor.x + anchor.w + config.offset_x.0;
+    let before = anchor.x - menu_w - config.offset_x.0;
+    let max_x = (win_w - horizontal_margin - menu_w).max(horizontal_margin);
+    // The submenu opens toward the end edge: right in LTR, left in RTL.
+    let x = if rtl {
+        if before >= horizontal_margin {
+            before
+        } else {
+            after.clamp(horizontal_margin, max_x)
+        }
+    } else if after + menu_w > win_w - horizontal_margin {
+        before.max(horizontal_margin)
+    } else {
+        after
+    };
     let header_bottom = anchor.y + anchor.h + config.offset_y.0;
     let card_bottom = header_bottom.min(win_h);
     let space_below = (win_h - vertical_margin) - (anchor.y + config.offset_y.0);
