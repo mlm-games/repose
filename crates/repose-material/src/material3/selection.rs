@@ -746,6 +746,7 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                 {
                     let drag_offset = drag_offset.clone();
                     let drag_dirty = drag_dirty.clone();
+                    let drag_start = drag_start.clone();
                     move |delta| {
                         if !*drag_dirty.get() {
                             drag_start.set(Some(web_time::Instant::now()));
