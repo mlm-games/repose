@@ -15,6 +15,8 @@ pub struct PullToRefreshConfig {
     pub indicator_color: Color,
     pub threshold: Dp,
     pub content_alignment: AlignItems,
+    /// Custom indicator content replacing the default arrow/spinner glyph.
+    pub indicator: Option<View>,
 }
 
 impl Default for PullToRefreshConfig {
@@ -24,6 +26,7 @@ impl Default for PullToRefreshConfig {
             indicator_color: PullToRefreshDefaults::indicator_color(),
             threshold: PullToRefreshDefaults::THRESHOLD,
             content_alignment: AlignItems::FLEX_START,
+            indicator: None,
         }
     }
 }
@@ -83,6 +86,17 @@ impl PullToRefreshState {
         if !v && let Some(sc) = self.scroll_state.borrow().as_ref() {
             sc.set_overscroll(0.0);
         }
+    }
+
+    /// Pull distance in px, after the Compose `DragMultiplier` of 0.5.
+    pub fn pull_distance(&self) -> f32 {
+        self.pull_offset() * 0.5
+    }
+
+    /// Distance fraction toward the refresh threshold (Compose
+    /// `distanceFraction`).
+    pub fn distance_fraction(&self) -> f32 {
+        self.pull_distance() / self.threshold.get().max(1e-6)
     }
 
     /// Read the current pull offset from the connected scroll state's overscroll.
@@ -293,7 +307,7 @@ pub fn PullToRefresh(
                     disabled: Dp::ZERO,
                 })
                 .content_alignment(Alignment::Center))
-            .child(glyph),
+            .child(config.indicator.clone().unwrap_or_else(|| glyph.clone())),
         )
     } else {
         Box(Modifier::new())

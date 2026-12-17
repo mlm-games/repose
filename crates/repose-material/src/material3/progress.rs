@@ -3253,6 +3253,8 @@ pub struct WavyProgressIndicatorConfig {
     pub stop_indicator: bool,
     /// Thickness of the active wave and track strokes.
     pub stroke_width: Dp,
+    /// Diameter of the trailing stop indicator dot.
+    pub stop_size: Dp,
 }
 
 impl Default for WavyProgressIndicatorConfig {
@@ -3266,6 +3268,7 @@ impl Default for WavyProgressIndicatorConfig {
             gap_size: Dp(4.0),
             stop_indicator: true,
             stroke_width: Dp(4.0),
+            stop_size: Dp(4.0),
         }
     }
 }
@@ -3334,7 +3337,7 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
                 ))
             };
             let inset_w = (rect.w - stroke_px).max(0.0);
-            let stop_size = Dp(4.0).to_px().0;
+            let stop_size = config.stop_size.to_px().0;
             let reserve_stop = if stop_dot && shown.is_some() {
                 stop_size + gap_px
             } else {
