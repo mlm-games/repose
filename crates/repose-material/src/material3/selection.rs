@@ -728,47 +728,40 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         if is_enabled {
             // Compose drags the thumb with AnchoredDraggable(Switch) and
             // commits on release by where the thumb sits.
-            host = host
-                .draggable_with_end(
-                    {
-                        let drag_offset = drag_offset.clone();
-                        let drag_dirty = drag_dirty.clone();
-                        move |delta| {
-                            drag_dirty.set(true);
-                            let dx = if is_rtl { -delta.x } else { delta.x };
-                            let dx = Px(dx).to_dp().0;
-                            drag_offset.update(|off| *off += dx);
+            host = host.draggable_with_end(
+                {
+                    let drag_offset = drag_offset.clone();
+                    let drag_dirty = drag_dirty.clone();
+                    move |delta| {
+                        drag_dirty.set(true);
+                        let dx = if is_rtl { -delta.x } else { delta.x };
+                        let dx = Px(dx).to_dp().0;
+                        drag_offset.update(|off| *off += dx);
+                    }
+                },
+                {
+                    let drag_offset = drag_offset.clone();
+                    let drag_dirty = drag_dirty.clone();
+                    let cb = on_change.clone();
+                    move || {
+                        if !*drag_dirty.get() {
+                            return;
                         }
-                    },
-                    {
-                        let drag_offset = drag_offset.clone();
-                        let drag_dirty = drag_dirty.clone();
-                        let cb = on_change.clone();
-                        move || {
-                            if !*drag_dirty.get() {
-                                return;
-                            }
-                            drag_dirty.set(false);
-                            let travelled = {
-                                let t = *drag_offset.get();
-                                drag_offset.set(0.0);
-                                t
-                            };
-                            let threshold = (max_bound - min_bound) * 0.3;
-                            if !checked && travelled > threshold {
-                                cb(true);
-                            } else if checked && travelled < -threshold {
-                                cb(false);
-                            }
+                        drag_dirty.set(false);
+                        let travelled = {
+                            let t = *drag_offset.get();
+                            drag_offset.set(0.0);
+                            t
+                        };
+                        let threshold = (max_bound - min_bound) * 0.3;
+                        if !checked && travelled > threshold {
+                            cb(true);
+                        } else if checked && travelled < -threshold {
+                            cb(false);
                         }
-                    },
-                )
-                .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
-                    color: Some(locals::content_color()),
-                    bounded: false,
-                    radius: Some(Dp(20.0)),
-                    ..Default::default()
-                }));
+                    }
+                },
+            );
         }
     } else {
         host = host.hit_passthrough();
@@ -784,7 +777,14 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER)
                 .absolute()
-                .inset(Some(Dp(thumb_left)), Some(thumb_top), None, None))
+                .inset(Some(Dp(thumb_left)), Some(thumb_top), None, None)
+                .interaction_source(&sw_source)
+                .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+                    color: Some(locals::content_color()),
+                    bounded: false,
+                    radius: Some(Dp(20.0)),
+                    ..Default::default()
+                })))
             .child(
                 config
                     .thumb_content
