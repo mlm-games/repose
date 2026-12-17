@@ -1492,7 +1492,7 @@ pub fn DateRangePicker(
             let row_w = bounds.max_width.0;
             let h_gap = ((row_w - 7.0 * slot.0) / 8.0).max(0.0);
             let cell_center = |col: u32| (col as f32 + 1.0) * h_gap + (col as f32 + 0.5) * slot.0;
-            let band_h = DatePickerDefaults::STATE_LAYER_HEIGHT;
+            let band_h = Dp(DatePickerDefaults::STATE_LAYER_HEIGHT.0.min(slot.0));
             let band_top_px = (slot - band_h).to_px().0 * 0.5;
             let mut rows: Vec<View> = Vec::new();
             rows.push(
