@@ -716,8 +716,8 @@ fn flexible_app_bar(
             top: Dp::ZERO,
             bottom: Dp(expanded_title_bottom_padding.0.min(expanded_row_height.0)),
         })
-        .justify_content(JustifyContent::FLEX_END)
-        .align_items(AlignItems::START))
+        .justify_content(JustifyContent::FLEX_START)
+        .align_items(AlignItems::END))
     .child(
         Box(Modifier::new().alpha(1.0 - fraction)).child(
             Text(title.clone())
