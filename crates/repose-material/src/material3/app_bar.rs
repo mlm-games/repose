@@ -1137,8 +1137,11 @@ pub struct BottomAppBarConfig {
     pub tonal_elevation: Dp,
     pub height: Dp,
     pub content_padding: PaddingValues,
-    /// Compose places actions after the FAB by default.
+    /// Align the actions to the end instead of the start.
     pub actions_at_end: bool,
+    /// Optional FAB embedded at the end of the bar (Compose
+    /// `floatingActionButton`).
+    pub floating_action_button: Option<View>,
     pub window_insets: Option<WindowInsets>,
 }
 
@@ -1157,7 +1160,8 @@ impl Default for BottomAppBarConfig {
                 top: Dp(0.0),
                 bottom: Dp(0.0),
             },
-            actions_at_end: true,
+            actions_at_end: false,
+            floating_action_button: None,
             window_insets: None,
         }
     }
@@ -1176,7 +1180,7 @@ pub fn BottomAppBar(actions: Vec<View>, config: BottomAppBarConfig) -> View {
         }
     });
     let actions_row = Row(Modifier::new()
-        .fill_max_width()
+        .weight(1.0)
         .height(config.height)
         .padding_values(config.content_padding)
         .align_items(AlignItems::CENTER)
@@ -1188,15 +1192,26 @@ pub fn BottomAppBar(actions: Vec<View>, config: BottomAppBarConfig) -> View {
     .child(
         actions
             .into_iter()
-            .map(|a| {
-                Box(Modifier::new()
-                    .size(Dp(48.0), Dp(48.0))
-                    .align_items(AlignItems::CENTER)
-                    .justify_content(JustifyContent::CENTER))
-                .child(repose_ui::tint_content(a, config.content_color))
-            })
+            .map(|a| repose_ui::tint_content(a, config.content_color))
             .collect::<Vec<_>>(),
     );
+    let fab_slot = config.floating_action_button.clone().map(|fab| {
+        Box(Modifier::new()
+            .fill_max_height()
+            .padding_values(PaddingValues {
+                left: Dp::ZERO,
+                right: Dp(16.0),
+                top: Dp(16.0),
+                bottom: Dp::ZERO,
+            })
+            .align_items(AlignItems::START))
+        .child(fab)
+    });
+    let bar_row = Row(Modifier::new()
+        .fill_max_width()
+        .height(config.height)
+        .align_items(AlignItems::CENTER))
+    .child((actions_row, fab_slot.unwrap_or(Box(Modifier::new()))));
     let mut m = Modifier::new()
         .fill_max_width()
         .height(config.height + Px(insets.bottom).to_dp())
@@ -1211,7 +1226,7 @@ pub fn BottomAppBar(actions: Vec<View>, config: BottomAppBarConfig) -> View {
     m = super::util::apply_tonal_elevation(m, config.tonal_elevation, config.container_color);
     let _ = th;
     Column(m.justify_content(JustifyContent::FLEX_END))
-        .child(actions_row)
+        .child(bar_row)
         .child(Box(Modifier::new().height(Px(insets.bottom).to_dp())))
 }
 
