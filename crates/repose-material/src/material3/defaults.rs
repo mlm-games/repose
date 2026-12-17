@@ -1314,6 +1314,7 @@ impl DatePickerDefaults {
     pub const CONTAINER_HEIGHT: Dp = Dp(568.0);
     pub const HEADER_CONTAINER_HEIGHT: Dp = Dp(120.0);
     pub const DATE_CELL_SIZE: Dp = Dp(40.0);
+    pub const STATE_LAYER_HEIGHT: Dp = Dp(40.0);
     pub const YEAR_CELL_HEIGHT: Dp = Dp(36.0);
     pub const YEAR_CELL_WIDTH: Dp = Dp(72.0);
     pub const TODAY_BORDER_WIDTH: Dp = Dp(1.0);

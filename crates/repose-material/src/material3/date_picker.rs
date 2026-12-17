@@ -1424,6 +1424,18 @@ pub fn DateRangePicker(
     let range_bg = theme().secondary_container;
     let range_fg = theme().on_secondary_container;
     let grid_state = state.clone();
+    // Grid position of a date inside the displayed month, and whether the
+    // selected range reaches past the grid, for the continuous range band.
+    let cell_pos = |date: CalendarDate| -> (u32, u32) {
+        let idx = start_dow + date.2 - 1;
+        (idx / 7, idx % 7)
+    };
+    let displayed_first = (year, month, 1u32);
+    let displayed_last = (year, month, dim);
+    let in_grid = |d: CalendarDate| d >= displayed_first && d <= displayed_last;
+    let lo_row = lo.filter(|d| in_grid(*d)).map(|d| cell_pos(d).0);
+    let hi_row = hi.filter(|d| in_grid(*d)).map(|d| cell_pos(d).0);
+    let has_range = lo.is_some() && hi.is_some() && lo != hi;
 
     Column(
         config
@@ -1477,6 +1489,11 @@ pub fn DateRangePicker(
             let state = grid_state.clone();
             let slot = calendar_slot(bounds.max_width.0);
             let cell = calendar_cell(slot);
+            let row_w = bounds.max_width.0;
+            let h_gap = ((row_w - 7.0 * slot.0) / 8.0).max(0.0);
+            let cell_center = |col: u32| (col as f32 + 1.0) * h_gap + (col as f32 + 0.5) * slot.0;
+            let band_h = DatePickerDefaults::STATE_LAYER_HEIGHT;
+            let band_top = (slot.0 - band_h.0) * 0.5;
             let mut rows: Vec<View> = Vec::new();
             rows.push(
                 Row(Modifier::new()
@@ -1540,7 +1557,6 @@ pub fn DateRangePicker(
                                 day_color,
                                 th.motion.color,
                             );
-                            let bar = in_range || (is_endpoint && lo != hi);
                             let mut inner_mod = Modifier::new()
                                 .size(cell, cell)
                                 .background(cell_bg)
@@ -1573,7 +1589,6 @@ pub fn DateRangePicker(
                             week.push(
                                 Box(Modifier::new()
                                     .size(slot, slot)
-                                    .background(if bar { range_bg } else { Color::TRANSPARENT })
                                     .align_items(AlignItems::CENTER)
                                     .justify_content(JustifyContent::CENTER))
                                 .child(
@@ -1589,13 +1604,49 @@ pub fn DateRangePicker(
                         }
                     }
                 }
-                rows.push(
-                    Row(Modifier::new()
-                        .fill_max_width()
-                        .height(slot)
-                        .justify_content(JustifyContent::SPACE_EVENLY))
-                    .with_children(week),
-                );
+                let band = if has_range
+                    && match (lo_row, hi_row) {
+                        (Some(a), Some(b)) => w >= a && w <= b,
+                        (Some(a), None) => w >= a,
+                        (None, Some(b)) => w <= b,
+                        (None, None) => true,
+                    } {
+                    let x0 = match (lo_row, lo) {
+                        (Some(r), Some(d)) if r == w => cell_center(cell_pos(d).1),
+                        _ => 0.0,
+                    };
+                    let x1 = match (hi_row, hi) {
+                        (Some(r), Some(d)) if r == w => cell_center(cell_pos(d).1),
+                        _ => row_w,
+                    };
+                    (x0 < x1).then_some((x0, x1))
+                } else {
+                    None
+                };
+                let mut row_m = Modifier::new()
+                    .fill_max_width()
+                    .height(slot)
+                    .justify_content(JustifyContent::SPACE_EVENLY);
+                if let Some((x0, x1)) = band {
+                    row_m = row_m.painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
+                        scene.nodes.push(SceneNode::Rect {
+                            rect: Rect {
+                                x: rect.x + x0,
+                                y: rect.y + band_top.to_px().0,
+                                w: x1 - x0,
+                                h: band_h.to_px().0,
+                            },
+                            brush: Brush::Solid(Color(
+                                range_bg.0,
+                                range_bg.1,
+                                range_bg.2,
+                                ((range_bg.3 as f32) * alpha).clamp(0.0, 255.0) as u8,
+                            )),
+                            radius: [Px::ZERO; 4],
+                        });
+                    });
+                }
+                rows.push(Row(row_m).with_children(week));
             }
             Column(Modifier::new().fill_max_width()).with_children(rows)
         }),
