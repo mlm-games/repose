@@ -394,7 +394,7 @@ pub fn ListItem(
         .interaction_source(&li_source)
         .then(config.modifier);
 
-    if config.tonal_elevation.0 > 0.0 || config.dragged_elevation.0 > 0.0 {
+    {
         let dragged_delta = (config.dragged_elevation - config.tonal_elevation)
             .0
             .max(0.0);

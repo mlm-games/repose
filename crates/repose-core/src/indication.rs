@@ -14,6 +14,13 @@ pub trait IndicationNodeFactory: Indication {
         interaction_source: &InteractionSource,
         view_id: u64,
     ) -> Box<dyn IndicationDrawNode>;
+
+    /// Re-resolve composition-scoped state (theme locals) at the point the
+    /// indication is attached. `LocalIndication` is provided once at the theme
+    /// root, but a ripple must see the locals of the subtree that uses it.
+    fn resolve_in_composition(&self) -> Option<std::rc::Rc<dyn IndicationNodeFactory>> {
+        None
+    }
 }
 
 /// A drawable indication node. The layout engine calls `draw()` during the paint

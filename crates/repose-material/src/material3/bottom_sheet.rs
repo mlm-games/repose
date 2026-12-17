@@ -102,9 +102,7 @@ pub fn BottomSheet(
         .max_width(config.max_width)
         .alpha(opacity)
         .background(config.container_color);
-    if config.tonal_elevation.0 > 0.0 {
-        sheet_m = apply_tonal_elevation(sheet_m, config.tonal_elevation, config.container_color);
-    }
+    sheet_m = apply_tonal_elevation(sheet_m, config.tonal_elevation, config.container_color);
     let sheet = Box(sheet_m
         .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
         .shadow_rounded(config.shape_radius)
@@ -772,13 +770,11 @@ pub fn ModalBottomSheet(
                         .align_self(AlignSelf::CENTER)
                         .translate(0.0, off)
                         .background(config.container_color);
-                    if config.tonal_elevation.0 > 0.0 {
-                        sheet_mod = apply_tonal_elevation(
-                            sheet_mod,
-                            config.tonal_elevation,
-                            config.container_color,
-                        );
-                    }
+                    sheet_mod = apply_tonal_elevation(
+                        sheet_mod,
+                        config.tonal_elevation,
+                        config.container_color,
+                    );
                     sheet_mod = sheet_mod
                         .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
                         .shadow_rounded(config.shape_radius)

@@ -1524,11 +1524,18 @@ impl LayoutEngine {
                     (cr.right.to_px().0 - cr.left.to_px().0).max(0.0),
                 )
             };
+            // A rounded clip is a real shape, so it cannot extend past the
+            // node the way the square border cutout deliberately does.
+            let (clip_top, clip_bottom) = if cr.radii.is_some() {
+                (cr.top.to_px().0.max(0.0), cr.bottom.to_px().0.min(rect.h))
+            } else {
+                (cr.top.to_px().0, cr.bottom.to_px().0)
+            };
             let clip_rect = repose_core::Rect {
                 x,
-                y: rect.y + cr.top.to_px().0,
+                y: rect.y + clip_top,
                 w,
-                h: (cr.bottom.to_px().0 - cr.top.to_px().0).max(0.0),
+                h: (clip_bottom - clip_top).max(0.0),
             };
             node_hit_context = node_hit_context.with_clip(clip_rect, cr.op);
             let radius = cr

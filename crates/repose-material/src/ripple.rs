@@ -66,10 +66,18 @@ impl Default for RippleConfig {
     }
 }
 
-pub fn ripple(mut config: RippleConfig) -> Rc<dyn IndicationNodeFactory> {
+pub fn ripple(config: RippleConfig) -> Rc<dyn IndicationNodeFactory> {
     // `LocalRippleConfiguration` is a composition local: draw runs outside the
-    // composition locals stack, so it must be resolved here. Precedence is
-    // Compose's: explicit color, then the configuration's, then content color.
+    // composition locals stack, so it must be resolved where the ripple is
+    // attached. Precedence is Compose's: explicit color, then the
+    // configuration's, then content color.
+    Rc::new(RippleNodeFactory {
+        config: resolve_locals(config),
+        resolve_locals: false,
+    })
+}
+
+fn resolve_locals(mut config: RippleConfig) -> RippleConfig {
     let cfg = repose_core::locals::ripple_configuration();
     if !cfg.enabled {
         config.enable_press = false;
@@ -83,17 +91,24 @@ pub fn ripple(mut config: RippleConfig) -> Rc<dyn IndicationNodeFactory> {
             .or_else(|| Some(repose_core::locals::content_color()));
     }
     config.alpha_scale = (config.alpha_scale * cfg.ripple_alpha.unwrap_or(1.0)).clamp(0.0, 1.0);
-    Rc::new(RippleNodeFactory { config })
+    config
 }
 
-/// Default factory for `LocalIndication`.
+/// Default factory for `LocalIndication`. Deliberately unresolved: the
+/// theme root installs it once, and `Modifier::clickable` asks it to resolve
+/// against the locals of the subtree that actually uses it.
 pub fn default_ripple() -> Rc<dyn IndicationNodeFactory> {
-    ripple(RippleConfig::default())
+    Rc::new(RippleNodeFactory {
+        config: RippleConfig::default(),
+        resolve_locals: true,
+    })
 }
 
 #[derive(Clone, Debug)]
 pub struct RippleNodeFactory {
     pub config: RippleConfig,
+    /// Whether the factory still has to read `LocalRippleConfiguration`.
+    pub resolve_locals: bool,
 }
 
 impl Indication for RippleNodeFactory {}
@@ -109,6 +124,16 @@ impl IndicationNodeFactory for RippleNodeFactory {
             self.config.clone(),
             view_id,
         ))
+    }
+
+    fn resolve_in_composition(&self) -> Option<Rc<dyn IndicationNodeFactory>> {
+        if !self.resolve_locals {
+            return None;
+        }
+        Some(Rc::new(RippleNodeFactory {
+            config: resolve_locals(self.config.clone()),
+            resolve_locals: false,
+        }))
     }
 }
 
@@ -484,6 +509,7 @@ mod tests {
         let read_source = source.source();
         let factory = RippleNodeFactory {
             config: RippleConfig::default(),
+            resolve_locals: false,
         };
         let node = factory.create(&read_source, 1);
         let scope = Scope::new();
@@ -539,6 +565,7 @@ mod tests {
         let read_source = source.source();
         let node = RippleNodeFactory {
             config: RippleConfig::default(),
+            resolve_locals: false,
         }
         .create(&read_source, 1);
         let scope = Scope::new();
@@ -597,6 +624,7 @@ mod tests {
         let read_source = source.source();
         let node = RippleNodeFactory {
             config: RippleConfig::default(),
+            resolve_locals: false,
         }
         .create(&read_source, 1);
         let scope = Scope::new();
@@ -661,6 +689,7 @@ mod tests {
         let read_source = source.source();
         let factory = RippleNodeFactory {
             config: RippleConfig::default(),
+            resolve_locals: false,
         };
         let node = factory.create(&read_source, 1);
         let scope = Scope::new();

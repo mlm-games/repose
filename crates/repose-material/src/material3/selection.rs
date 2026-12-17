@@ -706,6 +706,7 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         .border(Dp(2.0), border_color, track_h * 0.5);
 
     let local = locals::minimum_interactive_component_size().0;
+    let has_on_change = on_change.is_some();
     let mut host = Modifier::new()
         .size(track_w.max(local.width), track_h.max(local.height))
         .align_items(AlignItems::CENTER)
@@ -713,18 +714,15 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         .interaction_source(&sw_source);
     if let Some(on_change) = on_change {
         let cb = on_change.clone();
-        host = host
-            .then(apply_enabled_click(
-                Modifier::new(),
-                is_enabled,
-                move || cb(!checked),
-            ))
-            .semantics(Semantics {
-                role: Role::Switch,
-                enabled: is_enabled,
-                checked: Some(checked),
-                ..Default::default()
-            });
+        host = apply_m3_clickable_without_indication(host, &sw_source, is_enabled, move || {
+            cb(!checked)
+        })
+        .semantics(Semantics {
+            role: Role::Switch,
+            enabled: is_enabled,
+            checked: Some(checked),
+            ..Default::default()
+        });
         if is_enabled {
             // Compose drags the thumb with AnchoredDraggable(Switch) and
             // commits on release by where the thumb sits.
@@ -767,43 +765,49 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         host = host.hit_passthrough();
     }
 
-    Box(host.then(config.modifier)).child(
-        Box(track_visual).child(
-            Box(Modifier::new()
-                .size(Dp(thumb_d), Dp(thumb_d))
-                .background(thumb_bg)
-                .clip_rounded(Dp(thumb_d * 0.5))
-                .hit_passthrough()
-                .align_items(AlignItems::CENTER)
-                .justify_content(JustifyContent::CENTER)
-                .absolute()
-                .inset(Some(Dp(thumb_left)), Some(thumb_top), None, None)
-                .interaction_source(&sw_source)
-                .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
-                    color: Some(locals::content_color()),
-                    bounded: false,
-                    radius: Some(Dp(20.0)),
-                    ..Default::default()
-                })))
-            .child(
-                config
-                    .thumb_content
-                    .map(|v| {
-                        let icon_col = if !is_enabled {
-                            if checked {
-                                config.disabled_checked_icon_color
-                            } else {
-                                config.disabled_unchecked_icon_color
-                            }
-                        } else if checked {
-                            config.checked_icon_color
-                        } else {
-                            config.unchecked_icon_color
-                        };
-                        repose_ui::tint_content(v, icon_col)
-                    })
-                    .unwrap_or(Box(Modifier::new())),
-            ),
-        ),
-    )
+    let thumb = Box(Modifier::new()
+        .size(Dp(thumb_d), Dp(thumb_d))
+        .background(thumb_bg)
+        .clip_rounded(Dp(thumb_d * 0.5))
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::CENTER))
+    .child(
+        config
+            .thumb_content
+            .map(|v| {
+                let icon_col = if !is_enabled {
+                    if checked {
+                        config.disabled_checked_icon_color
+                    } else {
+                        config.disabled_unchecked_icon_color
+                    }
+                } else if checked {
+                    config.checked_icon_color
+                } else {
+                    config.unchecked_icon_color
+                };
+                repose_ui::tint_content(v, icon_col)
+            })
+            .unwrap_or(Box(Modifier::new())),
+    );
+    // The 40dp state layer is unbounded and centered on the thumb, so it lives
+    // on an unclipped wrapper: the painted circle's own clip would cut it back
+    // inside the knob.
+    let mut thumb_layer = Modifier::new()
+        .absolute()
+        .inset(Some(Dp(thumb_left)), Some(thumb_top), None, None)
+        .size(Dp(thumb_d), Dp(thumb_d))
+        .overflow(Overflow::Visible)
+        .hit_passthrough();
+    if is_enabled && has_on_change {
+        thumb_layer = thumb_layer
+            .interaction_source(&sw_source)
+            .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+                color: Some(locals::content_color()),
+                bounded: false,
+                radius: Some(Dp(20.0)),
+                ..Default::default()
+            }));
+    }
+    Box(host.then(config.modifier)).child(Box(track_visual).child(Box(thumb_layer).child(thumb)))
 }

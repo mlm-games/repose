@@ -12498,6 +12498,30 @@ impl WgpuSceneRenderer {
                         {
                             continue;
                         }
+                        let parent_transform = *transform_stack.last().unwrap_or(&t_identity);
+                        let (sx, sy, sw, sh) = {
+                            let local = affine_aabb(
+                                &parent_transform,
+                                &repose_core::Rect {
+                                    x: layer_rect.x - pad.0,
+                                    y: layer_rect.y - pad.1 + offset_y,
+                                    w: layer_rect.w + 2.0 * pad.0,
+                                    h: layer_rect.h + 2.0 * pad.1,
+                                },
+                            );
+                            (local.x, local.y, local.w, local.h)
+                        };
+                        if !visible(
+                            repose_core::Rect {
+                                x: sx,
+                                y: sy,
+                                w: sw,
+                                h: sh,
+                            },
+                            top_clip,
+                        ) {
+                            continue;
+                        }
                         let shadow_w = layer_rect.w;
                         let shadow_h = layer_rect.h;
                         let shadow_key = (
@@ -12554,34 +12578,6 @@ impl WgpuSceneRenderer {
                         let Some(scratch_id) = scratch_id else {
                             continue;
                         };
-                        let sx = layer_rect.x - pad.0;
-                        let sy = layer_rect.y - pad.1 + offset_y;
-                        let sw = layer_rect.w + 2.0 * pad.0;
-                        let sh = layer_rect.h + 2.0 * pad.1;
-                        let parent_transform = *transform_stack.last().unwrap_or(&t_identity);
-                        let (sx, sy, sw, sh) = {
-                            let local = affine_aabb(
-                                &parent_transform,
-                                &repose_core::Rect {
-                                    x: sx,
-                                    y: sy,
-                                    w: sw,
-                                    h: sh,
-                                },
-                            );
-                            (local.x, local.y, local.w, local.h)
-                        };
-                        if !visible(
-                            repose_core::Rect {
-                                x: sx,
-                                y: sy,
-                                w: sw,
-                                h: sh,
-                            },
-                            top_clip,
-                        ) {
-                            continue;
-                        }
                         flush_batch!();
                         if let Some(off) = self.upload_blur_instance(
                             &BlurInstance {
@@ -12597,7 +12593,7 @@ impl WgpuSceneRenderer {
                                 uv: [0.0, 0.0, 1.0, 1.0],
                                 color: color.to_linear(),
                                 sigma_px: [sigma_x, sigma_y],
-                                fwd_mat: [1.0, 0.0, 0.0, 1.0],
+                                fwd_mat: parent_transform.linear(),
                                 axis: 1,
                                 edge_mode: 1,
                                 shape: [0.0; 4],

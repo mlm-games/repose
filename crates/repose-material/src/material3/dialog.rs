@@ -839,10 +839,7 @@ pub fn AlertDialog(
                 .shape_radius
                 .unwrap_or_else(|| theme().shapes.extra_large),
         );
-    if config.tonal_elevation.0 > 0.0 {
-        content_m =
-            apply_tonal_elevation(content_m, config.tonal_elevation, config.container_color);
-    }
+    content_m = apply_tonal_elevation(content_m, config.tonal_elevation, config.container_color);
     let content = Box(content_m).child(super::alert_dialog_body(
         title,
         text,

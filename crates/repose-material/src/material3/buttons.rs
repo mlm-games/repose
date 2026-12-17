@@ -322,6 +322,17 @@ fn button_impl(
     } else {
         shape_radius
     };
+    // Content padding is start/end in Compose, but PaddingValues here is
+    // physical, so mirror it under RTL.
+    let pad = if locals::text_direction() == locals::TextDirection::Rtl {
+        PaddingValues {
+            left: pad.right,
+            right: pad.left,
+            ..pad
+        }
+    } else {
+        pad
+    };
     let mut m = Modifier::new()
         .min_height(height)
         .min_width(ButtonDefaults::MIN_WIDTH.max(Dp(48.0)))
@@ -714,7 +725,7 @@ fn toggle_button_impl(
     with_content_color(fg, || {
         repose_core::locals::with_text_style(
             super::util::role_text_style(theme().typography.label_large, 500, Sp(20.0), Sp(0.1)),
-            || Box(m).child(content(checked)),
+            || super::util::min_interactive_wrap(Box(m).child(content(checked))),
         )
     })
 }

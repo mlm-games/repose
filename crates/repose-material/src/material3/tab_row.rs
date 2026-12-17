@@ -67,7 +67,9 @@ fn content_width_px(label: &str, style_px: f32, has_icon: bool) -> f32 {
     let ambient = repose_core::locals::text_style();
     let cfg = TextMeasureConfig {
         font_family: repose_core::locals::font_family_default().or(Some("sans-serif")),
-        font_weight: ambient.as_ref().and_then(|s| s.font_weight).unwrap_or(500),
+        // Tab labels use titleSmall (Medium); the ambient body style must
+        // not change the measured width.
+        font_weight: 500,
         font_style: ambient.as_ref().and_then(|s| s.font_style).unwrap_or(0),
         letter_spacing: ambient
             .as_ref()

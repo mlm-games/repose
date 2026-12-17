@@ -2032,7 +2032,8 @@ impl Modifier {
     pub fn clickable(mut self) -> Self {
         self.click = true;
         if self.indication.is_none() {
-            self.indication = crate::locals::local_indication();
+            self.indication = crate::locals::local_indication()
+                .map(|indication| indication.resolve_in_composition().unwrap_or(indication));
         }
         self
     }

@@ -87,9 +87,7 @@ pub fn Card(config: CardConfig, content: impl FnOnce() -> View) -> View {
             }
         });
     }
-    if config.tonal_elevation.0 > 0.0 {
-        m = apply_tonal_elevation(m, config.tonal_elevation, bg);
-    }
+    m = apply_tonal_elevation(m, config.tonal_elevation, bg);
     if !config.enabled {
         m = m.enabled(false);
     }

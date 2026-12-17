@@ -1078,9 +1078,7 @@ pub fn BottomAppBar(actions: Vec<View>, config: BottomAppBarConfig) -> View {
             bottom: Dp::ZERO,
         })
         .then(config.modifier);
-    if config.tonal_elevation.0 > 0.0 {
-        m = super::util::apply_tonal_elevation(m, config.tonal_elevation, config.container_color);
-    }
+    m = super::util::apply_tonal_elevation(m, config.tonal_elevation, config.container_color);
     let _ = th;
     Column(m.justify_content(JustifyContent::FLEX_END))
         .child(actions_row)

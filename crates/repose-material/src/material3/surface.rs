@@ -45,9 +45,7 @@ impl Default for SurfaceConfig {
 
 fn surface_modifier(config: SurfaceConfig, source: &Rc<MutableInteractionSource>) -> Modifier {
     let mut m = Modifier::new().background(config.color);
-    if config.tonal_elevation.0 > 0.0 {
-        m = apply_tonal_elevation(m, config.tonal_elevation, config.color);
-    }
+    m = apply_tonal_elevation(m, config.tonal_elevation, config.color);
     if config.shadow_elevation.0 > 0.0 {
         m = m.shadow(config.shadow_elevation, config.shadow_elevation * 0.5);
         m = match config.shape_radii {
@@ -115,9 +113,7 @@ pub fn ClickableSurface(
         .unwrap_or_else(|| locals::content_color_for(config.color));
     let absolute = locals::absolute_tonal_elevation() + config.tonal_elevation;
     let mut m = Modifier::new().background(config.color);
-    if config.tonal_elevation.0 > 0.0 {
-        m = apply_tonal_elevation(m, config.tonal_elevation, config.color);
-    }
+    m = apply_tonal_elevation(m, config.tonal_elevation, config.color);
     if config.shadow_elevation.0 > 0.0 {
         m = m.shadow(config.shadow_elevation, config.shadow_elevation * 0.5);
         m = match config.shape_radii {

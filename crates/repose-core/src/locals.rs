@@ -839,7 +839,8 @@ impl TypographyRole {
             Self::TitleMedium | Self::BodyLarge => 0.15,
             Self::TitleSmall | Self::LabelLarge => 0.1,
             Self::BodyMedium => 0.25,
-            Self::BodySmall | Self::LabelMedium | Self::LabelSmall => 0.5,
+            Self::BodySmall => 0.4,
+            Self::LabelMedium | Self::LabelSmall => 0.5,
         };
         (size, line, tracking)
     }

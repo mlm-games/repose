@@ -114,8 +114,9 @@ pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
         (config.dot_offset_x, config.dot_offset_y)
     };
     let rtl = locals::text_direction() == locals::TextDirection::Rtl;
-    // Compose's BadgeTopRuler is 0: a badge never pokes above its anchor.
-    let top = (offset_y - measured_h).max(Dp::ZERO);
+    // The badge is allowed to poke past the anchor: Compose's rulers default to
+    // infinity and are only supplied by an enclosing navigation item.
+    let top = offset_y - measured_h;
     let offset_x_px = offset_x.to_px().0;
     let badge_w_px = w_px.max(1.0);
     let content_child = content;
@@ -123,22 +124,17 @@ pub fn BadgedBox(badge: View, content: View, config: BadgedBoxConfig) -> View {
     let mut outer = Modifier::new().flex_shrink(0.0).then(config.modifier);
     outer.layout_content = Some(std::rc::Rc::new(move |viewport, _measure| {
         let parent_w = viewport.x.max(0.0);
-        let ltr_left = (parent_w - offset_x_px).min(parent_w - badge_w_px);
-        let edge_dp = Px(ltr_left).to_dp();
         // Compose places with placeRelative, so RTL mirrors the LTR x: the
         // badge stays on the top-end corner, which is the left side in RTL.
-        let badge_mod = if rtl {
-            Modifier::new().absolute().inset(
-                Some(Px((offset_x_px - badge_w_px).max(0.0)).to_dp()),
-                Some(top),
-                None,
-                None,
-            )
+        let left = if rtl {
+            offset_x_px - badge_w_px
         } else {
+            parent_w - offset_x_px
+        };
+        let badge_mod =
             Modifier::new()
                 .absolute()
-                .inset(Some(edge_dp), Some(top), None, None)
-        };
+                .inset(Some(Px(left).to_dp()), Some(top), None, None);
         vec![
             content_child.clone(),
             Box(badge_mod.flex_shrink(0.0).hit_passthrough()).child(badge_child.clone()),

@@ -1434,10 +1434,24 @@ pub fn DateRangePicker(
     };
     let displayed_first = (year, month, 1u32);
     let displayed_last = (year, month, dim);
-    let in_grid = |d: CalendarDate| d >= displayed_first && d <= displayed_last;
-    let lo_row = lo.filter(|d| in_grid(*d)).map(|d| cell_pos(d).0);
-    let hi_row = hi.filter(|d| in_grid(*d)).map(|d| cell_pos(d).0);
-    let has_range = lo.is_some() && hi.is_some() && lo != hi;
+    // The band is drawn from the start to the end of the selection, clamped
+    // into the displayed month, and only for months the range intersects.
+    let range = match (lo, hi) {
+        (Some(l), Some(h)) if l != h => Some((l, h)),
+        _ => None,
+    };
+    let overlaps = range.is_some_and(|(l, h)| l <= displayed_last && h >= displayed_first);
+    let lo_pos = cell_pos(
+        range
+            .map(|(l, _)| l.max(displayed_first))
+            .unwrap_or(displayed_first),
+    );
+    let hi_pos = cell_pos(
+        range
+            .map(|(_, h)| h.min(displayed_last))
+            .unwrap_or(displayed_last),
+    );
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
 
     Column(
         config
@@ -1606,22 +1620,26 @@ pub fn DateRangePicker(
                         }
                     }
                 }
-                let band = if has_range
-                    && match (lo_row, hi_row) {
-                        (Some(a), Some(b)) => w >= a && w <= b,
-                        (Some(a), None) => w >= a,
-                        (None, Some(b)) => w <= b,
-                        (None, None) => true,
-                    } {
-                    let x0 = match (lo_row, lo) {
-                        (Some(r), Some(d)) if r == w => cell_center(cell_pos(d).1),
-                        _ => 0.0,
+                let band = if overlaps && w >= lo_pos.0 && w <= hi_pos.0 {
+                    let x0 = if w == lo_pos.0 {
+                        cell_center(lo_pos.1)
+                    } else {
+                        0.0
                     };
-                    let x1 = match (hi_row, hi) {
-                        (Some(r), Some(d)) if r == w => cell_center(cell_pos(d).1),
-                        _ => row_w,
+                    let x1 = if w == hi_pos.0 {
+                        cell_center(hi_pos.1)
+                    } else {
+                        row_w
                     };
-                    (x0 < x1).then_some((x0, x1))
+                    // Band coordinates are Dp; mirror them in RTL because the
+                    // grid lays its columns out right to left.
+                    let row_w_px = Dp(row_w).to_px().0;
+                    let (x0_px, x1_px) = if rtl {
+                        (row_w_px - Dp(x1).to_px().0, row_w_px - Dp(x0).to_px().0)
+                    } else {
+                        (Dp(x0).to_px().0, Dp(x1).to_px().0)
+                    };
+                    (x1_px - x0_px > 0.5).then_some((x0_px, x1_px))
                 } else {
                     None
                 };

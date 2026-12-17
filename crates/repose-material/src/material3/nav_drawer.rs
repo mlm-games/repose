@@ -6,7 +6,9 @@ use repose_core::*;
 use repose_ui::{Box, Row, TextStyle, ViewExt, ZStack, anim::animate_f32};
 
 use super::l10n::{self, MaterialString};
-use super::util::{apply_tonal_elevation, icon_content_with_color};
+use super::util::{
+    apply_m3_clickable_without_indication, apply_tonal_elevation, icon_content_with_color,
+};
 use super::*;
 
 /// Configuration for [`NavigationDrawer`].
@@ -102,18 +104,20 @@ pub fn ModalNavigationDrawer(
             th.motion.fast_effects
         },
     );
-    let openness = (1.0 - drawer_offset / closed.0.max(1.0)).clamp(0.0, 1.0);
-    // Follow an in-flight drag: toward the closed edge only.
+    // Follow an in-flight drag: toward the closed edge only. `drag_x` is in
+    // Dp because it is added straight to the drawer offset.
     let drag_shift = if is_open {
         let dx = *drag_x.get();
         if rtl {
-            dx.clamp(0.0, closed.0.max(0.0))
+            dx.clamp(0.0, closed.0.abs())
         } else {
-            dx.clamp(closed.0.min(0.0), 0.0)
+            dx.clamp(-closed.0.abs(), 0.0)
         }
     } else {
         0.0
     };
+    let effective_offset = drawer_offset + drag_shift;
+    let openness = (1.0 - effective_offset.abs() / closed.0.abs().max(1.0)).clamp(0.0, 1.0);
     let drawer = if openness > 0.001 {
         let mut drawer_m = Modifier::new()
             .absolute()
@@ -152,12 +156,11 @@ pub fn ModalNavigationDrawer(
         .background(config.scrim_color);
     if is_open {
         let ds = drawer_state.clone();
-        scrim_m = scrim_m
-            .clickable()
-            .on_click(move || ds.dismiss())
-            .semantics(
-                Semantics::new(Role::Button).with_label(l10n::get(MaterialString::CloseDrawer)),
-            );
+        let scrim_source: Rc<MutableInteractionSource> = remember(MutableInteractionSource::new);
+        scrim_m = apply_m3_clickable_without_indication(scrim_m, &scrim_source, true, move || {
+            ds.dismiss()
+        })
+        .semantics(Semantics::new(Role::Button).with_label(l10n::get(MaterialString::CloseDrawer)));
     } else {
         scrim_m = scrim_m.hit_passthrough();
     }
@@ -167,7 +170,7 @@ pub fn ModalNavigationDrawer(
         move |delta: Vec2| {
             if is_open {
                 drag_dirty.set(true);
-                drag_x.update(|x| *x += delta.x);
+                drag_x.update(|x| *x += Px(delta.x).to_dp().0);
             }
         }
     };
@@ -188,12 +191,36 @@ pub fn ModalNavigationDrawer(
             }
         }
     };
+    let on_drag = Rc::new(on_drag);
+    let on_drag_end = Rc::new(on_drag_end);
     let mut children: Vec<View> = vec![
         Box(Modifier::new().fill_max_size()).child(content),
-        Box(scrim_m.draggable_with_end(on_drag, on_drag_end)).child(Box(Modifier::new())),
+        Box(scrim_m.draggable_with_end(
+            {
+                let on_drag = on_drag.clone();
+                move |d| on_drag(d)
+            },
+            {
+                let on_drag_end = on_drag_end.clone();
+                move || on_drag_end()
+            },
+        ))
+        .child(Box(Modifier::new())),
     ];
     if let Some(drawer) = drawer {
-        children.push(drawer);
+        children.push(
+            Box(Modifier::new().draggable_with_end(
+                {
+                    let on_drag = on_drag.clone();
+                    move |d| on_drag(d)
+                },
+                {
+                    let on_drag_end = on_drag_end.clone();
+                    move || on_drag_end()
+                },
+            ))
+            .child(drawer),
+        );
     }
     let key_state = drawer_state.clone();
     ZStack(Modifier::new().fill_max_size().on_key_event(move |ev| {
@@ -233,7 +260,9 @@ pub fn DismissibleNavigationDrawer(
             th.motion.fast_effects
         },
     );
-    let content_shift = Dp(drawer_offset + closed.0.abs());
+    // Content is pushed aside by however much of the drawer is on screen,
+    // never by more: when closed the drawer sits fully off-screen.
+    let content_shift = Dp((closed.0.abs() - drawer_offset.abs()).max(0.0));
     let mut drawer_m = Modifier::new()
         .absolute()
         .inset(
@@ -249,14 +278,15 @@ pub fn DismissibleNavigationDrawer(
         .background(config.container_color);
     drawer_m = apply_tonal_elevation(drawer_m, config.tonal_elevation, config.container_color);
     ZStack(Modifier::new().fill_max_size()).child((
-        Box(Modifier::new()
-            .fill_max_size()
-            .padding_values(PaddingValues {
-                left: if rtl { Dp::ZERO } else { content_shift },
-                right: if rtl { content_shift } else { Dp::ZERO },
-                top: Dp::ZERO,
-                bottom: Dp::ZERO,
-            }))
+        // Translate, don't pad: padding reflows the content on every frame.
+        Box(Modifier::new().fill_max_size().translate(
+            if rtl {
+                -content_shift.0
+            } else {
+                content_shift.0
+            },
+            0.0,
+        ))
         .child(content),
         Box(drawer_m).child(drawer_content),
     ))
@@ -382,18 +412,19 @@ pub fn NavigationDrawerItem(
 
 pub fn ModalDrawerSheet(modifier: Modifier, content: View) -> View {
     let th = theme();
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+    let radius = NavigationDrawerDefaults::SHAPE_RADIUS;
     Box(Modifier::new()
         .fill_max_height()
         .width(NavigationDrawerDefaults::WIDTH)
         .min_width(NavigationDrawerDefaults::MIN_WIDTH)
         .max_width(NavigationDrawerDefaults::MAX_WIDTH)
         .background(NavigationDrawerDefaults::container_color())
-        .clip_rounded_radii([
-            Dp::ZERO,
-            NavigationDrawerDefaults::SHAPE_RADIUS,
-            NavigationDrawerDefaults::SHAPE_RADIUS,
-            Dp::ZERO,
-        ])
+        .clip_rounded_radii(if rtl {
+            [radius, Dp::ZERO, Dp::ZERO, radius]
+        } else {
+            [Dp::ZERO, radius, radius, Dp::ZERO]
+        })
         .then(modifier)
         .semantics(
             Semantics::new(Role::Dialog).with_pane_title(l10n::get(MaterialString::NavigationMenu)),
