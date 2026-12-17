@@ -474,6 +474,13 @@ pub fn WideNavigationRail(
     if config.width < NavigationRailDefaults::COLLAPSED_WIDTH {
         config.width = NavigationRailDefaults::COLLAPSED_WIDTH;
     }
+    let items = items
+        .into_iter()
+        .map(|mut item| {
+            item.always_show_label = true;
+            item
+        })
+        .collect();
     NavigationRail(selected_index, items, header, fab, config)
 }
 
@@ -532,16 +539,32 @@ pub fn ModalWideNavigationRail(
         }
         let mut collapsed = config.clone();
         collapsed.width = NavigationRailDefaults::COLLAPSED_WIDTH;
+        let items = items
+            .into_iter()
+            .map(|mut item| {
+                item.always_show_label = true;
+                item
+            })
+            .collect();
         return NavigationRail(selected_index, items, header, fab, collapsed);
     }
     let mut expanded_config = config.clone();
     if expanded_config.width < NavigationRailDefaults::EXPANDED_MIN_WIDTH {
         expanded_config.width = NavigationRailDefaults::EXPANDED_MIN_WIDTH;
     }
-    let panel = Box(Modifier::new().fill_max_height().semantics(
-        Semantics::new(Role::Container)
-            .with_pane_title(l10n::get(MaterialString::WideNavigationRailPaneTitle)),
-    ))
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+    let panel = Box(Modifier::new()
+        .absolute()
+        .inset(
+            if rtl { None } else { Some(Dp::ZERO) },
+            Some(Dp::ZERO),
+            if rtl { Some(Dp::ZERO) } else { None },
+            Some(Dp::ZERO),
+        )
+        .semantics(
+            Semantics::new(Role::Container)
+                .with_pane_title(l10n::get(MaterialString::WideNavigationRailPaneTitle)),
+        ))
     .child(wide_expanded_rail(
         selected_index,
         items,
