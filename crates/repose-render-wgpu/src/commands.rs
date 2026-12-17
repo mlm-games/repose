@@ -133,6 +133,7 @@ pub fn apply_render_commands(
                 ("SetImageExternalTexture", handle, result)
             }
             RenderCommand::RemoveImage { handle } => {
+                repose_core::clear_image_intrinsic_size(handle);
                 renderer.remove_image(handle);
                 ("RemoveImage", handle, Ok(()))
             }

@@ -104,6 +104,7 @@ mod imp {
         }
 
         pub fn set_image_encoded(&self, handle: ImageHandle, bytes: Vec<u8>, srgb: bool) {
+            crate::image_intrinsic::clear_image_intrinsic_size(handle);
             let mut q = self.q.lock().unwrap();
             q.removals.remove(&handle);
             q.updates.insert(
@@ -315,6 +316,7 @@ mod imp {
         }
 
         pub fn set_image_encoded(&self, handle: ImageHandle, bytes: Vec<u8>, srgb: bool) {
+            crate::image_intrinsic::clear_image_intrinsic_size(handle);
             let mut s = self.inner.borrow_mut();
             s.q.removals.remove(&handle);
             s.q.updates.insert(

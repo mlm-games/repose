@@ -4866,6 +4866,11 @@ impl WgpuSceneRenderer {
                     bytes,
                 },
             );
+        } else if let Some(ImageTex::Rgba {
+            last_used_frame, ..
+        }) = self.images.get_mut(&handle)
+        {
+            *last_used_frame = self.frame_index;
         }
 
         if let Some(old) = self.retained.remove(&handle) {
@@ -5081,8 +5086,12 @@ impl WgpuSceneRenderer {
         w: u32,
         h: u32,
     ) -> anyhow::Result<()> {
+        validate_image_handle(handle)?;
+        validate_texture_dimensions(&self.device, w, h)?;
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.validate_native_texture_view(&view, w, h)?;
         let binds = self.create_image_binds(&view, "external image", None);
+        self.remove_image(handle);
         self.images.insert(
             handle,
             ImageTex::External {
@@ -6207,6 +6216,7 @@ impl WgpuSceneRenderer {
             if self.retained.contains_key(&h) {
                 self.evict_image_gpu(h);
             } else {
+                repose_core::clear_image_intrinsic_size(h);
                 self.remove_image(h);
             }
         }
@@ -6318,6 +6328,7 @@ impl WgpuSceneRenderer {
             if self.retained.contains_key(&h) {
                 self.evict_image_gpu(h);
             } else {
+                repose_core::clear_image_intrinsic_size(h);
                 self.remove_image(h);
             }
         }

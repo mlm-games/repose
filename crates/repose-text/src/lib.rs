@@ -84,6 +84,7 @@ struct MetricsCacheKey {
     letter_spacing_bits: u32,
     variation: Option<Arc<str>>,
     generation: u64,
+    display_scale_bits: u32,
 }
 
 #[derive(Hash, Eq, PartialEq)]
@@ -99,6 +100,7 @@ struct WrapCacheKey {
     letter_spacing_bits: u32,
     variation: Option<Arc<str>>,
     generation: u64,
+    display_scale_bits: u32,
 }
 
 /// Range of max widths over which a wrapped result stays identical.
@@ -124,6 +126,7 @@ fn same_wrap_key(a: &WrapCacheKey, b: &WrapCacheKey) -> bool {
         && a.font_style == b.font_style
         && a.letter_spacing_bits == b.letter_spacing_bits
         && a.variation == b.variation
+        && a.display_scale_bits == b.display_scale_bits
         && a.generation == b.generation
 }
 
@@ -138,6 +141,7 @@ struct EllipCacheKey {
     letter_spacing_bits: u32,
     variation: Option<Arc<str>>,
     generation: u64,
+    display_scale_bits: u32,
 }
 
 static METRICS_LRU: OnceLock<Mutex<Lru<MetricsCacheKey, Arc<TextMetrics>>>> = OnceLock::new();
@@ -634,7 +638,12 @@ impl Engine {
             let bytes: Arc<[u8]> = match font.source().kind() {
                 parley::fontique::SourceKind::Memory(blob) => Arc::from(blob.as_ref()),
                 #[cfg(not(target_arch = "wasm32"))]
-                parley::fontique::SourceKind::Path(path) => Arc::from(std::fs::read(path).ok()?),
+                parley::fontique::SourceKind::Path(path) => {
+                    let Ok(data) = std::fs::read(path) else {
+                        continue;
+                    };
+                    Arc::from(data)
+                }
                 #[cfg(target_arch = "wasm32")]
                 parley::fontique::SourceKind::Path(_) => continue,
             };
@@ -1861,12 +1870,21 @@ fn shape_vector_inner(
     }
     // FontWeight alone only affects metrics: the glyph cache key needs the wght
     // axis too, otherwise the rasterizer uses the default (regular) outlines.
-    let synthesized = if options.font_variation_settings.is_none() && options.font_weight != 400 {
-        Some(format!("\"wght\" {}", options.font_weight))
-    } else {
-        None
+    let variation_owned = {
+        let has_wght = options
+            .font_variation_settings
+            .is_some_and(|settings| settings.contains("wght"));
+        if options.font_weight != 400 && !has_wght {
+            let weight = format!("\"wght\" {}", options.font_weight);
+            Some(match options.font_variation_settings {
+                Some(settings) => format!("{settings}, {weight}"),
+                None => weight,
+            })
+        } else {
+            options.font_variation_settings.map(str::to_owned)
+        }
     };
-    let variation_settings = synthesized.as_deref().or(options.font_variation_settings);
+    let variation_settings = variation_owned.as_deref();
     let mut eng = engine().lock().unwrap();
     let layout = build_layout(
         &mut eng,
@@ -1922,9 +1940,12 @@ fn materialize_legacy_glyphs(
     let mut glyphs = shaped.glyphs.as_ref().to_vec();
     let mut eng = engine().lock().unwrap();
     for glyph in &mut glyphs {
-        if let Some((width, height, left, top)) =
-            eng.raster_placement(glyph.font_id, glyph.glyph_id, glyph.px, None)
-        {
+        if let Some((width, height, left, top)) = eng.raster_placement(
+            glyph.font_id,
+            glyph.glyph_id,
+            glyph.px,
+            glyph.cache_key.variation.clone(),
+        ) {
             glyph.w = width;
             glyph.h = height;
             glyph.bearing_x = left;
@@ -3092,6 +3113,7 @@ pub fn metrics_for_textfield_shared(
         font_style,
         letter_spacing_bits: letter_spacing.to_bits(),
         variation: font_variation_settings.map(Arc::from),
+        display_scale_bits: DISPLAY_SCALE.get().to_bits(),
         generation: font_generation(),
     };
     if let Some(metrics) = metrics_cache().lock().unwrap().get(&key).cloned() {
@@ -3484,6 +3506,7 @@ fn wrap_cache_key(
         font_style,
         letter_spacing_bits: letter_spacing.to_bits(),
         variation: font_variation_settings.map(Arc::from),
+        display_scale_bits: DISPLAY_SCALE.get().to_bits(),
         generation: font_generation(),
     }
 }
@@ -3841,6 +3864,7 @@ pub fn ellipsize_line_with_family(
         font_style,
         letter_spacing_bits: letter_spacing.to_bits(),
         variation: font_variation_settings.map(Arc::from),
+        display_scale_bits: DISPLAY_SCALE.get().to_bits(),
         generation: font_generation(),
     };
     if let Some(cached) = ellip_cache().lock().unwrap().get(&key).cloned() {
