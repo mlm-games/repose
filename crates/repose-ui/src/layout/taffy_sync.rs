@@ -937,7 +937,8 @@ impl LayoutEngine {
             } else {
                 font_px(*font_size) * 1.2
             };
-            s.min_size.height = taffy::style::Dimension::length(line_px * *min_lines as f32);
+            s.min_size.height =
+                taffy::style::LengthPercentageAuto::length(line_px * *min_lines as f32);
         }
 
         let compose_container = matches!(
