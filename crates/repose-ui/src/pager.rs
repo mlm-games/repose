@@ -70,6 +70,8 @@ struct PagerInner {
     animation_target: f32,
     settled_frozen: usize,
     scroll_in_progress: bool,
+    /// Page requested for the next measure (Compose `requestScrollToPage`).
+    requested: Option<f32>,
 }
 
 struct DragState {
@@ -128,6 +130,7 @@ impl PagerState {
                 animation_target: 0.0,
                 settled_frozen: 0,
                 scroll_in_progress: false,
+                requested: None,
             })),
             drag: Rc::new(RefCell::new(DragState::new())),
             page_extent: Rc::new(Cell::new(0.0)),
@@ -137,6 +140,30 @@ impl PagerState {
                 NEXT_PAGER_ID.fetch_add(1, Ordering::Relaxed)
             ),
         }
+    }
+
+    /// Jump to `page` at the next layout pass without animating
+    /// (Compose `requestScrollToPage`).
+    pub fn request_scroll_to_page(&self, page: usize) {
+        let mut inner = self.inner.borrow_mut();
+        inner.animation = None;
+        inner.requested = Some(page as f32);
+        drop(inner);
+        repose_core::request_frame();
+    }
+
+    /// Consume a pending [`request_scroll_to_page`](Self::request_scroll_to_page).
+    pub(crate) fn apply_requested(&self) {
+        let mut inner = self.inner.borrow_mut();
+        let Some(target) = inner.requested.take() else {
+            return;
+        };
+        let max = (inner.page_count.get().max(1) - 1) as f32;
+        let target = target.clamp(0.0, max);
+        inner.position.set_neq(target);
+        inner.animation = None;
+        inner.animation_target = target;
+        inner.settled_frozen = target.round() as usize;
     }
 
     /// The continuous position in pages.
@@ -462,6 +489,7 @@ fn pager_pages(
     scope: BoxWithConstraintsScope,
     horizontal: bool,
 ) -> View {
+    state.apply_requested();
     let padding = config.content_padding;
     let (start_padding, end_padding, cross_padding) = if horizontal {
         (padding.left, padding.right, (padding.top, padding.bottom))
