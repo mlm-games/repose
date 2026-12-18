@@ -351,7 +351,6 @@ fn run_observer_guarded(
 }
 
 pub fn signal_changed(signal: SignalId) {
-    crate::scope_cache::mark_current_scope_dirty_for_signal(signal);
     crate::scope_cache::mark_scope_deps_dirty(signal);
 
     if in_batch() {

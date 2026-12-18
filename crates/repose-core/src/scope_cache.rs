@@ -132,21 +132,6 @@ pub fn mark_current_scope_dirty() {
     for_each_current_scope(mark_dirty);
 }
 
-pub fn mark_current_scope_dirty_for_signal(signal: usize) {
-    for_each_current_scope(|key| {
-        let dependent = SCOPES.with(|scopes| {
-            scopes
-                .signal_deps
-                .borrow()
-                .get(&signal)
-                .is_some_and(|keys| keys.contains(key))
-        });
-        if !dependent {
-            mark_dirty(key);
-        }
-    });
-}
-
 pub fn mark_scope_dirty(key: &str) {
     mark_dirty(key);
 }
