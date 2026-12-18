@@ -440,7 +440,22 @@ fn toggle_colors(
     }
 }
 
-fn toggle_semantics(view: View, checked: bool, enabled: bool, label: Option<String>) -> View {
+/// Replace the button semantics already attached by the icon button render,
+/// so role, checked state and the activation action stay on one node.
+fn replace_semantics(view: &mut View, semantics: &Semantics) -> bool {
+    if view.modifier.semantics.is_some() {
+        view.modifier.semantics = Some(semantics.clone());
+        return true;
+    }
+    for child in &mut view.children {
+        if replace_semantics(child, semantics) {
+            return true;
+        }
+    }
+    false
+}
+
+fn toggle_semantics(mut view: View, checked: bool, enabled: bool, label: Option<String>) -> View {
     let mut semantics = Semantics {
         role: Role::Checkbox,
         enabled,
@@ -450,7 +465,11 @@ fn toggle_semantics(view: View, checked: bool, enabled: bool, label: Option<Stri
     if let Some(label) = label {
         semantics.label = Some(label);
     }
-    view.semantics(semantics)
+    if replace_semantics(&mut view, &semantics) {
+        view
+    } else {
+        view.semantics(semantics)
+    }
 }
 
 pub fn IconToggleButton(
