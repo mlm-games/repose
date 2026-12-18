@@ -89,13 +89,7 @@ pub fn SegmentedButton(
     let _id = remember(|| SEGBUTTON_COUNTER.fetch_add(1, Ordering::Relaxed));
     let shape_r = config.shape_radius;
     let multi_select = config.multi_select;
-    let all_disabled = segments.iter().all(|seg| !seg.enabled);
     let segment_enabled: Vec<bool> = segments.iter().map(|s| s.enabled).collect();
-    let border_color = if all_disabled {
-        th.outline.with_alpha_f32(0.12)
-    } else {
-        config.border_color
-    };
 
     // corner order: [TL, TR, BR, BL]; mirrored in RTL so the rounded ends
     // stay on the group's outer edges (Compose shapes start/end, not left/right).
@@ -120,13 +114,10 @@ pub fn SegmentedButton(
         }
     };
 
-    // Outer border wraps the entire group. Internal dividers are inside each segment Row.
+    // Each segment draws its own outline, so a disabled segment no longer
+    // inherits the group's full-strength border.
     super::util::min_interactive_wrap(
-        Row(Modifier::new()
-            .height(config.height)
-            .border(Dp(1.0), border_color, shape_r)
-            .then(config.modifier))
-        .child(
+        Row(Modifier::new().height(config.height).then(config.modifier)).child(
             segments
                 .into_iter()
                 .enumerate()
@@ -160,11 +151,19 @@ pub fn SegmentedButton(
                         .unwrap_or_else(|| remember(MutableInteractionSource::new));
 
                     let state_colors = config.state_colors;
+                    let border_color = if !is_enabled {
+                        th.outline.with_alpha_f32(0.12)
+                    } else if is_selected {
+                        config.selected_content_color
+                    } else {
+                        config.border_color
+                    };
                     let content_modifier = Modifier::new()
                         .weight(1.0)
                         .min_width(Dp(58.0))
                         .fill_max_height()
                         .clip_rounded_radii(radii)
+                        .border_radii(Dp(1.0), border_color, radii)
                         .background(bg)
                         .state_colors(state_colors)
                         .align_items(AlignItems::CENTER)
