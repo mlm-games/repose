@@ -1127,6 +1127,31 @@ pub struct MultiBrowseCarouselConfig {
     /// `CarouselItemScope.maskClip(shape)` with a rounded shape). Zero keeps
     /// the mask rectangular.
     pub item_shape_radius: Dp,
+    /// Snap behavior: animation spec and the distance/velocity thresholds
+    /// that decide which item a release targets (Compose
+    /// `TargetedFlingBehavior`).
+    pub fling_behavior: TargetedFlingBehavior,
+    /// Whether dragging scrolls the carousel.
+    pub user_scroll_enabled: bool,
+}
+
+/// How a released carousel drag picks its target item.
+#[derive(Clone)]
+pub struct TargetedFlingBehavior {
+    /// Spec used to animate to the target.
+    pub snap_spec: AnimationSpec,
+    /// Release speed above which a drag moves a whole item even before
+    /// passing the midpoint, in px/s.
+    pub velocity_threshold: Dp,
+}
+
+impl Default for TargetedFlingBehavior {
+    fn default() -> Self {
+        Self {
+            snap_spec: AnimationSpec::spring_gentle(),
+            velocity_threshold: Dp(125.0),
+        }
+    }
 }
 
 impl Default for MultiBrowseCarouselConfig {
@@ -1138,6 +1163,8 @@ impl Default for MultiBrowseCarouselConfig {
             min_small_item_width: Dp(40.0),
             max_small_item_width: Dp(56.0),
             item_shape_radius: Dp::ZERO,
+            fling_behavior: TargetedFlingBehavior::default(),
+            user_scroll_enabled: true,
         }
     }
 }
@@ -1252,8 +1279,12 @@ where
             }
             let current = state.get();
             let offset_velocity = -average_velocity(&drag_first, drag_vel.get(), e.position.x);
-            let target =
-                snap_target_index(current, &boundaries, offset_velocity, Dp(125.0).to_px().0);
+            let target = snap_target_index(
+                current,
+                &boundaries,
+                offset_velocity,
+                config.fling_behavior.velocity_threshold.to_px().0,
+            );
             start_horizontal_snap(
                 state.clone(),
                 snap_anim.clone(),
@@ -1339,25 +1370,28 @@ where
         .collect();
     let content = repose_ui::Box(Modifier::new().width(Dp(total_dp)).fill_max_height())
         .with_children(children);
+    let user_scroll_enabled = config.user_scroll_enabled;
     let viewport_modifier = config.modifier;
     let scroller =
         repose_ui::scroll::HorizontalScrollArea(viewport_modifier, state.clone(), content);
-    Box(Modifier::new()
-        .fill_max_width()
-        .on_size_changed({
-            let viewport_w = viewport_w.clone();
-            move |size| {
-                if size.x.is_finite() {
-                    viewport_w.set_neq(size.x);
-                }
+    let mut root = Modifier::new().fill_max_width().on_size_changed({
+        let viewport_w = viewport_w.clone();
+        move |size| {
+            if size.x.is_finite() {
+                viewport_w.set_neq(size.x);
             }
-        })
-        .on_pointer_down(on_down)
-        .on_pointer_move(on_move)
-        .on_pointer_up(on_up)
-        .on_pointer_cancel(on_cancel))
-    .child(scroller)
-    .semantics(Semantics::new(Role::Carousel).with_collection(1, count))
+        }
+    });
+    if user_scroll_enabled {
+        root = root
+            .on_pointer_down(on_down)
+            .on_pointer_move(on_move)
+            .on_pointer_up(on_up)
+            .on_pointer_cancel(on_cancel);
+    }
+    Box(root)
+        .child(scroller)
+        .semantics(Semantics::new(Role::Carousel).with_collection(1, count))
 }
 
 #[cfg(test)]
