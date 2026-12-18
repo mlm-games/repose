@@ -276,21 +276,14 @@ fn suite_drawer(items: &[NavigationSuiteItem], config: &NavigationSuiteScaffoldC
     Box(Modifier::new()
         .width(NavigationDrawerDefaults::WIDTH)
         .fill_max_height()
+        .background(config.container_color)
         .padding_values(PaddingValues {
             left: Dp(12.0),
             right: Dp(12.0),
             top: Dp(12.0),
             bottom: Dp(12.0),
         }))
-    .child(
-        Column(
-            Modifier::new()
-                .fill_max_width()
-                .gap(Dp(4.0))
-                .background(config.container_color),
-        )
-        .with_children(rows),
-    )
+    .child(Column(Modifier::new().fill_max_width().gap(Dp(4.0))).with_children(rows))
 }
 
 /// Adaptive navigation scaffold: shows a navigation bar on compact windows and
