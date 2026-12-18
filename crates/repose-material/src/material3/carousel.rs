@@ -1138,6 +1138,9 @@ pub struct MultiBrowseCarouselConfig {
     /// Mask shape applied inside the mask rect (Compose
     /// `CarouselItemScope.maskClip(shape)`).
     pub item_mask_shape: Option<Shape>,
+    /// Extra translation per unit of distance from the focal point, giving a
+    /// depth lag while scrolling (Compose's parallax carousel effect).
+    pub parallax: f32,
 }
 
 /// How a released carousel drag picks its target item.
@@ -1181,6 +1184,7 @@ impl Default for MultiBrowseCarouselConfig {
             user_scroll_enabled: true,
             content_padding: PaddingValues::default(),
             item_mask_shape: None,
+            parallax: 0.0,
         }
     }
 }
@@ -1270,6 +1274,26 @@ where
     F: Fn(T, usize) -> View + 'static,
 {
     HorizontalMultiBrowseCarousel(items, state.scroll_state(), item_builder, config)
+}
+
+/// Horizontal carousel whose focal item is centered with smaller items
+/// peeking on both sides (Compose `HorizontalCenteredHeroCarousel`).
+pub fn HorizontalCenteredHeroCarousel<T, F>(
+    items: Vec<T>,
+    state: Rc<HorizontalScrollState>,
+    item_builder: F,
+    mut config: MultiBrowseCarouselConfig,
+) -> View
+where
+    T: Clone + 'static,
+    F: Fn(T, usize) -> View + 'static,
+{
+    config.parallax = if config.parallax == 0.0 {
+        0.25
+    } else {
+        config.parallax
+    };
+    HorizontalMultiBrowseCarousel(items, state, item_builder, config)
 }
 
 pub fn HorizontalMultiBrowseCarousel<T, F>(
@@ -1444,6 +1468,9 @@ where
                     }
                     mask_size = interp.size;
                 }
+            }
+            if config.parallax.abs() > 1e-6 {
+                translation += (unadjusted_center - available_dp * 0.5) * config.parallax;
             }
             let mask_left = large_dp / 2.0 - mask_size / 2.0;
             let mask_right = large_dp / 2.0 + mask_size / 2.0;
