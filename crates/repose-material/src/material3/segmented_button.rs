@@ -50,6 +50,9 @@ pub struct SegmentedButtonConfig {
     pub height: Dp,
     pub shape_radius: Dp,
     pub content_padding: PaddingValues,
+    /// Any number of segments can be selected (Compose
+    /// `MultiChoiceSegmentedButtonRow`); otherwise it is a single choice group.
+    pub multi_select: bool,
 }
 
 impl Default for SegmentedButtonConfig {
@@ -65,6 +68,7 @@ impl Default for SegmentedButtonConfig {
             height: SegmentedButtonDefaults::HEIGHT,
             shape_radius: SegmentedButtonDefaults::SHAPE_RADIUS,
             content_padding: SegmentedButtonDefaults::CONTENT_PADDING,
+            multi_select: false,
         }
     }
 }
@@ -84,6 +88,7 @@ pub fn SegmentedButton(
     let count = segments.len();
     let _id = remember(|| SEGBUTTON_COUNTER.fetch_add(1, Ordering::Relaxed));
     let shape_r = config.shape_radius;
+    let multi_select = config.multi_select;
     let all_disabled = segments.iter().all(|seg| !seg.enabled);
     let segment_enabled: Vec<bool> = segments.iter().map(|s| s.enabled).collect();
     let border_color = if all_disabled {
@@ -174,9 +179,14 @@ pub fn SegmentedButton(
                         move || cb(),
                     )
                     .semantics(Semantics {
-                        role: Role::RadioButton,
+                        role: if multi_select {
+                            Role::Checkbox
+                        } else {
+                            Role::RadioButton
+                        },
                         label: Some(seg.label.clone()),
                         selected: Some(is_selected),
+                        checked: multi_select.then_some(is_selected),
                         enabled: is_enabled,
                         ..Default::default()
                     });
