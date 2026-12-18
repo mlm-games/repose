@@ -1812,7 +1812,11 @@ pub fn DateInputWithRules(
             }
             match parse_calendar_date(&v) {
                 Some((y, m, d)) => {
-                    let allowed = year_range.is_none_or(|(lo, hi)| y >= lo && y <= hi)
+                    // The calendar itself never leaves this window, so input
+                    // is validated against it even without an explicit range.
+                    let (lo, hi) = year_range.unwrap_or((YEAR_RANGE_FIRST, YEAR_RANGE_LAST));
+                    let allowed = y >= lo
+                        && y <= hi
                         && selectable_dates
                             .as_ref()
                             .is_none_or(|rules| rules.is_selectable_date(y, m, d));
