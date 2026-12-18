@@ -107,6 +107,9 @@ pub struct DialogProperties {
     pub use_platform_default_width: bool,
     /// Compose `usePlatformInsets` (+ IME). Default: true.
     pub use_platform_insets: bool,
+    /// Compose `decorFitsSystemWindows`: when false, the dialog content is
+    /// laid out edge to edge regardless of `use_platform_insets`.
+    pub decor_fits_system_windows: bool,
     /// Override the maximum dialog width. Default: `None` (use `DialogDefaults::MAX_WIDTH`).
     pub max_width: Option<Dp>,
 }
@@ -119,6 +122,7 @@ impl Default for DialogProperties {
             dismiss_on_back_press: true,
             use_platform_default_width: true,
             use_platform_insets: true,
+            decor_fits_system_windows: true,
             max_width: None,
         }
     }
@@ -138,7 +142,7 @@ fn preferred_dialog_width_dp(container_w: Dp, container_h: Dp) -> Dp {
 fn platform_dialog_state(properties: &DialogProperties) -> (Dp, Dp, PaddingValues) {
     let insets = window_insets();
     let mut pad = PaddingValues::default();
-    if properties.use_platform_insets {
+    if properties.use_platform_insets && properties.decor_fits_system_windows {
         pad.left = Px(insets.left).to_dp();
         pad.right = Px(insets.right).to_dp();
         pad.top = Px(insets.top).to_dp();
@@ -322,6 +326,7 @@ fn prepare_dialog(
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         props_snapshot.use_platform_default_width.hash(&mut hash);
         props_snapshot.use_platform_insets.hash(&mut hash);
+        props_snapshot.decor_fits_system_windows.hash(&mut hash);
         insets.left.to_bits().hash(&mut hash);
         insets.right.to_bits().hash(&mut hash);
         insets.top.to_bits().hash(&mut hash);
@@ -339,7 +344,7 @@ fn prepare_dialog(
                 let properties = measure_props.borrow();
                 (
                     properties.use_platform_default_width,
-                    properties.use_platform_insets,
+                    properties.use_platform_insets && properties.decor_fits_system_windows,
                     properties
                         .max_width
                         .unwrap_or(super::DialogDefaults::MAX_WIDTH),
