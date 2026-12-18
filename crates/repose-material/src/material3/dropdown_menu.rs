@@ -1588,7 +1588,14 @@ pub fn ExposedDropdownMenuBox(
     items: Vec<DropdownMenuEntry>,
     config: DropdownMenuConfig,
 ) -> View {
-    if expanded != menu_state.is_open() {
+    // Only follow changes of the hoisted flag: a menu the user dismissed
+    // (outside click, back) must not be reopened by the next compose.
+    let previous_expanded = remember_mutable_with_key(
+        format!("edm_prev_{}", Rc::as_ptr(&menu_state) as usize),
+        || !expanded,
+    );
+    if expanded != *previous_expanded.get() {
+        *previous_expanded.get() = expanded;
         if expanded {
             menu_state.open();
         } else {
