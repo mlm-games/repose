@@ -17,6 +17,7 @@ use crate::{
 
 thread_local! {
     pub static COMPOSER: RefCell<Composer> = RefCell::new(Composer::default());
+    static COMPOSE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static ROOT_SCOPE: RefCell<Option<Scope>> = const { RefCell::new(None) };
     static INITIALIZER_STACK: RefCell<Vec<InitializerKind>> =
         const { RefCell::new(Vec::new()) };
@@ -893,18 +894,25 @@ fn flush_initializer_cursor() {
 
 impl ComposeGuard {
     pub fn begin() -> Self {
-        flush_initializer_cursor();
-        COMPOSER.with(|c| {
-            let mut c = c.borrow_mut();
-            c.cursor = 0;
-            c.auto_counts.clear();
-            c.live_scope_keys.clear();
-            c.live_keyed_owners.clear();
-            c.live_keyed_keys.clear();
-            c.cache_preserved_owners.clear();
-            c.live_scope_keys.insert(String::new());
-            c.live_keyed_owners.insert(scope_owner_token(None));
+        let nested = COMPOSE_DEPTH.with(|depth| {
+            let current = depth.get();
+            depth.set(current.saturating_add(1));
+            current > 0
         });
+        flush_initializer_cursor();
+        if !nested {
+            COMPOSER.with(|c| {
+                let mut c = c.borrow_mut();
+                c.cursor = 0;
+                c.auto_counts.clear();
+                c.live_scope_keys.clear();
+                c.live_keyed_owners.clear();
+                c.live_keyed_keys.clear();
+                c.cache_preserved_owners.clear();
+                c.live_scope_keys.insert(String::new());
+                c.live_keyed_owners.insert(scope_owner_token(None));
+            });
+        }
 
         let scope = ROOT_SCOPE.with(|rs| {
             if let Some(existing) = rs.borrow().clone() {
@@ -930,6 +938,15 @@ impl ComposeGuard {
 
 impl Drop for ComposeGuard {
     fn drop(&mut self) {
+        let still_nested = COMPOSE_DEPTH.with(|depth| {
+            let remaining = depth.get().saturating_sub(1);
+            depth.set(remaining);
+            remaining > 0
+        });
+        if still_nested {
+            // A nested composition shares the outer guard's slot sequence.
+            return;
+        }
         let removed = COMPOSER.with(|c| {
             let mut c = c.borrow_mut();
             let n = c.cursor;
