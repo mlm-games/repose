@@ -132,25 +132,30 @@ fn placeholder_alpha(anim_key: &str, focused: bool, value_empty: bool, has_label
     } else {
         PlaceholderPhase::UnfocusedNotEmpty
     };
-    let prev = remember_with_key(format!("{anim_key}:placeholder_phase"), || {
-        Cell::new(None::<PlaceholderPhase>)
+    // Latch the transition spec until the next phase change: recomputing it
+    // every frame would swap the easing in the middle of the animation.
+    let remembered = remember_with_key(format!("{anim_key}:placeholder_phase"), || {
+        std::cell::RefCell::new((None::<PlaceholderPhase>, theme().motion.fast_effects))
     });
-    let prev_phase = prev.get();
-    let spec = match (prev_phase, phase) {
-        (Some(PlaceholderPhase::Focused), PlaceholderPhase::UnfocusedEmpty) => {
-            theme().motion.fast_effects
+    let spec = {
+        let mut rm = remembered.borrow_mut();
+        if rm.0 != Some(phase) {
+            rm.1 = match (rm.0, phase) {
+                (Some(PlaceholderPhase::Focused), PlaceholderPhase::UnfocusedEmpty) => {
+                    theme().motion.fast_effects
+                }
+                (Some(PlaceholderPhase::UnfocusedEmpty), PlaceholderPhase::Focused) => {
+                    theme().motion.slow_effects
+                }
+                (Some(PlaceholderPhase::UnfocusedNotEmpty), PlaceholderPhase::UnfocusedEmpty) => {
+                    theme().motion.slow_effects
+                }
+                _ => theme().motion.fast_effects,
+            };
+            rm.0 = Some(phase);
         }
-        (Some(PlaceholderPhase::UnfocusedEmpty), PlaceholderPhase::Focused) => {
-            theme().motion.slow_effects
-        }
-        (Some(PlaceholderPhase::UnfocusedNotEmpty), PlaceholderPhase::UnfocusedEmpty) => {
-            theme().motion.slow_effects
-        }
-        _ => theme().motion.fast_effects,
+        rm.1
     };
-    if prev_phase != Some(phase) {
-        prev.set(Some(phase));
-    }
     let target = match phase {
         PlaceholderPhase::Focused => 1.0,
         PlaceholderPhase::UnfocusedEmpty => {
