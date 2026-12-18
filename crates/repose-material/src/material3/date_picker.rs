@@ -936,7 +936,7 @@ pub fn DatePicker(
                             move |size| {
                                 let pending = yp.get();
                                 if pending.is_finite() && size.y > 0.0 {
-                                    ys.set_offset(pending);
+                                    ys.set_offset(*pending);
                                     yp.set(f32::NAN);
                                 }
                             }
