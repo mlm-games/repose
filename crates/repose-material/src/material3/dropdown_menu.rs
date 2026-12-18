@@ -915,8 +915,24 @@ fn render_dropdown_submenu(
     } else {
         config.disabled_item_text_color
     };
-    let open = sub.enabled && parent.open_child.borrow().as_ref() == Some(&sub.text);
-    let parent = parent.clone();
+    // Each nesting level owns its open/latched/hover slots. Sharing them let a
+    // nested submenu overwrite its ancestor's state, which closed the ancestor
+    // while the nested popup's guard was left in the shared map.
+    let level = remember_with_key(format!("ddm_level_{ddm_id}_{}", sub.text), || {
+        DropdownSubmenuHost {
+            parent_state: parent.parent_state.clone(),
+            open_child: Rc::new(RefCell::new(None)),
+            anchor_rects: parent.anchor_rects.clone(),
+            popup_widths: parent.popup_widths.clone(),
+            hovered_child: Rc::new(RefCell::new(None)),
+            popup_hovered: Rc::new(Cell::new(false)),
+            hover_timer: Rc::new(RefCell::new(None)),
+            latched_child: Rc::new(RefCell::new(None)),
+            guards: parent.guards.clone(),
+        }
+    });
+    let open = sub.enabled && level.open_child.borrow().as_ref() == Some(&sub.text);
+    let parent = level.clone();
     let text = sub.text.clone();
     let enabled = sub.enabled;
     if !enabled {
