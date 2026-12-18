@@ -135,6 +135,8 @@ pub struct SliderConfig {
     pub interaction_source: Option<MutableInteractionSource>,
     /// Interaction source for the end thumb of `RangeSlider`.
     pub end_interaction_source: Option<MutableInteractionSource>,
+    /// Swap the active and inactive track colors (Compose `colors(inverse = true)`).
+    pub inverse_colors: bool,
     /// Custom track drawing (Compose `track` slot). Replaces the default
     /// active/inactive track, ticks and their visuals.
     pub track_painter: Option<Rc<dyn Fn(&mut Scene, SliderPaintInfo)>>,
@@ -237,6 +239,7 @@ impl Default for SliderConfig {
             on_value_change_finished: None,
             interaction_source: None,
             end_interaction_source: None,
+            inverse_colors: false,
         }
     }
 }
@@ -495,6 +498,11 @@ fn slider_impl(
         config.disabled_thumb_color
     } else {
         config.thumb_color
+    };
+    let (act_trk, inact_trk) = if config.inverse_colors {
+        (inact_trk, act_trk)
+    } else {
+        (act_trk, inact_trk)
     };
 
     let tick_cache = remember_with_key(format!("ms_ticks_{}", id), || {
