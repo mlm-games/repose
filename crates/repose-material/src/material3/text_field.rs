@@ -1367,8 +1367,17 @@ pub fn TextField(
         (Dp(16.0), Dp(16.0))
     };
 
+    // The field can be taller than the minimum, so the resting label centers
+    // in the real height, not the 56dp default.
+    let label_allowance = if has_label {
+        label_metrics(1.0).1
+    } else {
+        Dp::ZERO
+    };
+    let field_height = TextFieldDefaults::MIN_HEIGHT
+        .max(top_pad + label_allowance + Sp(24.0).to_dp() + bottom_pad);
     let label_start_y = if config.single_line {
-        (TextFieldDefaults::MIN_HEIGHT - label_height) * 0.5
+        (field_height - label_height) * 0.5
     } else {
         top_pad
     };
@@ -1545,13 +1554,6 @@ pub fn TextField(
         config.suffix.as_deref(),
         (prefix_color, suffix_color),
     );
-    let label_allowance = if has_label {
-        label_metrics(1.0).1
-    } else {
-        Dp::ZERO
-    };
-    let field_height = TextFieldDefaults::MIN_HEIGHT
-        .max(top_pad + label_allowance + Sp(24.0).to_dp() + bottom_pad);
     let mut zstack_mod = Modifier::new()
         .fill_max_width()
         .min_width(TextFieldDefaults::MIN_WIDTH)
