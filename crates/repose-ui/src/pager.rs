@@ -144,6 +144,18 @@ impl PagerState {
         self.inner.borrow().position.get()
     }
 
+    /// Whether there are pages after the current position
+    /// (Compose `canScrollForward`).
+    pub fn can_scroll_forward(&self) -> bool {
+        self.position() < (self.page_count().saturating_sub(1)) as f32
+    }
+
+    /// Whether there are pages before the current position
+    /// (Compose `canScrollBackward`).
+    pub fn can_scroll_backward(&self) -> bool {
+        self.position() > 0.0
+    }
+
     /// The page closest to the current position.
     ///
     /// Mirrors Compose's `PagerState.currentPage`: it updates continuously
