@@ -1138,9 +1138,12 @@ pub fn CircularWavyProgressIndicator(
         }
         None => config.amplitude.clamp(0.0, 1.0),
     };
-    let amp_prev = remember_state_with_key(format!("{identity}:wavy-amp-value"), || f32::NAN);
+    // Direction of travel comes from the target, not the last animated
+    // sample, which lags a frame and can invert the easing curve.
+    let amp_prev_target =
+        remember_state_with_key(format!("{identity}:wavy-amp-target"), || f32::NAN);
     let amp_increasing = {
-        let prev = *amp_prev.borrow();
+        let prev = *amp_prev_target.borrow();
         prev.is_nan() || amp_target >= prev
     };
     let amp_easing = if amp_increasing {
@@ -1154,7 +1157,7 @@ pub fn CircularWavyProgressIndicator(
         amp_target,
         AnimationSpec::tween(Duration::from_millis(500), Easing::Custom(amp_easing)),
     );
-    *amp_prev.borrow_mut() = animated_amp;
+    *amp_prev_target.borrow_mut() = amp_target;
     let star_cache = remember_state_with_key(
         format!("{identity}:wavy-star"),
         || -> Option<(StarLoopKey, StarLoop)> { None },
