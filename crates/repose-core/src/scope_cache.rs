@@ -247,7 +247,7 @@ pub fn record_scope_animation_key(key: &str) {
     });
 }
 
-pub fn clear_scope_deps(key: &str) {
+fn clear_scope_signal_deps(key: &str) {
     SCOPES.with(|scopes| {
         if let Some(signals) = scopes.signals_by_scope.borrow_mut().remove(key) {
             let mut deps = scopes.signal_deps.borrow_mut();
@@ -260,6 +260,12 @@ pub fn clear_scope_deps(key: &str) {
                 }
             }
         }
+    });
+}
+
+pub fn clear_scope_deps(key: &str) {
+    clear_scope_signal_deps(key);
+    SCOPES.with(|scopes| {
         let epoch = scopes.dirty_epochs.borrow().get(key).copied().unwrap_or(0);
         scopes
             .run_epochs
@@ -720,11 +726,13 @@ pub fn gc_dead_scopes() {
             scopes.cached_children.borrow_mut().remove(&key);
             scopes.cached_locals.borrow_mut().remove(&key);
             scopes.cached_animations.borrow_mut().remove(&key);
+            scopes.stats.borrow_mut().remove(&key);
+            scopes.run_epochs.borrow_mut().remove(&key);
         });
     }
 
     for (key, _slot) in &dead_keyed {
-        clear_scope_deps(key);
+        clear_scope_signal_deps(key);
         if let Some(disposer) = crate::runtime::take_keyed_disposer(key) {
             crate::runtime::run_keyed_disposer(disposer);
         }
