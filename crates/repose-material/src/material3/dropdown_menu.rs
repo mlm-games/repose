@@ -1611,7 +1611,7 @@ pub fn ExposedDropdownMenuBox(
         || !expanded,
     );
     if expanded != *previous_expanded.get() {
-        *previous_expanded.get() = expanded;
+        previous_expanded.set(expanded);
         if expanded {
             menu_state.open();
         } else {
