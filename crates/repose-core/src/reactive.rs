@@ -98,8 +98,8 @@ fn enqueue_observer(observer: ObserverId) -> bool {
             false
         }
     });
-    if !matches!(deferred, Ok(true)) {
-        schedule_retry();
+    if matches!(deferred, Ok(true)) {
+        return true;
     }
     schedule_retry();
     false
