@@ -884,6 +884,27 @@ impl LazyScrollCore {
     }
 }
 
+/// One visible item in a [`LazyListLayoutInfo`] snapshot.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LazyListItemInfo {
+    /// Item index in data order.
+    pub index: usize,
+    /// Offset of the item's start from the content start, in px.
+    pub offset_px: f32,
+}
+
+/// Snapshot of a lazy list's visible range and viewport
+/// (Compose `LazyListLayoutInfo`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LazyListLayoutInfo {
+    pub visible_items: Vec<LazyListItemInfo>,
+    pub total_items_count: usize,
+    /// Main-axis viewport size in px.
+    pub viewport_size_px: f32,
+    /// Current scroll offset of the viewport start, in px.
+    pub viewport_start_offset_px: f32,
+}
+
 pub struct LazyColumnState {
     pub(crate) core: LazyScrollCore,
     geometry: RefCell<LazyColumnGeometryCache>,
@@ -1040,6 +1061,25 @@ impl LazyColumnState {
     /// For a reversed column, the start is the bottom edge.
     pub fn first_visible_item(&self) -> Option<(usize, f32)> {
         self.first_visible_item.get()
+    }
+
+    /// Snapshot of the visible items (Compose `LazyListState.layoutInfo`).
+    pub fn layout_info(&self) -> LazyListLayoutInfo {
+        let (first, last) = self.visible_range();
+        let total = self.core.item_count();
+        let last = last.min(total);
+        let visible_items = (first.min(last)..last)
+            .map(|index| LazyListItemInfo {
+                index,
+                offset_px: self.offset_for_index(index).unwrap_or(0.0),
+            })
+            .collect();
+        LazyListLayoutInfo {
+            visible_items,
+            total_items_count: total,
+            viewport_size_px: self.core.axis.viewport.get(),
+            viewport_start_offset_px: self.core.axis.paint_offset(),
+        }
     }
 
     pub fn offset(&self) -> f32 {
