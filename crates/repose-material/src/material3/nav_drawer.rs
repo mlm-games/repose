@@ -40,13 +40,25 @@ impl Default for NavigationDrawerConfig {
 /// State controlling drawer open/close.
 pub struct DrawerState {
     visible: Signal<bool>,
+    target: Signal<DrawerValue>,
+    confirm_value_change: std::cell::RefCell<Option<Rc<dyn Fn(DrawerValue) -> bool>>>,
     id: u64,
+}
+
+/// Settled or requested drawer position (Compose `DrawerValue`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DrawerValue {
+    #[default]
+    Closed,
+    Open,
 }
 
 impl DrawerState {
     pub fn new() -> Rc<Self> {
         Rc::new(Self {
             visible: signal(false),
+            target: signal(DrawerValue::Closed),
+            confirm_value_change: std::cell::RefCell::new(None),
             id: unique_component_id(),
         })
     }
@@ -55,16 +67,67 @@ impl DrawerState {
         format!("drawer:{}_{}", self.id, suffix)
     }
 
+    /// Gate every open/close transition (Compose `confirmValueChange`).
+    pub fn set_confirm_value_change(&self, f: Rc<dyn Fn(DrawerValue) -> bool>) {
+        *self.confirm_value_change.borrow_mut() = Some(f);
+    }
+
+    fn allows(&self, value: DrawerValue) -> bool {
+        match self.confirm_value_change.borrow().as_ref() {
+            Some(f) => f(value),
+            None => true,
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         self.visible.get()
     }
 
+    pub fn is_closed(&self) -> bool {
+        !self.visible.get()
+    }
+
+    /// The settled value (Compose `currentValue`).
+    pub fn current_value(&self) -> DrawerValue {
+        if self.visible.get() {
+            DrawerValue::Open
+        } else {
+            DrawerValue::Closed
+        }
+    }
+
+    /// The requested value (Compose `targetValue`).
+    pub fn target_value(&self) -> DrawerValue {
+        self.target.get()
+    }
+
+    /// Whether the drawer is still moving toward its target.
+    pub fn is_animation_running(&self) -> bool {
+        self.current_value() != self.target_value()
+    }
+
     pub fn open(&self) {
-        self.visible.set_neq(true);
+        if self.allows(DrawerValue::Open) {
+            self.target.set(DrawerValue::Open);
+            self.visible.set_neq(true);
+        }
+    }
+
+    pub fn close(&self) {
+        if self.allows(DrawerValue::Closed) {
+            self.target.set(DrawerValue::Closed);
+            self.visible.set_neq(false);
+        }
     }
 
     pub fn dismiss(&self) {
-        self.visible.set_neq(false);
+        self.close();
+    }
+
+    /// Jump to a value without the confirmation gate (Compose `snapTo`).
+    pub fn snap_to(&self, value: DrawerValue) {
+        self.target.set(value);
+        self.visible.set_neq(value == DrawerValue::Open);
     }
 }
 
