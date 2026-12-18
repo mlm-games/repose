@@ -180,8 +180,6 @@ fn suite_bar(
         suite_selected_index(items),
         bar_items,
         NavigationBarConfig {
-            container_color: config.container_color,
-            content_color: config.content_color,
             horizontal_items: horizontal,
             ..Default::default()
         },
@@ -211,11 +209,7 @@ fn suite_rail(items: &[NavigationSuiteItem], config: &NavigationSuiteScaffoldCon
         suite_rail_items(items),
         None,
         None,
-        NavigationRailConfig {
-            container_color: config.container_color,
-            content_color: config.content_color,
-            ..Default::default()
-        },
+        NavigationRailConfig::default(),
     )
 }
 
@@ -224,11 +218,7 @@ fn suite_wide_rail(
     expanded: bool,
     config: &NavigationSuiteScaffoldConfig,
 ) -> View {
-    let mut rail_config = NavigationRailConfig {
-        container_color: config.container_color,
-        content_color: config.content_color,
-        ..Default::default()
-    };
+    let mut rail_config = NavigationRailConfig::default();
     if expanded {
         rail_config.width = NavigationRailDefaults::EXPANDED_MIN_WIDTH;
         WideNavigationRail(
