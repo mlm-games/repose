@@ -66,6 +66,7 @@ pub struct ButtonElevation {
     pub pressed: Dp,
     pub focused: Dp,
     pub hovered: Dp,
+    pub dragged: Dp,
     pub disabled: Dp,
 }
 
@@ -273,7 +274,7 @@ pub(super) fn resolve_button_colors(
             hovered: e.hovered,
             focused: e.focused,
             pressed: e.pressed,
-            dragged: e.pressed,
+            dragged: e.dragged,
             disabled: e.disabled,
         })
         .or(config.state_elevation);
