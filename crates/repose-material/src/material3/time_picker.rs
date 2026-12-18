@@ -1095,11 +1095,27 @@ mod tests {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct TimeInputConfig {
     pub modifier: Modifier,
     pub hour_label: String,
     pub minute_label: String,
+    /// Custom hour input (Compose `hourInput`), replacing the built-in field.
+    pub hour_input: Option<Rc<dyn Fn(&TimePickerState) -> View>>,
+    /// Custom minute input (Compose `minuteInput`), replacing the built-in field.
+    pub minute_input: Option<Rc<dyn Fn(&TimePickerState) -> View>>,
+}
+
+impl std::fmt::Debug for TimeInputConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TimeInputConfig")
+            .field("modifier", &self.modifier)
+            .field("hour_label", &self.hour_label)
+            .field("minute_label", &self.minute_label)
+            .field("hour_input", &self.hour_input.is_some())
+            .field("minute_input", &self.minute_input.is_some())
+            .finish()
+    }
 }
 
 impl Default for TimeInputConfig {
@@ -1108,6 +1124,8 @@ impl Default for TimeInputConfig {
             modifier: Modifier::new(),
             hour_label: l10n::get(MaterialString::TimePickerHour),
             minute_label: l10n::get(MaterialString::TimePickerMinute),
+            hour_input: None,
+            minute_input: None,
         }
     }
 }
@@ -1307,8 +1325,9 @@ fn time_input(
     } else {
         selected_field == TimePickerField::Minute
     };
-    Row(config.modifier.align_items(AlignItems::START)).child((
-        time_input_field(
+    let hour_field = match &config.hour_input {
+        Some(slot) => slot(&state),
+        None => time_input_field(
             &state,
             TimePickerField::Hour,
             hour_raw_text,
@@ -1320,17 +1339,10 @@ fn time_input(
             hour_selected,
             &colors,
         ),
-        Box(Modifier::new()
-            .width(Dp(24.0))
-            .height(Dp(72.0))
-            .content_alignment(Alignment::Center))
-        .child(
-            Text(":")
-                .size(theme().typography.display_large)
-                .color(theme().on_surface)
-                .modifier(Modifier::new().offset(Dp::ZERO, Dp(-4.0))),
-        ),
-        time_input_field(
+    };
+    let minute_field = match &config.minute_input {
+        Some(slot) => slot(&state),
+        None => time_input_field(
             &state,
             TimePickerField::Minute,
             minute_raw_text,
@@ -1342,6 +1354,20 @@ fn time_input(
             minute_selected,
             &colors,
         ),
+    };
+    Row(config.modifier.align_items(AlignItems::START)).child((
+        hour_field,
+        Box(Modifier::new()
+            .width(Dp(24.0))
+            .height(Dp(72.0))
+            .content_alignment(Alignment::Center))
+        .child(
+            Text(":")
+                .size(theme().typography.display_large)
+                .color(theme().on_surface)
+                .modifier(Modifier::new().offset(Dp::ZERO, Dp(-4.0))),
+        ),
+        minute_field,
         Box(Modifier::new().width(Dp(4.0))),
         period_toggle(&state, &colors, false, 72.0, theme().shapes.small),
     ))
