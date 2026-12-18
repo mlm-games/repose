@@ -791,6 +791,9 @@ pub trait TextStyle {
     fn max_lines(self, n: usize) -> View;
     /// Minimum number of lines the text box reserves.
     fn min_lines(self, n: usize) -> View;
+    /// Called once per paint with the text's layout result
+    /// (Compose `Text(onTextLayout = ...)`).
+    fn on_text_layout(self, f: impl Fn(&repose_core::TextLayoutResult) + 'static) -> View;
     /// Per-instance soft-wrap toggle (Compose `Text(softWrap = ...)`).
     fn soft_wrap(self, wrap: bool) -> View;
     fn single_line(self) -> View;
@@ -849,6 +852,10 @@ impl TextStyle for View {
         if let ViewKind::Text { min_lines, .. } = &mut self.kind {
             *min_lines = n;
         }
+        self
+    }
+    fn on_text_layout(mut self, f: impl Fn(&repose_core::TextLayoutResult) + 'static) -> View {
+        self.modifier.on_text_layout = Some(std::rc::Rc::new(f));
         self
     }
     fn max_lines(mut self, n: usize) -> View {

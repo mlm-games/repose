@@ -2057,6 +2057,47 @@ impl LayoutEngine {
                         line_h_px
                     }
                 };
+                if let Some(cb) = &modifier.on_text_layout {
+                    let ranges: Vec<std::ops::Range<usize>> =
+                        line_ranges.clone().unwrap_or_else(|| {
+                            let mut out = Vec::new();
+                            let mut start = 0usize;
+                            for line in &lines {
+                                let end = (start + line.len()).min(text.len());
+                                out.push(start..end);
+                                start = end;
+                            }
+                            out
+                        });
+                    let widths = line_widths.clone().unwrap_or_default();
+                    let mut infos = Vec::with_capacity(lines.len());
+                    for (i, range) in ranges.iter().enumerate() {
+                        let top = line_y_offsets.get(i).copied().unwrap_or(0.0);
+                        let h = line_h_for(i);
+                        let w = widths.get(i).copied().unwrap_or(0.0);
+                        infos.push(repose_core::TextLineInfo {
+                            start: range.start,
+                            end: range.end,
+                            top,
+                            baseline: top + h * 0.8,
+                            bottom: top + h,
+                            left: 0.0,
+                            right: w,
+                            width: w,
+                        });
+                    }
+                    let width_px = widths.iter().copied().fold(0.0, f32::max);
+                    cb(&repose_core::TextLayoutResult {
+                        line_count: infos.len(),
+                        width_px,
+                        height_px: total_h,
+                        first_baseline: infos.first().map(|l| l.baseline).unwrap_or(0.0),
+                        last_baseline: infos.last().map(|l| l.baseline).unwrap_or(0.0),
+                        did_overflow_width: width_px > content_rect.w + 0.5,
+                        did_overflow_height: total_h > content_rect.h + 0.5,
+                        lines: infos,
+                    });
+                }
                 let (first_line, last_line) =
                     if content_rect.w <= 0.0 && *overflow != TextOverflow::Visible {
                         (0, 0)
