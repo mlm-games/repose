@@ -871,9 +871,9 @@ pub fn SearchBarInputField(
                 if let Some(requester) = &restore_requester {
                     s2.set_restore_focus(requester.as_ref().clone());
                 }
-                if repose_core::input::input_mode() == repose_core::input::InputMode::Touch {
-                    s2.activate();
-                }
+                // Focus from any source expands the bar, like upstream's
+                // InputField, not just touch focus.
+                s2.activate();
             }
         });
     }
