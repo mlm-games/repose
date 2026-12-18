@@ -1135,6 +1135,9 @@ pub struct MultiBrowseCarouselConfig {
     pub user_scroll_enabled: bool,
     /// Space around the carousel content (Compose `contentPadding`).
     pub content_padding: PaddingValues,
+    /// Mask shape applied inside the mask rect (Compose
+    /// `CarouselItemScope.maskClip(shape)`).
+    pub item_mask_shape: Option<Shape>,
 }
 
 /// How a released carousel drag picks its target item.
@@ -1177,6 +1180,7 @@ impl Default for MultiBrowseCarouselConfig {
             fling_behavior: TargetedFlingBehavior::default(),
             user_scroll_enabled: true,
             content_padding: PaddingValues::default(),
+            item_mask_shape: None,
         }
     }
 }
@@ -1470,7 +1474,16 @@ where
                     )
                 };
             }
-            repose_ui::Box(item_modifier).child(item_builder(item, i))
+            let mut item_content = Box(Modifier::new()).child(item_builder(item, i));
+            if let Some(shape) = config.item_mask_shape.clone() {
+                item_content = Box(Modifier::new()
+                    .absolute()
+                    .inset(Some(Dp(mask_left)), Some(Dp::ZERO), None, Some(Dp::ZERO))
+                    .width(Dp((mask_right - mask_left).max(0.0)))
+                    .clip(shape))
+                .child(item_content);
+            }
+            repose_ui::Box(item_modifier).child(item_content)
         })
         .collect();
     let content = repose_ui::Box(Modifier::new().width(Dp(total_dp)).fill_max_height())
