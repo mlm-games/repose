@@ -82,7 +82,7 @@ pub fn effect_once_with_key(
     register_scope_owner(&key, &disposer)
 }
 
-fn register_scope_owner(key: &str, disposer: &Dispose) -> Dispose {
+pub(crate) fn register_scope_owner(key: &str, disposer: &Dispose) -> Dispose {
     let Some(scope) = crate::scope::current_scope() else {
         crate::runtime::register_keyed_disposer(key.to_string(), disposer.clone());
         return disposer.clone();

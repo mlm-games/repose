@@ -207,15 +207,19 @@ pub fn scoped_effect<F>(f: F)
 where
     F: FnOnce() -> Dispose + 'static,
 {
+    let cleanup = f();
     if let Some(scope) = current_scope() {
-        let cleanup = f();
         scope.add_disposer(move || cleanup.run());
     } else {
-        debug_assert!(
-            false,
-            "scoped_effect called without a current Scope; setup skipped so cleanup cannot leak"
+        // No composition scope: park the cleanup at the root owner so the
+        // resource it holds is still released, at shutdown at the latest.
+        static NEXT_UNSCOPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let key = format!(
+            "scoped_effect:unscoped:{}",
+            NEXT_UNSCOPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         );
-        log::error!("scoped_effect called without a current Scope; setup skipped");
+        log::warn!("scoped_effect called without a current Scope; cleanup parked at the root");
+        crate::effects::register_scope_owner(&key, &cleanup);
     }
 }
 
