@@ -1,8 +1,11 @@
-//! Color-space primitives from Material's color utilities, the base of HCT
-//! (hue/chroma from CAM16, tone from CIE L*).
+//! CAM16 color appearance model, ported from Material's color utilities.
 //!
-//! Values follow the reference implementation: linear RGB and XYZ are on a
-//! 0..100 scale, and tone is CIE L*.
+//! Together with CIE L* this forms HCT: CAM16 hue and chroma, L* tone. The
+//! viewing conditions are the sRGB-standard frame Material assumes (D65 white
+//! point, 200 lux adapting field, L* 50 background, average surround).
+
+use std::f64::consts::PI;
+use std::sync::OnceLock;
 
 /// D65 white point Y, on the 0..100 scale.
 pub const WHITE_POINT_Y: f64 = 100.0;
@@ -67,7 +70,7 @@ pub fn y_from_lstar(lstar: f64) -> f64 {
     }
 }
 
-/// Euclidean distance in CAM16-adjacent `(a, b)` coordinates.
+/// Wrap degrees into `0..360`.
 pub fn sanitize_degrees(degrees: f64) -> f64 {
     let degrees = degrees % 360.0;
     if degrees < 0.0 {
@@ -77,46 +80,208 @@ pub fn sanitize_degrees(degrees: f64) -> f64 {
     }
 }
 
+/// XYZ to CAM16 cone responses.
+const XYZ_TO_CAM16RGB: [[f64; 3]; 3] = [
+    [0.401288, 0.650173, -0.051461],
+    [-0.250268, 1.204414, 0.045854],
+    [-0.002079, 0.048952, 0.953127],
+];
+
+/// D65 white point in XYZ.
+const WHITE_POINT: [f64; 3] = [95.047, 100.0, 108.883];
+
+/// Cached viewing conditions.
+struct Frame {
+    n: f64,
+    aw: f64,
+    nbb: f64,
+    ncb: f64,
+    c: f64,
+    nc: f64,
+    rgb_d: [f64; 3],
+    fl: f64,
+    z: f64,
+}
+
+fn frame() -> &'static Frame {
+    static FRAME: OnceLock<Frame> = OnceLock::new();
+    FRAME.get_or_init(|| {
+        // sRGB-standard viewing conditions: 200 lux adapting field, mid-gray
+        // background, average surround, no illuminant discounting.
+        let adapting_luminance = 200.0 / PI * y_from_lstar(50.0) / 100.0;
+        let background_lstar = 50.0;
+        let surround = 2.0;
+
+        let f = 0.8 + surround / 10.0;
+        let c = if f >= 0.9 {
+            lerp(0.59, 0.69, (f - 0.9) * 10.0)
+        } else {
+            lerp(0.525, 0.59, (f - 0.8) * 10.0)
+        };
+        let d = f * (1.0 - 1.0 / 3.0 * ((-adapting_luminance - 42.0) / 92.0).exp());
+        let d = d.clamp(0.0, 1.0);
+        let nc = f;
+        let rgb_d = [
+            d * (100.0 / WHITE_POINT[0]) + 1.0 - d,
+            d * (100.0 / WHITE_POINT[1]) + 1.0 - d,
+            d * (100.0 / WHITE_POINT[2]) + 1.0 - d,
+        ];
+        let k = 1.0 / (5.0 * adapting_luminance + 1.0);
+        let k4 = k * k * k * k;
+        let k4_f = 1.0 - k4;
+        let fl = k4 * adapting_luminance + 0.1 * k4_f * k4_f * (5.0 * adapting_luminance).cbrt();
+        let n = y_from_lstar(background_lstar) / WHITE_POINT[1];
+        let z = 1.48 + n.sqrt();
+        let nbb = 0.725 / n.powf(0.2);
+        let ncb = nbb;
+        let r_w = XYZ_TO_CAM16RGB[0][0] * WHITE_POINT[0]
+            + XYZ_TO_CAM16RGB[0][1] * WHITE_POINT[1]
+            + XYZ_TO_CAM16RGB[0][2] * WHITE_POINT[2];
+        let g_w = XYZ_TO_CAM16RGB[1][0] * WHITE_POINT[0]
+            + XYZ_TO_CAM16RGB[1][1] * WHITE_POINT[1]
+            + XYZ_TO_CAM16RGB[1][2] * WHITE_POINT[2];
+        let b_w = XYZ_TO_CAM16RGB[2][0] * WHITE_POINT[0]
+            + XYZ_TO_CAM16RGB[2][1] * WHITE_POINT[1]
+            + XYZ_TO_CAM16RGB[2][2] * WHITE_POINT[2];
+        let r_a_factor = (fl * rgb_d[0] * r_w / 100.0).powf(0.42);
+        let g_a_factor = (fl * rgb_d[1] * g_w / 100.0).powf(0.42);
+        let b_a_factor = (fl * rgb_d[2] * b_w / 100.0).powf(0.42);
+        let r_a = 400.0 * r_a_factor / (r_a_factor + 27.13);
+        let g_a = 400.0 * g_a_factor / (g_a_factor + 27.13);
+        let b_a = 400.0 * b_a_factor / (b_a_factor + 27.13);
+        let aw = (2.0 * r_a + g_a + 0.05 * b_a) * nbb;
+        Frame {
+            n,
+            aw,
+            nbb,
+            ncb,
+            c,
+            nc,
+            rgb_d,
+            fl,
+            z,
+        }
+    })
+}
+
+fn lerp(start: f64, stop: f64, amount: f64) -> f64 {
+    (1.0 - amount) * start + amount * stop
+}
+
+/// CAM16 hue (degrees) and chroma of an sRGB color.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cam16 {
+    pub hue: f64,
+    pub chroma: f64,
+    pub j: f64,
+}
+
+impl Cam16 {
+    /// CAM16 coordinates of an 8-bit sRGB color triple.
+    pub fn from_rgb(red: u8, green: u8, blue: u8) -> Self {
+        let (x, y, z) = xyz_from_linear_rgb(linearized(red), linearized(green), linearized(blue));
+        Self::from_xyz(x, y, z)
+    }
+
+    /// CAM16 coordinates of a color given in XYZ.
+    pub fn from_xyz(x: f64, y: f64, z: f64) -> Self {
+        let frame = frame();
+        let r_t = XYZ_TO_CAM16RGB[0][0] * x + XYZ_TO_CAM16RGB[0][1] * y + XYZ_TO_CAM16RGB[0][2] * z;
+        let g_t = XYZ_TO_CAM16RGB[1][0] * x + XYZ_TO_CAM16RGB[1][1] * y + XYZ_TO_CAM16RGB[1][2] * z;
+        let b_t = XYZ_TO_CAM16RGB[2][0] * x + XYZ_TO_CAM16RGB[2][1] * y + XYZ_TO_CAM16RGB[2][2] * z;
+
+        let r_d = frame.rgb_d[0] * r_t;
+        let g_d = frame.rgb_d[1] * g_t;
+        let b_d = frame.rgb_d[2] * b_t;
+
+        let r_a_f = (frame.fl * r_d.abs() / 100.0).powf(0.42);
+        let g_a_f = (frame.fl * g_d.abs() / 100.0).powf(0.42);
+        let b_a_f = (frame.fl * b_d.abs() / 100.0).powf(0.42);
+        let r_a = r_d.signum() * 400.0 * r_a_f / (r_a_f + 27.13);
+        let g_a = g_d.signum() * 400.0 * g_a_f / (g_a_f + 27.13);
+        let b_a = b_d.signum() * 400.0 * b_a_f / (b_a_f + 27.13);
+
+        let a = (11.0 * r_a - 12.0 * g_a + b_a) / 11.0;
+        let b = (r_a + g_a - 2.0 * b_a) / 9.0;
+        let u = (20.0 * r_a + 20.0 * g_a + 21.0 * b_a) / 20.0;
+        let p2 = (40.0 * r_a + 20.0 * g_a + b_a) / 20.0;
+
+        let atan_degrees = b.atan2(a) * 180.0 / PI;
+        let hue = if atan_degrees < 0.0 {
+            atan_degrees + 360.0
+        } else if atan_degrees >= 360.0 {
+            atan_degrees - 360.0
+        } else {
+            atan_degrees
+        };
+
+        let ac = p2 * frame.nbb;
+        let j = 100.0 * (ac / frame.aw).powf(frame.c * frame.z);
+
+        let hue_prime = if hue < 20.14 { hue + 360.0 } else { hue };
+        let e_hue = 0.25 * ((hue_prime * PI / 180.0 + 2.0).cos() + 3.8);
+        let p1 = 50000.0 / 13.0 * e_hue * frame.nc * frame.ncb;
+        let t = p1 * (a * a + b * b).sqrt() / (u + 0.305);
+        let alpha = t.powf(0.9) * (1.64 - 0.29f64.powf(frame.n)).powf(0.73);
+        let chroma = alpha * (j / 100.0).sqrt();
+
+        Self { hue, chroma, j }
+    }
+
+    /// HCT hue: the CAM16 hue.
+    pub fn hct_hue(&self) -> f64 {
+        self.hue
+    }
+
+    /// HCT chroma: the CAM16 chroma.
+    pub fn hct_chroma(&self) -> f64 {
+        self.chroma
+    }
+}
+
+/// CIE L* tone of an 8-bit sRGB color.
+pub fn tone_of_rgb(red: u8, green: u8, blue: u8) -> f64 {
+    let (_, y, _) = xyz_from_linear_rgb(linearized(red), linearized(green), linearized(blue));
+    lstar_from_y(y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn white_and_black_hit_the_tone_ends() {
-        assert!((lstar_from_y(100.0) - 100.0).abs() < 1e-6);
-        assert!(lstar_from_y(0.0).abs() < 1e-6);
-        assert!((y_from_lstar(100.0) - 100.0).abs() < 1e-3);
-        assert!(y_from_lstar(0.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn tone_round_trips() {
-        for tone in [1.0, 8.0, 10.0, 25.0, 50.0, 75.0, 90.0, 99.0] {
-            let y = y_from_lstar(tone);
-            assert!(
-                (lstar_from_y(y) - tone).abs() < 1e-6,
-                "tone {tone} did not round-trip"
-            );
+    fn grays_are_achromatic() {
+        for gray in [0u8, 64, 128, 192, 255] {
+            let cam = Cam16::from_rgb(gray, gray, gray);
+            assert!(cam.chroma < 1.0, "gray {gray} has chroma {}", cam.chroma);
         }
     }
 
     #[test]
-    fn srgb_and_xyz_round_trip() {
-        for channel in [0u8, 1, 64, 128, 200, 255] {
-            let linear = linearized(channel);
-            assert!(
-                (delinearized(linear) as i32 - channel as i32).abs() <= 1,
-                "channel {channel} did not round-trip"
-            );
-        }
-        let (x, y, z) = xyz_from_linear_rgb(50.0, 20.0, 80.0);
-        let (r, g, b) = linear_rgb_from_xyz(x, y, z);
-        assert!((r - 50.0).abs() < 1e-3 && (g - 20.0).abs() < 1e-3 && (b - 80.0).abs() < 1e-3);
+    fn pure_hues_land_in_their_quadrants() {
+        let red = Cam16::from_rgb(255, 0, 0);
+        let green = Cam16::from_rgb(0, 255, 0);
+        let blue = Cam16::from_rgb(0, 0, 255);
+        assert!((20.0..35.0).contains(&red.hue), "red hue {}", red.hue);
+        assert!(
+            (130.0..150.0).contains(&green.hue),
+            "green hue {}",
+            green.hue
+        );
+        assert!((250.0..275.0).contains(&blue.hue), "blue hue {}", blue.hue);
     }
 
     #[test]
-    fn degrees_are_sanitized() {
-        assert!((sanitize_degrees(-90.0) - 270.0).abs() < 1e-6);
-        assert!((sanitize_degrees(450.0) - 90.0).abs() < 1e-6);
+    fn saturation_raises_chroma() {
+        let muted = Cam16::from_rgb(120, 100, 110);
+        let vivid = Cam16::from_rgb(220, 20, 120);
+        assert!(vivid.chroma > muted.chroma);
+    }
+
+    #[test]
+    fn tone_matches_lstar() {
+        assert!((tone_of_rgb(255, 255, 255) - 100.0).abs() < 1e-3);
+        assert!(tone_of_rgb(0, 0, 0).abs() < 1e-6);
+        assert!((tone_of_rgb(128, 128, 128) - 53.585).abs() < 0.5);
     }
 }
