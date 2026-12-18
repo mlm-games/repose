@@ -495,6 +495,12 @@ pub struct OutlinedTextFieldConfig {
     pub keyboard_options: KeyboardOptions,
     /// Per-IME-action callbacks (Compose `keyboardActions`).
     pub keyboard_actions: Option<KeyboardActions>,
+    /// Transform text before it is applied (Compose `InputTransformation`).
+    pub input_transformation: Option<Rc<dyn InputTransformation>>,
+    /// Transform text for display only (Compose `OutputTransformation`).
+    pub output_transformation: Option<Rc<dyn OutputTransformation>>,
+    /// Override the line limits derived from `single_line`/`min_lines`/`max_lines`.
+    pub line_limits: Option<TextFieldLineLimits>,
     /// Colors for all text field UI elements.
     pub colors: Option<TextFieldColors>,
     /// Optional external focus tracker. When `None`, an internal focus tracker
@@ -531,6 +537,9 @@ impl Default for OutlinedTextFieldConfig {
             on_submit: None,
             keyboard_options: KeyboardOptions::DEFAULT,
             keyboard_actions: None,
+            input_transformation: None,
+            output_transformation: None,
+            line_limits: None,
             colors: None,
             focus_tracker: None,
             center_placeholder_when_empty: false,
@@ -1127,6 +1136,12 @@ pub struct TextFieldConfig {
     pub keyboard_options: KeyboardOptions,
     /// Per-IME-action callbacks (Compose `keyboardActions`).
     pub keyboard_actions: Option<KeyboardActions>,
+    /// Transform text before it is applied (Compose `InputTransformation`).
+    pub input_transformation: Option<Rc<dyn InputTransformation>>,
+    /// Transform text for display only (Compose `OutputTransformation`).
+    pub output_transformation: Option<Rc<dyn OutputTransformation>>,
+    /// Override the line limits derived from `single_line`/`min_lines`/`max_lines`.
+    pub line_limits: Option<TextFieldLineLimits>,
     pub colors: Option<TextFieldColors>,
     pub center_placeholder_when_empty: bool,
 }
@@ -1153,6 +1168,9 @@ impl Default for TextFieldConfig {
             on_submit: None,
             keyboard_options: KeyboardOptions::DEFAULT,
             keyboard_actions: None,
+            input_transformation: None,
+            output_transformation: None,
+            line_limits: None,
             colors: None,
             center_placeholder_when_empty: false,
         }
