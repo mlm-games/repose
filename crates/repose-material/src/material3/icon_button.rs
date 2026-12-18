@@ -206,19 +206,20 @@ fn resolve_colors(
     config: &IconButtonConfig,
     variant_defaults: IconButtonColors,
 ) -> IconButtonColors {
-    if is_default_colors(&config.colors) {
-        return variant_defaults;
-    }
+    // Every slot falls back independently, like Compose's color parameters
+    // (an unset container must not swallow the variant's other defaults).
     let mut c = config.colors;
+    if c.container_color == Color::TRANSPARENT {
+        c.container_color = variant_defaults.container_color;
+    }
     if c.content_color == Color::TRANSPARENT {
-        c.content_color = if c.container_color.3 == 0 {
-            IconButtonDefaults::content_color()
-        } else {
-            content_color_for(c.container_color)
-        };
+        c.content_color = variant_defaults.content_color;
+    }
+    if c.disabled_container_color == Color::TRANSPARENT {
+        c.disabled_container_color = variant_defaults.disabled_container_color;
     }
     if c.disabled_content_color == Color::TRANSPARENT {
-        c.disabled_content_color = theme().on_surface.with_alpha_f32(0.38);
+        c.disabled_content_color = variant_defaults.disabled_content_color;
     }
     c
 }
