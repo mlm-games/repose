@@ -706,6 +706,12 @@ fn toggle_button_impl(
             disabled: Dp::ZERO,
         }
     };
+    // Content padding is start/end in Compose, so it mirrors in RTL.
+    let (pad_left, pad_right) = if locals::text_direction() == locals::TextDirection::Rtl {
+        (pad_right, pad_left)
+    } else {
+        (pad_left, pad_right)
+    };
     let mut m = Modifier::new()
         .min_height(height)
         .padding_values(PaddingValues {
