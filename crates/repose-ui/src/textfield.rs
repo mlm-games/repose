@@ -779,6 +779,40 @@ fn install_textfield_transforms(
     Some(visual_marker)
 }
 
+/// Resolve a [`TextInputConfig`]'s visual/input/output transformations into
+/// one installed marker, so the modifier-based text field gets the same
+/// transformation pipeline as the BasicTextField path. The marker's id is
+/// what editing applies the input transformation through.
+pub fn prepare_text_input_transforms(config: &mut TextInputConfig) {
+    let key = format!(
+        "text-input-transforms:{}:{}:{}",
+        config
+            .visual_transformation
+            .as_ref()
+            .map(|value| Rc::as_ptr(value) as *const () as usize)
+            .unwrap_or(0),
+        config
+            .input_transformation
+            .as_ref()
+            .map(|value| Rc::as_ptr(value) as *const () as usize)
+            .unwrap_or(0),
+        config
+            .output_transformation
+            .as_ref()
+            .map(|value| Rc::as_ptr(value) as *const () as usize)
+            .unwrap_or(0),
+    );
+    let installed = remember_with_key(key, || {
+        install_textfield_transforms(
+            config.visual_transformation.clone(),
+            config.input_transformation.clone(),
+            config.output_transformation.clone(),
+            None,
+        )
+    });
+    config.visual_transformation = installed.clone();
+}
+
 pub(crate) fn textfield_transform_id(transformation: &Rc<dyn VisualTransformation>) -> Option<u64> {
     let pointer = Rc::as_ptr(transformation) as *const () as u64;
     TEXTFIELD_TRANSFORM_MARKERS.with(|markers| markers.borrow().get(&pointer).copied())

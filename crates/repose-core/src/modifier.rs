@@ -413,6 +413,11 @@ pub struct TextInputConfig {
     pub focus_tracker: Option<Rc<Cell<bool>>>,
     pub value: String,
     pub visual_transformation: Option<Rc<dyn crate::text::VisualTransformation>>,
+    /// Transforms text before it is applied to the value
+    /// (Compose `InputTransformation`).
+    pub input_transformation: Option<Rc<dyn crate::text::InputTransformation>>,
+    /// Transforms text for display only (Compose `OutputTransformation`).
+    pub output_transformation: Option<Rc<dyn crate::text::OutputTransformation>>,
     pub keyboard_type: crate::text::KeyboardType,
     pub capitalization: crate::text::KeyboardCapitalization,
     pub ime_action: crate::text::ImeAction,
@@ -464,6 +469,8 @@ impl Default for TextInputConfig {
             focus_tracker: None,
             value: String::new(),
             visual_transformation: None,
+            input_transformation: None,
+            output_transformation: None,
             keyboard_type: crate::text::KeyboardType::default(),
             capitalization: crate::text::KeyboardCapitalization::default(),
             ime_action: crate::text::ImeAction::default(),
