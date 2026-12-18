@@ -2497,3 +2497,294 @@ fn test_lazy_column_heterogeneous_heights_compiles() {
     );
     let _ = v;
 }
+
+/// A horizontally swipable staggered grid: items flow into `rows` lanes and
+/// each lane is as tall as its share of the cross axis, while items keep their
+/// own widths. Mirrors [`LazyVerticalStaggeredGrid`] on the horizontal axis.
+#[allow(non_snake_case)]
+pub fn LazyHorizontalStaggeredGrid<T, F, K>(
+    rows: usize,
+    items: Vec<T>,
+    item_width_dp: K,
+    item_builder: F,
+    config: LazyHorizontalStaggeredGridConfig,
+) -> View
+where
+    T: Clone + 'static,
+    F: Fn(T, usize) -> View + 'static,
+    K: Fn(&T) -> f32 + 'static,
+{
+    let LazyHorizontalStaggeredGridConfig {
+        modifier,
+        state,
+        content_padding,
+        reverse_layout,
+        user_scroll_enabled,
+        show_scrollbar,
+    } = config;
+    state.core.set_scroll_axis(ScrollAxis::Horizontal);
+
+    let rows = rows.max(1);
+    let gap_dp = modifier.column_gap.or(modifier.gap).unwrap_or(Dp::ZERO);
+    let gap_px = gap_dp.to_px().0;
+
+    let items = items;
+    let src_len = items.len();
+    let data_idx_of = |visual_i: usize| {
+        if reverse_layout {
+            src_len.saturating_sub(1).saturating_sub(visual_i)
+        } else {
+            visual_i
+        }
+    };
+    let item_at = |visual_i: usize| items.get(data_idx_of(visual_i));
+
+    let widths_px: Vec<f32> = (0..src_len)
+        .map(|visual_i| {
+            let item = item_at(visual_i).expect("visual index is in range");
+            Dp(item_width_dp(item).max(1.0)).to_px().0
+        })
+        .collect();
+    let staggered = compute_staggered_placements(&widths_px, rows, gap_px);
+    let placements = &staggered.placements;
+
+    let total_content_width_px = staggered.content_height_px
+        + content_padding.left.to_px().0
+        + content_padding.right.to_px().0;
+
+    let padding_left_px = content_padding.left.to_px().0;
+    let viewport_width_px = state.core.axis.viewport.get();
+    let max_offset_px = (total_content_width_px - viewport_width_px).max(0.0);
+    let scroll_offset_px = if reverse_layout {
+        max_offset_px - state.core.axis.paint_offset()
+    } else {
+        state.core.axis.paint_offset()
+    };
+
+    let buffer = ITEM_RETAIN_BUFFER;
+    let mut first_visible = usize::MAX;
+    let mut last_visible = 0usize;
+    let mut any_visible = false;
+
+    for (i, p) in placements.iter().enumerate() {
+        let item_left = p.y_px + padding_left_px;
+        let item_right = p.y_px + p.h_px + padding_left_px;
+        if item_right > scroll_offset_px && item_left < scroll_offset_px + viewport_width_px {
+            any_visible = true;
+            if i < first_visible {
+                first_visible = i;
+            }
+            if i > last_visible {
+                last_visible = i;
+            }
+        }
+    }
+
+    let (first_idx, last_idx) = if !any_visible || items.is_empty() {
+        (0, 0)
+    } else {
+        (
+            first_visible.saturating_sub(buffer),
+            (last_visible + buffer).min(items.len()),
+        )
+    };
+
+    let state_id = Rc::as_ptr(&state) as usize;
+    let mut row_children: Vec<Vec<View>> = (0..rows).map(|_| Vec::new()).collect();
+
+    let left_padding_dp = Px(padding_left_px).to_dp().0.max(0.0);
+    if left_padding_dp > 0.0 {
+        for row_child in row_children.iter_mut() {
+            row_child.push(crate::Box(
+                Modifier::new().fill_max_height().width(Dp(left_padding_dp)),
+            ));
+        }
+    }
+
+    for (row, row_child) in row_children.iter_mut().enumerate() {
+        let mut prev_x = padding_left_px;
+        for &(i, p) in &staggered.by_column[row] {
+            if i < first_idx || i >= last_idx {
+                continue;
+            }
+            let spacer_x = (p.y_px + padding_left_px) - prev_x;
+            if spacer_x > 0.0 {
+                row_child.push(crate::Box(
+                    Modifier::new()
+                        .fill_max_height()
+                        .width(Dp(Px(spacer_x).to_dp().0.max(0.0))),
+                ));
+            }
+            if let Some(item) = item_at(i) {
+                let w_dp = Px(p.h_px).to_dp().0.max(1.0);
+                let vis_left = p.y_px + padding_left_px;
+                let vis_right = vis_left + p.h_px;
+                let in_view =
+                    vis_right > scroll_offset_px && vis_left < scroll_offset_px + viewport_width_px;
+                let alpha: f32 = if in_view { 1.0 } else { 0.0 };
+                let data_i = data_idx_of(i);
+                let revision = state.cache_revision_for_with(
+                    data_i as u64,
+                    item as *const T as usize,
+                    p.h_px,
+                    alpha.to_bits() as u64,
+                );
+                row_child.push(scoped_item(data_i as u64, state_id, revision, || {
+                    crate::Box(
+                        Modifier::new()
+                            .fill_max_height()
+                            .width(Dp(w_dp))
+                            .alpha(alpha),
+                    )
+                    .child(item_builder(item.clone(), data_i))
+                }));
+            }
+            prev_x = p.y_px + p.h_px + padding_left_px;
+        }
+        let pad_right_px = content_padding.right.to_px().0;
+        let remaining = total_content_width_px - pad_right_px - prev_x;
+        if remaining > 0.0 {
+            row_child.push(crate::Box(
+                Modifier::new()
+                    .fill_max_height()
+                    .width(Dp(Px(remaining).to_dp().0.max(0.0))),
+            ));
+        }
+    }
+
+    let right_padding_dp = content_padding.right;
+    if right_padding_dp.0 > 0.0 {
+        for row_child in row_children.iter_mut() {
+            row_child.push(crate::Box(
+                Modifier::new().fill_max_height().width(right_padding_dp),
+            ));
+        }
+    }
+
+    let row_views: Vec<View> = row_children
+        .into_iter()
+        .map(|children| {
+            crate::Row(Modifier::new().flex_grow(1.0).flex_basis(Dp::ZERO)).with_children(children)
+        })
+        .collect();
+
+    let on_scroll = {
+        let st = state.clone();
+        Rc::new(move |d: Vec2| -> Vec2 {
+            let d = run_pre_scroll(&st.core.parent_connection, d);
+            let cw = st.core.axis.content.get().max(st.core.axis.viewport.get());
+            let result = Vec2 {
+                x: reverse_delta(
+                    st.scroll_immediate(reverse_delta(d.x, reverse_layout), cw),
+                    reverse_layout,
+                ),
+                y: d.y,
+            };
+            let consumed = d - result;
+            let after_parent = run_post_scroll(
+                &st.core.parent_connection,
+                consumed,
+                result,
+                NestedScrollSource::UserInput,
+            );
+            Vec2 {
+                x: st.apply_overscroll(reverse_delta(after_parent.x, reverse_layout), cw),
+                y: after_parent.y,
+            }
+        })
+    };
+
+    let set_viewport = {
+        let st = state.clone();
+        Rc::new(move |w_px: f32| {
+            let w = w_px.max(0.0);
+            if (st.core.axis.viewport.get() - w).abs() > 0.5 {
+                st.core.axis.viewport.set(w);
+                repose_core::request_frame();
+            }
+        })
+    };
+
+    let get_scroll = {
+        let st = state.clone();
+        Rc::new(move || -> f32 {
+            let paint = st.core.axis.paint_offset();
+            if reverse_layout {
+                let max = (st.core.axis.content.get() - st.core.axis.viewport.get()).max(0.0);
+                max - paint
+            } else {
+                paint
+            }
+        })
+    };
+
+    let set_scroll = {
+        let st = state.clone();
+        Rc::new(move |off: f32| {
+            st.core.clear_anchor();
+            let cw = st.core.axis.content.get().max(0.0);
+            let off = if reverse_layout {
+                (cw - st.core.axis.viewport.get()).max(0.0) - off
+            } else {
+                off
+            };
+            st.set_offset(off, cw);
+        })
+    };
+
+    let measured_w = {
+        let st = state.clone();
+        Rc::new(move |w: f32| {
+            if (st.core.axis.content.get() - w).abs() > 0.5 {
+                st.core.axis.content.set(w);
+                st.set_offset(st.core.axis.offset.get(), w);
+                repose_core::request_frame();
+            }
+        })
+    };
+
+    let tick_scroll = {
+        let st = state.clone();
+        Rc::new(move || {
+            let cw = st.core.axis.content.get().max(st.core.axis.viewport.get());
+            st.tick(cw);
+        })
+    };
+
+    let on_scroll: Option<Rc<dyn Fn(Vec2) -> Vec2>> = if user_scroll_enabled {
+        Some(on_scroll)
+    } else {
+        None
+    };
+    let tick_scroll: Option<Rc<dyn Fn()>> = if user_scroll_enabled {
+        Some(tick_scroll)
+    } else {
+        None
+    };
+
+    let content =
+        crate::Column(Modifier::new().fill_max_height().gap(gap_dp)).with_children(row_views);
+
+    let set_nested_scroll_parent = {
+        let st = state.clone();
+        Rc::new(move |conn| st.set_nested_scroll_parent(conn))
+    };
+    View::new(0, ViewKind::Box)
+        .modifier(modifier.horizontal_scroll(ScrollAxisBinding {
+            on_scroll,
+            on_scroll_with_source: None,
+            set_viewport_main: Some(set_viewport),
+            get_viewport_main: Some({
+                let st = state.clone();
+                Rc::new(move || st.core.axis.viewport.get())
+            }),
+            set_content_main: Some(Rc::new(move |w| measured_w(w))),
+            get_offset_main: Some(get_scroll),
+            set_offset_main: Some(set_scroll),
+            reversed: false,
+            show_scrollbar,
+            tick: tick_scroll,
+            set_nested_scroll_parent: Some(set_nested_scroll_parent),
+        }))
+        .with_children(vec![content])
+}

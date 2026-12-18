@@ -1463,6 +1463,99 @@ impl LazyVerticalStaggeredGridState {
     }
 }
 
+/// Configuration for [`LazyHorizontalStaggeredGrid`].
+#[derive(Clone)]
+pub struct LazyHorizontalStaggeredGridConfig {
+    pub modifier: Modifier,
+    pub state: Rc<LazyHorizontalStaggeredGridState>,
+    pub content_padding: PaddingValues,
+    pub reverse_layout: bool,
+    pub user_scroll_enabled: bool,
+    pub show_scrollbar: bool,
+}
+
+impl Default for LazyHorizontalStaggeredGridConfig {
+    fn default() -> Self {
+        Self {
+            modifier: Modifier::new(),
+            state: Rc::new(LazyHorizontalStaggeredGridState::new()),
+            content_padding: PaddingValues::default(),
+            reverse_layout: false,
+            user_scroll_enabled: true,
+            show_scrollbar: false,
+        }
+    }
+}
+
+pub struct LazyHorizontalStaggeredGridState {
+    pub(crate) core: LazyScrollCore,
+}
+
+impl Default for LazyHorizontalStaggeredGridState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LazyHorizontalStaggeredGridState {
+    pub fn new() -> Self {
+        Self {
+            core: LazyScrollCore::new(),
+        }
+    }
+
+    pub fn set_nested_scroll_parent(&self, conn: NestedScrollConnection) {
+        self.core.set_nested_scroll_parent(conn);
+    }
+
+    pub fn connection(&self) -> NestedScrollConnection {
+        self.core.connection()
+    }
+
+    pub fn set_overscroll_enabled(&self, enabled: bool) {
+        self.core.axis.set_overscroll_enabled(enabled);
+    }
+
+    pub fn overscroll_offset(&self) -> f32 {
+        self.core.axis.overscroll_offset()
+    }
+
+    pub fn set_cache_revision(&self, revision: impl Fn(u64) -> u64 + 'static) {
+        self.core.set_cache_revision(revision);
+    }
+
+    pub fn clear_cache_revision(&self) {
+        self.core.clear_cache_revision();
+    }
+
+    pub(crate) fn cache_revision_for_with(
+        &self,
+        key: u64,
+        value_identity: usize,
+        width: f32,
+        variation: u64,
+    ) -> u64 {
+        self.core
+            .cache_revision_for_with(key, value_identity, width, variation)
+    }
+
+    pub fn set_offset(&self, off: f32, content_width: f32) {
+        self.core.set_offset(off, content_width);
+    }
+
+    pub fn scroll_immediate(&self, delta_px: f32, content_width_px: f32) -> f32 {
+        self.core.scroll_immediate(delta_px, content_width_px)
+    }
+
+    pub fn tick(&self, content_width_px: f32) -> bool {
+        self.core.tick(content_width_px)
+    }
+
+    pub fn is_scroll_in_progress(&self) -> bool {
+        self.core.is_scroll_in_progress()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
