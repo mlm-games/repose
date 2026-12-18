@@ -1520,6 +1520,12 @@ impl LazyHorizontalStaggeredGridState {
         self.core.axis.overscroll_offset()
     }
 
+    /// Fold leftover into the rubber band. Runs after the nested parent chain
+    /// so parents get first dibs on the delta.
+    pub fn apply_overscroll(&self, leftover: f32, content_px: f32) -> f32 {
+        self.core.apply_overscroll(leftover, content_px)
+    }
+
     pub fn set_cache_revision(&self, revision: impl Fn(u64) -> u64 + 'static) {
         self.core.set_cache_revision(revision);
     }
