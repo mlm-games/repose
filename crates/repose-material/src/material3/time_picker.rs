@@ -196,6 +196,10 @@ pub struct TimePickerConfig {
     pub confirm_label: String,
     pub dismiss_label: String,
     pub show_mode_toggle: bool,
+    /// Shape of the hour/minute selector fields (Compose `TimePickerShapes`).
+    pub time_field_shape: Option<Dp>,
+    /// Shape of the AM/PM toggle (Compose `TimePickerShapes`).
+    pub period_selector_shape: Option<Dp>,
 }
 
 impl Default for TimePickerConfig {
@@ -207,6 +211,8 @@ impl Default for TimePickerConfig {
             confirm_label: TimePickerDefaults::CONFIRM_LABEL.to_string(),
             dismiss_label: TimePickerDefaults::DISMISS_LABEL.to_string(),
             show_mode_toggle: true,
+            time_field_shape: None,
+            period_selector_shape: None,
         }
     }
 }
@@ -217,6 +223,7 @@ fn time_selector_box(
     value: u32,
     active: bool,
     colors: &TimePickerColors,
+    shape_radius: Dp,
 ) -> View {
     let label = match field {
         TimePickerField::Hour => l10n::get(MaterialString::TimePickerHourSelection),
@@ -240,7 +247,7 @@ fn time_selector_box(
             TimePickerDefaults::TIME_SELECTOR_CONTAINER_HEIGHT,
         )
         .content_alignment(Alignment::Center)
-        .clip_rounded(theme().shapes.small)
+        .clip_rounded(shape_radius)
         .background(bg)
         .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
             color: Some(fg),
@@ -282,10 +289,10 @@ fn period_toggle(
     colors: &TimePickerColors,
     horizontal: bool,
     height: f32,
+    radius: Dp,
 ) -> View {
     let is_am = state.is_am.get();
     let outline = colors.period_selector_border_color;
-    let radius = theme().shapes.small;
     let mut halves: Vec<View> = Vec::new();
     for seg_am in [true, false] {
         let selected = seg_am == is_am;
@@ -768,6 +775,8 @@ pub fn TimePicker(
     let hour_str = format!("{hour:02}");
     let min_str = format!("{minute:02}");
     let colors = config.colors.clone();
+    let field_shape = config.time_field_shape.unwrap_or(theme().shapes.small);
+    let period_shape = config.period_selector_shape.unwrap_or(theme().shapes.small);
 
     let numbers = Row(Modifier::new().align_items(AlignItems::CENTER)).child((
         time_selector_box(
@@ -776,6 +785,7 @@ pub fn TimePicker(
             hour,
             selected_field == TimePickerField::Hour,
             &colors,
+            field_shape,
         ),
         time_separator(),
         time_selector_box(
@@ -784,6 +794,7 @@ pub fn TimePicker(
             minute,
             selected_field == TimePickerField::Minute,
             &colors,
+            field_shape,
         ),
     ));
     let dial_mode = if selected_field == TimePickerField::Hour {
@@ -804,7 +815,7 @@ pub fn TimePicker(
                 Row(Modifier::new().align_items(AlignItems::CENTER)).child((
                     numbers,
                     Box(Modifier::new().width(Dp(4.0))),
-                    period_toggle(&state, &colors, false, 80.0),
+                    period_toggle(&state, &colors, false, 80.0, period_shape),
                 )),
                 clock_face(state.clone(), dial_mode, dial_size_for_height(), &colors),
             )),
@@ -816,7 +827,13 @@ pub fn TimePicker(
                         top: Dp(16.0),
                         ..PaddingValues::default()
                     }))
-                    .child(period_toggle(&state, &colors, true, 38.0)),
+                    .child(period_toggle(
+                        &state,
+                        &colors,
+                        true,
+                        38.0,
+                        period_shape,
+                    )),
                 ));
                 Row(Modifier::new()
                     .align_items(AlignItems::CENTER)
@@ -932,8 +949,16 @@ pub fn TimePicker24Hour(state: Rc<TimePickerState>, layout: TimePickerLayoutType
     let field = state.selected_field.get();
     let selecting_hour = field == TimePickerField::Hour;
 
+    let field_shape = theme().shapes.small;
     let display = Row(Modifier::new().align_items(AlignItems::CENTER)).child((
-        time_selector_box(&state, TimePickerField::Hour, hour, selecting_hour, &colors),
+        time_selector_box(
+            &state,
+            TimePickerField::Hour,
+            hour,
+            selecting_hour,
+            &colors,
+            field_shape,
+        ),
         time_separator(),
         time_selector_box(
             &state,
@@ -941,6 +966,7 @@ pub fn TimePicker24Hour(state: Rc<TimePickerState>, layout: TimePickerLayoutType
             minute,
             !selecting_hour,
             &colors,
+            field_shape,
         ),
     ));
 
@@ -1317,6 +1343,6 @@ fn time_input(
             &colors,
         ),
         Box(Modifier::new().width(Dp(4.0))),
-        period_toggle(&state, &colors, false, 72.0),
+        period_toggle(&state, &colors, false, 72.0, theme().shapes.small),
     ))
 }
