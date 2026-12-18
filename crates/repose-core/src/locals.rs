@@ -517,7 +517,78 @@ pub struct ColorScheme {
     pub focus: Color,
 }
 
+/// Number of RGBA entries in a platform dynamic-color palette
+/// (see [`ColorScheme::from_rgba_palette`]).
+pub const DYNAMIC_PALETTE_LEN: usize = 38;
+
 impl ColorScheme {
+    /// Build a scheme from a platform-provided Material You palette.
+    ///
+    /// The palette is the flat RGBA array a platform dynamic-color provider
+    /// hands out, in this order: primary, on_primary, primary_container,
+    /// on_primary_container, secondary, on_secondary, secondary_container,
+    /// on_secondary_container, tertiary, on_tertiary, tertiary_container,
+    /// on_tertiary_container, error, on_error, error_container,
+    /// on_error_container, background, on_background, surface, on_surface,
+    /// surface_variant, on_surface_variant, surface_container_lowest,
+    /// surface_container_low, surface_container, surface_container_high,
+    /// surface_container_highest, surface_bright, surface_dim, surface_tint,
+    /// inverse_surface, inverse_on_surface, inverse_primary, outline,
+    /// outline_variant, scrim, shadow, focus.
+    ///
+    /// Whether the platform can supply a palette at all is the platform's
+    /// call (Android only has wallpaper colors from API 31); callers fall
+    /// back to [`dark`](Self::dark) / [`light`](Self::light) when it cannot.
+    pub fn from_rgba_palette(palette: &[[u8; 4]]) -> Self {
+        assert!(
+            palette.len() >= DYNAMIC_PALETTE_LEN,
+            "dynamic palette needs {DYNAMIC_PALETTE_LEN} entries, got {}",
+            palette.len()
+        );
+        let c =
+            |i: usize| Color::from_rgba(palette[i][0], palette[i][1], palette[i][2], palette[i][3]);
+        Self {
+            primary: c(0),
+            on_primary: c(1),
+            primary_container: c(2),
+            on_primary_container: c(3),
+            secondary: c(4),
+            on_secondary: c(5),
+            secondary_container: c(6),
+            on_secondary_container: c(7),
+            tertiary: c(8),
+            on_tertiary: c(9),
+            tertiary_container: c(10),
+            on_tertiary_container: c(11),
+            error: c(12),
+            on_error: c(13),
+            error_container: c(14),
+            on_error_container: c(15),
+            background: c(16),
+            on_background: c(17),
+            surface: c(18),
+            on_surface: c(19),
+            surface_variant: c(20),
+            on_surface_variant: c(21),
+            surface_container_lowest: c(22),
+            surface_container_low: c(23),
+            surface_container: c(24),
+            surface_container_high: c(25),
+            surface_container_highest: c(26),
+            surface_bright: c(27),
+            surface_dim: c(28),
+            surface_tint: c(29),
+            inverse_surface: c(30),
+            inverse_on_surface: c(31),
+            inverse_primary: c(32),
+            outline: c(33),
+            outline_variant: c(34),
+            scrim: c(35),
+            shadow: c(36),
+            focus: c(37),
+        }
+    }
+
     pub fn dark() -> Self {
         Self {
             primary: Color::from_hex("#69FDBE"),
