@@ -46,6 +46,7 @@ struct SliderAxis {
     max: f32,
     step: Option<f32>,
     rtl: bool,
+    snap: bool,
 }
 
 impl SliderAxis {
@@ -55,6 +56,7 @@ impl SliderAxis {
             max,
             step,
             rtl: locals::text_direction() == locals::TextDirection::Rtl,
+            snap: true,
         }
     }
 
@@ -77,12 +79,12 @@ impl SliderAxis {
 
     fn value(self, x: f32, rect: Rect) -> f32 {
         let fraction = ((self.x(rect, x) - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
-        snap_step(
-            self.min + fraction * (self.max - self.min),
-            self.min,
-            self.max,
-            self.step,
-        )
+        let raw = self.min + fraction * (self.max - self.min);
+        if self.snap {
+            snap_step(raw, self.min, self.max, self.step)
+        } else {
+            raw.clamp(self.min, self.max)
+        }
     }
 
     fn key_value(self, key: &Key, value: f32) -> Option<f32> {
@@ -137,6 +139,8 @@ pub struct SliderConfig {
     pub end_interaction_source: Option<MutableInteractionSource>,
     /// Swap the active and inactive track colors (Compose `colors(inverse = true)`).
     pub inverse_colors: bool,
+    /// Snap dragged values to `step` (Compose `SliderState.shouldAutoSnap`).
+    pub should_auto_snap: bool,
     /// Custom track drawing (Compose `track` slot). Replaces the default
     /// active/inactive track, ticks and their visuals.
     pub track_painter: Option<Rc<dyn Fn(&mut Scene, SliderPaintInfo)>>,
@@ -240,6 +244,7 @@ impl Default for SliderConfig {
             interaction_source: None,
             end_interaction_source: None,
             inverse_colors: false,
+            should_auto_snap: true,
         }
     }
 }
@@ -537,6 +542,7 @@ fn slider_impl(
         host = host.enabled(false);
     }
     let mut axis = SliderAxis::new(min, max, step);
+    axis.snap = config.should_auto_snap;
     if vertical {
         // A vertical slider never mirrors: bottom is always the minimum.
         axis.rtl = false;
