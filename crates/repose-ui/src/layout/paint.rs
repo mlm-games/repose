@@ -2058,17 +2058,16 @@ impl LayoutEngine {
                     }
                 };
                 if let Some(cb) = &modifier.on_text_layout {
-                    let ranges: Vec<std::ops::Range<usize>> =
-                        line_ranges.clone().unwrap_or_else(|| {
-                            let mut out = Vec::new();
-                            let mut start = 0usize;
-                            for line in &lines {
-                                let end = (start + line.len()).min(text.len());
-                                out.push(start..end);
-                                start = end;
-                            }
-                            out
-                        });
+                    let ranges: Vec<(usize, usize)> = line_ranges.clone().unwrap_or_else(|| {
+                        let mut out = Vec::new();
+                        let mut start = 0usize;
+                        for line in &lines {
+                            let end = (start + line.len()).min(text.len());
+                            out.push((start, end));
+                            start = end;
+                        }
+                        out
+                    });
                     let widths = line_widths.clone().unwrap_or_default();
                     let mut infos = Vec::with_capacity(lines.len());
                     for (i, range) in ranges.iter().enumerate() {
@@ -2076,8 +2075,8 @@ impl LayoutEngine {
                         let h = line_h_for(i);
                         let w = widths.get(i).copied().unwrap_or(0.0);
                         infos.push(repose_core::TextLineInfo {
-                            start: range.start,
-                            end: range.end,
+                            start: range.0,
+                            end: range.1,
                             top,
                             baseline: top + h * 0.8,
                             bottom: top + h,

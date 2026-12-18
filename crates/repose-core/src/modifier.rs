@@ -1010,6 +1010,9 @@ pub struct Modifier {
     pub z_index: f32,
     /// Z-index for render order (higher = painted on top). If None, uses tree order.
     pub render_z_index: Option<f32>,
+    /// Called during paint with the text's layout result
+    /// (Compose `Text(onTextLayout = ...)`).
+    pub on_text_layout: Option<Rc<dyn Fn(&crate::text::TextLayoutResult)>>,
     /// If true, this view does not create hit regions.
     pub hit_passthrough: bool,
     /// If true, this view blocks pointer/touch input for hits below it.
@@ -1229,6 +1232,9 @@ impl std::fmt::Debug for Modifier {
         }
         if self.indication.is_some() {
             s.field("indication", &"…");
+        }
+        if self.on_text_layout.is_some() {
+            s.field("on_text_layout", &"…");
         }
         s.field("scrollbar_style", &self.scrollbar_style);
 
