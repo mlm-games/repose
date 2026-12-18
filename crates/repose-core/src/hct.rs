@@ -245,6 +245,40 @@ pub fn tone_of_rgb(red: u8, green: u8, blue: u8) -> f64 {
     lstar_from_y(y)
 }
 
+/// Compose `HctSolver.chromaticAdaptation`: cone response to adapted
+/// response.
+pub fn chromatic_adaptation(component: f64) -> f64 {
+    let af = component.abs().powf(0.42);
+    component.signum() * 400.0 * af / (af + 27.13)
+}
+
+/// Compose `HctSolver.inverseChromaticAdaptation`.
+pub fn inverse_chromatic_adaptation(adapted: f64) -> f64 {
+    let adapted_abs = adapted.abs();
+    let base = (27.13 * adapted_abs / (400.0 - adapted_abs)).max(0.0);
+    adapted.signum() * base.powf(1.0 / 0.42)
+}
+
+/// Largest critical plane below `x` (Compose `criticalPlaneBelow`).
+pub fn critical_plane_below(x: f64) -> i32 {
+    (x - 0.5).floor() as i32
+}
+
+/// Smallest critical plane above `x` (Compose `criticalPlaneAbove`).
+pub fn critical_plane_above(x: f64) -> i32 {
+    (x - 0.5).ceil() as i32
+}
+
+/// Whether a coordinate is inside the 0..100 gamut (Compose `isBounded`).
+pub fn is_bounded(x: f64) -> bool {
+    (0.0..=100.0).contains(&x)
+}
+
+/// Wrap radians into `0..2pi` (Compose `sanitizeRadians`).
+pub fn sanitize_radians(angle: f64) -> f64 {
+    (angle + PI * 8.0) % (PI * 2.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,6 +310,36 @@ mod tests {
         let muted = Cam16::from_rgb(120, 100, 110);
         let vivid = Cam16::from_rgb(220, 20, 120);
         assert!(vivid.chroma > muted.chroma);
+    }
+
+    #[test]
+    fn chromatic_adaptation_round_trips() {
+        assert_eq!(chromatic_adaptation(0.0), 0.0);
+        for component in [-100.0, -42.5, -1.0, 1.0, 17.0, 60.0, 99.9] {
+            let adapted = chromatic_adaptation(component);
+            let back = inverse_chromatic_adaptation(adapted);
+            assert!(
+                (back - component).abs() < 1e-6,
+                "{component} -> {adapted} -> {back}"
+            );
+        }
+    }
+
+    #[test]
+    fn critical_planes_bracket_the_value() {
+        for x in [0.0, 1.2, 7.5, 42.9, 100.0] {
+            let below = critical_plane_below(x) as f64 + 0.5;
+            let above = critical_plane_above(x) as f64 + 0.5;
+            assert!(below <= x && x <= above, "{x} not bracketed");
+            assert!(above - below <= 1.0 + 1e-9, "{x} planes too far apart");
+        }
+    }
+
+    #[test]
+    fn bounded_checks_the_gamut() {
+        assert!(is_bounded(0.0) && is_bounded(100.0));
+        assert!(!is_bounded(-0.1) && !is_bounded(100.1));
+        assert!((sanitize_radians(-PI / 2.0) - 1.5 * PI).abs() < 1e-9);
     }
 
     #[test]
