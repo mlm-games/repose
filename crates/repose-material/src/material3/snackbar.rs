@@ -308,6 +308,53 @@ pub fn show_simple_snackbar(
     });
 }
 
+/// Handle passed to custom snackbar content (Compose `SnackbarData`).
+#[derive(Clone)]
+pub struct SnackbarData {
+    message: String,
+    action_label: Option<String>,
+    controller: SnackbarController,
+}
+
+impl SnackbarData {
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn action_label(&self) -> Option<&str> {
+        self.action_label.as_deref()
+    }
+
+    pub fn dismiss(&self) {
+        self.controller.dismiss();
+    }
+}
+
+/// Show a snackbar with caller-drawn content. `content` receives the
+/// [`SnackbarData`] handle and whether the snackbar is animating out
+/// (Compose's `SnackbarHost(snackbar = ...)` slot).
+pub fn show_custom_snackbar(
+    controller: &SnackbarController,
+    message: impl Into<String>,
+    action_label: Option<String>,
+    duration: SnackbarDuration,
+    content: impl Fn(&SnackbarData, bool) -> View + 'static,
+) {
+    let message = message.into();
+    let data = SnackbarData {
+        message: message.clone(),
+        action_label: action_label.clone(),
+        controller: controller.clone(),
+    };
+    controller.show(SnackbarRequest {
+        message,
+        action: None,
+        duration_ms: duration.to_millis(),
+        on_finished: None,
+        builder: Rc::new(move |dismissing| content(&data, dismissing)),
+    });
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnackbarDuration {
     Short,
