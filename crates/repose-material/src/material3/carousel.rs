@@ -1133,6 +1133,8 @@ pub struct MultiBrowseCarouselConfig {
     pub fling_behavior: TargetedFlingBehavior,
     /// Whether dragging scrolls the carousel.
     pub user_scroll_enabled: bool,
+    /// Space around the carousel content (Compose `contentPadding`).
+    pub content_padding: PaddingValues,
 }
 
 /// How a released carousel drag picks its target item.
@@ -1174,6 +1176,7 @@ impl Default for MultiBrowseCarouselConfig {
             item_shape_radius: Dp::ZERO,
             fling_behavior: TargetedFlingBehavior::default(),
             user_scroll_enabled: true,
+            content_padding: PaddingValues::default(),
         }
     }
 }
@@ -1280,7 +1283,10 @@ where
     let viewport_w = remember_mutable_with_key(format!("mcarousel_vw_{}", *instance_id), || 0.0f32);
     let spacing_dp = config.item_spacing.0;
     let preferred_dp = config.preferred_item_width.0;
-    let available_dp = Px(*viewport_w.get()).to_dp().0;
+    let available_dp = (Px(*viewport_w.get()).to_dp().0
+        - config.content_padding.left.0
+        - config.content_padding.right.0)
+        .max(0.0);
     let scroll_offset = Px(state.get()).to_dp().0;
 
     let default_keylines = if available_dp > 0.0 {
@@ -1400,13 +1406,16 @@ where
     let total_dp = if count == 0 {
         0.0
     } else {
-        count as f32 * large_dp + (count - 1) as f32 * spacing_dp
+        config.content_padding.left.0
+            + config.content_padding.right.0
+            + count as f32 * large_dp
+            + (count - 1) as f32 * spacing_dp
     };
     let children: Vec<View> = items
         .into_iter()
         .enumerate()
         .map(|(i, item)| {
-            let unadjusted_left = i as f32 * unit_dp;
+            let unadjusted_left = config.content_padding.left.0 + i as f32 * unit_dp;
             let unadjusted_center = unadjusted_left + large_dp / 2.0 - scroll_offset;
             let mut translation = 0.0f32;
             let mut mask_size = large_dp;
