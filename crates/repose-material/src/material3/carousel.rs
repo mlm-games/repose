@@ -83,10 +83,11 @@ fn start_horizontal_snap(
     id: u64,
     target_offset: f32,
     velocity: f32,
+    spec: AnimationSpec,
 ) {
     state.cancel_fling();
     let current = state.get();
-    let mut anim = AnimatedValue::new(current, carousel_snap_spec());
+    let mut anim = AnimatedValue::new(current, spec);
     anim.set_target_with_velocity_value(target_offset, velocity);
     *snap_anim.borrow_mut() = Some(anim);
     let tick_snap = snap_anim.clone();
@@ -1402,6 +1403,7 @@ where
         let boundaries: Vec<f32> = (0..count)
             .map(|i| i as f32 * Dp(unit_dp).to_px().0)
             .collect();
+        let snap_spec = config.fling_behavior.snap_spec.clone();
         move |e: PointerEvent| {
             track_velocity(&drag_last, &drag_vel, e.position.x);
             if boundaries.is_empty() || unit_dp <= 0.0 {
@@ -1421,6 +1423,7 @@ where
                 id,
                 boundaries[target],
                 offset_velocity,
+                snap_spec.clone(),
             );
         }
     };
@@ -1444,7 +1447,9 @@ where
         .enumerate()
         .map(|(i, item)| {
             let unadjusted_left = config.content_padding.left.0 + i as f32 * unit_dp;
-            let unadjusted_center = unadjusted_left + large_dp / 2.0 - scroll_offset;
+            // The keylines live in unpadded content space, so the center must
+            // not include content padding (only the placement does).
+            let unadjusted_center = i as f32 * unit_dp + large_dp / 2.0 - scroll_offset;
             let mut translation = 0.0f32;
             let mut mask_size = large_dp;
             if let Some(klist) = &keylines {
