@@ -719,7 +719,7 @@ impl ScrollPhysics {
         let (instant_vel, _) = self.sample(consumed);
         const SMOOTHING: f32 = 0.35;
         self.vel = self.vel * (1.0 - SMOOTHING) + instant_vel * SMOOTHING;
-        self.finish_sample();
+        self.finish_sample_inner(true);
     }
 
     fn sample(&mut self, consumed: f32) -> (f32, bool) {
@@ -738,9 +738,18 @@ impl ScrollPhysics {
     }
 
     fn finish_sample(&mut self) {
+        self.finish_sample_inner(false);
+    }
+
+    fn finish_sample_inner(&mut self, preserve_fling: bool) {
         self.vel = self.vel.clamp(-MAX_SCROLL_VELOCITY, MAX_SCROLL_VELOCITY);
         self.animating = self.vel.abs() > self.input_activate_velocity;
         self.input_pending = true;
+        if preserve_fling && self.fling.is_some() {
+            // Nested leftover scroll must not stop a parent that is coasting.
+            self.animating = true;
+            return;
+        }
         // Any new consumed input cancels a running spline fling (Compose:
         // a new touch takes over via MutatorMutex); the next release
         // re-seeds from the fresh tracker samples.
