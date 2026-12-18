@@ -177,6 +177,7 @@ mod tests {
                 font_size: 14.0.sp(),
                 soft_wrap: true,
                 max_lines: None,
+                min_lines: 1,
                 overflow: TextOverflow::Clip,
                 font_family: None,
                 annotations: None,

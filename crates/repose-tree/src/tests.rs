@@ -17,6 +17,7 @@ mod tests {
                 font_size: 16.0.sp(),
                 soft_wrap: true,
                 max_lines: None,
+                min_lines: 1,
                 overflow: TextOverflow::Visible,
                 font_family: None,
                 annotations: None,

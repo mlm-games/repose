@@ -863,7 +863,7 @@ impl LayoutEngine {
         m: &repose_core::Modifier,
         overlay_box: bool,
         parent_main_vertical: Option<bool>,
-        _font_px: &dyn Fn(Sp) -> f32,
+        font_px: &dyn Fn(Sp) -> f32,
     ) -> taffy::Style {
         // Taffy works in px; Modifier speaks Dp. Convert at this boundary.
         let px = |v: Dp| v.to_px().0;
@@ -921,6 +921,23 @@ impl LayoutEngine {
             if s.display == Display::Grid {
                 s.display = Display::Flex;
             }
+        }
+        // Reserve at least `min_lines` lines of vertical space. The natural
+        // line height is approximated from the font size when none is set.
+        if let ViewKind::Text {
+            min_lines,
+            font_size,
+            line_height,
+            ..
+        } = kind
+            && *min_lines > 1
+        {
+            let line_px = if line_height.0 > 0.0 {
+                font_px(*line_height)
+            } else {
+                font_px(*font_size) * 1.2
+            };
+            s.min_size.height = taffy::style::Dimension::length(line_px * *min_lines as f32);
         }
 
         let compose_container = matches!(

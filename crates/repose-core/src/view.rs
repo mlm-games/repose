@@ -209,6 +209,8 @@ pub enum ViewKind {
         font_size: Sp,
         soft_wrap: bool,
         max_lines: Option<usize>,
+        /// Minimum rendered lines; the text box is at least this tall.
+        min_lines: usize,
         overflow: TextOverflow,
         font_family: Option<&'static str>,
         annotations: Option<Arc<[TextSpan]>>,

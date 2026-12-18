@@ -385,6 +385,7 @@ fn view_kind_equal(old: &ViewKind, new: &ViewKind) -> bool {
                 font_size: old_font_size,
                 soft_wrap: old_soft_wrap,
                 max_lines: old_max_lines,
+                min_lines: old_min_lines,
                 overflow: old_overflow,
                 font_family: old_font_family,
                 annotations: old_annotations,
@@ -404,6 +405,7 @@ fn view_kind_equal(old: &ViewKind, new: &ViewKind) -> bool {
                 font_size: new_font_size,
                 soft_wrap: new_soft_wrap,
                 max_lines: new_max_lines,
+                min_lines: new_min_lines,
                 overflow: new_overflow,
                 font_family: new_font_family,
                 annotations: new_annotations,
@@ -423,6 +425,7 @@ fn view_kind_equal(old: &ViewKind, new: &ViewKind) -> bool {
                 && old_font_size == new_font_size
                 && old_soft_wrap == new_soft_wrap
                 && old_max_lines == new_max_lines
+                && old_min_lines == new_min_lines
                 && old_overflow == new_overflow
                 && old_font_family == new_font_family
                 && old_annotations == new_annotations
@@ -1668,6 +1671,7 @@ mod tests {
                 font_size: 16.0.sp(),
                 soft_wrap: true,
                 max_lines: None,
+                min_lines: 1,
                 overflow: repose_core::TextOverflow::Visible,
                 font_family: None,
                 annotations: None,

@@ -362,6 +362,7 @@ pub fn Text(text: impl Into<String>) -> View {
             font_size,
             soft_wrap: true,
             max_lines: None,
+            min_lines: 1,
             overflow: TextOverflow::Clip,
             font_family,
             annotations: None,
@@ -404,6 +405,7 @@ pub fn AnnotatedText(annotated: AnnotatedString) -> View {
             font_size,
             soft_wrap: true,
             max_lines: None,
+            min_lines: 1,
             overflow: TextOverflow::Clip,
             font_family,
             annotations,
@@ -787,6 +789,8 @@ pub trait TextStyle {
     fn color(self, c: Color) -> View;
     fn size(self, size: impl Into<Sp>) -> View;
     fn max_lines(self, n: usize) -> View;
+    /// Minimum number of lines the text box reserves.
+    fn min_lines(self, n: usize) -> View;
     /// Per-instance soft-wrap toggle (Compose `Text(softWrap = ...)`).
     fn soft_wrap(self, wrap: bool) -> View;
     fn single_line(self) -> View;
@@ -838,6 +842,12 @@ impl TextStyle for View {
     fn soft_wrap(mut self, wrap: bool) -> View {
         if let ViewKind::Text { soft_wrap, .. } = &mut self.kind {
             *soft_wrap = wrap;
+        }
+        self
+    }
+    fn min_lines(mut self, n: usize) -> View {
+        if let ViewKind::Text { min_lines, .. } = &mut self.kind {
+            *min_lines = n;
         }
         self
     }
