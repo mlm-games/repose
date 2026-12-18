@@ -30,6 +30,21 @@ pub struct PagerConfig {
     pub fling_velocity_threshold: f32,
     /// Spec used when a release snaps to a page.
     pub snap_spec: AnimationSpec,
+    /// Page size: fill the viewport, or a fixed main-axis size that leaves
+    /// neighbouring pages visible (Compose `PageSize`).
+    pub page_size: PagerPageSize,
+    /// Lay pages out from the end and invert the drag/fling direction
+    /// (Compose `reverseLayout`).
+    pub reverse_layout: bool,
+}
+
+/// Main-axis size of each page (Compose `PageSize`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PagerPageSize {
+    /// One page fills the viewport.
+    Fill,
+    /// Every page is this wide, so several can be visible.
+    Fixed(Dp),
 }
 
 impl Default for PagerConfig {
@@ -42,6 +57,8 @@ impl Default for PagerConfig {
             beyond_viewport_page_count: 1,
             fling_velocity_threshold: 400.0,
             snap_spec: AnimationSpec::spring_gentle(),
+            page_size: PagerPageSize::Fill,
+            reverse_layout: false,
         }
     }
 }
@@ -96,6 +113,8 @@ pub struct PagerState {
     /// Page extent along the scroll axis, in physical px, published by the
     /// pager each time it measures itself.
     page_extent: Rc<Cell<f32>>,
+    /// Whether the pager is laid out in reverse, published by the pager.
+    reverse: Rc<Cell<bool>>,
     tick_key: String,
 }
 
@@ -112,6 +131,7 @@ impl PagerState {
             })),
             drag: Rc::new(RefCell::new(DragState::new())),
             page_extent: Rc::new(Cell::new(0.0)),
+            reverse: Rc::new(Cell::new(false)),
             tick_key: format!(
                 "pager_tick:{}",
                 NEXT_PAGER_ID.fetch_add(1, Ordering::Relaxed)
@@ -296,7 +316,12 @@ impl PagerState {
 
         let max = (self.page_count().saturating_sub(1)) as f32;
         let travelled = (primary - drag.start_primary) / extent;
-        let position = (drag.start_position - travelled).clamp(0.0, max);
+        let travelled = if self.reverse.get() {
+            travelled
+        } else {
+            -travelled
+        };
+        let position = (drag.start_position + travelled).clamp(0.0, max);
         drop(drag);
 
         self.inner.borrow_mut().position.set_neq(position);
@@ -318,9 +343,14 @@ impl PagerState {
         let position = self.position();
         let max = (self.page_count().saturating_sub(1)) as f32;
         // Position grows when the finger moves toward the start edge, so the
-        // release velocity points the opposite way from the page it reveals.
+        // release velocity points the opposite way from the page it reveals,
+        // unless the pager is reversed.
         let fling = if velocity.abs() > fling_threshold {
-            -velocity.signum()
+            if self.reverse.get() {
+                velocity.signum()
+            } else {
+                -velocity.signum()
+            }
         } else {
             0.0
         };
@@ -438,8 +468,13 @@ fn pager_pages(
     };
     let cross = if cross.0.is_finite() { cross } else { Dp::ZERO };
 
-    let page_extent = Dp((extent.0 - start_padding.0 - end_padding.0).max(0.0));
+    let available = Dp((extent.0 - start_padding.0 - end_padding.0).max(0.0));
+    let page_extent = match config.page_size {
+        PagerPageSize::Fill => available,
+        PagerPageSize::Fixed(size) => Dp(size.0.clamp(0.0, available.0)),
+    };
     state.set_page_extent(page_extent.to_px().0);
+    state.reverse.set(config.reverse_layout);
     let cross_extent = Dp((cross.0 - cross_padding.0.0 - cross_padding.1.0).max(0.0));
     let stride = page_extent.0 + config.page_spacing.0;
 
@@ -453,7 +488,11 @@ fn pager_pages(
         if index < 0 || index as usize >= count {
             continue;
         }
-        let offset = Dp(start_padding.0 + (index as f32 - position) * stride);
+        let offset = if config.reverse_layout {
+            Dp(extent.0 - start_padding.0 - page_extent.0 - (index as f32 - position) * stride)
+        } else {
+            Dp(start_padding.0 + (index as f32 - position) * stride)
+        };
         let placement = if horizontal {
             Modifier::new()
                 .offset_left(offset)
