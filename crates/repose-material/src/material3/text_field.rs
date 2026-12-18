@@ -690,6 +690,83 @@ pub fn OutlinedTextField(
 }
 
 /// State-based M3 Outlined Text Field.
+/// Text plus selection and IME composition (Compose `TextFieldValue`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextFieldValue {
+    pub text: String,
+    /// Selected byte range; a collapsed range is the caret.
+    pub selection: std::ops::Range<usize>,
+    /// IME preedit range, when composing.
+    pub composition: Option<std::ops::Range<usize>>,
+}
+
+impl TextFieldValue {
+    pub fn new(text: impl Into<String>) -> Self {
+        let text = text.into();
+        let end = text.len();
+        Self {
+            text,
+            selection: end..end,
+            composition: None,
+        }
+    }
+
+    pub fn with_selection(mut self, selection: std::ops::Range<usize>) -> Self {
+        self.selection = selection;
+        self
+    }
+
+    pub fn with_composition(mut self, composition: Option<std::ops::Range<usize>>) -> Self {
+        self.composition = composition;
+        self
+    }
+
+    pub fn is_collapsed(&self) -> bool {
+        self.selection.is_empty()
+    }
+
+    pub fn selected_text(&self) -> &str {
+        self.text.get(self.selection.clone()).unwrap_or("")
+    }
+
+    fn clamp(&self) -> Self {
+        let len = self.text.len();
+        let clamp = |i: usize| i.min(len);
+        Self {
+            text: self.text.clone(),
+            selection: clamp(self.selection.start)..clamp(self.selection.end),
+            composition: self
+                .composition
+                .as_ref()
+                .map(|c| clamp(c.start)..clamp(c.end)),
+        }
+    }
+}
+
+/// [`OutlinedTextFieldState`] with a [`TextFieldValue`]: the caller-owned
+/// state receives the text, selection and composition before layout.
+pub fn OutlinedTextFieldValueState(
+    modifier: Modifier,
+    state: Rc<RefCell<TextFieldState>>,
+    value: TextFieldValue,
+    on_value_change: impl Fn(String) + 'static,
+    config: OutlinedTextFieldConfig,
+) -> View {
+    let value = value.clamp();
+    {
+        let mut st = state.borrow_mut();
+        if st.text != value.text {
+            st.text = value.text.clone();
+        }
+        if st.selection != value.selection {
+            st.selection = value.selection.clone();
+            st.drag_anchor = None;
+        }
+        st.composition = value.composition.clone();
+    }
+    OutlinedTextFieldState(modifier, state, on_value_change, config)
+}
+
 pub fn OutlinedTextFieldState(
     mut modifier: Modifier,
     state: Rc<RefCell<TextFieldState>>,
