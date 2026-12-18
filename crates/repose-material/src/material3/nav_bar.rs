@@ -76,6 +76,8 @@ pub struct NavigationBarConfig {
     pub indicator_width: Dp,
     pub indicator_height: Dp,
     pub always_show_label: bool,
+    pub disabled_icon_color: Color,
+    pub disabled_text_color: Color,
     pub window_insets: Option<repose_core::locals::WindowInsets>,
     /// Short navigation bar arrangement (Compose
     /// `ShortNavigationBarArrangement`): equal-width items or content-width
@@ -105,6 +107,10 @@ impl Default for NavigationBarConfig {
             indicator_width: NavigationBarDefaults::ACTIVE_INDICATOR_WIDTH,
             indicator_height: NavigationBarDefaults::ACTIVE_INDICATOR_HEIGHT,
             always_show_label: true,
+            disabled_icon_color: NavigationBarDefaults::unselected_icon_color()
+                .with_alpha_f32(0.38),
+            disabled_text_color: NavigationBarDefaults::unselected_text_color()
+                .with_alpha_f32(0.38),
             window_insets: None,
             arrangement: ShortNavigationBarArrangement::EqualWeight,
             horizontal_items: false,
@@ -169,8 +175,8 @@ pub fn NavigationBar(
                     let selected = i == selected_index;
                     let is_enabled = item.enabled;
                     let default_effects = th.motion.default_effects;
-                    let disabled_icon = config.unselected_icon_color.with_alpha_f32(0.38);
-                    let disabled_text = config.unselected_text_color.with_alpha_f32(0.38);
+                    let disabled_icon = config.disabled_icon_color;
+                    let disabled_text = config.disabled_text_color;
                     let icon_target = if !is_enabled {
                         disabled_icon
                     } else if selected {
@@ -192,7 +198,7 @@ pub fn NavigationBar(
                     let indicator = navigation_indicator(
                         &format!("nb_{id}_{i}"),
                         selected,
-                        config.always_show_label,
+                        item.always_show_label && config.always_show_label,
                         config.indicator_width,
                         config.indicator_height,
                     );
@@ -366,6 +372,7 @@ pub struct NavItem {
     pub on_click: Rc<dyn Fn()>,
     pub enabled: bool,
     pub interaction_source: Option<MutableInteractionSource>,
+    pub always_show_label: bool,
 }
 
 pub fn ShortNavigationBar(
