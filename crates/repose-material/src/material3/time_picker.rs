@@ -1132,7 +1132,9 @@ impl Default for TimeInputConfig {
 
 fn parse_hour_input(text: &str) -> Option<u32> {
     let value = text.parse::<u32>().ok()?;
-    (1..=12).contains(&value).then_some(value)
+    (0..=12)
+        .contains(&value)
+        .then_some(if value == 0 { 12 } else { value })
 }
 
 fn parse_minute_input(text: &str) -> Option<u32> {
@@ -1183,12 +1185,18 @@ fn time_input_field(
             raw.set(filtered.clone());
             match field {
                 TimePickerField::Hour => {
-                    if let Some(h) = parse_hour_input(&filtered) {
-                        st.set_hour(h);
+                    // The field shows a 12-hour value: an empty field or "0"
+                    // means 12, and the typed hour never flips AM/PM.
+                    if filtered.is_empty() {
+                        st.set_display_hour(12);
+                    } else if let Some(h) = parse_hour_input(&filtered) {
+                        st.set_display_hour(h);
                     }
                 }
                 TimePickerField::Minute => {
-                    if let Some(m) = parse_minute_input(&filtered) {
+                    if filtered.is_empty() {
+                        st.set_minute(0);
+                    } else if let Some(m) = parse_minute_input(&filtered) {
                         st.set_minute(m);
                     }
                 }
