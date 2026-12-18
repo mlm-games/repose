@@ -117,6 +117,7 @@ pub mod focus;
 pub mod frame_clock;
 pub mod geometry;
 pub mod gesture;
+pub mod hct;
 pub mod image_intrinsic;
 pub mod indication;
 pub mod input;
@@ -164,6 +165,7 @@ pub use frame_clock::{
 };
 pub use geometry::*;
 pub use gesture::*;
+pub use hct::*;
 pub use image_intrinsic::{
     clear_image_intrinsic_size, image_intrinsic_size, set_image_intrinsic_size,
 };
