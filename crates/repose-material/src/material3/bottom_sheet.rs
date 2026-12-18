@@ -37,6 +37,9 @@ pub struct BottomSheetConfig {
     pub show_drag_handle: bool,
     /// Custom drag handle replacing the default one (Compose `sheetDragHandle`).
     pub drag_handle: Option<View>,
+    /// Window insets the sheet content respects (Compose
+    /// `contentWindowInsets`). `None` reads the current window insets.
+    pub content_window_insets: Option<repose_core::locals::WindowInsets>,
     /// Optional top bar shown by [`BottomSheetScaffold`].
     pub top_bar: Option<View>,
     /// Optional snackbar host shown above the sheet by [`BottomSheetScaffold`].
@@ -62,14 +65,17 @@ impl Default for BottomSheetConfig {
             should_dismiss_on_click_outside: true,
             show_drag_handle: true,
             drag_handle: None,
+            content_window_insets: None,
             top_bar: None,
             snackbar_host: None,
         }
     }
 }
 
-fn sheet_bottom_inset_dp() -> Dp {
-    let insets = repose_core::locals::window_insets();
+fn sheet_bottom_inset_dp(config: &BottomSheetConfig) -> Dp {
+    let insets = config
+        .content_window_insets
+        .unwrap_or_else(repose_core::locals::window_insets);
     Px(insets.bottom.max(insets.ime_bottom)).to_dp()
 }
 
@@ -110,7 +116,7 @@ pub fn BottomSheet(
         .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
         .shadow_rounded(config.shape_radius)
         .padding_values(PaddingValues {
-            bottom: sheet_bottom_inset_dp(),
+            bottom: sheet_bottom_inset_dp(&config),
             ..PaddingValues::default()
         })
         .clip_rounded_radii([config.shape_radius, config.shape_radius, Dp::ZERO, Dp::ZERO]))
@@ -1187,7 +1193,7 @@ pub fn ModalBottomSheet(
                         Modifier::new()
                             .fill_max_width()
                             .padding_values(PaddingValues {
-                                bottom: sheet_bottom_inset_dp(),
+                                bottom: sheet_bottom_inset_dp(&config),
                                 ..Default::default()
                             });
                     if scale_y != 1.0 {
