@@ -592,6 +592,8 @@ pub struct ToggleButtonConfig {
     pub interaction_source: Option<MutableInteractionSource>,
     /// Shape while checked; defaults to the 12dp expressive shape.
     pub checked_shape_radius: Option<Dp>,
+    /// Shape while pressed; defaults to the 8dp expressive shape.
+    pub pressed_shape_radius: Option<Dp>,
 }
 
 impl Default for ToggleButtonConfig {
@@ -611,6 +613,7 @@ impl Default for ToggleButtonConfig {
             content_padding: None,
             interaction_source: None,
             checked_shape_radius: None,
+            pressed_shape_radius: None,
         }
     }
 }
@@ -630,6 +633,7 @@ fn toggle_button_impl(
     pad_right: Dp,
     height: Dp,
     shape_radius: Dp,
+    pressed_shape_radius: Dp,
     enabled: bool,
     interaction_source: Option<MutableInteractionSource>,
     tonal: bool,
@@ -641,7 +645,7 @@ fn toggle_button_impl(
         .unwrap_or_else(|| remember(MutableInteractionSource::new));
     let pressed = tg_source.source().collect_is_pressed();
     let radius_target = if pressed && enabled {
-        Dp(8.0)
+        pressed_shape_radius
     } else {
         shape_radius
     };
@@ -803,6 +807,7 @@ pub fn ToggleButton(
         } else {
             config.shape_radius
         },
+        config.pressed_shape_radius.unwrap_or(Dp(8.0)),
         config.enabled,
         config.interaction_source.clone(),
         false,
@@ -857,6 +862,7 @@ pub fn FilledTonalToggleButton(
         } else {
             config.shape_radius
         },
+        config.pressed_shape_radius.unwrap_or(Dp(8.0)),
         config.enabled,
         config.interaction_source.clone(),
         true,
@@ -916,6 +922,7 @@ pub fn OutlinedToggleButton(
         } else {
             config.shape_radius
         },
+        config.pressed_shape_radius.unwrap_or(Dp(8.0)),
         config.enabled,
         config.interaction_source.clone(),
         false,
@@ -970,6 +977,7 @@ pub fn ElevatedToggleButton(
         } else {
             config.shape_radius
         },
+        config.pressed_shape_radius.unwrap_or(Dp(8.0)),
         config.enabled,
         config.interaction_source.clone(),
         false,
