@@ -140,6 +140,9 @@ pub struct ChipConfig {
     pub start_padding: Option<Dp>,
     pub end_padding: Option<Dp>,
     pub interaction_source: Option<MutableInteractionSource>,
+    /// Renders checkbox semantics (FilterChip / InputChip) instead of button
+    /// semantics.
+    pub selectable: bool,
 }
 
 impl Default for ChipConfig {
@@ -179,6 +182,7 @@ impl Default for ChipConfig {
             start_padding: None,
             end_padding: None,
             interaction_source: None,
+            selectable: false,
         }
     }
 }
@@ -308,7 +312,16 @@ fn chip_impl(
     }
 
     m = apply_m3_clickable(m, &ch_source, label_color, is_enabled, on_click);
-    m = with_button_semantics(m, is_enabled);
+    m = if config.selectable {
+        m.semantics(Semantics {
+            role: Role::Checkbox,
+            checked: Some(selected),
+            enabled: is_enabled,
+            ..Default::default()
+        })
+    } else {
+        with_button_semantics(m, is_enabled)
+    };
 
     let lead_slot = if let Some(v) = avatar.as_ref() {
         let rtl = locals::text_direction() == locals::TextDirection::Rtl;
@@ -504,8 +517,9 @@ pub fn FilterChip(
     label: View,
     leading_icon: Option<View>,
     trailing_icon: Option<View>,
-    config: ChipConfig,
+    mut config: ChipConfig,
 ) -> View {
+    config.selectable = true;
     let id = remember(|| FILTERCHIP_COUNTER.fetch_add(1, Ordering::Relaxed));
     chip_impl(
         ChipStyle::Bordered,
@@ -542,6 +556,7 @@ pub fn ElevatedFilterChip(
     mut config: ChipConfig,
 ) -> View {
     apply_elevated_chip_defaults(&mut config);
+    config.selectable = true;
     let id = remember(|| FILTERCHIP_COUNTER.fetch_add(1, Ordering::Relaxed));
     chip_impl(
         ChipStyle::Elevated,
@@ -625,6 +640,7 @@ pub fn InputChip(
     trailing_icon: Option<View>,
     mut config: ChipConfig,
 ) -> View {
+    config.selectable = true;
     if config.colors.leading_icon_color == ChipDefaults::leading_icon_color() {
         config.colors.leading_icon_color = theme().on_surface_variant;
     }
