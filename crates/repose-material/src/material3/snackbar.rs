@@ -153,7 +153,8 @@ pub fn Snackbar(
     } else {
         (Dp(16.0), Dp(8.0))
     };
-    let content = if config.action_on_new_line {
+    // The two-line layout only applies when there is an action to place.
+    let content = if config.action_on_new_line && action.is_some() {
         Column(
             Modifier::new()
                 .min_height(Dp(68.0))
