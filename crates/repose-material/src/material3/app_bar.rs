@@ -704,6 +704,7 @@ pub fn CenterAlignedTopAppBar(
 
 fn flexible_app_bar(
     title: String,
+    small_title: Option<String>,
     navigation_icon: Option<View>,
     actions: Vec<View>,
     config: TopAppBarConfig,
@@ -806,7 +807,7 @@ fn flexible_app_bar(
             .content_alignment(Alignment::CenterStart))
         .child(
             Box(Modifier::new().alpha(collapsed_alpha)).child(
-                Text(title)
+                Text(small_title.unwrap_or(title))
                     .size(collapsed_title)
                     .color(colors.title(fraction)),
             ),
@@ -837,6 +838,29 @@ pub fn MediumTopAppBar(
 ) -> View {
     flexible_app_bar(
         title,
+        None,
+        navigation_icon,
+        actions,
+        config,
+        Dp(112.0),
+        Sp(24.0),
+        Sp(22.0),
+        Dp(24.0),
+    )
+}
+
+/// Two-row top app bar: a large title row that collapses away above a pinned
+/// row showing `small_title` (Compose `TwoRowsTopAppBar`).
+pub fn TwoRowsTopAppBar(
+    title: String,
+    small_title: String,
+    navigation_icon: Option<View>,
+    actions: Vec<View>,
+    config: TopAppBarConfig,
+) -> View {
+    flexible_app_bar(
+        title,
+        Some(small_title),
         navigation_icon,
         actions,
         config,
@@ -855,6 +879,7 @@ pub fn LargeTopAppBar(
 ) -> View {
     flexible_app_bar(
         title,
+        None,
         navigation_icon,
         actions,
         config,
