@@ -1223,7 +1223,7 @@ where
     if first_item < last_item {
         let state_id = Rc::as_ptr(&state) as usize;
         let visible_items: Vec<View> = (first_item..last_item)
-            .filter_map(|visual_i| {
+            .map(|visual_i| {
                 let data_i = if reverse_layout {
                     let row = visual_i / columns;
                     let col = visual_i % columns;
@@ -1231,16 +1231,20 @@ where
                 } else {
                     visual_i
                 };
-                let item = items.get(data_i)?;
+                // Keep one child per grid cell even past the item count, or
+                // the grid re-flows the remaining items into the hole.
+                let Some(item) = items.get(data_i) else {
+                    return crate::Box(Modifier::new());
+                };
                 let revision = state.cache_revision_for_with(
                     data_i as u64,
                     &items[data_i] as *const T as usize,
                     item_h_px,
                     0,
                 );
-                Some(scoped_item(data_i as u64, state_id, revision, || {
+                scoped_item(data_i as u64, state_id, revision, || {
                     item_builder(item.clone(), data_i)
-                }))
+                })
             })
             .collect();
 
