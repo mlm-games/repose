@@ -213,6 +213,7 @@ fn facet_hash_view_kind(kind: &ViewKind, hashers: &mut FacetHashers) {
             font_size,
             soft_wrap,
             max_lines,
+            min_lines,
             overflow,
             font_family,
             annotations,
@@ -231,6 +232,7 @@ fn facet_hash_view_kind(kind: &ViewKind, hashers: &mut FacetHashers) {
             hashers.hash(FACET_LAYOUT_MEASUREMENT, |h| hash_sp(*font_size, h));
             hashers.hash(FACET_LAYOUT_MEASUREMENT, |h| soft_wrap.hash(h));
             hashers.hash(FACET_LAYOUT_MEASUREMENT, |h| max_lines.hash(h));
+            hashers.hash(FACET_LAYOUT_MEASUREMENT, |h| min_lines.hash(h));
             hashers.hash(FACET_LAYOUT_MEASUREMENT, |h| {
                 hash_text_overflow(overflow, h)
             });
@@ -1290,6 +1292,7 @@ fn hash_view_kind(kind: &ViewKind, hasher: &mut impl Hasher) {
             font_size,
             soft_wrap,
             max_lines,
+            min_lines,
             overflow,
             font_family,
             annotations,
@@ -1308,6 +1311,7 @@ fn hash_view_kind(kind: &ViewKind, hasher: &mut impl Hasher) {
             hash_sp(*font_size, hasher);
             soft_wrap.hash(hasher);
             max_lines.hash(hasher);
+            min_lines.hash(hasher);
             hash_text_overflow(overflow, hasher);
             font_family.hash(hasher);
             text_align.hash(hasher);
