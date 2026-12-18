@@ -466,6 +466,9 @@ pub fn DatePicker(
     let year_scroll = remember_with_key(state.key("year-scroll"), || {
         repose_core::scroll::ScrollState::new()
     });
+    // Offset to apply once the year list has been laid out (a closed menu has
+    // no content height to clamp against). NaN means nothing pending.
+    let year_pending = remember_mutable_with_key(state.key("year-pending"), || f32::NAN);
     let is_input_mode = input_mode.get();
     let year_open = year_picker_open.get();
     let slide_counter = remember_mutable_with_key(state.key("slide-count"), || 0i32);
@@ -759,7 +762,16 @@ pub fn DatePicker(
         .clickable()
         .on_click({
             let y = year_picker_open.clone();
-            move || y.set_neq(!y.get())
+            let yp = year_pending.clone();
+            let ys = year_scroll.clone();
+            move || {
+                // Open on the displayed year instead of the first one.
+                let offset = ((year - range_start) as f32 / 3.0)
+                    * (DatePickerDefaults::YEAR_CELL_HEIGHT.0 + 16.0);
+                yp.set(offset);
+                ys.set_offset(offset);
+                y.set_neq(!y.get());
+            }
         })
         .semantics(Semantics {
             role: Role::Button,
@@ -918,6 +930,17 @@ pub fn DatePicker(
                 Column(
                     Modifier::new()
                         .fill_max_width()
+                        .on_size_changed({
+                            let ys = year_scroll.clone();
+                            let yp = year_pending.clone();
+                            move |size| {
+                                let pending = yp.get();
+                                if pending.is_finite() && size.y > 0.0 {
+                                    ys.set_offset(pending);
+                                    yp.set(f32::NAN);
+                                }
+                            }
+                        })
                         .semantics(Semantics::new(Role::Container).with_pane_title(l10n::get(
                             MaterialString::DatePickerYearPickerPaneTitle,
                         )))
