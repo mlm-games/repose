@@ -447,6 +447,12 @@ pub struct FABMenuConfig {
     pub modifier: Modifier,
     pub fab_config: FABConfig,
     pub item_spacing: Dp,
+    /// Arbitrary menu content replacing the built-in `items` pills
+    /// (Compose `menuContent`).
+    pub menu_content: Option<View>,
+    /// Horizontal alignment of the menu column
+    /// (Compose `horizontalAlignment`).
+    pub horizontal_alignment: AlignItems,
 }
 
 impl Default for FABMenuConfig {
@@ -455,6 +461,8 @@ impl Default for FABMenuConfig {
             modifier: Modifier::new(),
             fab_config: FABConfig::default(),
             item_spacing: Dp(12.0),
+            menu_content: None,
+            horizontal_alignment: AlignItems::END,
         }
     }
 }
@@ -478,59 +486,64 @@ pub fn FloatingActionButtonMenu(
         let opener = on_expanded_change.clone();
         return FAB(toggle_icon, move || opener(true), config.fab_config);
     }
-    let mut sub_views: Vec<View> = items
-        .into_iter()
-        .map(|item| {
-            let cb = item.on_click.clone();
-            let closer = on_expanded_change.clone();
-            let item_source: Rc<MutableInteractionSource> = remember(MutableInteractionSource::new);
-            let pill_m = Modifier::new()
-                .min_height(Dp(56.0))
-                .background(th.primary_container)
-                .clip_rounded(Dp(28.0))
-                .padding_values(PaddingValues {
-                    left: Dp(24.0),
-                    right: Dp(24.0),
-                    top: Dp::ZERO,
-                    bottom: Dp::ZERO,
-                })
-                .align_items(AlignItems::CENTER)
-                .justify_content(JustifyContent::CENTER);
-            let pill_m = apply_m3_clickable(
-                pill_m,
-                &item_source,
-                th.on_primary_container,
-                true,
-                move || {
-                    cb();
-                    closer(false);
-                },
-            );
-            repose_ui::Row(
-                Modifier::new()
+    let menu_content = config.menu_content.clone();
+    let mut sub_views: Vec<View> = match menu_content {
+        Some(content) => vec![content],
+        None => items
+            .into_iter()
+            .map(|item| {
+                let cb = item.on_click.clone();
+                let closer = on_expanded_change.clone();
+                let item_source: Rc<MutableInteractionSource> =
+                    remember(MutableInteractionSource::new);
+                let pill_m = Modifier::new()
+                    .min_height(Dp(56.0))
+                    .background(th.primary_container)
+                    .clip_rounded(Dp(28.0))
+                    .padding_values(PaddingValues {
+                        left: Dp(24.0),
+                        right: Dp(24.0),
+                        top: Dp::ZERO,
+                        bottom: Dp::ZERO,
+                    })
                     .align_items(AlignItems::CENTER)
-                    .justify_content(JustifyContent::END),
-            )
-            .child(
-                Box(pill_m).child(
-                    Row(Modifier::new().align_items(AlignItems::CENTER)).child((
-                        Box(Modifier::new()
-                            .size(Dp(24.0), Dp(24.0))
-                            .content_alignment(Alignment::Center))
-                        .child(super::util::icon_content_with_color(
-                            th.on_primary_container,
-                            item.icon,
+                    .justify_content(JustifyContent::CENTER);
+                let pill_m = apply_m3_clickable(
+                    pill_m,
+                    &item_source,
+                    th.on_primary_container,
+                    true,
+                    move || {
+                        cb();
+                        closer(false);
+                    },
+                );
+                repose_ui::Row(
+                    Modifier::new()
+                        .align_items(AlignItems::CENTER)
+                        .justify_content(JustifyContent::END),
+                )
+                .child(
+                    Box(pill_m).child(
+                        Row(Modifier::new().align_items(AlignItems::CENTER)).child((
+                            Box(Modifier::new()
+                                .size(Dp(24.0), Dp(24.0))
+                                .content_alignment(Alignment::Center))
+                            .child(super::util::icon_content_with_color(
+                                th.on_primary_container,
+                                item.icon,
+                            )),
+                            Box(Modifier::new().width(Dp(12.0))),
+                            Text(item.label)
+                                .color(th.on_primary_container)
+                                .size(th.typography.label_large)
+                                .single_line(),
                         )),
-                        Box(Modifier::new().width(Dp(12.0))),
-                        Text(item.label)
-                            .color(th.on_primary_container)
-                            .size(th.typography.label_large)
-                            .single_line(),
-                    )),
-                ),
-            )
-        })
-        .collect::<Vec<_>>();
+                    ),
+                )
+            })
+            .collect::<Vec<_>>(),
+    };
     sub_views.push(FAB(
         toggle_icon,
         move || on_expanded_change(false),
@@ -540,7 +553,7 @@ pub fn FloatingActionButtonMenu(
         Modifier::new()
             .alpha(reveal)
             .row_gap(config.item_spacing)
-            .align_items(AlignItems::END)
+            .align_items(config.horizontal_alignment)
             .then(config.modifier),
     )
     .with_children(sub_views)
