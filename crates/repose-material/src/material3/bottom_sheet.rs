@@ -164,6 +164,8 @@ pub struct SheetState {
     confirm_value_change: RefCell<Option<Rc<dyn Fn(SheetAnchor) -> bool>>>,
     /// Peek height in [`Dp`] magnitudes.
     peek_height: Signal<f32>,
+    /// Never settle at the hidden anchor (Compose `skipHiddenState`).
+    skip_hidden: Cell<bool>,
     id: u64,
 }
 
@@ -174,6 +176,7 @@ impl SheetState {
             partial_expansion: false,
             confirm_value_change: RefCell::new(None),
             peek_height: signal(peek_height.0),
+            skip_hidden: Cell::new(false),
             id: unique_component_id(),
         }
     }
@@ -187,6 +190,7 @@ impl SheetState {
     pub fn standard(peek_height: Dp) -> Self {
         let state = Self::new(peek_height).with_partial_expansion();
         state.anchor.set(SheetAnchor::Partial);
+        state.skip_hidden.set(true);
         state
     }
 
@@ -287,6 +291,11 @@ impl SheetState {
     }
 
     fn try_set_anchor(&self, target: SheetAnchor) -> bool {
+        let target = if target == SheetAnchor::Hidden && self.skip_hidden.get() {
+            SheetAnchor::Partial
+        } else {
+            target
+        };
         if self.allows_transition(target) {
             self.anchor.set_neq(target);
             true
