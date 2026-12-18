@@ -590,6 +590,10 @@ pub struct ToggleButtonConfig {
     pub height: Dp,
     pub content_padding: Option<PaddingValues>,
     pub interaction_source: Option<MutableInteractionSource>,
+    /// Shape while checked; defaults to the 12dp expressive shape.
+    pub checked_shape_radius: Option<Dp>,
+    /// Shape while pressed; defaults to the 8dp expressive shape.
+    pub pressed_shape_radius: Option<Dp>,
 }
 
 impl Default for ToggleButtonConfig {
@@ -608,6 +612,8 @@ impl Default for ToggleButtonConfig {
             height: ToggleButtonDefaults::HEIGHT,
             content_padding: None,
             interaction_source: None,
+            checked_shape_radius: None,
+            pressed_shape_radius: None,
         }
     }
 }
@@ -796,7 +802,7 @@ pub fn ToggleButton(
         pad_r,
         config.height,
         if checked {
-            Dp(12.0)
+            config.checked_shape_radius.unwrap_or(Dp(12.0))
         } else {
             config.shape_radius
         },
@@ -850,7 +856,7 @@ pub fn FilledTonalToggleButton(
             .unwrap_or(ToggleButtonDefaults::HORIZONTAL_PADDING),
         config.height,
         if checked {
-            Dp(12.0)
+            config.checked_shape_radius.unwrap_or(Dp(12.0))
         } else {
             config.shape_radius
         },
@@ -909,7 +915,7 @@ pub fn OutlinedToggleButton(
             .unwrap_or(ToggleButtonDefaults::HORIZONTAL_PADDING),
         config.height,
         if checked {
-            Dp(12.0)
+            config.checked_shape_radius.unwrap_or(Dp(12.0))
         } else {
             config.shape_radius
         },
@@ -963,7 +969,7 @@ pub fn ElevatedToggleButton(
             .unwrap_or(ToggleButtonDefaults::HORIZONTAL_PADDING),
         config.height,
         if checked {
-            Dp(12.0)
+            config.checked_shape_radius.unwrap_or(Dp(12.0))
         } else {
             config.shape_radius
         },
