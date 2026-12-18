@@ -173,6 +173,7 @@ fn suite_bar(
             on_click: item.on_click.clone(),
             enabled: item.enabled,
             interaction_source: item.interaction_source.clone(),
+            always_show_label: item.always_show_label,
         })
         .collect();
     ShortNavigationBar(
