@@ -1474,9 +1474,13 @@ where
                     mask_size = interp.size;
                 }
             }
-            if config.parallax.abs() > 1e-6 {
-                translation += (unadjusted_center - available_dp * 0.5) * config.parallax;
-            }
+            // Parallax shifts the content inside its mask, not the mask
+            // itself, so the item appears to slide under its window.
+            let parallax_offset = if config.parallax.abs() > 1e-6 {
+                (unadjusted_center - available_dp * 0.5) * config.parallax
+            } else {
+                0.0
+            };
             let mask_left = large_dp / 2.0 - mask_size / 2.0;
             let mask_right = large_dp / 2.0 + mask_size / 2.0;
             let distance = (i as i32 - current_page as i32).abs() as f32;
@@ -1506,7 +1510,8 @@ where
                     )
                 };
             }
-            let mut item_content = Box(Modifier::new()).child(item_builder(item, i));
+            let mut item_content =
+                Box(Modifier::new().translate(parallax_offset, 0.0)).child(item_builder(item, i));
             if let Some(shape) = config.item_mask_shape.clone() {
                 item_content = Box(Modifier::new()
                     .absolute()
