@@ -787,6 +787,8 @@ pub trait TextStyle {
     fn color(self, c: Color) -> View;
     fn size(self, size: impl Into<Sp>) -> View;
     fn max_lines(self, n: usize) -> View;
+    /// Per-instance soft-wrap toggle (Compose `Text(softWrap = ...)`).
+    fn soft_wrap(self, wrap: bool) -> View;
     fn single_line(self) -> View;
     fn overflow_ellipsize(self) -> View;
     fn overflow_clip(self) -> View;
@@ -831,6 +833,12 @@ impl TextStyle for View {
             *text_size_sp = size;
         }
         self.text_style_explicit = true;
+        self
+    }
+    fn soft_wrap(mut self, wrap: bool) -> View {
+        if let ViewKind::Text { soft_wrap, .. } = &mut self.kind {
+            *soft_wrap = wrap;
+        }
         self
     }
     fn max_lines(mut self, n: usize) -> View {
