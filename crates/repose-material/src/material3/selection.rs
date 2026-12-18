@@ -744,7 +744,14 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         .interaction_source(&sw_source);
     if let Some(on_change) = on_change {
         let cb = on_change.clone();
+        // A drag already committed on release, so the tap that follows the
+        // same gesture must not toggle again.
+        let drag_consumed = remember_with_key(format!("sw_dragc_{}", id), || Cell::new(false));
+        let consumed_click = drag_consumed.clone();
         host = apply_m3_clickable_without_indication(host, &sw_source, is_enabled, move || {
+            if consumed_click.replace(false) {
+                return;
+            }
             cb(!checked)
         })
         .semantics(Semantics {
@@ -761,7 +768,9 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                     let drag_offset = drag_offset.clone();
                     let drag_dirty = drag_dirty.clone();
                     let drag_start = drag_start.clone();
+                    let drag_consumed = drag_consumed.clone();
                     move |delta| {
+                        drag_consumed.set(false);
                         if !*drag_dirty.get() {
                             drag_start.set(Some(web_time::Instant::now()));
                         }
@@ -786,6 +795,7 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                             drag_offset.set(0.0);
                             t
                         };
+                        drag_consumed.set(travelled.abs() > 0.5);
                         // A quick flick toggles even under the positional
                         // threshold, like AnchoredDraggable's fling behavior.
                         let velocity = drag_start.take().map_or(0.0, |start| {
