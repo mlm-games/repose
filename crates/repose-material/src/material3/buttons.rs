@@ -592,8 +592,6 @@ pub struct ToggleButtonConfig {
     pub interaction_source: Option<MutableInteractionSource>,
     /// Shape while checked; defaults to the 12dp expressive shape.
     pub checked_shape_radius: Option<Dp>,
-    /// Shape while pressed; defaults to the 8dp expressive shape.
-    pub pressed_shape_radius: Option<Dp>,
 }
 
 impl Default for ToggleButtonConfig {
@@ -613,7 +611,6 @@ impl Default for ToggleButtonConfig {
             content_padding: None,
             interaction_source: None,
             checked_shape_radius: None,
-            pressed_shape_radius: None,
         }
     }
 }
