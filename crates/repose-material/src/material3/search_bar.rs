@@ -1919,13 +1919,14 @@ fn expanded_docked_search_bar(
                             header
                         }
                     } else {
+                        let container = config.colors.container(state.is_expanded());
                         Box(apply_tonal_elevation(
                             Modifier::new()
                                 .fill_max_width()
-                                .background(config.colors.container_color)
+                                .background(container)
                                 .clip_rounded(config.shape_radius),
                             config.tonal_elevation,
-                            config.colors.container_color,
+                            container,
                         )
                         .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
                         .shadow_rounded(config.shape_radius))
