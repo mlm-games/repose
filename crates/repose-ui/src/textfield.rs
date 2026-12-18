@@ -810,7 +810,7 @@ pub fn prepare_text_input_transforms(config: &mut TextInputConfig) {
             None,
         )
     });
-    config.visual_transformation = installed.clone();
+    config.visual_transformation = installed.as_ref().clone();
 }
 
 pub(crate) fn textfield_transform_id(transformation: &Rc<dyn VisualTransformation>) -> Option<u64> {
@@ -3626,6 +3626,8 @@ fn text_field_view(
         focus_tracker,
         value,
         visual_transformation,
+        input_transformation: None,
+        output_transformation: None,
         keyboard_type,
         capitalization,
         ime_action,
