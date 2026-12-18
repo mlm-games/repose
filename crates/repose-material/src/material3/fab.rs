@@ -544,17 +544,25 @@ pub fn FloatingActionButtonMenu(
             })
             .collect::<Vec<_>>(),
     };
-    sub_views.push(FAB(
-        toggle_icon,
-        move || on_expanded_change(false),
-        config.fab_config.clone(),
-    ));
-    repose_ui::Column(
+    // Only the menu items fade; the toggle button stays opaque and can
+    // reverse the animation while it is still running.
+    let menu = repose_ui::Column(
         Modifier::new()
             .alpha(reveal)
+            .row_gap(config.item_spacing)
+            .align_items(config.horizontal_alignment),
+    )
+    .with_children(sub_views);
+    let toggle = FAB(
+        toggle_icon,
+        move || on_expanded_change(!expanded),
+        config.fab_config.clone(),
+    );
+    repose_ui::Column(
+        Modifier::new()
             .row_gap(config.item_spacing)
             .align_items(config.horizontal_alignment)
             .then(config.modifier),
     )
-    .with_children(sub_views)
+    .child((menu, toggle))
 }
