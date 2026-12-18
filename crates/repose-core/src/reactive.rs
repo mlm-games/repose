@@ -409,27 +409,24 @@ fn retry_deferred_housekeeping() {
         }
     };
     if !restores.is_empty() {
-        let applied = CURRENT_OBSERVER
+        let unapplied = CURRENT_OBSERVER
             .try_with(|current| match current.try_borrow_mut() {
                 Ok(mut current) => {
-                    let mut result = Vec::new();
                     for (observer, previous) in restores {
                         if *current == Some(observer) {
                             *current = previous;
-                        } else if *current != previous {
-                            result.push((observer, previous));
                         }
                     }
-                    result
+                    Vec::new()
                 }
                 Err(_) => restores,
             })
             .unwrap_or_default();
-        if !applied.is_empty() {
+        if !unapplied.is_empty() {
             schedule_retry();
             let _ = DEFERRED_RESTORE.try_with(|queue| {
                 if let Ok(mut queue) = queue.try_borrow_mut() {
-                    queue.extend(applied);
+                    queue.extend(unapplied);
                 }
             });
         }
