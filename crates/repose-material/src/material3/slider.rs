@@ -132,6 +132,10 @@ pub struct SliderConfig {
     pub active_track_visuals: ControlVisualSet,
     pub inactive_track_visuals: ControlVisualSet,
     pub thumb_visuals: ControlVisualSet,
+    /// Visuals for the start thumb of `RangeSlider` (falls back to `thumb_visuals`).
+    pub start_thumb_visuals: Option<ControlVisualSet>,
+    /// Visuals for the end thumb of `RangeSlider` (falls back to `thumb_visuals`).
+    pub end_thumb_visuals: Option<ControlVisualSet>,
     pub state_colors: StateColors,
     pub on_value_change_finished: Option<Rc<dyn Fn()>>,
     pub interaction_source: Option<MutableInteractionSource>,
@@ -199,6 +203,8 @@ impl std::fmt::Debug for SliderConfig {
             .field("active_track_visuals", &self.active_track_visuals)
             .field("inactive_track_visuals", &self.inactive_track_visuals)
             .field("thumb_visuals", &self.thumb_visuals)
+            .field("start_thumb_visuals", &self.start_thumb_visuals)
+            .field("end_thumb_visuals", &self.end_thumb_visuals)
             .field("track_painter", &self.track_painter.is_some())
             .field("thumb_painter", &self.thumb_painter.is_some())
             .field("state_colors", &self.state_colors)
@@ -237,6 +243,8 @@ impl Default for SliderConfig {
             active_track_visuals: ControlVisualSet::default(),
             inactive_track_visuals: ControlVisualSet::default(),
             thumb_visuals: ControlVisualSet::default(),
+            start_thumb_visuals: None,
+            end_thumb_visuals: None,
             track_painter: None,
             thumb_painter: None,
             state_colors: SliderDefaults::state_colors_default(),
@@ -997,6 +1005,8 @@ pub fn RangeSlider(
     let active_track_visuals = config.active_track_visuals.clone();
     let inactive_track_visuals = config.inactive_track_visuals.clone();
     let thumb_visuals = config.thumb_visuals.clone();
+    let start_thumb_visuals = config.start_thumb_visuals.clone();
+    let end_thumb_visuals = config.end_thumb_visuals.clone();
     // Compose's Slider track uses fillMaxWidth(), so the slider grows into
     // whatever horizontal space the parent gives it. Keep the 200dp floor.
     let mut host = Modifier::new()
@@ -1250,7 +1260,10 @@ pub fn RangeSlider(
                         w: tw,
                         h: thumb_h,
                     },
-                    &thumb_visuals,
+                    match idx {
+                        0 => start_thumb_visuals.as_ref().unwrap_or(&thumb_visuals),
+                        _ => end_thumb_visuals.as_ref().unwrap_or(&thumb_visuals),
+                    },
                     thumb_state,
                     mul_c(thumb_col),
                     [Px(tw * 0.5); 4],
