@@ -109,6 +109,40 @@ pub fn FAB(icon: View, on_click: impl Fn() + 'static, config: FABConfig) -> View
     fab_impl(icon, on_click, config)
 }
 
+/// M3 Expressive toggle FAB (Compose `ToggleFloatingActionButton`): content,
+/// container/content colors and elevation morph between the unchecked and
+/// checked states.
+pub fn ToggleFloatingActionButton(
+    checked: bool,
+    on_checked_change: impl Fn(bool) + 'static,
+    content: impl Fn(bool) -> View + 'static,
+    mut config: FABConfig,
+    unchecked_container: Color,
+    checked_container: Color,
+    unchecked_content: Color,
+    checked_content: Color,
+) -> View {
+    let id = remember(unique_component_id);
+    let progress = repose_ui::anim::animate_f32(
+        format!("toggle-fab:{id}"),
+        if checked { 1.0 } else { 0.0 },
+        theme().motion.default_spatial,
+    )
+    .clamp(0.0, 1.0);
+    config.container_color =
+        super::util::lerp_color(unchecked_container, checked_container, progress);
+    config.content_color = super::util::lerp_color(unchecked_content, checked_content, progress);
+    let icon = repose_ui::anim_ext::Crossfade(
+        checked,
+        repose_ui::anim_ext::CrossfadeConfig {
+            key: format!("toggle-fab:{id}"),
+            spec: theme().motion.fast_effects,
+        },
+        content,
+    );
+    FAB(icon, move || on_checked_change(!checked), config)
+}
+
 fn variant_config(mut config: FABConfig, default_size: Dp, default_shape_radius: Dp) -> FABConfig {
     if config.size == FABDefaults::SIZE {
         config.size = default_size;
