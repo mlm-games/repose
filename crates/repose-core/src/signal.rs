@@ -130,7 +130,9 @@ impl<T> Signal<T> {
             let inner = match self.0.try_borrow() {
                 Ok(b) => Some(b),
                 Err(_) => {
-                    log::warn!("Signal notify: inner already borrowed, skipping notify");
+                    log::warn!("Signal notify: inner already borrowed, retrying next frame");
+                    let retry = self.clone();
+                    crate::timer::delay_frames(1, move || retry.notify_and_request_frame(id));
                     None
                 }
             };
