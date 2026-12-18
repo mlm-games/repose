@@ -3,16 +3,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use repose_core::animation::{AnimatedValue, AnimationSpec, SpringSpec};
+use repose_core::animation::{AnimatedValue, AnimationSpec};
 use repose_core::*;
 use repose_ui::lazy::{LazyColumn, LazyRow};
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState, LazyRowConfig};
 use repose_ui::{Box, LazyRowState, ViewExt};
 use web_time::Instant;
-
-fn carousel_snap_spec() -> AnimationSpec {
-    AnimationSpec::spring(SpringSpec::new(1.0, 400.0))
-}
 
 fn snap_target_index(
     current_offset: f32,
