@@ -1145,6 +1145,15 @@ pub struct TargetedFlingBehavior {
     pub velocity_threshold: Dp,
 }
 
+impl std::fmt::Debug for TargetedFlingBehavior {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TargetedFlingBehavior")
+            .field("snap_spec", &"…")
+            .field("velocity_threshold", &self.velocity_threshold)
+            .finish()
+    }
+}
+
 impl Default for TargetedFlingBehavior {
     fn default() -> Self {
         Self {
