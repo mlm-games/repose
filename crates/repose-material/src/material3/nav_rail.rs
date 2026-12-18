@@ -497,9 +497,19 @@ pub fn WideNavigationRail(
     NavigationRail(selected_index, items, header, fab, config)
 }
 
+/// Expanded/collapsed value of a wide navigation rail
+/// (Compose `WideNavigationRailValue`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WideNavigationRailValue {
+    #[default]
+    Collapsed,
+    Expanded,
+}
+
 /// State for [`ModalWideNavigationRail`]: collapsed, or expanded over a scrim.
 pub struct WideNavigationRailState {
     expanded: Signal<bool>,
+    target: Signal<bool>,
 }
 
 impl Default for WideNavigationRailState {
@@ -512,6 +522,7 @@ impl WideNavigationRailState {
     pub fn new() -> Self {
         Self {
             expanded: signal(false),
+            target: signal(false),
         }
     }
 
@@ -519,16 +530,51 @@ impl WideNavigationRailState {
         self.expanded.get()
     }
 
+    pub fn current_value(&self) -> WideNavigationRailValue {
+        if self.expanded.get() {
+            WideNavigationRailValue::Expanded
+        } else {
+            WideNavigationRailValue::Collapsed
+        }
+    }
+
+    pub fn target_value(&self) -> WideNavigationRailValue {
+        if self.target.get() {
+            WideNavigationRailValue::Expanded
+        } else {
+            WideNavigationRailValue::Collapsed
+        }
+    }
+
+    /// The rail switches value immediately, so this is only true between a
+    /// request and the next composition.
+    pub fn is_animating(&self) -> bool {
+        self.expanded.get() != self.target.get()
+    }
+
     pub fn expand(&self) {
+        self.target.set(true);
         self.expanded.set(true);
     }
 
     pub fn collapse(&self) {
+        self.target.set(false);
         self.expanded.set(false);
     }
 
     pub fn toggle(&self) {
-        self.expanded.set(!self.expanded.get());
+        if self.expanded.get() {
+            self.collapse();
+        } else {
+            self.expand();
+        }
+    }
+
+    /// Jump straight to a value (Compose `snapTo`).
+    pub fn snap_to(&self, value: WideNavigationRailValue) {
+        let expanded = value == WideNavigationRailValue::Expanded;
+        self.target.set(expanded);
+        self.expanded.set(expanded);
     }
 }
 
