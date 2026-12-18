@@ -586,6 +586,20 @@ impl ColorScheme {
             scrim: c(35),
             shadow: c(36),
             focus: c(37),
+            // The fixed roles are not part of the platform palette; they are
+            // approximated from the matching base/container roles.
+            primary_fixed: c(2),
+            primary_fixed_dim: c(0),
+            on_primary_fixed: c(3),
+            on_primary_fixed_variant: c(1),
+            secondary_fixed: c(6),
+            secondary_fixed_dim: c(4),
+            on_secondary_fixed: c(7),
+            on_secondary_fixed_variant: c(5),
+            tertiary_fixed: c(10),
+            tertiary_fixed_dim: c(8),
+            on_tertiary_fixed: c(11),
+            on_tertiary_fixed_variant: c(9),
         }
     }
 
