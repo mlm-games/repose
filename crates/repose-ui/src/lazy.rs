@@ -2188,6 +2188,8 @@ where
 
     let columns = columns.max(1);
     let gap_dp = modifier.row_gap.or(modifier.gap).unwrap_or(Dp::ZERO);
+    // Lanes are laid out across the other axis, so they use the cross gap.
+    let lane_gap_dp = modifier.column_gap.or(modifier.gap).unwrap_or(Dp::ZERO);
     let gap_px = gap_dp.to_px().0;
 
     let items = items;
@@ -2426,7 +2428,8 @@ where
         None
     };
 
-    let content = crate::Row(Modifier::new().fill_max_width().gap(gap_dp)).with_children(col_views);
+    let content =
+        crate::Row(Modifier::new().fill_max_width().gap(lane_gap_dp)).with_children(col_views);
 
     let set_nested_scroll_parent = {
         let st = state.clone();
@@ -2526,6 +2529,8 @@ where
 
     let rows = rows.max(1);
     let gap_dp = modifier.column_gap.or(modifier.gap).unwrap_or(Dp::ZERO);
+    // Lanes are stacked vertically, so they use the row gap.
+    let lane_gap_dp = modifier.row_gap.or(modifier.gap).unwrap_or(Dp::ZERO);
     let gap_px = gap_dp.to_px().0;
 
     let items = items;
@@ -2763,7 +2768,7 @@ where
     };
 
     let content =
-        crate::Column(Modifier::new().fill_max_height().gap(gap_dp)).with_children(row_views);
+        crate::Column(Modifier::new().fill_max_height().gap(lane_gap_dp)).with_children(row_views);
 
     let set_nested_scroll_parent = {
         let st = state.clone();
