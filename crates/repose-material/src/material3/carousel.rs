@@ -1178,6 +1178,93 @@ impl Default for MultiBrowseCarouselConfig {
     }
 }
 
+/// Hoisted position of a carousel (Compose `CarouselState`): item count and
+/// spacing plus the underlying scroll offset, with item-level helpers.
+pub struct CarouselState {
+    scroll: Rc<HorizontalScrollState>,
+    item_count: Cell<usize>,
+    item_spacing: Cell<f32>,
+    item_extent: Cell<f32>,
+    target: Cell<usize>,
+}
+
+impl CarouselState {
+    pub fn new(item_count: usize, item_spacing: Dp) -> Self {
+        Self {
+            scroll: Rc::new(HorizontalScrollState::new()),
+            item_count: Cell::new(item_count),
+            item_spacing: Cell::new(item_spacing.0),
+            item_extent: Cell::new(0.0),
+            target: Cell::new(0),
+        }
+    }
+
+    pub fn scroll_state(&self) -> Rc<HorizontalScrollState> {
+        self.scroll.clone()
+    }
+
+    pub fn item_count(&self) -> usize {
+        self.item_count.get()
+    }
+
+    pub fn set_item_count(&self, count: usize) {
+        self.item_count.set(count);
+    }
+
+    pub fn item_spacing(&self) -> Dp {
+        Dp(self.item_spacing.get())
+    }
+
+    /// Main-axis extent of one item, kept current by the carousel layout.
+    pub fn item_extent(&self) -> Dp {
+        Dp(self.item_extent.get())
+    }
+
+    pub fn set_item_extent(&self, extent: Dp) {
+        self.item_extent.set(extent.0);
+    }
+
+    fn stride_px(&self) -> f32 {
+        (self.item_extent.get() + self.item_spacing.get()).max(1e-6)
+    }
+
+    /// Item closest to the current scroll position.
+    pub fn current_item(&self) -> usize {
+        (self.scroll.get() / self.stride_px()).round().max(0.0) as usize
+    }
+
+    /// Item the last [`scroll_to_item`](Self::scroll_to_item) asked for.
+    pub fn target_item(&self) -> usize {
+        self.target.get()
+    }
+
+    /// Fractional distance past [`current_item`](Self::current_item), in
+    /// `-0.5..=0.5`.
+    pub fn current_page_offset_fraction(&self) -> f32 {
+        let pages = self.scroll.get() / self.stride_px();
+        pages - pages.round()
+    }
+
+    pub fn scroll_to_item(&self, item: usize) {
+        self.target.set(item);
+        self.scroll.set_offset(item as f32 * self.stride_px());
+    }
+}
+
+/// [`HorizontalMultiBrowseCarousel`] driven by a hoisted [`CarouselState`].
+pub fn HorizontalMultiBrowseCarouselWithState<T, F>(
+    state: Rc<CarouselState>,
+    items: Vec<T>,
+    item_builder: F,
+    config: MultiBrowseCarouselConfig,
+) -> View
+where
+    T: Clone + 'static,
+    F: Fn(T, usize) -> View + 'static,
+{
+    HorizontalMultiBrowseCarousel(items, state.scroll_state(), item_builder, config)
+}
+
 pub fn HorizontalMultiBrowseCarousel<T, F>(
     items: Vec<T>,
     state: Rc<HorizontalScrollState>,
