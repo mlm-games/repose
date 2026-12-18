@@ -719,7 +719,15 @@ fn tooltip_box_impl(
     if config.enable_user_input {
         let enter = state.clone();
         let leave = state.clone();
-        host = host.hoverable(move || enter.show_no_timeout(), move || leave.dismiss());
+        host = host.hoverable(
+            move || enter.show_no_timeout(),
+            // Persistent tooltips stay shown after the pointer leaves.
+            move || {
+                if !leave.is_persistent() {
+                    leave.dismiss();
+                }
+            },
+        );
         // Touch/stylus: show on long-press, dismiss on release, mirroring
         // Compose `BasicTooltipBox.handleGestures` (mouse uses hover above;
         // `PointerKind` distinguishes them here). A quick tap never reaches
