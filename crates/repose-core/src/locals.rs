@@ -522,6 +522,28 @@ pub struct ColorScheme {
 pub const DYNAMIC_PALETTE_LEN: usize = 38;
 
 impl ColorScheme {
+    /// Compose `dynamicLightColorScheme` / `dynamicDarkColorScheme`: use the
+    /// platform palette when it is available, otherwise the static scheme.
+    ///
+    /// Whether the platform can supply wallpaper colors at all (Android only
+    /// from API 31) is decided by the platform layer that produced
+    /// `palette`; this mirrors Compose, whose Android functions fall back to
+    /// the static scheme when the system has no dynamic colors.
+    pub fn dynamic(palette: Option<&[[u8; 4]]>, dark: bool) -> Self {
+        match palette {
+            Some(palette) if palette.len() >= DYNAMIC_PALETTE_LEN => {
+                Self::from_rgba_palette(palette)
+            }
+            _ => {
+                if dark {
+                    Self::dark()
+                } else {
+                    Self::light()
+                }
+            }
+        }
+    }
+
     /// Build a scheme from a platform-provided Material You palette.
     ///
     /// The palette is the flat RGBA array a platform dynamic-color provider
