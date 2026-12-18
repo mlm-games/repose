@@ -299,6 +299,10 @@ fn cached_slider_ticks(
 fn snap_step(v: f32, min: f32, max: f32, step: Option<f32>) -> f32 {
     let v = v.clamp(min, max);
     if let Some(s) = step.filter(|s| *s > 0.0) {
+        // Same normalized grid as the ticks: a step that does not divide the
+        // range evenly must still reach both ends.
+        let intervals = ((max - min) / s).round().max(1.0);
+        let s = (max - min) / intervals;
         let t = ((v - min) / s).round();
         (min + t * s).clamp(min, max)
     } else {
@@ -852,9 +856,17 @@ fn slider_impl(
         .on_set_progress({
             let oc = oc.clone();
             let en = is_enabled;
+            let finished = config.on_value_change_finished.clone();
             move |v: f32| {
-                if en {
-                    (oc)(snap_step(v, min, max, step));
+                if !en {
+                    return;
+                }
+                let snapped = snap_step(v, min, max, step);
+                if (snapped - value).abs() > 1e-6 {
+                    (oc)(snapped);
+                    if let Some(f) = &finished {
+                        f();
+                    }
                 }
             }
         })
