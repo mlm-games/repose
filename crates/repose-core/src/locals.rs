@@ -710,6 +710,8 @@ pub struct TypeStyle {
     pub font_weight: u16,
     pub line_height: Sp,
     pub letter_spacing: Sp,
+    /// Per-role family; `None` falls back to [`Typography::font_family`].
+    pub font_family: Option<&'static str>,
 }
 
 impl TypeStyle {
@@ -728,6 +730,7 @@ impl TypeStyle {
             },
             line_height: Sp(line),
             letter_spacing: Sp(tracking),
+            font_family: None,
         }
     }
 
@@ -735,6 +738,7 @@ impl TypeStyle {
         crate::TextStyle {
             font_size: self.font_size,
             font_weight: Some(self.font_weight),
+            font_family: self.font_family,
             line_height: self.line_height,
             letter_spacing: self.letter_spacing,
             ..Default::default()
