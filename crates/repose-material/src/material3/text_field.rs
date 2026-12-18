@@ -501,6 +501,8 @@ pub struct OutlinedTextFieldConfig {
     pub output_transformation: Option<Rc<dyn OutputTransformation>>,
     /// Override the line limits derived from `single_line`/`min_lines`/`max_lines`.
     pub line_limits: Option<TextFieldLineLimits>,
+    /// Wraps the input row (Compose `decorationBox`).
+    pub decoration_box: Option<Rc<dyn Fn(View) -> View>>,
     /// Colors for all text field UI elements.
     pub colors: Option<TextFieldColors>,
     /// Optional external focus tracker. When `None`, an internal focus tracker
@@ -540,6 +542,7 @@ impl Default for OutlinedTextFieldConfig {
             input_transformation: None,
             output_transformation: None,
             line_limits: None,
+            decoration_box: None,
             colors: None,
             focus_tracker: None,
             center_placeholder_when_empty: false,
@@ -1049,28 +1052,34 @@ fn outlined_field_decoration(
                     radius,
                 ))
             },
-            Row(Modifier::new()
-                .fill_max_size()
-                .padding_values(PaddingValues {
-                    left: Dp::ZERO,
-                    right: Dp::ZERO,
-                    top: top_pad,
-                    bottom: bottom_pad,
-                })
-                .align_items(if config.single_line {
-                    AlignItems::CENTER
-                } else {
-                    AlignItems::START
-                }))
-            .child((
-                text_field_icon(lead_c, config.leading_icon.clone()),
-                Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
-                prefix,
-                with_content_color(text_c, move || text_input),
-                suffix,
-                Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
-                text_field_icon(trail_c, config.trailing_icon.clone()),
-            )),
+            {
+                let input_row = Row(Modifier::new()
+                    .fill_max_size()
+                    .padding_values(PaddingValues {
+                        left: Dp::ZERO,
+                        right: Dp::ZERO,
+                        top: top_pad,
+                        bottom: bottom_pad,
+                    })
+                    .align_items(if config.single_line {
+                        AlignItems::CENTER
+                    } else {
+                        AlignItems::START
+                    }))
+                .child((
+                    text_field_icon(lead_c, config.leading_icon.clone()),
+                    Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
+                    prefix,
+                    with_content_color(text_c, move || text_input),
+                    suffix,
+                    Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
+                    text_field_icon(trail_c, config.trailing_icon.clone()),
+                ));
+                match config.decoration_box.clone() {
+                    Some(decorate) => decorate(input_row),
+                    None => input_row,
+                }
+            },
             if let Some(lbl) = label_str {
                 Box(Modifier::new()
                     .fill_max_width()
@@ -1142,6 +1151,8 @@ pub struct TextFieldConfig {
     pub output_transformation: Option<Rc<dyn OutputTransformation>>,
     /// Override the line limits derived from `single_line`/`min_lines`/`max_lines`.
     pub line_limits: Option<TextFieldLineLimits>,
+    /// Wraps the input row (Compose `decorationBox`).
+    pub decoration_box: Option<Rc<dyn Fn(View) -> View>>,
     pub colors: Option<TextFieldColors>,
     pub center_placeholder_when_empty: bool,
 }
@@ -1171,6 +1182,7 @@ impl Default for TextFieldConfig {
             input_transformation: None,
             output_transformation: None,
             line_limits: None,
+            decoration_box: None,
             colors: None,
             center_placeholder_when_empty: false,
         }
@@ -1487,28 +1499,34 @@ pub fn TextField(
             // extra top padding (the label's line-height allowance) shifts the
             // vertically-centered input down so it doesn't touch the label ink;
             // centering absorbs half of it, hence the full allowance here.
-            Row(Modifier::new()
-                .fill_max_size()
-                .padding_values(PaddingValues {
-                    left: Dp::ZERO,
-                    right: Dp::ZERO,
-                    top: top_pad + label_allowance,
-                    bottom: bottom_pad,
-                })
-                .align_items(if config.single_line {
-                    AlignItems::CENTER
-                } else {
-                    AlignItems::START
-                }))
-            .child((
-                text_field_icon(lead_c, config.leading_icon.clone()),
-                Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
-                prefix,
-                with_content_color(text_c, move || text_input),
-                suffix,
-                Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
-                text_field_icon(trail_c, config.trailing_icon.clone()),
-            )),
+            {
+                let input_row = Row(Modifier::new()
+                    .fill_max_size()
+                    .padding_values(PaddingValues {
+                        left: Dp::ZERO,
+                        right: Dp::ZERO,
+                        top: top_pad + label_allowance,
+                        bottom: bottom_pad,
+                    })
+                    .align_items(if config.single_line {
+                        AlignItems::CENTER
+                    } else {
+                        AlignItems::START
+                    }))
+                .child((
+                    text_field_icon(lead_c, config.leading_icon.clone()),
+                    Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
+                    prefix,
+                    with_content_color(text_c, move || text_input),
+                    suffix,
+                    Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
+                    text_field_icon(trail_c, config.trailing_icon.clone()),
+                ));
+                match config.decoration_box.clone() {
+                    Some(decorate) => decorate(input_row),
+                    None => input_row,
+                }
+            },
             // Bottom indicator line
             Box(Modifier::new()
                 .fill_max_width()
