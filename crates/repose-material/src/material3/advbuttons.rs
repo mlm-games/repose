@@ -408,7 +408,7 @@ impl ButtonGroupScope {
                     shape_radius: Dp(0.0),
                     ..Default::default()
                 };
-                super::FilledToggleButton(
+                super::ToggleButton(
                     checked,
                     move |b| (cb)(b),
                     config,

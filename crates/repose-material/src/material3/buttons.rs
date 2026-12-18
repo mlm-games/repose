@@ -745,7 +745,7 @@ fn toggle_button_impl(
 }
 
 /// M3 Toggle Button - a button that toggles between checked/unchecked states.
-pub fn FilledToggleButton(
+pub fn ToggleButton(
     checked: bool,
     on_checked_change: impl Fn(bool) + 'static,
     config: ToggleButtonConfig,
@@ -965,24 +965,4 @@ pub fn ElevatedToggleButton(
         config.interaction_source.clone(),
         false,
     )
-}
-
-#[deprecated(note = "use FilledToggleButton")]
-pub fn ToggleButton(
-    checked: bool,
-    on_checked_change: impl Fn(bool) + 'static,
-    config: ToggleButtonConfig,
-    content: impl FnOnce(bool) -> View,
-) -> View {
-    FilledToggleButton(checked, on_checked_change, config, content)
-}
-
-#[deprecated(note = "use FilledTonalToggleButton")]
-pub fn TonalToggleButton(
-    checked: bool,
-    on_checked_change: impl Fn(bool) + 'static,
-    config: ToggleButtonConfig,
-    content: impl FnOnce(bool) -> View,
-) -> View {
-    FilledTonalToggleButton(checked, on_checked_change, config, content)
 }
