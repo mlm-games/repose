@@ -158,15 +158,6 @@ pub fn ModalNavigationDrawer(
     let closed = drawer_closed_offset(&config, rtl);
     let drag_x = remember_mutable_with_key(drawer_state.key("drag-x"), || 0.0f32);
     let drag_dirty = remember_mutable_with_key(drawer_state.key("drag-dirty"), || false);
-    let drawer_offset = animate_f32(
-        drawer_state.key("modal-offset"),
-        if is_open { 0.0 } else { closed.0 },
-        if is_open {
-            th.motion.default_spatial
-        } else {
-            th.motion.fast_effects
-        },
-    );
     // Follow an in-flight drag: toward the closed edge only. `drag_x` is in
     // Dp because it is added straight to the drawer offset.
     let drag_shift = if is_open {
@@ -179,7 +170,18 @@ pub fn ModalNavigationDrawer(
     } else {
         0.0
     };
-    let effective_offset = drawer_offset + drag_shift;
+    // The settle target includes the drag position, so releasing starts the
+    // animation where the finger left the drawer instead of jumping back.
+    let drawer_offset = animate_f32(
+        drawer_state.key("modal-offset"),
+        if is_open { 0.0 } else { closed.0 } + drag_shift,
+        if is_open {
+            th.motion.default_spatial
+        } else {
+            th.motion.fast_effects
+        },
+    );
+    let effective_offset = drawer_offset;
     let openness = (1.0 - effective_offset.abs() / closed.0.abs().max(1.0)).clamp(0.0, 1.0);
     let drawer = if openness > 0.001 {
         let mut drawer_m = Modifier::new()
