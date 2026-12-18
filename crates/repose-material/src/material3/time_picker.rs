@@ -1211,6 +1211,8 @@ fn time_input_field(
                     focus_tracker: Some(focus_tracker),
                     value: text.clone(),
                     visual_transformation: None,
+                    input_transformation: None,
+                    output_transformation: None,
                     keyboard_type: KeyboardType::Number,
                     capitalization: KeyboardCapitalization::None,
                     ime_action: match field {
