@@ -35,6 +35,8 @@ pub struct BottomSheetConfig {
     pub should_dismiss_on_back_press: bool,
     pub should_dismiss_on_click_outside: bool,
     pub show_drag_handle: bool,
+    /// Custom drag handle replacing the default one (Compose `sheetDragHandle`).
+    pub drag_handle: Option<View>,
     /// Optional top bar shown by [`BottomSheetScaffold`].
     pub top_bar: Option<View>,
     /// Optional snackbar host shown above the sheet by [`BottomSheetScaffold`].
@@ -59,6 +61,7 @@ impl Default for BottomSheetConfig {
             should_dismiss_on_back_press: true,
             should_dismiss_on_click_outside: true,
             show_drag_handle: true,
+            drag_handle: None,
             top_bar: None,
             snackbar_host: None,
         }
@@ -112,7 +115,9 @@ pub fn BottomSheet(
         })
         .clip_rounded_radii([config.shape_radius, config.shape_radius, Dp::ZERO, Dp::ZERO]))
     .child(Column(Modifier::new().fill_max_width()).child((
-        if config.show_drag_handle {
+        if let Some(handle) = config.drag_handle.clone() {
+            handle
+        } else if config.show_drag_handle {
             let dismiss = on_dismiss.clone();
             DragHandle(
                 Modifier::new().clickable().on_click(move || dismiss()),
@@ -1191,7 +1196,9 @@ pub fn ModalBottomSheet(
                             .transform_origin(0.5, 0.0);
                     }
                     let sheet_body = Box(sheet_mod).child(Column(content_column_mod).child((
-                        if config.show_drag_handle {
+                        if let Some(handle) = config.drag_handle.clone() {
+                            handle
+                        } else if config.show_drag_handle {
                             let state = state.clone();
                             Row(Modifier::new()
                                 .fill_max_width()
