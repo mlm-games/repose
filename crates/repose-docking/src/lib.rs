@@ -139,6 +139,9 @@ impl DockState {
     }
 
     pub fn set_split_ratio(&mut self, split_node_id: u64, ratio: f32) -> bool {
+        if !ratio.is_finite() {
+            return false;
+        }
         let ratio = ratio.clamp(0.05, 0.95);
         if let Some(n) = find_node_mut(&mut self.root, split_node_id)
             && let DockKind::Split { ratio: current, .. } = &mut n.kind
@@ -406,18 +409,27 @@ impl DockModifierExt for Modifier {
 
         self.on_drop_typed::<DockTabPayload>(move |ev, p| {
             let mut st = state.borrow_mut();
+            let accepted = (|| {
+                // Resolve the target first: a stale node id must not remove
+                // the panel from the tree.
+                if find_node_mut(&mut st.root, node_id).is_none() {
+                    return false;
+                }
+                // A panel that is already gone is not resurrected by a drop.
+                if !st.remove_panel_no_normalize(p.panel_id) {
+                    return false;
+                }
 
-            // Preserve current logic: remove without normalizing so node_id remains valid.
-            st.remove_panel_no_normalize(p.panel_id);
+                let r = *tabbar_rect.borrow();
+                let t = if r.w > 1.0 {
+                    ((ev.position.x - r.x) / r.w).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
 
-            let r = *tabbar_rect.borrow();
-            let t = if r.w > 1.0 {
-                ((ev.position.x - r.x) / r.w).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-
-            if let Some(n) = find_node_mut(&mut st.root, node_id) {
+                let Some(n) = find_node_mut(&mut st.root, node_id) else {
+                    return false;
+                };
                 if matches!(n.kind, DockKind::Empty) {
                     n.kind = DockKind::Tabs {
                         tabs: Vec::new(),
@@ -431,12 +443,13 @@ impl DockModifierExt for Modifier {
                     tabs.insert(idx, p.panel_id);
                     *active = Some(p.panel_id);
                 }
-            }
 
-            st.normalize();
+                st.normalize();
+                true
+            })();
             hover_sig.set_neq(None);
             drag_active.set_neq(false);
-            true
+            accepted
         })
     }
 
