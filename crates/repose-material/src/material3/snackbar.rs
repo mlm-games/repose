@@ -495,4 +495,74 @@ mod tests {
         assert_eq!(SnackbarDuration::Long.to_millis(), 10_000);
         assert_eq!(SnackbarDuration::Indefinite.to_millis(), 0);
     }
+
+    #[test]
+    fn snackbar_animates_in_across_frames() {
+        use repose_ui::overlay::{OverlayHandle, SnackbarController, SnackbarRequest};
+        use repose_ui_test::{UiTest, scene_fingerprint};
+        use std::collections::HashSet;
+        use std::rc::Rc;
+
+        let overlay = OverlayHandle::new();
+        let controller = SnackbarController::new(overlay.clone());
+        let ui = UiTest::new((400, 200), move || {
+            overlay.host(
+                Modifier::new().fill_max_size(),
+                repose_ui::Box(Modifier::new()),
+            )
+        });
+        controller.show(SnackbarRequest {
+            message: "hi".into(),
+            action: None,
+            duration_ms: 60_000,
+            on_finished: None,
+            builder: Rc::new(|dismissing| {
+                Snackbar(
+                    "hi",
+                    None,
+                    Modifier::new(),
+                    SnackbarConfig::default(),
+                    dismissing,
+                )
+            }),
+        });
+        let fingerprints: Vec<u64> = ui
+            .advance_frames(6)
+            .iter()
+            .map(|frame| scene_fingerprint(frame))
+            .collect();
+        let distinct: HashSet<_> = fingerprints.iter().collect();
+        assert!(
+            distinct.len() >= 3,
+            "snackbar should animate in, fingerprints: {fingerprints:?}"
+        );
+
+        controller.dismiss();
+        ui.advance_frames(40);
+        controller.show(SnackbarRequest {
+            message: "again".into(),
+            action: None,
+            duration_ms: 60_000,
+            on_finished: None,
+            builder: Rc::new(|dismissing| {
+                Snackbar(
+                    "again",
+                    None,
+                    Modifier::new(),
+                    SnackbarConfig::default(),
+                    dismissing,
+                )
+            }),
+        });
+        let second: Vec<u64> = ui
+            .advance_frames(4)
+            .iter()
+            .map(|frame| scene_fingerprint(frame))
+            .collect();
+        let second_distinct: HashSet<_> = second.iter().collect();
+        assert!(
+            second_distinct.len() >= 2,
+            "second snackbar should animate too, fingerprints: {second:?}"
+        );
+    }
 }
