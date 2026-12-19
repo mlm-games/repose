@@ -602,7 +602,8 @@ pub fn OutlinedTextField(
     config: OutlinedTextFieldConfig,
 ) -> View {
     let label_str: Option<Rc<str>> = config.label.clone().map(Rc::from);
-    let has_label = label_str.is_some();
+    let label_view = config.label_view.clone();
+    let has_label = label_str.is_some() || label_view.is_some();
 
     // Unique stable animation key (label text collides when two fields share a label)
     let id = *remember(|| OTF_COUNTER.fetch_add(1, Ordering::Relaxed));
@@ -841,7 +842,8 @@ pub fn OutlinedTextFieldState(
     config: OutlinedTextFieldConfig,
 ) -> View {
     let label_str: Option<Rc<str>> = config.label.clone().map(Rc::from);
-    let has_label = label_str.is_some();
+    let label_view = config.label_view.clone();
+    let has_label = label_str.is_some() || label_view.is_some();
 
     // Unique stable animation key (label text collides when two fields share a label)
     let id = *remember(|| OTFS_COUNTER.fetch_add(1, Ordering::Relaxed));
@@ -1137,9 +1139,17 @@ fn outlined_field_decoration(
 
     // Outer Stack holds both the clipped content and the unclipped label.
     // The label sits outside the clipped Box so it can extend above the border.
-    let label_cutout = label_str.as_ref().filter(|_| float_t > 0.0).map(|lbl| {
-        let m = measure_text(lbl, label_size.to_px().0, measure_config);
-        let text_width_dp = Px(m.content_width()).to_dp() * float_t;
+    let label_cutout = has_label.then_some(()).filter(|_| float_t > 0.0).map(|_| {
+        let text_width_dp = if let Some(view) = &label_view {
+            let mut engine = repose_ui::layout::LayoutEngine::new();
+            let (w, _) =
+                engine.intrinsic_size(view, repose_ui::layout::IntrinsicSizeMode::MaxContent);
+            Px(w).to_dp() * float_t
+        } else {
+            let lbl = label_str.as_ref().expect("label present");
+            let m = measure_text(lbl, label_size.to_px().0, measure_config);
+            Px(m.content_width()).to_dp() * float_t
+        };
         let pad = Dp(4.0);
         let half_height = label_height * (float_t * 0.5);
         let text_w = text_width_dp + pad * 2.0;
@@ -1261,7 +1271,8 @@ fn outlined_field_decoration(
                     .alpha(placeholder_alpha(&anim_key, is_focused, true, has_label)))
                 .child(placeholder)
             },
-            if let Some(lbl) = label_str {
+            if has_label {
+                let lbl = label_str.clone().unwrap_or_else(|| Rc::from(""));
                 Box(Modifier::new()
                     .fill_max_width()
                     .padding_values(PaddingValues {
@@ -1278,14 +1289,15 @@ fn outlined_field_decoration(
                     } else {
                         JustifyContent::FLEX_START
                     }))
-                    .child(
-                        Text(lbl.as_ref().to_string())
+                    .child(match label_view.clone() {
+                        Some(view) => view,
+                        None => Text(lbl.as_ref().to_string())
                             .color(label_color)
                             .size(label_size)
                             .line_height(label_height.to_sp())
                             .single_line()
                             .overflow_ellipsize(),
-                    ),
+                    }),
                 )
             } else {
                 Box(Modifier::new())
@@ -1403,7 +1415,8 @@ pub fn TextField(
 ) -> View {
     let th = theme();
     let label_str: Option<Rc<str>> = config.label.clone().map(Rc::from);
-    let has_label = label_str.is_some();
+    let label_view = config.label_view.clone();
+    let has_label = label_str.is_some() || label_view.is_some();
 
     let id = *remember(|| TF_COUNTER.fetch_add(1, Ordering::Relaxed));
     let anim_key = format!("tf_{id}");
@@ -1778,7 +1791,8 @@ pub fn TextField(
             // of the flow, so nothing else constrains it: without an explicit
             // width and an ellipsis, a label longer than the field runs past its
             // right edge into whatever is next and is cut mid-glyph.
-            if let Some(lbl) = label_str {
+            if has_label {
+                let lbl = label_str.clone().unwrap_or_else(|| Rc::from(""));
                 Box(Modifier::new()
                     .fill_max_width()
                     .padding_values(if locals::text_direction() == locals::TextDirection::Rtl {
