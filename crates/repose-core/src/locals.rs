@@ -1908,6 +1908,41 @@ pub enum HeightClass {
     Expanded,
 }
 
+/// Whether the window should forbid screenshots (Compose `SecureFlagPolicy`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SecureFlagPolicy {
+    /// Keep whatever the window already has.
+    #[default]
+    Inherit,
+    /// Forbid screenshots.
+    SecureOn,
+    /// Allow screenshots.
+    SecureOff,
+}
+
+static SECURE_FLAG_POLICY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Publish the secure-flag policy for the platform window backend.
+pub fn set_secure_flag_policy(policy: SecureFlagPolicy) {
+    SECURE_FLAG_POLICY.store(
+        match policy {
+            SecureFlagPolicy::Inherit => 0,
+            SecureFlagPolicy::SecureOn => 1,
+            SecureFlagPolicy::SecureOff => 2,
+        },
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// The secure-flag policy last published by the UI.
+pub fn secure_flag_policy() -> SecureFlagPolicy {
+    match SECURE_FLAG_POLICY.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => SecureFlagPolicy::SecureOn,
+        2 => SecureFlagPolicy::SecureOff,
+        _ => SecureFlagPolicy::Inherit,
+    }
+}
+
 /// Snapshot of the current window's size category.
 ///
 /// The `LayoutEngine` updates the `WindowSizeClass` default local every time

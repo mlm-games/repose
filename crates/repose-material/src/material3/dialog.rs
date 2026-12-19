@@ -97,19 +97,6 @@ impl DialogState {
     }
 }
 
-/// Whether the dialog's window forbids screenshots
-/// (Compose `SecureFlagPolicy`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum SecureFlagPolicy {
-    /// Keep whatever the window already has.
-    #[default]
-    Inherit,
-    /// Forbid screenshots while the dialog is shown.
-    SecureOn,
-    /// Allow screenshots while the dialog is shown.
-    SecureOff,
-}
-
 /// Configuration for dialog dismiss behavior.
 /// Mirrors Compose's `DialogProperties`.
 #[derive(Clone)]
@@ -550,6 +537,10 @@ fn dialog_impl(
     // Store properties so the overlay closure reads fresh values each frame
     let props = remember_state_with_key(state.key("p"), || properties.clone());
     state.secure_policy.set(properties.secure_policy);
+    // The window backend reads this global; a hidden dialog leaves it alone.
+    if state.is_visible() {
+        repose_core::set_secure_flag_policy(properties.secure_policy);
+    }
     *props.borrow_mut() = properties;
 
     let current_modifier = remember_state_with_key(state.key("m"), Modifier::new);
