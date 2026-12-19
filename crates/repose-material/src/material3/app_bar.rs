@@ -1173,6 +1173,105 @@ pub fn VerticalFloatingToolbar(
 
 /// Configuration for [`BottomAppBar`].
 #[derive(Clone, Debug)]
+/// Scroll-driven collapse state of a bottom app bar
+/// (Compose `BottomAppBarState`).
+pub struct BottomAppBarState {
+    /// Offset in `height_offset_limit..=0`; `0` is expanded.
+    pub height_offset: Signal<f32>,
+    /// Limit of [`height_offset`](Self::height_offset), the negative bar height.
+    pub height_offset_limit: Signal<f32>,
+    /// Offset applied to the bar content.
+    pub content_offset: Signal<f32>,
+}
+
+impl BottomAppBarState {
+    pub fn new() -> Rc<Self> {
+        Rc::new(Self {
+            height_offset: signal(0.0),
+            height_offset_limit: signal(0.0),
+            content_offset: signal(0.0),
+        })
+    }
+
+    /// `0` expanded, `1` fully collapsed.
+    pub fn collapsed_fraction(&self) -> f32 {
+        let limit = self.height_offset_limit.get();
+        if limit.abs() < 1e-3 {
+            0.0
+        } else {
+            (self.height_offset.get() / limit).clamp(0.0, 1.0)
+        }
+    }
+}
+
+/// Scroll behavior attached to a bottom app bar
+/// (Compose `BottomAppBarScrollBehavior`).
+#[derive(Clone)]
+pub struct BottomAppBarScrollBehavior {
+    pub state: Rc<BottomAppBarState>,
+    /// A pinned bar only settles; it never hides.
+    pub is_pinned: bool,
+}
+
+impl BottomAppBarScrollBehavior {
+    pub fn new(state: Rc<BottomAppBarState>) -> Rc<Self> {
+        Rc::new(Self {
+            state,
+            is_pinned: false,
+        })
+    }
+
+    pub fn pinned(state: Rc<BottomAppBarState>) -> Rc<Self> {
+        Rc::new(Self {
+            state,
+            is_pinned: true,
+        })
+    }
+
+    pub fn nested_scroll_connection(&self) -> NestedScrollConnection {
+        let st = self.state.clone();
+        let pinned = self.is_pinned;
+        NestedScrollConnection::new()
+            .on_pre_scroll(move |available: Vec2, source: NestedScrollSource| -> Vec2 {
+                if source != NestedScrollSource::UserInput || available.y == 0.0 {
+                    return Vec2::ZERO;
+                }
+                let limit = st.height_offset_limit.get();
+                if limit >= 0.0 {
+                    return Vec2::ZERO;
+                }
+                let current = st.height_offset.get();
+                let next = (current + available.y).clamp(limit, 0.0);
+                let consumed = next - current;
+                if consumed.abs() > 0.0 {
+                    st.height_offset.set_neq(next);
+                    st.content_offset.set_neq(next);
+                    repose_core::request_frame();
+                }
+                Vec2 {
+                    x: 0.0,
+                    y: consumed,
+                }
+            })
+            .on_pre_fling(
+                move |available: Vec2, _source: NestedScrollSource| -> Vec2 {
+                    if pinned {
+                        return Vec2::ZERO;
+                    }
+                    let limit = st.height_offset_limit.get();
+                    let current = st.height_offset.get();
+                    let target = if available.y < 0.0 { limit } else { 0.0 };
+                    if (current - target).abs() > 0.5 {
+                        st.height_offset.set_neq(target);
+                        st.content_offset.set_neq(target);
+                        repose_core::request_frame();
+                    }
+                    Vec2::ZERO
+                },
+            )
+    }
+}
+
 pub struct BottomAppBarConfig {
     pub modifier: Modifier,
     pub container_color: Color,
@@ -1185,6 +1284,9 @@ pub struct BottomAppBarConfig {
     /// Optional FAB embedded at the end of the bar (Compose
     /// `floatingActionButton`).
     pub floating_action_button: Option<View>,
+    /// Drives the bar's collapse as the content scrolls
+    /// (Compose `scrollBehavior`).
+    pub scroll_behavior: Option<Rc<BottomAppBarScrollBehavior>>,
     pub window_insets: Option<WindowInsets>,
 }
 
@@ -1205,6 +1307,7 @@ impl Default for BottomAppBarConfig {
             },
             actions_at_end: false,
             floating_action_button: None,
+            scroll_behavior: None,
             window_insets: None,
         }
     }
@@ -1267,10 +1370,36 @@ pub fn BottomAppBar(actions: Vec<View>, config: BottomAppBarConfig) -> View {
         })
         .then(config.modifier);
     m = super::util::apply_tonal_elevation(m, config.tonal_elevation, config.container_color);
+    if let Some(behavior) = config.scroll_behavior.clone() {
+        let st = behavior.state.clone();
+        m = m.on_size_changed(move |size| {
+            let limit = -size.y.max(0.0);
+            if (st.height_offset_limit.get() - limit).abs() > 0.5 {
+                st.height_offset_limit.set_neq(limit);
+                repose_core::request_frame();
+            }
+        });
+        let off = behavior.state.height_offset.get();
+        m = m
+            .translate(0.0, -off)
+            .nested_scroll(behavior.nested_scroll_connection());
+    }
     let _ = th;
     Column(m.justify_content(JustifyContent::FLEX_END))
         .child(bar_row)
         .child(Box(Modifier::new().height(Px(insets.bottom).to_dp())))
+}
+
+/// M3 Expressive `FlexibleBottomAppBar`: a bottom app bar that collapses with
+/// the content scroll via its [`BottomAppBarScrollBehavior`].
+pub fn FlexibleBottomAppBar(
+    actions: Vec<View>,
+    config: BottomAppBarConfig,
+    behavior: Rc<BottomAppBarScrollBehavior>,
+) -> View {
+    let mut config = config;
+    config.scroll_behavior = Some(behavior);
+    BottomAppBar(actions, config)
 }
 
 /// M3 Expressive `AppBarRow`: a horizontal row of app-bar actions that
