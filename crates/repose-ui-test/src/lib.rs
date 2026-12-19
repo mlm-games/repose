@@ -690,7 +690,7 @@ impl UiTest {
             modifiers,
             is_repeat: false,
             event_type: KeyEventType::Down,
-            utf16_code_point: code_point,
+            utf16_code_point: u32::from(code_point),
             physical: None,
         };
         inner.runtime.handle_key_with_text(&down, composed);

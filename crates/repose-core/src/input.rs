@@ -538,7 +538,8 @@ pub struct KeyEvent {
     pub event_type: KeyEventType,
     /// UTF-16 code point for character keys, or 0 for non-characters.
     /// Matches Compose's `utf16CodePoint`.
-    pub utf16_code_point: u16,
+    /// Full UTF-16 code point; supplementary characters need more than 16 bits.
+    pub utf16_code_point: u32,
     /// Physical key position, layout-independent. `None` for synthetic events.
     pub physical: Option<PhysicalKey>,
 }

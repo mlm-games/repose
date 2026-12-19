@@ -584,7 +584,7 @@ pub(crate) fn winit_key_to_repose(
     mods: &repose_core::input::Modifiers,
 ) -> repose_core::input::KeyEvent {
     let utf16 = match mapped_key {
-        repose_core::input::Key::Character(c) => *c as u16,
+        repose_core::input::Key::Character(c) => *c as u32,
         repose_core::input::Key::ShiftLeft | repose_core::input::Key::ShiftRight => 0,
         _ => 0,
     };
