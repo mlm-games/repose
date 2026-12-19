@@ -464,6 +464,9 @@ pub enum LabelPosition {
     Attached,
     /// Always floated above the input.
     AlwaysMinimized,
+    /// Above the container, in layout, instead of floating in it
+    /// (Compose `TextFieldLabelPosition.Above`).
+    Above,
 }
 
 /// Horizontal alignment of the floating label
@@ -553,8 +556,12 @@ pub struct OutlinedTextFieldConfig {
     pub label_position: LabelPosition,
     /// Hoisted interaction source for the field's hover/press/focus.
     pub interaction_source: Option<MutableInteractionSource>,
-    /// Horizontal alignment of the floating label.
+    /// Horizontal alignment of the label while it rests inside the field
+    /// (Compose `expandedAlignment`).
     pub label_alignment: LabelAlignment,
+    /// Horizontal alignment once the label has floated to the border
+    /// (Compose `minimizedAlignment`).
+    pub minimized_label_alignment: LabelAlignment,
     /// Overrides the input text style (family, weight, line height...).
     pub text_style: Option<repose_core::TextStyle>,
     /// Colors for all text field UI elements.
@@ -607,6 +614,7 @@ impl Default for OutlinedTextFieldConfig {
             label_position: LabelPosition::Attached,
             interaction_source: None,
             label_alignment: LabelAlignment::Start,
+            minimized_label_alignment: LabelAlignment::Start,
             text_style: None,
             colors: None,
             focus_tracker: None,
@@ -1245,7 +1253,9 @@ fn outlined_field_decoration(
     );
     let prefix = config.prefix_view.clone().unwrap_or(prefix);
     let suffix = config.suffix_view.clone().unwrap_or(suffix);
-    let label_padding = if has_label {
+    // An above label lives in layout, not on the container edge.
+    let label_above = has_label && config.label_position == LabelPosition::Above;
+    let label_padding = if has_label && !label_above {
         label_metrics(1.0).1 * 0.5
     } else {
         Dp::ZERO
@@ -1260,6 +1270,49 @@ fn outlined_field_decoration(
     if let Some(max_height) = inner_max_height {
         zstack_mod = zstack_mod.max_height(max_height);
     }
+    let label_row = |alignment: LabelAlignment| -> View {
+        let lbl = label_str.clone().unwrap_or_else(|| Rc::from(""));
+        Row(Modifier::new()
+            .fill_max_width()
+            .justify_content(match alignment {
+                LabelAlignment::Start => {
+                    if is_rtl {
+                        JustifyContent::FLEX_END
+                    } else {
+                        JustifyContent::FLEX_START
+                    }
+                }
+                LabelAlignment::Center => JustifyContent::CENTER,
+                LabelAlignment::End => {
+                    if is_rtl {
+                        JustifyContent::FLEX_START
+                    } else {
+                        JustifyContent::FLEX_END
+                    }
+                }
+            }))
+        .child(match label_view.clone() {
+            Some(view) => view,
+            None => Text(lbl.as_ref().to_string())
+                .color(label_color)
+                .size(label_size)
+                .line_height(label_height.to_sp())
+                .single_line()
+                .overflow_ellipsize(),
+        })
+    };
+    let above_label = if label_above {
+        Box(Modifier::new()
+            .fill_max_width()
+            .padding_values(PaddingValues {
+                left: Dp(16.0),
+                right: Dp(16.0),
+                ..Default::default()
+            }))
+        .child(label_row(config.label_alignment))
+    } else {
+        Box(Modifier::new())
+    };
     Column(
         modifier
             .default_min_width(OutlinedTextFieldDefaults::MIN_WIDTH)
@@ -1269,6 +1322,7 @@ fn outlined_field_decoration(
             }),
     )
     .child((
+        above_label,
         ZStack(zstack_mod).child((
             Box(Modifier::new()
                 .fill_max_size()
@@ -1280,7 +1334,11 @@ fn outlined_field_decoration(
                 let label_w = label_cutout.map(|(_, _, w, _)| w).unwrap_or(Dp::ZERO);
                 let cutout = label_cutout.is_some();
                 let half_height = label_height * (float_t * 0.5);
-                let alignment = config.label_alignment;
+                let alignment = if float_t > 0.5 {
+                    config.minimized_label_alignment
+                } else {
+                    config.label_alignment
+                };
                 let start_x = label_end_x;
                 let end_x = label_far_x;
                 let rtl = is_rtl;
@@ -1385,8 +1443,7 @@ fn outlined_field_decoration(
             } else {
                 Box(Modifier::new())
             },
-            if has_label {
-                let lbl = label_str.clone().unwrap_or_else(|| Rc::from(""));
+            if has_label && !label_above {
                 Box(Modifier::new()
                     .fill_max_width()
                     .padding_values(PaddingValues {
@@ -1397,36 +1454,11 @@ fn outlined_field_decoration(
                     })
                     .absolute()
                     .inset(None, Some(label_y), None, None))
-                .child(
-                    Row(Modifier::new().fill_max_width().justify_content(
-                        match config.label_alignment {
-                            LabelAlignment::Start => {
-                                if is_rtl {
-                                    JustifyContent::FLEX_END
-                                } else {
-                                    JustifyContent::FLEX_START
-                                }
-                            }
-                            LabelAlignment::Center => JustifyContent::CENTER,
-                            LabelAlignment::End => {
-                                if is_rtl {
-                                    JustifyContent::FLEX_START
-                                } else {
-                                    JustifyContent::FLEX_END
-                                }
-                            }
-                        },
-                    ))
-                    .child(match label_view.clone() {
-                        Some(view) => view,
-                        None => Text(lbl.as_ref().to_string())
-                            .color(label_color)
-                            .size(label_size)
-                            .line_height(label_height.to_sp())
-                            .single_line()
-                            .overflow_ellipsize(),
-                    }),
-                )
+                .child(label_row(if float_t > 0.5 {
+                    config.minimized_label_alignment
+                } else {
+                    config.label_alignment
+                }))
             } else {
                 Box(Modifier::new())
             },
@@ -1498,8 +1530,12 @@ pub struct TextFieldConfig {
     pub label_position: LabelPosition,
     /// Hoisted interaction source for the field's hover/press/focus.
     pub interaction_source: Option<MutableInteractionSource>,
-    /// Horizontal alignment of the floating label.
+    /// Horizontal alignment of the label while it rests inside the field
+    /// (Compose `expandedAlignment`).
     pub label_alignment: LabelAlignment,
+    /// Horizontal alignment once the label has floated to the border
+    /// (Compose `minimizedAlignment`).
+    pub minimized_label_alignment: LabelAlignment,
     /// Overrides the input text style (family, weight, line height...).
     pub text_style: Option<repose_core::TextStyle>,
     /// Per-corner radii of the filled container; defaults to the M3
@@ -1545,6 +1581,7 @@ impl Default for TextFieldConfig {
             label_position: LabelPosition::Attached,
             interaction_source: None,
             label_alignment: LabelAlignment::Start,
+            minimized_label_alignment: LabelAlignment::Start,
             text_style: None,
             shape_radii: None,
             colors: None,
@@ -2192,6 +2229,70 @@ mod tests {
         let last = seen.borrow().last().cloned().expect("change callback ran");
         assert_eq!(last.text, "abcd");
         assert_eq!(last.selection, 4..4, "selection reported with the text");
+    }
+
+    #[test]
+    fn an_above_label_sits_over_the_field() {
+        let (container, label, _) = measure(|| {
+            OutlinedTextField(
+                Modifier::new(),
+                String::new(),
+                |_| {},
+                OutlinedTextFieldConfig {
+                    label: Some("L".into()),
+                    label_position: LabelPosition::Above,
+                    ..Default::default()
+                },
+            )
+        });
+        assert!(
+            label.y + label.h <= container.y + 0.5,
+            "label {label:?} above container {container:?}"
+        );
+    }
+
+    #[test]
+    fn the_floated_label_uses_the_minimized_alignment() {
+        let (container, label, _) = measure(|| {
+            OutlinedTextField(
+                Modifier::new(),
+                "text".to_string(),
+                |_| {},
+                OutlinedTextFieldConfig {
+                    label: Some("L".into()),
+                    label_alignment: LabelAlignment::End,
+                    minimized_label_alignment: LabelAlignment::Start,
+                    ..Default::default()
+                },
+            )
+        });
+        assert!(
+            label.x - container.x < 20.0,
+            "the floated label follows minimizedAlignment: {label:?} in {container:?}"
+        );
+    }
+
+    #[test]
+    fn the_resting_label_uses_the_expanded_alignment() {
+        let (container, label, _) = measure(|| {
+            OutlinedTextField(
+                Modifier::new(),
+                String::new(),
+                |_| {},
+                OutlinedTextFieldConfig {
+                    label: Some("L".into()),
+                    label_alignment: LabelAlignment::End,
+                    minimized_label_alignment: LabelAlignment::Start,
+                    ..Default::default()
+                },
+            )
+        });
+        let right = container.x + container.w - (label.x + label.w);
+        // The label keeps a 20dp end margin (label_far_x).
+        assert!(
+            right < 25.0,
+            "the resting label follows expandedAlignment: {label:?} in {container:?}"
+        );
     }
 
     #[test]
