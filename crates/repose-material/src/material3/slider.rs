@@ -897,16 +897,17 @@ fn slider_impl(
     });
     let mut children: Vec<View> = Vec::new();
     if let Some(info) = *last_info_for_slots.borrow() {
+        // Slot geometry is in physical px; modifiers speak Dp.
         let place = |rect: Rect, view: View| -> View {
             Box(Modifier::new()
                 .absolute()
                 .inset(
-                    Some(Dp(rect.x - info.rect.x)),
-                    Some(Dp(rect.y - info.rect.y)),
+                    Some(Px(rect.x - info.rect.x).to_dp()),
+                    Some(Px(rect.y - info.rect.y).to_dp()),
                     None,
                     None,
                 )
-                .size(Dp(rect.w), Dp(rect.h))
+                .size(Px(rect.w).to_dp(), Px(rect.h).to_dp())
                 .hit_passthrough())
             .child(view)
         };
@@ -1044,6 +1045,8 @@ pub fn RangeSlider(
         .map(Rc::new)
         .unwrap_or_else(|| remember(MutableInteractionSource::new));
     let visual_source = sl_source.source();
+    let start_thumb_source = sl_source.clone();
+    let end_thumb_source = end_source.clone();
     let track_height = config.track_height;
     let thumb_width = config.thumb_width;
     let thumb_height = config.thumb_height;
@@ -1293,9 +1296,16 @@ pub fn RangeSlider(
                 } else {
                     thumb_w
                 };
+                // Each thumb reports its own source's press and hover state.
+                let thumb_source = if idx == 0 {
+                    start_thumb_source.source()
+                } else {
+                    end_thumb_source.source()
+                };
                 let thumb_state = ControlVisualState {
                     focused: is_focused_thumb,
-                    pressed: is_active && visual_state.pressed,
+                    hovered: thumb_source.collect_is_hovered(),
+                    pressed: is_active && thumb_source.collect_is_pressed(),
                     dragged: is_active,
                     ..visual_state
                 };
@@ -1548,6 +1558,55 @@ mod tests {
             slot_x(0.5)
         );
         assert!(slot_x(1.0) > 270.0, "slot at the end: {}", slot_x(1.0));
+    }
+
+    #[test]
+    fn thumb_slot_keeps_its_geometry_at_higher_density() {
+        use repose_ui_test::UiTest;
+        use std::cell::Cell;
+
+        let marker = Color::from_rgb(0, 255, 0);
+        let expected = Rc::new(Cell::new(0.0f32));
+        let record = expected.clone();
+        let ui = UiTest::new_with_scale((600, 120), 2.0, move || {
+            Slider(
+                0.5,
+                (0.0, 1.0),
+                None,
+                |_| {},
+                SliderConfig {
+                    thumb: Some(Rc::new({
+                        let record = record.clone();
+                        move |info: SliderPaintInfo| {
+                            record.set(info.thumb_rect.x + info.thumb_rect.w * 0.5);
+                            Box(Modifier::new().size(Dp(12.0), Dp(12.0)).background(marker))
+                        }
+                    })),
+                    ..Default::default()
+                },
+            )
+        });
+        ui.advance_frames(3);
+        let rect = ui
+            .frame()
+            .scene
+            .nodes
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::Rect {
+                    rect,
+                    brush: Brush::Solid(color),
+                    ..
+                } if *color == marker => Some(*rect),
+                _ => None,
+            })
+            .expect("thumb slot painted");
+        let painted = rect.x + rect.w * 0.5;
+        assert!(
+            (painted - expected.get()).abs() < 1.5,
+            "slot painted at {painted}px, thumb is at {}px",
+            expected.get()
+        );
     }
 
     #[test]
