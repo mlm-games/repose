@@ -406,6 +406,27 @@ impl SnackbarHostState {
         duration: SnackbarDuration,
         on_result: Option<Rc<dyn Fn(SnackbarResult)>>,
     ) {
+        self.show_snackbar_with_dismiss_action(message, action_label, false, duration, on_result);
+    }
+
+    /// [`show_snackbar`](Self::show_snackbar) with Compose's
+    /// `withDismissAction`: a close icon is shown next to the action.
+    pub fn show_snackbar_with_dismiss_action(
+        &self,
+        message: impl Into<String>,
+        action_label: Option<String>,
+        with_dismiss_action: bool,
+        duration: SnackbarDuration,
+        on_result: Option<Rc<dyn Fn(SnackbarResult)>>,
+    ) {
+        let config = SnackbarConfig {
+            show_dismiss_action: with_dismiss_action,
+            on_dismiss: with_dismiss_action.then(|| {
+                let controller = self.controller.clone();
+                Rc::new(move || controller.dismiss()) as Rc<dyn Fn()>
+            }),
+            ..Default::default()
+        };
         let message = message.into();
         let view_message = message.clone();
         let performed = Rc::new(std::cell::Cell::new(false));
@@ -443,7 +464,7 @@ impl SnackbarHostState {
                     view_message.clone(),
                     view_action.clone(),
                     Modifier::new().key(animation_id),
-                    SnackbarConfig::default(),
+                    config.clone(),
                     dismissing,
                 )
             }),
