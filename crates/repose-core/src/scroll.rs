@@ -1720,7 +1720,21 @@ impl ScrollStateXY {
             .on_post_fling(
                 move |_consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
                     if available.x.abs() > 0.0 || available.y.abs() > 0.0 {
-                        fling_target.fling(available);
+                        // Reversed axes fling the other way too.
+                        fling_target.fling(Vec2 {
+                            x: available.x
+                                * if fling_target.reversed_x.get() {
+                                    -1.0
+                                } else {
+                                    1.0
+                                },
+                            y: available.y
+                                * if fling_target.reversed_y.get() {
+                                    -1.0
+                                } else {
+                                    1.0
+                                },
+                        });
                     }
                     available
                 },
