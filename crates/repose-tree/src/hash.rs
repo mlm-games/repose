@@ -9,7 +9,6 @@ use repose_core::{
 };
 use std::hash::{Hash, Hasher};
 
-
 pub fn hash_view_content(view: &View) -> u64 {
     hash_view_facets(view).combined()
 }
@@ -1144,9 +1143,6 @@ fn hash_shadow(shadow: &Shadow, hasher: &mut impl Hasher) {
     hash_dp(shadow.blur_radius, hasher);
 }
 
-
-
-
 fn hash_discriminant_option<T>(value: &Option<T>, hasher: &mut impl Hasher) {
     match value {
         Some(value) => {
@@ -1168,11 +1164,6 @@ fn hash_rc_identity<T: ?Sized>(value: &Option<std::rc::Rc<T>>, hasher: &mut impl
 fn hash_rc_ptr_identity<T: ?Sized>(value: &std::rc::Rc<T>, hasher: &mut impl Hasher) {
     (std::rc::Rc::as_ptr(value) as *const () as usize).hash(hasher);
 }
-
-
-
-
-
 
 #[allow(dead_code)]
 fn hash_cursor(cursor: &Option<repose_core::CursorIcon>, hasher: &mut impl Hasher) {
@@ -1284,9 +1275,6 @@ fn hash_opt_dp_pair(v: Option<(Dp, Dp)>, hasher: &mut impl Hasher) {
 fn hash_sp(v: Sp, hasher: &mut impl Hasher) {
     hash_f32(v.0, hasher);
 }
-
-
-
 
 fn hash_easing(easing: &Easing, hasher: &mut impl Hasher) {
     std::mem::discriminant(easing).hash(hasher);

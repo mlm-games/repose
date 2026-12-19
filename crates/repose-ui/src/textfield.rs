@@ -850,8 +850,8 @@ fn apply_textfield_input_transformation_id(id: Option<u64>, state: &mut TextFiel
     input.transform_input(&mut buffer);
     state.text = buffer.text;
     let selection = buffer.selection.clone();
-    state.selection = byte_for_char(&state.text, selection.start)
-        ..byte_for_char(&state.text, selection.end);
+    state.selection =
+        byte_for_char(&state.text, selection.start)..byte_for_char(&state.text, selection.end);
     if let Some(composition) = composition {
         state.composition = Some(remap_text_range(&before, &state.text, composition));
     }
@@ -2482,7 +2482,10 @@ pub fn BasicTextField(
             on_done: Some(make_action(handler.clone(), repose_core::ImeAction::Done)),
             on_go: Some(make_action(handler.clone(), repose_core::ImeAction::Go)),
             on_next: Some(make_action(handler.clone(), repose_core::ImeAction::Next)),
-            on_previous: Some(make_action(handler.clone(), repose_core::ImeAction::Previous)),
+            on_previous: Some(make_action(
+                handler.clone(),
+                repose_core::ImeAction::Previous,
+            )),
             on_search: Some(make_action(handler.clone(), repose_core::ImeAction::Search)),
             on_send: Some(make_action(handler.clone(), repose_core::ImeAction::Send)),
         }
@@ -2607,10 +2610,10 @@ pub fn BasicSecureTextField(
             )
                 as Rc<dyn repose_core::VisualTransformation>),
             // System has no platform hint to follow here, so it hides like Hidden.
-            repose_core::TextObfuscationMode::Hidden
-            | repose_core::TextObfuscationMode::System => Some(Rc::new(
-                repose_core::PasswordVisualTransformation { mask },
-            ) as Rc<dyn repose_core::VisualTransformation>),
+            repose_core::TextObfuscationMode::Hidden | repose_core::TextObfuscationMode::System => {
+                Some(Rc::new(repose_core::PasswordVisualTransformation { mask })
+                    as Rc<dyn repose_core::VisualTransformation>)
+            }
         },
         ..config
     };

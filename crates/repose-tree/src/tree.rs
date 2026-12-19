@@ -38,7 +38,6 @@ pub struct ViewTree {
     /// entry is the lookup owner.
     view_id_members: FxHashMap<ViewId, SmallVec<[NodeId; 2]>>,
 
-
     /// Statistics from the last reconcile operation.
     pub stats: TreeStats,
 
