@@ -840,16 +840,17 @@ impl App {
         if self.cursor_grab == Some(mode) {
             return;
         }
-        self.cursor_grab = Some(mode);
         use repose_core::CursorGrabMode as Repose;
         use winit::window::CursorGrabMode as Winit;
+        // The web only has pointer lock; `Confined` therefore releases any
+        // previous lock instead of being a no-op.
         let result = match mode {
-            Repose::None => window.set_cursor_grab(Winit::None),
-            Repose::Confined => return,
+            Repose::None | Repose::Confined => window.set_cursor_grab(Winit::None),
             Repose::Locked => window.set_cursor_grab(Winit::Locked),
         };
-        if let Err(e) = result {
-            log::debug!("cannot grab cursor on web ({mode:?}): {e:?}");
+        match result {
+            Ok(()) => self.cursor_grab = Some(mode),
+            Err(e) => log::debug!("cannot grab cursor on web ({mode:?}): {e:?}"),
         }
     }
 

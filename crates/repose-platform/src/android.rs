@@ -675,16 +675,7 @@ pub fn run_android_app_with_options(
                 return;
             };
 
-            let focused_tf = if self.in_foreground && self.rt.sched.window_focused && ime_allowed {
-                self.rt.sched.focused.filter(|id| {
-                    self.rt
-                        .frame_cache
-                        .as_ref()
-                        .is_some_and(|frame| rc::is_editable_textfield_hit(frame, *id))
-                })
-            } else {
-                None
-            };
+            let focused_tf = if ime_allowed { self.ime_target() } else { None };
             let ime_active = focused_tf.is_some();
             if !force && focused_tf == self.ime_shown_for && ime_active == self.ime_visible {
                 return;
@@ -755,15 +746,20 @@ pub fn run_android_app_with_options(
             })
         }
 
-        fn current_ime_allowed(&self) -> bool {
-            self.in_foreground
-                && self.ime_output_allowed
-                && self.rt.sched.window_focused
-                && self.rt.sched.focused.is_some_and(|id| {
-                    self.rt.frame_cache.as_ref().is_some_and(|frame| {
-                        rc::is_editable_textfield_hit(frame, id) || rc::has_ime_handler(frame, id)
-                    })
+        /// The focused node that should receive IME input, if any.
+        fn ime_target(&self) -> Option<u64> {
+            if !self.in_foreground || !self.rt.sched.window_focused {
+                return None;
+            }
+            self.rt.sched.focused.filter(|id| {
+                self.rt.frame_cache.as_ref().is_some_and(|frame| {
+                    rc::is_editable_textfield_hit(frame, *id) || rc::has_ime_handler(frame, *id)
                 })
+            })
+        }
+
+        fn current_ime_allowed(&self) -> bool {
+            self.ime_output_allowed && self.ime_target().is_some()
         }
 
         fn dispatch_action(&mut self, action: repose_core::shortcuts::Action) -> bool {
