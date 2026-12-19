@@ -127,6 +127,37 @@ fn splash_set_keep_on_screen(keep: bool) {
     }
 }
 
+/// Push the UI's secure-flag policy onto the Android window, only when it
+/// changes.
+fn secure_flag_apply() {
+    use std::sync::atomic::AtomicU8;
+    static APPLIED: AtomicU8 = AtomicU8::new(u8::MAX);
+    let desired = match repose_core::secure_flag_policy() {
+        repose_core::SecureFlagPolicy::Inherit => return,
+        repose_core::SecureFlagPolicy::SecureOn => 1u8,
+        repose_core::SecureFlagPolicy::SecureOff => 2u8,
+    };
+    if APPLIED.swap(desired, Ordering::Relaxed) == desired {
+        return;
+    }
+    use jni::objects::JValue;
+    use jni::{jni_sig, jni_str};
+    let secure = desired == 1;
+    let result = jni_min_helper::jni_with_env(|env| {
+        env.call_static_method(
+            jni_str!("rust/rlobkit/RlobKitMainActivity"),
+            jni_str!("setSecureFlag"),
+            jni_sig!("(Z)V"),
+            &[JValue::Bool(secure)],
+        )?;
+        env.exception_catch()?;
+        Ok(())
+    });
+    if let Err(e) = result {
+        log::debug!("repose_platform::android: secure flag={secure} skipped: {e}");
+    }
+}
+
 /// Gesture phases arrive on the Java main thread; the render loop owns all of
 /// the state they affect, so they are queued here and woken through the event
 /// loop proxy.
@@ -446,6 +477,7 @@ pub fn run_android_app_with_options(
         }
 
         fn request_redraw(&self) {
+            secure_flag_apply();
             repose_core::request_frame();
         }
 
