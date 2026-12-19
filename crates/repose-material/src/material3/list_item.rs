@@ -506,7 +506,8 @@ pub fn SelectableListItem(
     mut config: ListItemConfig,
 ) -> View {
     config.selected = selected;
-    let mut m = Modifier::new().semantics(Semantics::new(Role::RadioButton));
+    let semantics = Semantics::new(Role::RadioButton).with_selected(selected);
+    let mut m = Modifier::new().semantics(semantics);
     m = m.then(config.modifier);
     config.modifier = m;
     ListItem(
@@ -537,7 +538,8 @@ pub fn ToggleableListItem(
     cfg.selected = checked;
     let cb = Rc::new(on_checked_change);
     let cb2 = cb.clone();
-    let mut m = Modifier::new().semantics(Semantics::new(Role::Checkbox));
+    let semantics = Semantics::new(Role::Checkbox).with_checked(checked);
+    let mut m = Modifier::new().semantics(semantics);
     m = m.then(cfg.modifier);
     cfg.modifier = m;
     ListItem(
