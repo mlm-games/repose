@@ -4467,3 +4467,39 @@ fn a_text_scale_change_remeasures_text() {
         "text is remeasured after the scale change: {base} -> {scaled}"
     );
 }
+
+#[test]
+fn sibling_subcompose_slots_with_the_same_id_keep_distinct_view_ids() {
+    let column = |label: &'static str| {
+        crate::subcompose_with_key_slots(0u8, Modifier::new().size(Dp(50.0), Dp(50.0)), move |_| {
+            vec![(
+                7u64,
+                RBox(
+                    Modifier::new()
+                        .size(Dp(20.0), Dp(20.0))
+                        .clickable()
+                        .on_click(|| {}),
+                )
+                .child(Text(label)),
+            )]
+        })
+    };
+    let root = Row(Modifier::new()).child((column("a"), column("b")));
+    let (_, hits, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (200, 100),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let clickable: Vec<u64> = hits
+        .iter()
+        .filter(|hit| hit.on_click.is_some())
+        .map(|hit| hit.id)
+        .collect();
+    assert_eq!(clickable.len(), 2, "both slots are interactive");
+    assert_ne!(
+        clickable[0], clickable[1],
+        "slot ids are namespaced by their parent"
+    );
+}
