@@ -163,12 +163,15 @@ pub fn SegmentedButton(
                         .min_width(Dp(58.0))
                         .fill_max_height()
                         // Keep the interacted segment's outline above its
-                        // neighbours' shared edges.
-                        .z_index(if seg_source.source().collect_is_pressed() {
-                            1.0
-                        } else {
-                            0.0
-                        })
+                        // neighbours' shared edges; a checked one sits above
+                        // them all (Compose `interactionCount + CheckedZIndexFactor`).
+                        .z_index(
+                            if seg_source.source().collect_is_pressed() {
+                                1.0
+                            } else {
+                                0.0
+                            } + if is_selected { 5.0 } else { 0.0 },
+                        )
                         .clip_rounded_radii(radii)
                         .border_radii(Dp(1.0), border_color, radii)
                         .background(bg)
@@ -289,4 +292,52 @@ pub fn SegmentedButton(
                 .collect::<Vec<_>>(),
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use repose_ui_test::UiTest;
+
+    #[test]
+    fn the_checked_segment_is_lifted_above_its_neighbours() {
+        let ui = UiTest::new((300, 80), move || {
+            SegmentedButton(
+                &[0],
+                vec![
+                    SegmentConfig {
+                        label: "A".into(),
+                        ..Default::default()
+                    },
+                    SegmentConfig {
+                        label: "B".into(),
+                        ..Default::default()
+                    },
+                ],
+                SegmentedButtonConfig::default(),
+            )
+        });
+        ui.advance_frames(2);
+        let frame = ui.frame();
+        let z_index = |label: &str| {
+            let id = frame
+                .semantics_nodes
+                .iter()
+                .find(|node| node.label.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("{label} semantics"))
+                .id;
+            frame
+                .hit_regions
+                .iter()
+                .find(|hit| hit.id == id)
+                .unwrap_or_else(|| panic!("{label} hit"))
+                .z_index
+        };
+        assert!(
+            z_index("A") > z_index("B"),
+            "the checked segment is lifted: A {} B {}",
+            z_index("A"),
+            z_index("B")
+        );
+    }
 }
