@@ -133,20 +133,19 @@ pub fn ScrollField(
             let view = item(value_index, is_selected, enabled);
             let st = state.clone();
             let change = change.clone();
-            Box(Modifier::new()
+            let mut row_m = Modifier::new()
                 .fill_max_width()
                 .height(item_height)
                 .alpha(alpha)
                 .align_items(AlignItems::CENTER)
-                .justify_content(JustifyContent::CENTER)
-                .clickable()
-                .on_click(move || {
-                    st.scroll_to_option(value_index);
-                    if let Some(cb) = &change {
-                        cb(value_index);
-                    }
-                }))
-            .child(with_content_color(color, move || view))
+                .justify_content(JustifyContent::CENTER);
+            row_m = super::util::apply_enabled_click(row_m, enabled, move || {
+                st.scroll_to_option(value_index);
+                if let Some(cb) = &change {
+                    cb(value_index);
+                }
+            });
+            Box(row_m).child(with_content_color(color, move || view))
         })
         .collect();
 
@@ -156,9 +155,14 @@ pub fn ScrollField(
             .modifier
             .height(item_height * visible as f32)
             .on_scroll(move |d: Vec2| {
+                if !enabled {
+                    return d;
+                }
+                // Positive d.y is wheel-down, which advances like Compose's
+                // vertical pager.
                 if d.y.abs() > 0.5 {
                     let current = scroll_state.selected_option();
-                    let next = if d.y < 0.0 {
+                    let next = if d.y > 0.0 {
                         (current + 1) % count
                     } else {
                         (current + count - 1) % count
