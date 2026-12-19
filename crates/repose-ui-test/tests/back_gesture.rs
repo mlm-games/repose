@@ -103,5 +103,13 @@ fn predictive_back_follows_the_gesture_and_returns_to_rest() {
     );
 
     ui.advance_time_by(Duration::from_millis(300));
-    assert_eq!(repose_core::back::progress(), 1.0);
+    assert!(
+        repose_core::back::commit_phase().is_none(),
+        "the committed exit has played out"
+    );
+    assert_eq!(
+        repose_core::back::progress(),
+        0.0,
+        "progress is back at rest once the exit finished"
+    );
 }
