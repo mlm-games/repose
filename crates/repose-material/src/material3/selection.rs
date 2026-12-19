@@ -211,7 +211,13 @@ fn checkbox_check(
 
 fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxConfig) -> View {
     let th = theme();
-    let sz = CheckboxDefaults::BOX_SIZE;
+    // The styling fix switches to the 18dp container with no padding
+    // (Checkbox.kt:459-466).
+    let sz = if config.styling_fix {
+        Dp(18.0)
+    } else {
+        CheckboxDefaults::BOX_SIZE
+    };
     let id = remember(unique_component_id);
     let previous = remember(|| Cell::new(state)).replace(state);
     let filled = state != TriState::Unchecked;
@@ -292,7 +298,7 @@ fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxCon
         previous == TriState::Unchecked && filled,
         mark_spec,
     );
-    let visual_layout = sz + Dp(4.0);
+    let visual_layout = if config.styling_fix { sz } else { sz + Dp(4.0) };
     let (target_w, target_h) = if on_click.is_some() {
         let local = locals::minimum_interactive_component_size().0;
         (
@@ -374,7 +380,17 @@ fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxCon
             .content_alignment(Alignment::Center)
             .interaction_source(source)
             .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
-                color: Some(locals::content_color()),
+                // The styling fix tints the ripple with the indicator colour
+                // instead of the ambient content colour (Checkbox.kt:439-445).
+                color: Some(if config.styling_fix {
+                    if filled {
+                        config.checked_color
+                    } else {
+                        config.unchecked_border_color
+                    }
+                } else {
+                    locals::content_color()
+                }),
                 bounded: false,
                 radius: Some(Dp(20.0)),
                 ..Default::default()
@@ -895,6 +911,34 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
 mod tests {
     use super::*;
     use repose_ui_test::UiTest;
+
+    #[test]
+    fn the_styling_fix_uses_the_compact_checkbox() {
+        let box_width = |styling_fix: bool| {
+            let config = CheckboxConfig {
+                styling_fix,
+                ..Default::default()
+            };
+            let checked_color = config.checked_color;
+            let ui = UiTest::new((100, 100), move || Checkbox(true, |_| {}, config.clone()));
+            ui.advance_frames(40);
+            ui.frame()
+                .scene
+                .nodes
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::Rect {
+                        rect,
+                        brush: Brush::Solid(color),
+                        ..
+                    } if *color == checked_color => Some(rect.w),
+                    _ => None,
+                })
+                .expect("the box is painted")
+        };
+        assert_eq!(box_width(true), 18.0, "styling fix container");
+        assert_eq!(box_width(false), 20.0, "legacy container");
+    }
 
     #[test]
     fn hovering_the_switch_leaves_it_unfocused() {
