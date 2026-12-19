@@ -373,6 +373,10 @@ impl PagerState {
         let mut drag = self.drag.borrow_mut();
         let was_along_axis = drag.along_axis == Some(true);
         let velocity = drag.velocity;
+        // The gesture may move at most one page from where it started, so the
+        // anchor must not follow the rounded position as the drag crosses half
+        // a page.
+        let anchor = drag.start_position.round();
         drag.active = false;
         drag.along_axis = None;
         drop(drag);
@@ -403,7 +407,6 @@ impl PagerState {
         };
         // A single gesture moves at most one page, so a fast flick out of a
         // half-dragged page cannot skip over the neighbour.
-        let anchor = position.round();
         let target = target.clamp(anchor - 1.0, anchor + 1.0).clamp(0.0, max);
         self.animate_to_position(target, spec);
     }
@@ -526,11 +529,15 @@ fn pager_pages(
     let center = position.round() as isize;
     let beyond = config.beyond_viewport_page_count as isize;
 
+    // Compose every page that overlaps the viewport, not just the ones
+    // around the rounded position: with beyond = 0 a half-dragged page would
+    // otherwise vanish under the finger.
+    let first_visible = ((0.0 - start_padding.0) / stride + position).floor() as isize;
+    let last_visible = ((extent.0 - start_padding.0) / stride + position).ceil() as isize;
+    let start = (center - beyond).min(first_visible).max(0);
+    let end = (center + beyond).max(last_visible).min(count as isize - 1);
     let mut pages = Vec::new();
-    for index in (center - beyond)..=(center + beyond) {
-        if index < 0 || index as usize >= count {
-            continue;
-        }
+    for index in start..=end {
         let offset = if config.reverse_layout {
             Dp(extent.0 - start_padding.0 - page_extent.0 - (index as f32 - position) * stride)
         } else {
@@ -637,9 +644,11 @@ fn pager_view(
     let content_state = state.clone();
     let content_config = config.clone();
     let request = state.inner.borrow().requested.get();
-    box_with_constraints_with_key((position.to_bits(), count, request), modifier, move |scope| {
-        pager_pages(&content_state, &builder, &content_config, scope, horizontal)
-    })
+    box_with_constraints_with_key(
+        (position.to_bits(), count, request),
+        modifier,
+        move |scope| pager_pages(&content_state, &builder, &content_config, scope, horizontal),
+    )
 }
 
 /// A horizontally swipable pager with drag-following pages and snapping.
