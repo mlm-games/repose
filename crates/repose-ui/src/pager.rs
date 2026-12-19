@@ -71,7 +71,7 @@ struct PagerInner {
     settled_frozen: usize,
     scroll_in_progress: bool,
     /// Page requested for the next measure (Compose `requestScrollToPage`).
-    requested: Option<f32>,
+    requested: Signal<Option<usize>>,
 }
 
 struct DragState {
@@ -130,7 +130,7 @@ impl PagerState {
                 animation_target: 0.0,
                 settled_frozen: 0,
                 scroll_in_progress: false,
-                requested: None,
+                requested: signal(None::<usize>),
             })),
             drag: Rc::new(RefCell::new(DragState::new())),
             page_extent: Rc::new(Cell::new(0.0)),
@@ -147,7 +147,7 @@ impl PagerState {
     pub fn request_scroll_to_page(&self, page: usize) {
         let mut inner = self.inner.borrow_mut();
         inner.animation = None;
-        inner.requested = Some(page as f32);
+        inner.requested.set(Some(page));
         drop(inner);
         repose_core::request_frame();
     }
@@ -155,15 +155,19 @@ impl PagerState {
     /// Consume a pending [`request_scroll_to_page`](Self::request_scroll_to_page).
     pub(crate) fn apply_requested(&self) {
         let mut inner = self.inner.borrow_mut();
-        let Some(target) = inner.requested.take() else {
+        let Some(requested) = inner.requested.get() else {
             return;
         };
+        inner.requested.set(None);
         let max = (inner.page_count.get().max(1) - 1) as f32;
-        let target = target.clamp(0.0, max);
+        let target = (requested as f32).clamp(0.0, max);
         inner.position.set_neq(target);
         inner.animation = None;
         inner.animation_target = target;
         inner.settled_frozen = target.round() as usize;
+        inner.scroll_in_progress = false;
+        self.drag.borrow_mut().active = false;
+        self.drag.borrow_mut().along_axis = None;
     }
 
     /// The continuous position in pages.
@@ -268,11 +272,11 @@ impl PagerState {
         let mut inner = self.inner.borrow_mut();
         inner.page_count.set_neq(count);
         let position = inner.position.get();
-        if position > max {
+        if position > max || inner.animation_target > max {
             inner.animation = None;
             inner.animation_target = max;
             inner.scroll_in_progress = false;
-            inner.position.set_neq(max);
+            inner.position.set_neq(position.min(max));
         }
     }
 
@@ -633,7 +637,8 @@ fn pager_view(
 
     let content_state = state.clone();
     let content_config = config.clone();
-    box_with_constraints_with_key((position.to_bits(), count), modifier, move |scope| {
+    let request = state.inner.borrow().requested.get();
+    box_with_constraints_with_key((position.to_bits(), count, request), modifier, move |scope| {
         pager_pages(&content_state, &builder, &content_config, scope, horizontal)
     })
 }
