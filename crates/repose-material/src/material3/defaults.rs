@@ -874,7 +874,7 @@ impl FABDefaults {
     pub const SIZE: Dp = Dp(56.0);
     pub const SHAPE_RADIUS: Dp = Dp(16.0);
     pub const MEDIUM_SIZE: Dp = Dp(80.0);
-    pub const MEDIUM_SHAPE_RADIUS: Dp = Dp(28.0);
+    pub const MEDIUM_SHAPE_RADIUS: Dp = Dp(20.0);
     pub const LARGE_SIZE: Dp = Dp(96.0);
     pub const LARGE_SHAPE_RADIUS: Dp = Dp(28.0);
     pub const EXTENDED_SHAPE_RADIUS: Dp = Dp(16.0);
@@ -916,7 +916,7 @@ impl ChipDefaults {
         theme().on_surface_variant
     }
     pub fn leading_icon_color() -> Color {
-        theme().primary
+        theme().on_surface_variant
     }
     pub fn trailing_icon_color() -> Color {
         theme().on_surface_variant
