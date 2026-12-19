@@ -128,7 +128,7 @@ impl GamepadBackend for GilrsBackend {
                     });
                 }
                 E::Disconnected => out.push(GamepadEvent::Disconnected { id }),
-                E::ButtonPressed(b, _) | E::ButtonRepeated(b, _) => {
+                E::ButtonPressed(b, _) => {
                     if let Some(button) = Self::map_button(b) {
                         out.push(GamepadEvent::Button {
                             id,

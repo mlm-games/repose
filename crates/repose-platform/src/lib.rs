@@ -196,11 +196,16 @@ pub(crate) fn process_a11y_actions(
     rt: &mut repose_app::ReposeRuntime,
     actions: &Arc<Mutex<Vec<accesskit::ActionRequest>>>,
 ) -> bool {
-    let mut pending = {
+    let has_pending = {
+        let q = actions.lock().unwrap_or_else(|e| e.into_inner());
+        !q.is_empty()
+    };
+    if !has_pending || rt.frame_cache.is_none() {
+        // Keep the actions queued until a frame exists to resolve them.
+        return false;
+    }
+    let pending = {
         let mut q = actions.lock().unwrap_or_else(|e| e.into_inner());
-        if q.is_empty() {
-            return false;
-        }
         std::mem::take(&mut *q)
     };
     let Some(f) = &rt.frame_cache else {
@@ -423,7 +428,6 @@ pub fn run_desktop_app_with_config(
 
         // External file drag hover (HoveredFile / Cancelled)
         external_file_drag: bool,
-        hovered_files: Vec<std::path::PathBuf>,
 
         a11y: Box<dyn A11yBridge>,
 
@@ -494,7 +498,6 @@ pub fn run_desktop_app_with_config(
                 pending_drop_pos_px: None,
 
                 external_file_drag: false,
-                hovered_files: Vec::new(),
 
                 a11y: {
                     #[cfg(target_os = "linux")]
@@ -806,7 +809,6 @@ pub fn run_desktop_app_with_config(
             self.rt.pressed_ids.clear();
             self.rt.key_pressed_active = None;
             self.external_file_drag = false;
-            self.hovered_files.clear();
             self.apply_ime_state(ImeState::default());
         }
 
@@ -971,16 +973,13 @@ pub fn run_desktop_app_with_config(
                     self.rt.pointer_inside = false;
                     self.rt.handle_pointer_cancel();
                     self.external_file_drag = false;
-                    self.hovered_files.clear();
                     self.request_redraw();
                 }
 
                 WindowEvent::HoveredFile(path) => {
                     // Mark external drag active and keep a small bounded list
                     self.external_file_drag = true;
-                    if self.hovered_files.len() < 32 {
-                        self.hovered_files.push(path);
-                    }
+                    let _ = path;
                     if self.pending_drop_pos_px.is_none() {
                         self.pending_drop_pos_px = Some(self.rt.mouse_pos_px);
                     }
@@ -989,7 +988,6 @@ pub fn run_desktop_app_with_config(
 
                 WindowEvent::HoveredFileCancelled => {
                     self.external_file_drag = false;
-                    self.hovered_files.clear();
 
                     // Defensive: cancel any internal capture/drag that might be left stuck
                     self.reset_pointer_state();
@@ -1006,7 +1004,6 @@ pub fn run_desktop_app_with_config(
 
                     // Drop ends the external file drag session.
                     self.external_file_drag = false;
-                    self.hovered_files.clear();
 
                     self.request_redraw();
                 }
@@ -1070,7 +1067,7 @@ pub fn run_desktop_app_with_config(
                     if let (Some(inspector), Some(f)) = (&mut self.inspector, &self.rt.frame_cache)
                         && inspector.hud.inspector_enabled
                     {
-                        let hit = f.hit_regions.iter().find(|h| h.rect.contains(pos));
+                        let hit = f.hit_regions.iter().rev().find(|h| h.rect.contains(pos));
                         let hover_rect = hit.map(|h| h.rect);
                         let hover_info = hit.and_then(|h| {
                             f.semantics_nodes.iter().find(|s| s.id == h.id).map(|s| {
@@ -1708,9 +1705,13 @@ pub fn run_desktop_app_with_config(
             let idle_cap = web_time::Duration::from_millis(1000);
             let idle_deadline = now + idle_cap;
             let wakeup_due = self.rt.is_wakeup_due(now);
+            // Without a backend the redraw is dropped before animations tick,
+            // so an active animation must not keep requesting frames.
+            let animating =
+                self.backend.is_some() && repose_core::animation_driver::is_active();
             if wakeup_due
                 || self.frame_pacer.idle_due(now, idle_cap)
-                || repose_core::animation_driver::is_active()
+                || animating
                 || (self.a11y_active.load(Ordering::Acquire)
                     && self.a11y_needs_full.load(Ordering::Acquire))
             {

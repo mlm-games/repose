@@ -3082,12 +3082,17 @@ impl ReposeRuntime {
                 button,
                 pressed,
             } => {
-                if let Some(pad) = self.gamepads.get_mut(&id.0) {
+                let changed = if let Some(pad) = self.gamepads.get_mut(&id.0) {
                     if *pressed {
-                        pad.pressed.insert(*button);
+                        pad.pressed.insert(*button)
                     } else {
-                        pad.pressed.remove(button);
+                        pad.pressed.remove(button)
                     }
+                } else {
+                    false
+                };
+                if changed {
+                    repose_core::request_frame();
                 }
                 if *pressed {
                     let _ = repose_core::request_input_mode(repose_core::InputMode::Keyboard);
@@ -3117,8 +3122,10 @@ impl ReposeRuntime {
                 self.handle_key(&synthetic)
             }
             GamepadEvent::Axis { id, axis, value } => {
-                if let Some(pad) = self.gamepads.get_mut(&id.0) {
-                    pad.axes.insert(*axis, *value);
+                if let Some(pad) = self.gamepads.get_mut(&id.0)
+                    && pad.axes.insert(*axis, *value) != Some(*value)
+                {
+                    repose_core::request_frame();
                 }
                 false
             }
