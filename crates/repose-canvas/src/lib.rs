@@ -1544,19 +1544,17 @@ fn apply_canvas_path_effect(path: &lyon_path::Path, effect: &PathEffect) -> lyon
             if phase < 0.0 {
                 phase += dash_len;
             }
-            let mut idx = 0usize;
-            let mut acc = 0.0f32;
-            let mut dash_dist = 0.0f32;
-            let mut emitting = true;
-            for (i, &len) in intervals.iter().enumerate() {
-                if phase < acc + len {
-                    idx = i;
-                    dash_dist = phase - acc;
-                    emitting = i % 2 == 0;
-                    break;
+            let pattern_at = |phase: f32| {
+                let mut acc = 0.0f32;
+                for (i, &len) in intervals.iter().enumerate() {
+                    if phase < acc + len {
+                        return (i, phase - acc, i % 2 == 0);
+                    }
+                    acc += len;
                 }
-                acc += len;
-            }
+                (0usize, 0.0f32, true)
+            };
+            let (mut idx, mut dash_dist, mut emitting) = pattern_at(phase);
             let mut builder = lyon_path::Path::builder();
             let mut in_subpath = false;
             let walk = |from: lyon_path::math::Point,
@@ -1577,10 +1575,14 @@ fn apply_canvas_path_effect(path: &lyon_path::Path, effect: &PathEffect) -> lyon
                 while remaining > 0.0 {
                     let interval = intervals[*idx];
                     let take = (interval - *dash_dist).min(remaining);
-                    // Backstop: a step this small cannot move the cursor, so
-                    // continuing would spin forever on a tiny interval.
+                    // A residual this close to the interval end cannot move
+                    // the cursor: advance the pattern instead of dropping the
+                    // rest of the segment.
                     if take <= remaining * f32::EPSILON {
-                        break;
+                        *dash_dist = 0.0;
+                        *idx = (*idx + 1) % intervals.len();
+                        *emitting = !*emitting;
+                        continue;
                     }
                     let next =
                         lyon_path::math::Point::new(cur.x + dir.x * take, cur.y + dir.y * take);
@@ -1611,6 +1613,8 @@ fn apply_canvas_path_effect(path: &lyon_path::Path, effect: &PathEffect) -> lyon
                             builder.end(false);
                             in_subpath = false;
                         }
+                        // Dashing restarts for every subpath.
+                        (idx, dash_dist, emitting) = pattern_at(phase);
                     }
                     PathEvent::Line { from, to } => {
                         walk(
