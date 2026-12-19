@@ -179,7 +179,9 @@ impl OverlayHandle {
                 .map(|(_, _, handler)| handler)
                 .collect::<Vec<_>>()
         };
-        handlers.into_iter().any(|handler| handler())
+        // Only the topmost overlay with a back handler runs; the rest is
+        // navigation's job (see `has_back_handler`).
+        handlers.into_iter().next().is_some_and(|handler| handler())
     }
 
     /// Whether any overlay registered a back handler.
