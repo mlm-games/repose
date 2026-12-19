@@ -8844,6 +8844,13 @@ impl WgpuSceneRenderer {
             || scr.w > max_dimension
             || scr.h > max_dimension
         {
+            // The scene still emits a matching PopTransform: keep the stack
+            // balanced by pushing the map it will pop.
+            transform_stack.push(Transform::from_projective_rows(
+                [map[0], map[1], map[2]],
+                [map[3], map[4], map[5]],
+                [map[6], map[7], map[8]],
+            ));
             return;
         }
         let w = scr.w.ceil();
@@ -8855,6 +8862,11 @@ impl WgpuSceneRenderer {
             h,
         };
         if ids_used.len() >= MAX_TRANSIENT_GRAPHICS_LAYERS {
+            transform_stack.push(Transform::from_projective_rows(
+                [map[0], map[1], map[2]],
+                [map[3], map[4], map[5]],
+                [map[6], map[7], map[8]],
+            ));
             return;
         }
         let layer_id = *id_head;
