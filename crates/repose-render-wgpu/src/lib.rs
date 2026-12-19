@@ -9892,6 +9892,24 @@ impl WgpuSceneRenderer {
         self.last_render_error = None;
         self.frame_active = true;
         self.frame_index = self.frame_index.wrapping_add(1);
+        // Reset the upload rings once per frame, not per render call: a host
+        // may record several scenes before one submit, and a per-call reset
+        // would reuse offsets whose writes land before those command buffers.
+        self.rects.reset();
+        self.borders.reset();
+        self.ellipses.reset();
+        self.ellipse_borders.reset();
+        self.arcs.reset();
+        self.glyph_mask.reset();
+        self.glyph_color.reset();
+        self.clip_ring.reset();
+        self.blur_ring.reset();
+        self.nv12.reset();
+        self.slug_ring.reset();
+        self.mesh_uniform_head = 0;
+        self.mesh_instance_head = 0;
+        self.projective_ring.reset();
+        self.blend_ring.reset();
         self.apply_atlas_pending();
         self.slug_cache.next_frame();
         if let Some(composite) = self.callback_resources.get_mut::<DepthComposite>() {
@@ -10213,22 +10231,6 @@ impl WgpuSceneRenderer {
                 }
             }
 
-            self.rects.reset();
-            self.borders.reset();
-            self.ellipses.reset();
-            self.ellipse_borders.reset();
-            self.arcs.reset();
-            self.glyph_mask.reset();
-            self.glyph_color.reset();
-            self.clip_ring.reset();
-            self.blur_ring.reset();
-            self.nv12.reset();
-
-            self.slug_ring.reset();
-            self.mesh_uniform_head = 0;
-            self.mesh_instance_head = 0;
-            self.projective_ring.reset();
-            self.blend_ring.reset();
             for id in self.flatten_layer_ids.drain(..) {
                 if let Some(layer) = self.layer_pool.remove(&id) {
                     self.layer_bytes_total = self.layer_bytes_total.saturating_sub(layer.bytes);
