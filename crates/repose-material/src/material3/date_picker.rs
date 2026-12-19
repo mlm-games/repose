@@ -443,6 +443,40 @@ fn navigation_button(
     .child(Icon(symbol).color(content_color).size(Sp(24.0)))
 }
 
+/// Move a calendar date by whole days, clamped into the picker's year window.
+fn shift_date(date: CalendarDate, delta: i32) -> CalendarDate {
+    let (mut year, mut month, mut day) = date;
+    let mut remaining = delta;
+    while remaining != 0 {
+        if remaining > 0 {
+            day += 1;
+            if day > days_in_month(year, month) {
+                day = 1;
+                month += 1;
+                if month > 12 {
+                    month = 1;
+                    year += 1;
+                }
+            }
+            remaining -= 1;
+        } else {
+            if day > 1 {
+                day -= 1;
+            } else {
+                if month > 1 {
+                    month -= 1;
+                } else {
+                    month = 12;
+                    year -= 1;
+                }
+                day = days_in_month(year, month);
+            }
+            remaining += 1;
+        }
+    }
+    (year.clamp(YEAR_RANGE_FIRST, YEAR_RANGE_LAST), month, day)
+}
+
 /// M3 Date Picker with month/year navigation, proper calendar grid,
 /// today indicator, and confirm/cancel actions.
 pub fn DatePicker(
@@ -1128,6 +1162,24 @@ pub fn DatePicker(
                                             s.set_date(y, m, day_num as u32);
                                         },
                                     );
+                                    cell_mod = cell_mod.focusable(is_selectable).on_key_event({
+                                        let s = s.clone();
+                                        move |ev| {
+                                            if ev.event_type != KeyEventType::Down {
+                                                return false;
+                                            }
+                                            let delta: i32 = match ev.key {
+                                                Key::ArrowLeft => -1,
+                                                Key::ArrowRight => 1,
+                                                Key::ArrowUp => -7,
+                                                Key::ArrowDown => 7,
+                                                _ => return false,
+                                            };
+                                            let (y, m) = s.displayed_month_date();
+                                            let date = shift_date((y, m, day_num as u32), delta);
+                                            s.set_date(date.0, date.1, date.2)
+                                        }
+                                    });
                                     cell_mod = cell_mod.semantics(Semantics {
                                         role: Role::Button,
                                         label: Some(day_label),
