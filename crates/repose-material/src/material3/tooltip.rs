@@ -83,6 +83,9 @@ pub struct TooltipConfig {
     pub action_content_color: ThemedColor,
     pub caret: bool,
     pub caret_size: DpSize,
+    /// Custom caret shape, replacing the default triangle
+    /// (Compose `CaretProperties.shape`).
+    pub caret_shape: Option<Shape>,
     pub auto_dismiss_timeout: Duration,
     pub spacing: Dp,
     pub max_width: Dp,
@@ -103,6 +106,7 @@ impl Default for TooltipConfig {
             action_content_color: ThemedColor::Theme,
             caret: false,
             caret_size: TooltipDefaults::CARET_SIZE,
+            caret_shape: None,
             auto_dismiss_timeout: Duration::from_millis(TooltipDefaults::AUTO_DISMISS_TIMEOUT_MS),
             spacing: TooltipDefaults::SPACING,
             max_width: TooltipDefaults::PLAIN_MAX_WIDTH,
@@ -436,6 +440,7 @@ fn tooltip_caret(
     if !(w_px > 0.0 && h_px > 0.0) {
         return None;
     }
+    let custom_shape = config.caret_shape.clone();
     // Side carets track the anchor's vertical midpoint, clamped inside the
     // popup, since the popup itself may have been shifted into the window.
     let side_top = ((anchor.y + anchor.h / 2.0) - popup_y - h_dp.0 / 2.0)
@@ -446,6 +451,14 @@ fn tooltip_caret(
         CaretSide::Right => (popup.x, side_top),
         CaretSide::Left => (-w_dp.0, side_top),
     };
+    if let Some(shape) = custom_shape {
+        return Some(Box(Modifier::new()
+            .absolute()
+            .inset(Some(Dp(left)), Some(Dp(top)), None, None)
+            .size(w_dp, h_dp)
+            .background_shape_color(container, shape)
+            .hit_passthrough()));
+    }
     let mesh = caret_mesh(side, w_px, h_px, container);
     let caret = repose_canvas::Canvas(Modifier::new().size(w_dp, h_dp), move |s| {
         s.draw_vector_mesh(
