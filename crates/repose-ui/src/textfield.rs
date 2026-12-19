@@ -2590,8 +2590,15 @@ pub fn BasicSecureTextField(
         keyboard_options: repose_core::KeyboardOptions::SECURE_TEXT_FIELD,
         visual_transformation: match config.text_obfuscation_mode {
             repose_core::TextObfuscationMode::Visible => None,
-            _ => Some(Rc::new(repose_core::PasswordVisualTransformation { mask })
+            repose_core::TextObfuscationMode::RevealLastTyped => Some(Rc::new(
+                repose_core::RevealLastTypedVisualTransformation { mask },
+            )
                 as Rc<dyn repose_core::VisualTransformation>),
+            // System has no platform hint to follow here, so it hides like Hidden.
+            repose_core::TextObfuscationMode::Hidden
+            | repose_core::TextObfuscationMode::System => Some(Rc::new(
+                repose_core::PasswordVisualTransformation { mask },
+            ) as Rc<dyn repose_core::VisualTransformation>),
         },
         ..config
     };
