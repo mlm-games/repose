@@ -300,7 +300,18 @@ pub fn PullToRefresh(
                     dragged: lift,
                     disabled: Dp::ZERO,
                 })
-                .content_alignment(Alignment::Center))
+                .content_alignment(Alignment::Center)
+                .semantics(Semantics {
+                    // Compose `PullToRefreshDefaults.Indicator`: progress is
+                    // only exposed while the user is pulling.
+                    progress: (progress > 0.0).then(|| ProgressRangeInfo {
+                        current: progress.clamp(0.0, 1.0),
+                        min: 0.0,
+                        max: 1.0,
+                        step: None,
+                    }),
+                    ..Default::default()
+                }))
             .child(config.indicator.clone().unwrap_or_else(|| glyph.clone())),
         )
     } else {
@@ -318,4 +329,40 @@ pub fn PullToRefresh(
         .align_items(config.content_alignment)
         .on_pointer_up(on_up))
     .child((content, indicator))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use repose_ui::scroll::ScrollState;
+    use repose_ui_test::UiTest;
+
+    #[test]
+    fn the_pull_indicator_reports_progress() {
+        let scroll = Rc::new(ScrollState::new());
+        let pull = Rc::new(PullToRefreshState::new());
+        pull.set_scroll_state(scroll.clone());
+        let ui = UiTest::new((300, 400), move || {
+            PullToRefresh(
+                pull.clone(),
+                Modifier::new().fill_max_size(),
+                Rc::new(|| {}),
+                Column(Modifier::new()).child(Box(Modifier::new().size(Dp(50.0), Dp(50.0)))),
+                PullToRefreshConfig::default(),
+            )
+        });
+        scroll.set_overscroll(-120.0);
+        ui.advance_frames(3);
+        let frame = ui.frame();
+        let node = frame
+            .semantics_nodes
+            .iter()
+            .find(|node| node.progress.is_some())
+            .expect("the indicator exposes its progress");
+        let info = node.progress.expect("progress info");
+        assert!(
+            info.current > 0.0 && info.current <= 1.0,
+            "progress in range: {info:?}"
+        );
+    }
 }
