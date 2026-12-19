@@ -1183,7 +1183,9 @@ impl LayoutEngine {
                 s.size.width = percent(frac);
             }
             if s.min_size.width.is_auto() {
-                s.min_size.width = length(0.0_f32);
+                // Compose's fill sets min = max, so a filled child cannot be
+                // shrunk below its fraction.
+                s.min_size.width = percent(frac);
             }
         }
         let fill_h = m.fill_max_h.or(m.fill_max);
@@ -1192,7 +1194,7 @@ impl LayoutEngine {
                 s.size.height = percent(frac);
             }
             if s.min_size.height.is_auto() {
-                s.min_size.height = length(0.0_f32);
+                s.min_size.height = percent(frac);
             }
         }
 
