@@ -1506,11 +1506,31 @@ fn collect_shaped_layout(
             }
             let font_data = run.font();
             let fid = eng.ensure_font(font_data);
+            // The shaper may synthesize weight or slant, so the rasterizer has
+            // to see the same variation settings or bold/italic draw regular.
+            let run_variation = {
+                let extra: Vec<_> = run.synthesis().variation_settings().collect();
+                if extra.is_empty() {
+                    variation.clone()
+                } else {
+                    let mut text = variation
+                        .as_ref()
+                        .map(|v| v.to_string())
+                        .unwrap_or_default();
+                    for (tag, value) in extra {
+                        if !text.is_empty() {
+                            text.push(' ');
+                        }
+                        text.push_str(&format!("\"{}\" {}", tag, value));
+                    }
+                    Some(std::sync::Arc::<str>::from(text))
+                }
+            };
             let run_cache_key = CacheKey {
                 font_id: fid,
                 glyph_id: 0,
                 font_size_bits: raster_px.to_bits(),
-                variation: variation.clone(),
+                variation: run_variation,
             };
             log::debug!(
                 "[shape] run: fid={} font_data_len={}",
