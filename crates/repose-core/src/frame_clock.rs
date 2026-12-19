@@ -23,6 +23,11 @@ static GLOBAL_SIGNAL: AtomicBool = AtomicBool::new(false);
 ///
 /// The callback runs once, before composition, so writes it makes are visible
 /// in that same frame. Calling it again from inside `f` schedules the next one.
+///
+/// Callbacks are thread-confined (`FnOnce` over thread-local state): they run
+/// on the thread that registered them, which must be the thread draining
+/// frames. Other threads should use [`request_frame_globally`] and hand work
+/// over through their own channel.
 pub fn with_frame_nanos(f: impl FnOnce(Duration) + 'static) {
     FRAME_CALLBACKS.with(|callbacks| callbacks.borrow_mut().push(Box::new(f)));
     request_frame();
