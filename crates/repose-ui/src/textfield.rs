@@ -2963,25 +2963,30 @@ pub(crate) fn paint_text_field(
 
             // Selection highlight
             if show_selection && st.selection.start != st.selection.end {
+                // A shift-extended selection can run backwards.
+                let (sel_start, sel_end) = (
+                    st.selection.start.min(st.selection.end),
+                    st.selection.start.max(st.selection.end),
+                );
                 let start_off = if has_vt {
                     original_offset_to_display_with_mapping(
                         &st.text,
                         &measure_for,
-                        st.selection.start,
+                        sel_start,
                         st.offset_map.as_deref(),
                     )
                 } else {
-                    st.selection.start
+                    sel_start
                 };
                 let end_off = if has_vt {
                     original_offset_to_display_with_mapping(
                         &st.text,
                         &measure_for,
-                        st.selection.end,
+                        sel_end,
                         st.offset_map.as_deref(),
                     )
                 } else {
-                    st.selection.end
+                    sel_end
                 };
                 let sx = m
                     .positions
