@@ -503,6 +503,9 @@ pub fn DatePicker(
     // Offset to apply once the year list has been laid out (a closed menu has
     // no content height to clamp against). NaN means nothing pending.
     let year_pending = remember_mutable_with_key(state.key("year-pending"), || f32::NAN);
+    // Keyboard focus follows the displayed year in the year grid.
+    let year_focus = remember_with_key(state.key("year-focus"), FocusRequester::new);
+    let year_focus_pending = remember_mutable_with_key(state.key("year-focus-pending"), || false);
     let is_input_mode = input_mode.get();
     let year_open = year_picker_open.get();
     let slide_counter = remember_mutable_with_key(state.key("slide-count"), || 0i32);
@@ -923,11 +926,45 @@ pub fn DatePicker(
                                     bounded: true,
                                     ..Default::default()
                                 }));
+                            let click_state = s.clone();
                             m = super::util::apply_enabled_click(m, is_selectable, move || {
-                                let (_, m) = s.displayed_month_date();
-                                s.set_displayed_month(y, m);
+                                let (_, m) = click_state.displayed_month_date();
+                                click_state.set_displayed_month(y, m);
                                 yp.set_neq(false);
                             });
+                            let nav_state = s.clone();
+                            let nav_pending = year_focus_pending.clone();
+                            let nav_focus = year_focus.clone();
+                            m = m.focusable(is_selectable).on_key_event(move |ev| {
+                                if ev.event_type != KeyEventType::Down {
+                                    return false;
+                                }
+                                let delta: i32 = match ev.key {
+                                    Key::ArrowLeft => -1,
+                                    Key::ArrowRight => 1,
+                                    Key::ArrowUp => -3,
+                                    Key::ArrowDown => 3,
+                                    _ => return false,
+                                };
+                                let next = (y + delta).clamp(range_start, range_end);
+                                if next == y {
+                                    return false;
+                                }
+                                let (_, month) = nav_state.displayed_month_date();
+                                nav_state.set_displayed_month(next, month);
+                                // The requester still targets the old cell.
+                                *nav_focus.target.borrow_mut() = None;
+                                nav_pending.set(true);
+                                true
+                            });
+                            if selected {
+                                m = m.focus_requester((*year_focus).clone());
+                                if year_focus_pending.with(|pending| *pending)
+                                    && year_focus.try_request_focus()
+                                {
+                                    year_focus_pending.set(false);
+                                }
+                            }
                             m = m.semantics(Semantics {
                                 role: Role::Button,
                                 label: Some(l10n::get_with_arg(
@@ -968,9 +1005,11 @@ pub fn DatePicker(
                             let ys = year_scroll.clone();
                             let yp = year_pending.clone();
                             move |size| {
-                                let pending = yp.get();
+                                // Copy out of the borrow before setting it
+                                // again, or the RefCell panics.
+                                let pending = *yp.get();
                                 if pending.is_finite() && size.y > 0.0 {
-                                    ys.set_offset(*pending);
+                                    ys.set_offset(pending);
                                     yp.set(f32::NAN);
                                 }
                             }
@@ -1441,6 +1480,84 @@ mod tests {
             focused.as_deref(),
             Some("16"),
             "focus follows the arrow to the next day"
+        );
+    }
+
+    #[test]
+    fn arrow_keys_navigate_the_year_grid() {
+        use repose_ui_test::UiTest;
+
+        let state = Rc::new(DatePickerState::new(2024, 5, 15));
+        let read = state.clone();
+        let ui = UiTest::new((400, 1200), move || {
+            DatePicker(
+                state.clone(),
+                Rc::new(|_, _, _| {}),
+                Rc::new(|| {}),
+                DatePickerConfig::default(),
+            )
+        });
+        ui.advance_frames(30);
+        let frame = ui.frame();
+        let label_of = |id: u64| {
+            frame
+                .semantics_nodes
+                .iter()
+                .find(|node| node.id == id)
+                .and_then(|node| node.label.clone())
+        };
+        let open_year = frame
+            .hit_regions
+            .iter()
+            .find(|hit| {
+                hit.on_click.is_some()
+                    && label_of(hit.id).is_some_and(|label| label.contains("2024"))
+            })
+            .expect("the year button")
+            .on_click
+            .clone()
+            .unwrap();
+        open_year();
+        ui.advance_frames(10);
+        let frame = ui.frame();
+        let label_of = |id: u64| {
+            frame
+                .semantics_nodes
+                .iter()
+                .find(|node| node.id == id)
+                .and_then(|node| node.label.clone())
+        };
+        let dispatch = frame
+            .hit_regions
+            .iter()
+            .filter(|hit| hit.on_key_event.is_some())
+            .find_map(|hit| {
+                label_of(hit.id)
+                    .filter(|label| label.contains("2024"))
+                    .map(|_| hit.on_key_event.clone().unwrap())
+            })
+            .expect("a year cell handles keys");
+        dispatch(KeyEvent {
+            key: Key::ArrowRight,
+            modifiers: Modifiers::default(),
+            is_repeat: false,
+            event_type: KeyEventType::Down,
+            utf16_code_point: 0,
+            physical: None,
+        });
+        ui.advance_frames(5);
+        assert_eq!(read.displayed_month_date().0, 2025, "the year advances");
+        let focused = ui
+            .frame()
+            .semantics_nodes
+            .iter()
+            .find(|node| node.focused)
+            .and_then(|node| node.label.clone());
+        assert!(
+            focused
+                .as_deref()
+                .is_some_and(|label| label.contains("2025")),
+            "focus follows the year: {focused:?}"
         );
     }
 
