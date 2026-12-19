@@ -190,6 +190,15 @@ pub fn ModalNavigationDrawer(
     );
     let effective_offset = drawer_offset;
     let openness = (1.0 - effective_offset.abs() / closed.0.abs().max(1.0)).clamp(0.0, 1.0);
+    // Compose moves keyboard focus into the sheet when the drawer opens.
+    let sheet_focus = remember_with_key(drawer_state.key("modal-focus"), FocusRequester::new);
+    let sheet_focused = remember_mutable_with_key(drawer_state.key("modal-focused"), || false);
+    let focused_yet = sheet_focused.with(|focused| *focused);
+    if !is_open {
+        sheet_focused.set(false);
+    } else if !focused_yet && openness > 0.5 && sheet_focus.try_request_focus() {
+        sheet_focused.set(true);
+    }
     let drawer = if openness > 0.001 {
         let mut drawer_m = Modifier::new()
             .absolute()
@@ -227,7 +236,9 @@ pub fn ModalNavigationDrawer(
                     top: Px(insets.top).to_dp(),
                     bottom: Px(insets.bottom).to_dp(),
                 }
-            });
+            })
+            .focusable(true)
+            .focus_requester((*sheet_focus).clone());
         drawer_m = apply_tonal_elevation(drawer_m, config.tonal_elevation, config.container_color);
         Some(Box(drawer_m).child(drawer_content))
     } else {
@@ -344,6 +355,15 @@ pub fn DismissibleNavigationDrawer(
     // Content is pushed aside by however much of the drawer is on screen,
     // never by more: when closed the drawer sits fully off-screen.
     let content_shift = Dp((closed.0.abs() - drawer_offset.abs()).max(0.0));
+    let sheet_focus = remember_with_key(drawer_state.key("dismissible-focus"), FocusRequester::new);
+    let sheet_focused =
+        remember_mutable_with_key(drawer_state.key("dismissible-focused"), || false);
+    let focused_yet = sheet_focused.with(|focused| *focused);
+    if !is_open {
+        sheet_focused.set(false);
+    } else if !focused_yet && sheet_focus.try_request_focus() {
+        sheet_focused.set(true);
+    }
     let mut drawer_m = Modifier::new()
         .absolute()
         .inset(
@@ -356,7 +376,9 @@ pub fn DismissibleNavigationDrawer(
         .width(config.width)
         .min_width(NavigationDrawerDefaults::MIN_WIDTH)
         .max_width(NavigationDrawerDefaults::MAX_WIDTH)
-        .background(config.container_color);
+        .background(config.container_color)
+        .focusable(true)
+        .focus_requester((*sheet_focus).clone());
     drawer_m = apply_tonal_elevation(drawer_m, config.tonal_elevation, config.container_color);
     ZStack(Modifier::new().fill_max_size()).child((
         // Translate, don't pad: padding reflows the content on every frame.
@@ -560,4 +582,74 @@ pub fn DismissibleDrawerSheet(modifier: Modifier, content: View) -> View {
 
 pub fn PermanentDrawerSheet(modifier: Modifier, content: View) -> View {
     DismissibleDrawerSheet(modifier, content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use repose_ui_test::UiTest;
+
+    fn focused_tag(ui: &UiTest, tag: &str) -> bool {
+        ui.frame()
+            .semantics_nodes
+            .iter()
+            .any(|node| node.test_tag.as_deref() == Some(tag) && node.focused)
+    }
+
+    #[test]
+    fn opening_the_modal_drawer_moves_focus_into_it() {
+        let state = DrawerState::new();
+        let opener = state.clone();
+        let ui = UiTest::new((400, 300), move || {
+            ModalNavigationDrawer(
+                state.clone(),
+                Column(Modifier::new()).child(Box(Modifier::new()
+                    .size(Dp(80.0), Dp(48.0))
+                    .focusable(true)
+                    .test_tag("inside"))),
+                Box(Modifier::new().fill_max_size()).child(Box(Modifier::new()
+                    .size(Dp(80.0), Dp(48.0))
+                    .focusable(true)
+                    .test_tag("outside"))),
+                NavigationDrawerConfig::default(),
+            )
+        });
+        ui.press_key(Key::Tab);
+        assert!(
+            focused_tag(&ui, "outside"),
+            "closed drawer leaves the page first"
+        );
+        opener.open();
+        ui.advance_frames(40);
+        let frame = ui.frame();
+        let inside = frame
+            .semantics_nodes
+            .iter()
+            .find(|node| node.test_tag.as_deref() == Some("inside"))
+            .expect("drawer content")
+            .id;
+        let mut subtree = vec![];
+        let mut current = Some(inside);
+        while let Some(id) = current {
+            subtree.push(id);
+            current = frame
+                .hit_regions
+                .iter()
+                .find(|hit| hit.id == id)
+                .and_then(|hit| hit.parent);
+        }
+        assert!(
+            frame
+                .focus_chain
+                .iter()
+                .any(|focused| subtree.contains(focused)),
+            "an opening drawer takes keyboard focus: chain {:?} subtree {subtree:?}",
+            frame.focus_chain
+        );
+        ui.press_key(Key::Tab);
+        assert!(
+            focused_tag(&ui, "inside"),
+            "tabbing enters the drawer content"
+        );
+    }
 }
