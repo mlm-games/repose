@@ -141,13 +141,11 @@ pub(crate) fn apply_m3_clickable_ex(
     radius: Option<Dp>,
 ) -> Modifier {
     m = m.interaction_source(source);
-    // The component's color is only a stand-in for LocalContentColor: let the
-    // ripple's own resolution chain (explicit color, configuration, content
-    // color) pick between them instead of duplicating it here.
-    let color = locals::ripple_configuration().color.or(Some(ripple_color));
-    let _ = color;
+    // The component's color stands in for LocalContentColor, so a
+    // LocalRippleConfiguration color takes precedence over it.
+    let color = locals::ripple_configuration().color.unwrap_or(ripple_color);
     m = m.indication(ripple(RippleConfig {
-        color: None,
+        color: Some(color),
         bounded,
         radius,
         ..Default::default()
