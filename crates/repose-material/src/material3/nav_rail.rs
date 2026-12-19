@@ -70,6 +70,9 @@ impl Default for NavigationRailConfig {
 pub struct NavRailItem {
     pub icon: View,
     pub label: Option<String>,
+    /// Arbitrary label content, used instead of `label` when set
+    /// (Compose `label` slot).
+    pub label_view: Option<View>,
     pub always_show_label: bool,
     pub disabled_icon_color: Option<Color>,
     pub disabled_label_color: Option<Color>,
@@ -177,7 +180,7 @@ pub fn NavigationRail(
         let icon_size =
             remember_mutable_with_key(format!("rail_icon_{}_{}", id, i), || (0.0f32, 0.0f32));
         let (iw_px, ih_px) = *icon_size.get();
-        let has_label = item.label.is_some();
+        let has_label = item.label.is_some() || item.label_view.is_some();
         let icon_w = if iw_px > 0.0 {
             Px(iw_px).to_dp()
         } else {
@@ -295,21 +298,26 @@ pub fn NavigationRail(
 
         let mut content_children: Vec<View> =
             vec![Column(Modifier::new().translate(0.0, indicator.offset)).child(icon_slot)];
-        if let Some(label) = &item.label
-            && (item.always_show_label || indicator.label_alpha > 0.0)
-        {
-            content_children.push(Box(Modifier::new().height(indicator.gap)));
-            content_children.push(
+        let label_content = match item.label_view.clone() {
+            Some(view) => Some(with_content_color(fg_label, || view)),
+            None => item.label.as_ref().map(|label| {
                 Text(label.clone())
                     .color(fg_label)
                     .size(th.typography.label_medium)
                     .line_height(Sp(16.0))
                     .single_line()
-                    .modifier(
-                        Modifier::new()
-                            .translate(0.0, indicator.offset)
-                            .alpha(indicator.label_alpha),
-                    ),
+            }),
+        };
+        if let Some(label) = label_content
+            && (item.always_show_label || indicator.label_alpha > 0.0)
+        {
+            content_children.push(Box(Modifier::new().height(indicator.gap)));
+            content_children.push(
+                label.modifier(
+                    Modifier::new()
+                        .translate(0.0, indicator.offset)
+                        .alpha(indicator.label_alpha),
+                ),
             );
         }
         item_views.push(Column(item_m).with_children(content_children));

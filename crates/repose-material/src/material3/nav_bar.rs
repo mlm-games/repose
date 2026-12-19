@@ -249,12 +249,16 @@ pub fn NavigationBar(
 
                     let measured_width = *item_width.get();
                     let icon_view = tint_content(item.icon, fg_icon);
-                    let label_view = Text(item.label)
-                        .color(fg_label)
-                        .size(th.typography.label_medium)
-                        .line_height(Sp(16.0))
-                        .single_line()
-                        .modifier(Modifier::new().alpha(indicator.label_alpha));
+                    let label_view = match item.label_view.clone() {
+                        Some(view) => with_content_color(fg_label, || view)
+                            .modifier(Modifier::new().alpha(indicator.label_alpha)),
+                        None => Text(item.label)
+                            .color(fg_label)
+                            .size(th.typography.label_medium)
+                            .line_height(Sp(16.0))
+                            .single_line()
+                            .modifier(Modifier::new().alpha(indicator.label_alpha)),
+                    };
                     let view = if config.horizontal_items {
                         // Compose's horizontal item puts the active indicator
                         // behind the whole icon+label pill, not just the icon.
@@ -372,6 +376,9 @@ pub fn NavigationBar(
 pub struct NavItem {
     pub icon: View,
     pub label: String,
+    /// Arbitrary label content, used instead of `label` when set
+    /// (Compose `label` slot).
+    pub label_view: Option<View>,
     pub on_click: Rc<dyn Fn()>,
     pub enabled: bool,
     pub interaction_source: Option<MutableInteractionSource>,

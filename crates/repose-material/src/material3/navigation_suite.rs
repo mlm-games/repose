@@ -173,6 +173,7 @@ fn suite_bar(
     let bar_items: Vec<NavItem> = items
         .iter()
         .map(|item| NavItem {
+            label_view: None,
             icon: match item.badge.clone() {
                 Some(badge) => BadgedBox(badge, item.icon.clone(), BadgedBoxConfig::default()),
                 None => item.icon.clone(),
@@ -198,6 +199,7 @@ fn suite_rail_items(items: &[NavigationSuiteItem]) -> Vec<NavRailItem> {
     items
         .iter()
         .map(|item| NavRailItem {
+            label_view: None,
             icon: item.icon.clone(),
             label: item.label.clone(),
             always_show_label: item.always_show_label,

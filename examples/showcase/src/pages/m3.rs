@@ -37,6 +37,7 @@ fn rail_item(
     badge: Option<View>,
 ) -> NavRailItem {
     NavRailItem {
+        label_view: None,
         icon,
         label: Some(label.into()),
         always_show_label: true,
