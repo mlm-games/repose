@@ -40,6 +40,10 @@ pub struct CheckboxConfig {
     /// Compose `ComposeMaterial3Flags.isCheckboxStylingFixEnabled`: use the
     /// corrected checkmark geometry.
     pub styling_fix: bool,
+    /// Checkmark stroke width; defaults to 2dp.
+    pub checkmark_stroke: Option<Dp>,
+    /// Box outline stroke width; defaults to the M3 value.
+    pub outline_stroke: Option<Dp>,
 }
 
 impl Default for CheckboxConfig {
@@ -62,6 +66,8 @@ impl Default for CheckboxConfig {
             state_colors: CheckboxDefaults::state_colors_default(),
             interaction_source: None,
             styling_fix: false,
+            checkmark_stroke: None,
+            outline_stroke: None,
         }
     }
 }
@@ -79,9 +85,9 @@ pub fn CheckboxIndicator(checked: bool, config: CheckboxConfig) -> View {
     checkbox(TriState::from(checked), None, config)
 }
 
-fn check_stroke_half_dp() -> f32 {
+fn check_stroke_half_dp(stroke: Dp) -> f32 {
     let px_per_dp = Dp(1.0).to_px().0.max(0.001);
-    let stroke_px = (Dp(2.0).to_px().0.floor()).max(1.0);
+    let stroke_px = (stroke.to_px().0.floor()).max(1.0);
     (stroke_px / (2.0 * px_per_dp)).max(0.5 / px_per_dp)
 }
 
@@ -156,7 +162,13 @@ fn check_stroke_path(a: (f32, f32), b: (f32, f32), c: Option<(f32, f32)>, half: 
     check_path_from_points(&pts)
 }
 
-fn checkbox_check(fraction: f32, gravitation: f32, color: Color, styling_fix: bool) -> View {
+fn checkbox_check(
+    fraction: f32,
+    gravitation: f32,
+    color: Color,
+    styling_fix: bool,
+    stroke: Dp,
+) -> View {
     let size = CheckboxDefaults::BOX_SIZE.0;
     let g = gravitation.clamp(0.0, 1.0);
     let (left_x, cross_x, cross_y, right_x) = if styling_fix {
@@ -174,7 +186,7 @@ fn checkbox_check(fraction: f32, gravitation: f32, color: Color, styling_fix: bo
     let l2 = ((p2.0 - p1.0).powi(2) + (p2.1 - p1.1).powi(2)).sqrt();
     let total = (l1 + l2).max(0.001);
     let drawn = fraction.clamp(0.0, 1.0) * total;
-    let half = check_stroke_half_dp();
+    let half = check_stroke_half_dp(stroke);
     let path = if drawn <= 0.001 {
         None
     } else if drawn <= l1 {
@@ -325,7 +337,9 @@ fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxCon
     if fill == border {
         box_mod = box_mod.background(fill);
     } else {
-        let stroke = CheckboxDefaults::STROKE_WIDTH;
+        let stroke = config
+            .outline_stroke
+            .unwrap_or(CheckboxDefaults::STROKE_WIDTH);
         box_mod = box_mod.border(stroke, border, CheckboxDefaults::CORNER_RADIUS);
         if fill.3 != 0 {
             let inner = sz - stroke * 2.0;
@@ -342,6 +356,7 @@ fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxCon
         gravitation,
         check_col,
         config.styling_fix,
+        config.checkmark_stroke.unwrap_or(Dp(2.0)),
     ));
     let visual =
         repose_ui::ZStack(box_mod.content_alignment(Alignment::Center)).with_children(children);
