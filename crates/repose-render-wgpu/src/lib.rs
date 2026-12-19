@@ -14863,6 +14863,8 @@ mod tests {
                 glyph_id,
                 font_size_bits: 16.0f32.to_bits(),
                 variation: None,
+                embolden: false,
+                skew_bits: 0,
             }
         }
         let mut map: HashMap<repose_text::CacheKey, GlyphInfo> = HashMap::new();
@@ -14900,6 +14902,8 @@ mod tests {
             glyph_id: 1,
             font_size_bits: 16.0f32.to_bits(),
             variation: None,
+            embolden: false,
+            skew_bits: 0,
         };
         let mut map: HashMap<repose_text::CacheKey, GlyphInfo> = HashMap::new();
         map.insert(
