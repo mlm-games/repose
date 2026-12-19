@@ -387,7 +387,7 @@ mod tests {
                 xyz_from_linear_rgb(linearized(rgb.0), linearized(rgb.1), linearized(rgb.2));
             let (rx, ry, rz) = Cam16::xyz_from_jch(cam.hue, cam.chroma, cam.j);
             assert!(
-                (rx - x).abs() < 2.0 && (ry - y).abs() < 2.0 && (rz - z).abs() < 2.0,
+                (rx - x).abs() < 0.5 && (ry - y).abs() < 0.5 && (rz - z).abs() < 0.5,
                 "{rgb:?}: got ({rx}, {ry}, {rz}) from ({x}, {y}, {z})"
             );
         }
