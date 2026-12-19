@@ -1071,11 +1071,12 @@ impl TimePickerDialogConfig {
             colors: super::TimePickerColors::vibrant_colors(),
             show_title: false,
             actions_in_dialog: true,
+            // The action row owns the bottom edge.
             content_padding: Some(PaddingValues {
                 left: Dp(12.0),
                 right: Dp(12.0),
                 top: Dp(12.0),
-                bottom: Dp(12.0),
+                bottom: Dp::ZERO,
             }),
             ..Default::default()
         }
@@ -1132,7 +1133,18 @@ pub fn TimePickerDialog(
                 .unwrap_or_else(|| theme().shapes.extra_large),
         ))
     .child(
-        Column(Modifier::new()).child((
+        Column(
+            if config.actions_in_dialog && layout_type == super::TimePickerLayoutType::Horizontal {
+                // Compose's vibrant measure policy fills a bounded height and
+                // centers the content block.
+                Modifier::new()
+                    .fill_max_height()
+                    .justify_content(JustifyContent::CENTER)
+            } else {
+                Modifier::new()
+            },
+        )
+        .child((
             if config.show_title {
                 Box(Modifier::new().padding_values(PaddingValues {
                     left: Dp(24.0),
@@ -1179,7 +1191,12 @@ pub fn TimePickerDialog(
                 Box(Modifier::new().padding_values(PaddingValues {
                     left: Dp(12.0),
                     right: Dp(12.0),
-                    top: Dp(12.0),
+                    // 12dp from the content, 24 in Compose's landscape policy.
+                    top: if layout_type == super::TimePickerLayoutType::Horizontal {
+                        Dp(24.0)
+                    } else {
+                        Dp(12.0)
+                    },
                     bottom: Dp(12.0),
                 }))
                 .child(
@@ -1236,7 +1253,7 @@ mod tests {
         let inset = config.content_padding.expect("vibrant inset");
         assert_eq!(
             (inset.left, inset.right, inset.top, inset.bottom),
-            (Dp(12.0), Dp(12.0), Dp(12.0), Dp(12.0)),
+            (Dp(12.0), Dp(12.0), Dp(12.0), Dp::ZERO),
             "the vibrant layout insets the picker by 12dp"
         );
         assert_eq!(config.colors.clock_dial_color, th.surface_container_lowest);
