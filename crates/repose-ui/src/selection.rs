@@ -76,6 +76,13 @@ impl SelectableTextExt for View {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Adjustment {
+    Character,
+    Word,
+    Paragraph,
+}
+
 /// Backward-compatible free function.
 pub fn SelectableText(
     text: impl Into<String>,
@@ -104,6 +111,9 @@ fn make_selectable(
     let selection = TextSelection::clone(&remember(TextSelection::default));
     let anchor: Rc<RefCell<usize>> = remember(|| RefCell::new(0));
     let dragging: Rc<RefCell<bool>> = remember(|| RefCell::new(false));
+    // What a continuing drag extends by, decided by the last tap count
+    // (Compose `SelectionAdjustment`).
+    let adjustment: Rc<RefCell<Adjustment>> = remember(|| RefCell::new(Adjustment::Character));
 
     // Tap counting for double/triple
     let last_tap_time: Rc<RefCell<Option<Instant>>> = remember(|| RefCell::new(None));
@@ -155,6 +165,7 @@ fn make_selectable(
         let text = text_for_handlers.clone();
         let anchor = anchor.clone();
         let dragging = dragging.clone();
+        let adjustment = adjustment.clone();
         let last_tap_time = last_tap_time.clone();
         let last_tap_pos = last_tap_pos.clone();
         let tap_count = tap_count.clone();
@@ -202,11 +213,14 @@ fn make_selectable(
             let shift = ev.modifiers.shift;
 
             if count >= 3 {
-                // Triple-tap: select all
-                let sel = Some((0, text.len()));
-                *anchor.borrow_mut() = 0;
+                // Triple-tap: select the paragraph (Compose
+                // `SelectionAdjustment.Paragraph`).
+                let (s, e) = crate::textfield::paragraph_range(&text, byte);
+                let sel = Some((s, e));
+                *anchor.borrow_mut() = s;
+                *adjustment.borrow_mut() = Adjustment::Paragraph;
                 set_sel(sel);
-                *dragging.borrow_mut() = false;
+                *dragging.borrow_mut() = true;
                 if !text.is_empty() {
                     repose_core::clipboard::set_primary_selection(&text);
                 }
@@ -219,6 +233,7 @@ fn make_selectable(
                 let (s, e) = word_range(&text, byte);
                 let sel = Some((s, e));
                 *anchor.borrow_mut() = s;
+                *adjustment.borrow_mut() = Adjustment::Word;
                 set_sel(sel);
                 *dragging.borrow_mut() = true;
                 if e > s {
@@ -235,6 +250,7 @@ fn make_selectable(
                 set_sel(sel);
             } else {
                 *anchor.borrow_mut() = byte;
+                *adjustment.borrow_mut() = Adjustment::Character;
                 set_sel(Some((byte, byte)));
             }
             *dragging.borrow_mut() = true;
@@ -246,6 +262,7 @@ fn make_selectable(
         let text = text_for_handlers.clone();
         let anchor = anchor.clone();
         let dragging = dragging.clone();
+        let adjustment = adjustment.clone();
         let set_sel = set_sel.clone();
         let hit_test = hit_test.clone();
         move |ev: PointerEvent| {
@@ -254,7 +271,27 @@ fn make_selectable(
             }
             let byte = hit_test(ev.position.x, ev.position.y);
             let a = *anchor.borrow();
-            let sel = Some((a.min(byte), a.max(byte)));
+            // Keep the word (or paragraph) selected while dragging from a
+            // multi-tap, like Compose's adjustment.
+            let sel = Some(match *adjustment.borrow() {
+                Adjustment::Word => {
+                    let (ws, we) = word_range(&text, byte);
+                    if byte >= a {
+                        (a, we.max(a))
+                    } else {
+                        (ws.min(a), a)
+                    }
+                }
+                Adjustment::Paragraph => {
+                    let (ps, pe) = crate::textfield::paragraph_range(&text, byte);
+                    if byte >= a {
+                        (a, pe.max(a))
+                    } else {
+                        (ps.min(a), a)
+                    }
+                }
+                Adjustment::Character => (a.min(byte), a.max(byte)),
+            });
             set_sel(sel);
             if let Some((s, e)) = sel
                 && e > s
@@ -333,4 +370,102 @@ fn make_selectable(
         });
 
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::rc::Rc;
+
+    use repose_core::{
+        Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerKind, Sp, Vec2,
+    };
+
+    use super::*;
+    use crate::Interactions;
+    use crate::layout::LayoutEngine;
+
+    #[test]
+    fn a_double_tap_drag_stays_on_the_word() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let sink = seen.clone();
+        let view = SelectableText("hello world", Sp(16.0), move |selection| {
+            sink.borrow_mut().push(selection);
+        });
+        let mut engine = LayoutEngine::new();
+        let (_, hits, _) = engine.layout_frame(
+            &view,
+            (300, 200),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        let hit = hits
+            .iter()
+            .find(|hit| hit.on_pointer_down.is_some())
+            .expect("the text is interactive");
+        let down = hit.on_pointer_down.clone().unwrap();
+        let moved = hit.on_pointer_move.clone().unwrap();
+        let event = |kind: PointerEventKind, x: f32| {
+            PointerEvent::new(
+                PointerId(0),
+                PointerKind::Mouse,
+                kind,
+                Vec2 { x, y: 2.0 },
+                1.0,
+                Modifiers::default(),
+            )
+        };
+        let press = event(PointerEventKind::Down(PointerButton::Primary), 1.0);
+        down(press.clone());
+        down(press);
+        moved(event(PointerEventKind::Move, 10.0));
+        let last = seen.borrow().last().cloned().expect("a selection");
+        let (start, end) = last.expect("a range");
+        assert_eq!(
+            &"hello world"[start..end],
+            "hello",
+            "the drag keeps the word, got {start}..{end}"
+        );
+    }
+
+    #[test]
+    fn a_triple_tap_selects_the_paragraph() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let sink = seen.clone();
+        let view = SelectableText("aaa\nbbb\nccc", Sp(16.0), move |selection| {
+            sink.borrow_mut().push(selection);
+        });
+        let mut engine = LayoutEngine::new();
+        let (_, hits, _) = engine.layout_frame(
+            &view,
+            (300, 200),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        let hit = hits
+            .iter()
+            .find(|hit| hit.on_pointer_down.is_some())
+            .expect("the text is interactive");
+        let down = hit.on_pointer_down.clone().unwrap();
+        let press = PointerEvent::new(
+            PointerId(0),
+            PointerKind::Mouse,
+            PointerEventKind::Down(PointerButton::Primary),
+            Vec2 { x: 2.0, y: 30.0 },
+            1.0,
+            Modifiers::default(),
+        );
+        down(press.clone());
+        down(press.clone());
+        down(press);
+        let last = seen.borrow().last().cloned().expect("a selection");
+        let (start, end) = last.expect("a range");
+        assert_eq!(
+            &"aaa\nbbb\nccc"[start..end],
+            "bbb",
+            "triple tap selects the paragraph, got {start}..{end}"
+        );
+    }
 }
