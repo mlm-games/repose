@@ -370,6 +370,7 @@ pub trait DockModifierExt: Sized {
         dock: &DockHandle,
         node_id: u64,
         tabbar_rect: Rc<RefCell<Rect>>,
+        tab_rects: Rc<RefCell<Vec<(PanelId, Rect)>>>,
     ) -> Modifier;
 
     /// Make this node one specific dock drop zone.
@@ -402,6 +403,7 @@ impl DockModifierExt for Modifier {
         dock: &DockHandle,
         node_id: u64,
         tabbar_rect: Rc<RefCell<Rect>>,
+        tab_rects: Rc<RefCell<Vec<(u64, Rect)>>>,
     ) -> Modifier {
         let state = dock.state.clone();
         let hover_sig = dock.hover_sig.clone();
@@ -420,13 +422,6 @@ impl DockModifierExt for Modifier {
                     return false;
                 }
 
-                let r = *tabbar_rect.borrow();
-                let t = if r.w > 1.0 {
-                    ((ev.position.x - r.x) / r.w).clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-
                 let Some(n) = find_node_mut(&mut st.root, node_id) else {
                     return false;
                 };
@@ -439,7 +434,21 @@ impl DockModifierExt for Modifier {
 
                 if let DockKind::Tabs { tabs, active } = &mut n.kind {
                     tabs.retain(|&x| x != p.panel_id);
-                    let idx = ((t * (tabs.len() as f32 + 1.0)).floor() as usize).min(tabs.len());
+                    let rects = tab_rects.borrow();
+                    let midpoints: Vec<f32> = tabs
+                        .iter()
+                        .filter_map(|pid| {
+                            rects
+                                .iter()
+                                .find(|(id, _)| id == pid)
+                                .map(|(_, r)| r.x + r.w / 2.0)
+                        })
+                        .collect();
+                    let idx = midpoints
+                        .iter()
+                        .filter(|mid| ev.position.x > **mid)
+                        .count()
+                        .min(tabs.len());
                     tabs.insert(idx, p.panel_id);
                     *active = Some(p.panel_id);
                 }
@@ -691,8 +700,18 @@ fn render_tabs(
             move |_scene, r, _alpha| *tabbar_rect.borrow_mut() = r
         });
 
+    let tab_rects: Rc<RefCell<Vec<(u64, Rect)>>> =
+        remember_with_key(format!("dock:tab_rects:{key_prefix}:{node_id}"), || {
+            RefCell::new(Vec::new())
+        });
+    tab_rects.borrow_mut().clear();
     if dock.drag_active.get() {
-        bar_mod = bar_mod.dock_tab_strip_drop_target(dock, node_id, tabbar_rect.clone());
+        bar_mod = bar_mod.dock_tab_strip_drop_target(
+            dock,
+            node_id,
+            tabbar_rect.clone(),
+            tab_rects.clone(),
+        );
     }
 
     let tab_bar = Row(bar_mod).with_children(
@@ -758,6 +777,10 @@ fn render_tabs(
                 Some(
                     Row(Modifier::new()
                         .key(pid)
+                        .painter({
+                            let rects = tab_rects.clone();
+                            move |_scene, r, _alpha| rects.borrow_mut().push((pid, r))
+                        })
                         .height(TAB_H)
                         .min_width(Dp(44.0))
                         .max_width(Dp(240.0))
@@ -1297,6 +1320,8 @@ fn normalize_node(node: &mut DockNode) {
     match &mut node.kind {
         DockKind::Empty => {}
         DockKind::Tabs { tabs, active } => {
+            let mut seen = std::collections::HashSet::new();
+            tabs.retain(|tab| seen.insert(*tab));
             if tabs.is_empty() {
                 node.kind = DockKind::Empty;
             } else if active.is_none() || !tabs.contains(&active.unwrap()) {
