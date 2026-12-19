@@ -241,7 +241,10 @@ impl IndicationDrawNode for RippleDrawNode {
         });
 
         let enable_hover = self.config.enable_hover;
-        let enable_focus = self.config.enable_focus;
+        // Compose only focusables in non-touch mode (`focusableInNonTouchMode`),
+        // so a pointer click never draws a focus layer.
+        let enable_focus =
+            self.config.enable_focus && self.interaction_source.collect_is_focus_visible();
         let enable_drag = self.config.enable_drag;
         let alpha_scale = self.config.alpha_scale.clamp(0.0, 1.0);
         let latest = self
@@ -296,7 +299,7 @@ impl IndicationDrawNode for RippleDrawNode {
         let layer_a = *layer_alpha.borrow().get() * alpha;
         // The inset ring has its own focus-driven animation: it must stay
         // while focused, even when another interaction (hover) is the latest.
-        let is_focused = self.interaction_source.collect_is_focused();
+        let is_focused = self.interaction_source.collect_is_focus_visible();
         let ring_a = {
             let key = format!("{}:ra", base);
             let anim = remember_state_with_key(&key, || {
@@ -706,7 +709,7 @@ mod tests {
     }
 
     #[test]
-    fn focus_layer_shows_without_keyboard_mode_and_hover_replaces_it() {
+    fn focus_layer_follows_focus_visibility_and_hover_replaces_it() {
         let mut clock = TestClock { t: Instant::now() };
         set_clock(Box::new(clock.clone()));
         let source = MutableInteractionSource::new();
@@ -746,6 +749,18 @@ mod tests {
         animation_driver::tick();
         scene.nodes.clear();
         draw(node.as_ref(), &scope, &mut scene);
+        assert!(
+            alphas(&scene).is_empty(),
+            "pointer mode never shows a focus layer"
+        );
+
+        repose_core::input::set_input_mode_default(repose_core::input::InputMode::Keyboard);
+        draw(node.as_ref(), &scope, &mut scene);
+        clock.t += Duration::from_millis(50);
+        set_clock(Box::new(clock.clone()));
+        animation_driver::tick();
+        scene.nodes.clear();
+        draw(node.as_ref(), &scope, &mut scene);
         assert_eq!(alphas(&scene), vec![26], "focus state layer at 0.10 alpha");
 
         source.emit(Interaction::HoverEnter);
@@ -768,6 +783,7 @@ mod tests {
         }
         scope.dispose();
         set_clock(Box::new(SystemClock));
+        repose_core::input::set_input_mode_default(repose_core::input::InputMode::Touch);
     }
 
     #[test]
