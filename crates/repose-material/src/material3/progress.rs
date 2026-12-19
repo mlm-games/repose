@@ -1423,9 +1423,22 @@ pub fn LinearProgressIndicator(value: Option<f32>, config: LinearProgressIndicat
     };
 
     let rtl = repose_core::locals::text_direction() == repose_core::locals::TextDirection::Rtl;
-    Box(Modifier::new()
-        .width(ProgressIndicatorDefaults::LINEAR_INDICATOR_WIDTH)
-        .height(ProgressIndicatorDefaults::LINEAR_INDICATOR_HEIGHT)
+    let mut base = Modifier::new();
+    if config.modifier.width.is_none()
+        && config.modifier.size.is_none()
+        && config.modifier.fill_max.is_none()
+        && config.modifier.fill_max_w.is_none()
+    {
+        base = base.width(ProgressIndicatorDefaults::LINEAR_INDICATOR_WIDTH);
+    }
+    if config.modifier.height.is_none()
+        && config.modifier.size.is_none()
+        && config.modifier.fill_max.is_none()
+        && config.modifier.fill_max_h.is_none()
+    {
+        base = base.height(ProgressIndicatorDefaults::LINEAR_INDICATOR_HEIGHT);
+    }
+    Box(base
         .then(config.modifier)
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
             let seg = |scene: &mut Scene, s: f32, e: f32, c: Color, cap: StrokeCap| {
@@ -3311,9 +3324,22 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
     let gap_px = config.gap_size.to_px().0.max(0.0);
     let stop_dot = config.stop_indicator;
     let rtl = repose_core::locals::text_direction() == repose_core::locals::TextDirection::Rtl;
-    Box(Modifier::new()
-        .width(Dp(240.0))
-        .height(config.amplitude * 2.0 + Dp(4.0))
+    let mut base = Modifier::new();
+    if config.modifier.width.is_none()
+        && config.modifier.size.is_none()
+        && config.modifier.fill_max.is_none()
+        && config.modifier.fill_max_w.is_none()
+    {
+        base = base.width(Dp(240.0));
+    }
+    if config.modifier.height.is_none()
+        && config.modifier.size.is_none()
+        && config.modifier.fill_max.is_none()
+        && config.modifier.fill_max_h.is_none()
+    {
+        base = base.height(config.amplitude * 2.0 + Dp(4.0));
+    }
+    Box(base
         .then(config.modifier)
         .semantics(Semantics {
             role: Role::ProgressBar,
