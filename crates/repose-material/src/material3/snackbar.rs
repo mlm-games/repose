@@ -109,6 +109,7 @@ pub fn Snackbar(
         .scale(scale)
         .alpha(alpha)
         .min_height(config.min_height)
+        .min_width(config.min_width)
         .max_width(config.max_width)
         .background(bg)
         .shadow(th.elevation.level3, th.elevation.level3 * 0.5)

@@ -107,10 +107,8 @@ impl Default for NavigationBarConfig {
             indicator_width: NavigationBarDefaults::ACTIVE_INDICATOR_WIDTH,
             indicator_height: NavigationBarDefaults::ACTIVE_INDICATOR_HEIGHT,
             always_show_label: true,
-            disabled_icon_color: NavigationBarDefaults::unselected_icon_color()
-                .with_alpha_f32(0.38),
-            disabled_text_color: NavigationBarDefaults::unselected_text_color()
-                .with_alpha_f32(0.38),
+            disabled_icon_color: theme().on_surface.with_alpha_f32(0.38),
+            disabled_text_color: theme().on_surface.with_alpha_f32(0.38),
             window_insets: None,
             arrangement: ShortNavigationBarArrangement::EqualWeight,
             horizontal_items: false,
