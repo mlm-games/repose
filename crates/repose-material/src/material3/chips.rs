@@ -131,6 +131,8 @@ pub struct ChipConfig {
     pub colors: ChipColors,
     pub elevation: ChipElevation,
     pub border_width: Dp,
+    /// Border width while selected; falls back to `border_width`.
+    pub selected_border_width: Option<Dp>,
     pub border_color: Color,
     pub selected_border_color: Color,
     pub disabled_border_color: Color,
@@ -173,6 +175,7 @@ impl Default for ChipConfig {
             },
             elevation: ChipElevation::default(),
             border_width: ChipDefaults::BORDER_WIDTH,
+            selected_border_width: None,
             border_color: ChipDefaults::border_color(),
             selected_border_color: ChipDefaults::selected_border_color(),
             disabled_border_color: ChipDefaults::disabled_border_color(),
@@ -302,8 +305,13 @@ fn chip_impl(
             (false, true) => config.disabled_selected_border_color,
             (false, false) => config.disabled_border_color,
         };
-        if config.border_width.0 > 0.0 && border != Color::TRANSPARENT {
-            m = m.border(config.border_width, border, shape);
+        let border_width = if selected {
+            config.selected_border_width.unwrap_or(config.border_width)
+        } else {
+            config.border_width
+        };
+        if border_width.0 > 0.0 && border != Color::TRANSPARENT {
+            m = m.border(border_width, border, shape);
         }
     }
 
