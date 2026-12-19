@@ -48,7 +48,7 @@ impl NavigationSuiteScaffoldDefaults {
         let wsc = locals::window_size_class();
         if wsc.width == WidthClass::Compact {
             NavigationSuiteType::ShortNavigationBarCompact
-        } else if wsc.height == HeightClass::Compact {
+        } else if wsc.posture == Posture::Tabletop || wsc.height == HeightClass::Compact {
             NavigationSuiteType::ShortNavigationBarMedium
         } else {
             NavigationSuiteType::WideNavigationRailCollapsed
@@ -58,7 +58,10 @@ impl NavigationSuiteScaffoldDefaults {
     /// The older two-way mapping: bar on compact windows, rail otherwise.
     pub fn calculate_from_adaptive_info() -> NavigationSuiteType {
         let wsc = locals::window_size_class();
-        if wsc.width == WidthClass::Compact || wsc.height == HeightClass::Compact {
+        if wsc.width == WidthClass::Compact
+            || wsc.height == HeightClass::Compact
+            || wsc.posture == Posture::Tabletop
+        {
             NavigationSuiteType::NavigationBar
         } else {
             NavigationSuiteType::NavigationRail
@@ -339,6 +342,7 @@ mod tests {
             locals::set_window_size_class_default(locals::WindowSizeClass {
                 width: WidthClass::Compact,
                 height: HeightClass::Medium,
+                ..Default::default()
             });
             assert_eq!(
                 NavigationSuiteScaffoldDefaults::navigation_suite_type(),
@@ -347,6 +351,7 @@ mod tests {
             locals::set_window_size_class_default(locals::WindowSizeClass {
                 width: WidthClass::Expanded,
                 height: HeightClass::Medium,
+                ..Default::default()
             });
             assert_eq!(
                 NavigationSuiteScaffoldDefaults::navigation_suite_type(),

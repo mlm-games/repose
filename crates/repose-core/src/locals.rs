@@ -439,6 +439,7 @@ fn fingerprint_window_size_class(value: &WindowSizeClass) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     value.width.hash(&mut hasher);
     value.height.hash(&mut hasher);
+    value.posture.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -1916,6 +1917,20 @@ pub enum HeightClass {
 pub struct WindowSizeClass {
     pub width: WidthClass,
     pub height: HeightClass,
+    /// Physical posture of a foldable, when the platform reports one.
+    pub posture: Posture,
+}
+
+/// Device posture for foldables (Compose `WindowPosture`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Posture {
+    /// A normal, unfolded window.
+    #[default]
+    Flat,
+    /// Half-folded like a book, one pane on each side.
+    Book,
+    /// Half-folded like a tent, content on the table half.
+    Tabletop,
 }
 
 impl WindowSizeClass {
@@ -1956,7 +1971,11 @@ pub fn calculate_window_size_class(
         HeightClass::Expanded
     };
 
-    WindowSizeClass { width, height }
+    WindowSizeClass {
+        width,
+        height,
+        ..Default::default()
+    }
 }
 
 /// Set the global default window size class used when no local is active.
@@ -2219,16 +2238,19 @@ mod tests {
         let c = WindowSizeClass {
             width: WidthClass::Compact,
             height: HeightClass::Compact,
+            ..Default::default()
         };
         assert!(!c.is_at_least_medium_width());
         let c = WindowSizeClass {
             width: WidthClass::Medium,
             height: HeightClass::Compact,
+            ..Default::default()
         };
         assert!(c.is_at_least_medium_width());
         let c = WindowSizeClass {
             width: WidthClass::Expanded,
             height: HeightClass::Compact,
+            ..Default::default()
         };
         assert!(c.is_at_least_medium_width());
     }
