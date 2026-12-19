@@ -1356,6 +1356,8 @@ pub struct TextFieldState {
     pub scroll_offset: f32,                // px (x) - current animated display value
     pub scroll_offset_y: f32,              // px (y) for multiline - current animated display value
     pub drag_anchor: Option<usize>,        // byte index where drag began
+    /// Set for password fields: selections never reach the system clipboard.
+    pub secure: bool,
 
     // Double/triple-tap tracking
     pub(crate) last_tap_time: Option<Instant>,
@@ -1439,6 +1441,7 @@ impl Clone for TextFieldState {
             scroll_offset: self.scroll_offset,
             scroll_offset_y: self.scroll_offset_y,
             drag_anchor: self.drag_anchor,
+            secure: self.secure,
             last_tap_time: self.last_tap_time,
             last_tap_pos: self.last_tap_pos,
             tap_count: self.tap_count,
@@ -1470,6 +1473,7 @@ impl TextFieldState {
             scroll_offset: 0.0,
             scroll_offset_y: 0.0,
             drag_anchor: None,
+            secure: false,
             last_tap_time: None,
             last_tap_pos: None,
             tap_count: 0,
@@ -1990,7 +1994,7 @@ impl TextFieldState {
             self.selection.start.min(self.selection.end),
             self.selection.start.max(self.selection.end),
         );
-        if start < end {
+        if !self.secure && start < end {
             repose_core::clipboard::set_primary_selection(&self.text[start..end]);
         }
     }
@@ -2000,7 +2004,7 @@ impl TextFieldState {
             self.selection.start.min(self.selection.end),
             self.selection.start.max(self.selection.end),
         );
-        if start < end {
+        if !self.secure && start < end {
             repose_core::clipboard::set_primary_selection(&self.text[start..end]);
         }
     }
@@ -2048,7 +2052,7 @@ impl TextFieldState {
             self.drag_anchor = None;
             self.preferred_x_px = None;
             self.reset_caret_blink();
-            if e > s {
+            if !self.secure && e > s {
                 repose_core::clipboard::set_primary_selection(&self.text[s..e]);
             }
             return;
@@ -2061,7 +2065,7 @@ impl TextFieldState {
             self.drag_anchor = Some(s);
             self.preferred_x_px = None;
             self.reset_caret_blink();
-            if e > s {
+            if !self.secure && e > s {
                 repose_core::clipboard::set_primary_selection(&self.text[s..e]);
             }
             return;
@@ -2360,6 +2364,8 @@ impl TextFieldState {
 /// ```
 #[derive(Clone)]
 pub struct TextFieldConfig {
+    /// Password field: suppress clipboard side effects (-> `TextFieldSecurity`).
+    pub secure: bool,
     /// When false, the text field is not editable, not focusable, and input is not selectable (-> `enabled`).
     pub enabled: bool,
     /// When true, the text field can be focused and text can be selected/copied, but not modified (-> `readOnly`).
@@ -2408,6 +2414,7 @@ impl Default for TextFieldConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            secure: false,
             read_only: false,
             input_transformation: None,
             text_style: Default::default(),
@@ -2455,6 +2462,7 @@ pub fn BasicTextField(
     hint: impl Into<String>,
     config: TextFieldConfig,
 ) -> repose_core::View {
+    state.borrow_mut().secure = config.secure;
     let (single_line, max_lines, min_lines) = match config.line_limits {
         repose_core::TextFieldLineLimits::SingleLine => (true, 1, 1),
         repose_core::TextFieldLineLimits::MultiLine {
@@ -2607,6 +2615,7 @@ pub fn BasicSecureTextField(
 ) -> repose_core::View {
     let mask = config.text_obfuscation_character;
     let secure_config = TextFieldConfig {
+        secure: true,
         line_limits: repose_core::TextFieldLineLimits::SingleLine,
         keyboard_options: repose_core::KeyboardOptions::SECURE_TEXT_FIELD,
         visual_transformation: match config.text_obfuscation_mode {
