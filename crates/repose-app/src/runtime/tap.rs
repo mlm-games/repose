@@ -64,14 +64,19 @@ impl TapState {
             .iter()
             .position(|tap| tap.id == hit.id && tap.touch == touch.is_some())
         {
-            let first = self.pending.remove(index);
-            let elapsed = now.duration_since(first.at);
+            let elapsed = now.duration_since(self.pending[index].at);
             double = hit.on_double_click.is_some()
                 && elapsed.as_millis() >= DOUBLE_TAP_MIN_MS
                 && elapsed < DOUBLE_WINDOW;
-            if !double && let Some(click) = first.click {
-                click();
+            if !double {
+                // Not a double-tap candidate: settle the first tap now.
+                let first = self.pending.remove(index);
+                if let Some(click) = first.click {
+                    click();
+                }
             }
+            // A candidate stays pending until the second press resolves, so a
+            // cancelled second press still lets it click at its deadline.
         }
         self.active.insert(
             touch,
@@ -127,7 +132,12 @@ impl TapState {
         self.active
             .values()
             .filter_map(|press| press.long_at)
-            .chain(self.pending.iter().map(|tap| tap.at + DOUBLE_WINDOW))
+            .chain(
+                self.pending
+                    .iter()
+                    .filter(|tap| !self.active.values().any(|press| press.id == tap.id))
+                    .map(|tap| tap.at + DOUBLE_WINDOW),
+            )
             .min()
     }
 }
@@ -182,6 +192,14 @@ impl ReposeRuntime {
                     result.consumed = true;
                     return;
                 }
+                if let Some(index) = self
+                    .taps
+                    .pending
+                    .iter()
+                    .position(|tap| tap.id == hit.id && tap.touch == touch.is_some())
+                {
+                    self.taps.pending.remove(index);
+                }
                 double();
             } else if let Some(click) = &hit.on_click {
                 click();
@@ -217,15 +235,18 @@ impl ReposeRuntime {
                 request_frame();
             }
         }
-        let due = self
-            .taps
-            .pending
-            .partition_point(|tap| tap.at + DOUBLE_WINDOW <= now);
-        for tap in self.taps.pending.drain(..due) {
-            if let Some(click) = tap.click {
-                click();
-                request_frame();
+        let mut waiting = Vec::new();
+        for tap in std::mem::take(&mut self.taps.pending) {
+            let second_press = self.taps.active.values().any(|press| press.id == tap.id);
+            if tap.at + DOUBLE_WINDOW <= now && !second_press {
+                if let Some(click) = tap.click {
+                    click();
+                    request_frame();
+                }
+            } else {
+                waiting.push(tap);
             }
         }
+        self.taps.pending = waiting;
     }
 }
