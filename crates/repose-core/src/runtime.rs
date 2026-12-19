@@ -1802,7 +1802,9 @@ impl Scheduler {
         // The counter is reset once per frame (in `gc_scope_state`), never on
         // entry: two instances of one scope in the same frame must not reuse
         // local ids.
-        self.scope_local_counters.entry(key.to_string()).or_insert(0);
+        self.scope_local_counters
+            .entry(key.to_string())
+            .or_insert(0);
         self.current_scope.push(key.to_string());
         self.get_or_create_scope_id(key);
     }
