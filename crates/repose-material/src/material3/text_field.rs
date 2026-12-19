@@ -974,7 +974,8 @@ fn outlined_field_decoration(
     text_input: View,
 ) -> View {
     let th = theme();
-    let has_label = label_str.is_some();
+    let label_view = config.label_view.clone();
+    let has_label = label_str.is_some() || label_view.is_some();
     let radius = config.shape_radius.unwrap_or(th.shapes.extra_small);
 
     let target_border_w = if config.enabled && is_focused {
