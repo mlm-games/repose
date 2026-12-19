@@ -1221,6 +1221,7 @@ fn time_input_field(
                     visual_transformation: None,
                     input_transformation: None,
                     output_transformation: None,
+                    selection: None,
                     keyboard_type: KeyboardType::Number,
                     capitalization: KeyboardCapitalization::None,
                     ime_action: match field {
