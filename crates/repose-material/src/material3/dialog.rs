@@ -23,6 +23,7 @@ pub struct DialogState {
     scrim_color: RefCell<Option<Color>>,
     opener_focus: Rc<RefCell<Option<FocusRequester>>>,
     focus_disposer: RefCell<Option<Dispose>>,
+    secure_policy: std::cell::Cell<SecureFlagPolicy>,
 }
 
 impl Default for DialogState {
@@ -47,7 +48,14 @@ impl DialogState {
             scrim_color: RefCell::new(None),
             opener_focus: Rc::new(RefCell::new(None)),
             focus_disposer: RefCell::new(None),
+            secure_policy: std::cell::Cell::new(SecureFlagPolicy::Inherit),
         }
+    }
+
+    /// Secure-flag policy of the visible dialog, for the platform window
+    /// (Compose `DialogProperties.securePolicy`).
+    pub fn secure_policy(&self) -> SecureFlagPolicy {
+        self.secure_policy.get()
     }
 
     pub fn key(&self, suffix: &str) -> String {
@@ -89,6 +97,19 @@ impl DialogState {
     }
 }
 
+/// Whether the dialog's window forbids screenshots
+/// (Compose `SecureFlagPolicy`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SecureFlagPolicy {
+    /// Keep whatever the window already has.
+    #[default]
+    Inherit,
+    /// Forbid screenshots while the dialog is shown.
+    SecureOn,
+    /// Allow screenshots while the dialog is shown.
+    SecureOff,
+}
+
 /// Configuration for dialog dismiss behavior.
 /// Mirrors Compose's `DialogProperties`.
 #[derive(Clone)]
@@ -110,6 +131,8 @@ pub struct DialogProperties {
     /// Compose `decorFitsSystemWindows`: when false, the dialog content is
     /// laid out edge to edge regardless of `use_platform_insets`.
     pub decor_fits_system_windows: bool,
+    /// Whether the dialog's window forbids screenshots.
+    pub secure_policy: SecureFlagPolicy,
     /// Override the maximum dialog width. Default: `None` (use `DialogDefaults::MAX_WIDTH`).
     pub max_width: Option<Dp>,
 }
@@ -123,6 +146,7 @@ impl Default for DialogProperties {
             use_platform_default_width: true,
             use_platform_insets: true,
             decor_fits_system_windows: true,
+            secure_policy: SecureFlagPolicy::Inherit,
             max_width: None,
         }
     }
@@ -327,6 +351,7 @@ fn prepare_dialog(
         props_snapshot.use_platform_default_width.hash(&mut hash);
         props_snapshot.use_platform_insets.hash(&mut hash);
         props_snapshot.decor_fits_system_windows.hash(&mut hash);
+        props_snapshot.secure_policy.hash(&mut hash);
         insets.left.to_bits().hash(&mut hash);
         insets.right.to_bits().hash(&mut hash);
         insets.top.to_bits().hash(&mut hash);
@@ -524,6 +549,7 @@ fn dialog_impl(
 
     // Store properties so the overlay closure reads fresh values each frame
     let props = remember_state_with_key(state.key("p"), || properties.clone());
+    state.secure_policy.set(properties.secure_policy);
     *props.borrow_mut() = properties;
 
     let current_modifier = remember_state_with_key(state.key("m"), Modifier::new);
