@@ -399,10 +399,10 @@ impl FocusRequester {
         self.try_request_focus()
     }
 
-    /// Free/clear focus from the associated widget on the next frame.
-    /// If the associated widget currently has focus, focus is cleared entirely.
-    /// Corresponds to Compose's `freeFocus()`. Releases this target's capture
-    /// lock when held.
+    /// Releases this target's capture lock (Compose `freeFocus()`).
+    ///
+    /// Focus itself stays where it is; the focus owner clears it when the
+    /// focused node leaves the tree.
     pub fn free_focus(&self) {
         if let Some(id) = *self.target.borrow() {
             FOCUS_CAPTURED.with(|c| {
@@ -411,7 +411,6 @@ impl FocusRequester {
                 }
             });
         }
-        FOCUS_REQUESTS.with(|r| r.borrow_mut().push_back(CLEAR_FOCUS_MARKER));
     }
 
     /// Capture focus for the associated widget: focus moves to the target and

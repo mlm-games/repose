@@ -1072,6 +1072,6 @@ mod keyed_slot_liveness {
         req.free_focus();
         assert_eq!(focus_capture(), None);
         assert!(other.try_request_focus());
-        assert_eq!(drain_focus_requests(), vec![CLEAR_FOCUS_MARKER, 9]);
+        assert_eq!(drain_focus_requests(), vec![9]);
     }
 }
