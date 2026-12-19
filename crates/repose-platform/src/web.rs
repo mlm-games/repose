@@ -46,6 +46,8 @@ impl repose_text::unresolved::UnresolvedListener for FontWakeListener {
 thread_local! {
     static WAKE_LOCK_SENTINEL: RefCell<Option<JsValue>> = const { RefCell::new(None) };
     static WAKE_LOCK_WANTED: Cell<bool> = const { Cell::new(false) };
+    /// A wake-lock request is in flight; a second one would leak the first.
+    static WAKE_LOCK_REQUESTED: Cell<bool> = const { Cell::new(false) };
     static PREFETCH_QUEUE: RefCell<std::collections::VecDeque<Box<dyn FnOnce()>>> =
         const { RefCell::new(std::collections::VecDeque::new()) };
     static PREFETCH_SCHEDULED: Cell<bool> = const { Cell::new(false) };
@@ -62,37 +64,54 @@ pub fn set_keep_screen_on(on: bool) {
 }
 
 fn request_wake_lock() {
-    let Some(window) = web_sys::window() else {
+    if WAKE_LOCK_SENTINEL.with(|sentinel| sentinel.borrow().is_some()) {
         return;
+    }
+    if WAKE_LOCK_REQUESTED.with(|requested| requested.replace(true)) {
+        return;
+    }
+    if !request_wake_lock_once() {
+        WAKE_LOCK_REQUESTED.with(|requested| requested.set(false));
+    }
+}
+
+/// Start one wake-lock request; false when none was started.
+fn request_wake_lock_once() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
     };
     if !window.is_secure_context() {
-        return;
+        return false;
     }
     let Ok(wake_lock) = js_sys::Reflect::get(&window.navigator(), &JsValue::from_str("wakeLock"))
     else {
-        return;
+        return false;
     };
     if wake_lock.is_undefined() || wake_lock.is_null() {
-        return;
+        return false;
     }
     let Ok(request) = js_sys::Reflect::get(&wake_lock, &JsValue::from_str("request")) else {
-        return;
+        return false;
     };
     let Ok(promise) = request
         .dyn_into::<js_sys::Function>()
         .map(|f| f.call1(&wake_lock, &JsValue::from_str("screen")))
     else {
-        return;
+        return false;
     };
     let Ok(promise) = promise else {
-        return;
+        return false;
     };
     let Ok(promise) = promise.dyn_into::<js_sys::Promise<JsValue, JsValue>>() else {
-        return;
+        return false;
     };
     spawn_local(async move {
         if let Ok(sentinel) = JsFuture::from(promise).await {
-            if WAKE_LOCK_WANTED.with(|w| w.get()) {
+            WAKE_LOCK_REQUESTED.with(|requested| requested.set(false));
+            let visible = web_sys::window()
+                .and_then(|window| window.document())
+                .is_some_and(|document| !document.hidden());
+            if WAKE_LOCK_WANTED.with(|w| w.get()) && visible {
                 WAKE_LOCK_SENTINEL.with(|s| *s.borrow_mut() = Some(sentinel));
             } else if let Ok(release) =
                 js_sys::Reflect::get(&sentinel, &JsValue::from_str("release"))
@@ -100,8 +119,11 @@ fn request_wake_lock() {
             {
                 let _ = f.call0(&sentinel);
             }
+        } else {
+            WAKE_LOCK_REQUESTED.with(|requested| requested.set(false));
         }
     });
+    true
 }
 
 fn release_wake_lock() {
