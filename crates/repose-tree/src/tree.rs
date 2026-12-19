@@ -69,6 +69,28 @@ impl Default for ViewTree {
     }
 }
 
+fn bring_into_view_changed(
+    old: &Option<repose_core::runtime::BringIntoViewRequester>,
+    new: &Option<repose_core::runtime::BringIntoViewRequester>,
+) -> bool {
+    match (old, new) {
+        (Some(old), Some(new)) => !Rc::ptr_eq(&old.target, &new.target),
+        (None, None) => false,
+        _ => true,
+    }
+}
+
+fn shared_element_changed(
+    old: &Option<repose_core::shared::SharedElementState>,
+    new: &Option<repose_core::shared::SharedElementState>,
+) -> bool {
+    match (old, new) {
+        (Some(old), Some(new)) => !old.same_as(new),
+        (None, None) => false,
+        _ => true,
+    }
+}
+
 fn rc_identity_changed<T: ?Sized>(old: &Option<Rc<T>>, new: &Option<Rc<T>>) -> bool {
     match (old, new) {
         (Some(old), Some(new)) => !Rc::ptr_eq(old, new),
@@ -283,13 +305,15 @@ fn modifier_identity_change(old: &Modifier, new: &Modifier) -> IdentityChange {
         indication,
         drag_preview,
         on_focus_changed,
+        on_focused_bounds_changed,
     );
     layout_changed!(layout);
     if arc_identity_changed(&old.paint_callback, &new.paint_callback) {
         change.paint = true;
     }
     if focus_requester_changed(&old.focus_requester, &new.focus_requester)
-        || old.bring_into_view.is_some() != new.bring_into_view.is_some()
+        || bring_into_view_changed(&old.bring_into_view, &new.bring_into_view)
+        || shared_element_changed(&old.shared_element, &new.shared_element)
         || interaction_source_changed(&old.interaction_source, &new.interaction_source)
         || text_selection_changed(&old.text_selection, &new.text_selection)
     {

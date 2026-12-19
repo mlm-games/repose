@@ -108,6 +108,13 @@ pub struct SharedElementState {
     inner: Rc<SharedElementInner>,
 }
 
+impl SharedElementState {
+    /// Whether both handles name the same shared element.
+    pub fn same_as(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+
 struct SharedElementInner {
     id: u64,
     spec: AnimationSpec,
