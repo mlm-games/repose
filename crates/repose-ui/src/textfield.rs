@@ -2881,6 +2881,12 @@ pub(crate) fn aligned_text_content_rect(
     rect
 }
 
+/// Replace line breaks with spaces, keeping byte offsets stable. Compose
+/// installs a single-line codepoint transformation that does the same.
+fn single_line_text(text: &str) -> String {
+    text.replace(['\n', '\r'], " ")
+}
+
 pub(crate) fn paint_text_field(
     scene: &mut Scene,
     rect: repose_core::Rect,
@@ -2957,6 +2963,7 @@ pub(crate) fn paint_text_field(
             } else {
                 st.text.clone()
             };
+            let measure_for = single_line_text(&measure_for);
             let has_vt = text_input.visual_transformation.is_some();
             let m = measure_text(&measure_for, font_val, metrics.measure_config());
             let align_x = align_offset_for(m.content_width(), rect.w);
@@ -3076,7 +3083,12 @@ pub(crate) fn paint_text_field(
             let render_txt = if display_src.is_empty() {
                 hint_line(text_input, &metrics, font_val, rect.w)
             } else {
-                rendered_by_vt(display_src)
+                let rendered = rendered_by_vt(display_src);
+                if text_input.multiline {
+                    rendered
+                } else {
+                    single_line_text(&rendered)
+                }
             };
             scene.nodes.push(SceneNode::Text {
                 rect: repose_core::Rect {
