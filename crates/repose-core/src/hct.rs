@@ -341,6 +341,55 @@ pub fn sanitize_radians(angle: f64) -> f64 {
     (angle + PI * 8.0) % (PI * 2.0)
 }
 
+/// Solve for the sRGB color with the given CAM16 hue/chroma at a target tone.
+///
+/// HCT lightness (`J`) is bisected until the resulting Y matches the tone's
+/// luminance; channels outside the gamut are clamped.
+pub fn solve_rgb(hue: f64, chroma: f64, tone: f64) -> (u8, u8, u8) {
+    let target_y = y_from_lstar(tone.clamp(0.0, 100.0));
+    let mut low = 0.0f64;
+    let mut high = 100.0f64;
+    let mut rgb = (0, 0, 0);
+    for _ in 0..32 {
+        let j = 0.5 * (low + high);
+        let (x, y, z) = Cam16::xyz_from_jch(hue, chroma, j);
+        let (r, g, b) = linear_rgb_from_xyz(x, y, z);
+        rgb = (delinearized(r), delinearized(g), delinearized(b));
+        if y > target_y {
+            high = j;
+        } else {
+            low = j;
+        }
+    }
+    rgb
+}
+
+/// One hue/chroma family of colors at every tone
+/// (Compose `TonalPalette`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TonalPalette {
+    pub hue: f64,
+    pub chroma: f64,
+}
+
+impl TonalPalette {
+    pub fn new(hue: f64, chroma: f64) -> Self {
+        Self { hue, chroma }
+    }
+
+    /// Palette of a color: its CAM16 hue and chroma.
+    pub fn of_color(red: u8, green: u8, blue: u8) -> Self {
+        let cam = Cam16::from_rgb(red, green, blue);
+        Self::new(cam.hue, cam.chroma)
+    }
+
+    /// The color at the given tone (0 black .. 100 white).
+    pub fn tone(&self, tone: f64) -> crate::Color {
+        let (r, g, b) = solve_rgb(self.hue, self.chroma, tone);
+        crate::Color::from_rgba(r, g, b, 255)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,6 +492,35 @@ mod tests {
         assert!(is_bounded(0.0) && is_bounded(100.0));
         assert!(!is_bounded(-0.1) && !is_bounded(100.1));
         assert!((sanitize_radians(-PI / 2.0) - 1.5 * PI).abs() < 1e-9);
+    }
+
+    #[test]
+    fn solved_colors_hit_the_requested_tone() {
+        for tone in [10.0, 30.0, 50.0, 70.0, 90.0] {
+            let (r, g, b) = solve_rgb(27.4, 60.0, tone);
+            let actual = tone_of_rgb(r, g, b);
+            assert!(
+                (actual - tone).abs() < 1.5,
+                "tone {tone} solved to {actual} ({r}, {g}, {b})"
+            );
+        }
+    }
+
+    #[test]
+    fn palette_is_monotonic_and_anchored() {
+        let palette = TonalPalette::of_color(200, 40, 40);
+        let black = palette.tone(0.0);
+        let white = palette.tone(100.0);
+        assert!(black.0 < 20 && black.1 < 20 && black.2 < 20, "{black:?}");
+        assert!(white.0 > 235 && white.1 > 235 && white.2 > 235, "{white:?}");
+        let mut last = -1.0;
+        for tone in [10.0, 30.0, 50.0, 70.0, 90.0] {
+            let c = palette.tone(tone);
+            let luminance =
+                xyz_from_linear_rgb(linearized(c.0), linearized(c.1), linearized(c.2)).1;
+            assert!(luminance > last, "tone {tone} is not brighter");
+            last = luminance;
+        }
     }
 
     #[test]
