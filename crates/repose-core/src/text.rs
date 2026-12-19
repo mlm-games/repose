@@ -1207,23 +1207,15 @@ pub trait OutputTransformation: Debug + 'static {
 
 /// Internal 1-to-1 codepoint transformation for password obfuscation.
 /// Corresponds to Compose's `CodepointTransformation`.
+#[derive(Clone)]
 pub struct CodepointTransformation {
-    pub transform: Box<dyn Fn(usize, char) -> char>,
-}
-
-impl Clone for CodepointTransformation {
-    fn clone(&self) -> Self {
-        // Cannot clone Box<dyn Fn>; this is for internal use only.
-        // In practice, CodepointTransformation is passed as an Option and
-        // constructed fresh each time. If clone is needed, wrap the Fn in Rc.
-        panic!("CodepointTransformation::clone() is not supported -> use Rc instead");
-    }
+    pub transform: std::rc::Rc<dyn Fn(usize, char) -> char>,
 }
 
 impl CodepointTransformation {
     pub fn new(transform: impl Fn(usize, char) -> char + 'static) -> Self {
         CodepointTransformation {
-            transform: Box::new(transform),
+            transform: std::rc::Rc::new(transform),
         }
     }
 
