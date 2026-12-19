@@ -832,6 +832,10 @@ impl LazyScrollCore {
             let before = self.axis.offset.get();
             let target = (before + pending * dt).clamp(0.0, max);
             let moved = target - before;
+            // Same rule as the animation and physics fling paths: a fling
+            // moves the viewport on purpose, so the layout anchor must not
+            // snap it back next frame.
+            self.clear_anchor();
             self.axis.offset.set(target);
             request_frame();
             if moved.abs() < 0.01 && (before <= 0.0 || before >= max) {
