@@ -433,6 +433,10 @@ impl ReposeRuntime {
             return;
         }
         let Some(frame) = self.frame_cache.clone() else {
+            // Nothing painted yet: keep the requests for the next frame.
+            for id in queued {
+                repose_core::runtime::queue_bring_into_view(id);
+            }
             return;
         };
         for id in queued {
