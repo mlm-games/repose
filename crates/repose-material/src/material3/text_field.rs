@@ -457,6 +457,17 @@ fn text_field_line_limits(
 
 /// Configuration for an `OutlinedTextField`.
 #[derive(Clone)]
+/// Where the floating label sits relative to the field
+/// (Compose `InputFieldLabelPosition`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LabelPosition {
+    /// On the container edge, animating in and out.
+    #[default]
+    Attached,
+    /// Always floated above the input.
+    AlwaysMinimized,
+}
+
 pub struct OutlinedTextFieldConfig {
     /// Floating label shown above the input when the field has text or is focused.
     /// When set, this acts as the visual placeholder (the TextField's own placeholder
@@ -522,6 +533,8 @@ pub struct OutlinedTextFieldConfig {
     /// Arbitrary placeholder content, drawn over the input while it is empty
     /// (Compose's `placeholder` slot).
     pub placeholder_view: Option<View>,
+    /// Resting position of the label (Compose `labelPosition`).
+    pub label_position: LabelPosition,
     /// Colors for all text field UI elements.
     pub colors: Option<TextFieldColors>,
     /// Optional external focus tracker. When `None`, an internal focus tracker
@@ -567,6 +580,7 @@ impl Default for OutlinedTextFieldConfig {
             prefix_view: None,
             suffix_view: None,
             placeholder_view: None,
+            label_position: LabelPosition::Attached,
             colors: None,
             focus_tracker: None,
             center_placeholder_when_empty: false,
@@ -856,11 +870,15 @@ pub fn OutlinedTextFieldState(
     let is_focused = focus_tracker.get();
     let has_content = !state.borrow().text.is_empty();
     let should_float = has_content || is_focused;
-    let float_t = animate_f32(
-        anim_key.clone(),
-        if should_float { 1.0 } else { 0.0 },
-        theme().motion.fast_spatial,
-    );
+    let float_t = if config.label_position == LabelPosition::AlwaysMinimized {
+        1.0
+    } else {
+        animate_f32(
+            anim_key.clone(),
+            if should_float { 1.0 } else { 0.0 },
+            theme().motion.fast_spatial,
+        )
+    };
 
     let tf_placeholder = config.placeholder.clone().unwrap_or_default();
 
@@ -1360,6 +1378,8 @@ pub struct TextFieldConfig {
     /// Arbitrary placeholder content, drawn over the input while it is empty
     /// (Compose's `placeholder` slot).
     pub placeholder_view: Option<View>,
+    /// Resting position of the label (Compose `labelPosition`).
+    pub label_position: LabelPosition,
     pub colors: Option<TextFieldColors>,
     pub center_placeholder_when_empty: bool,
 }
@@ -1395,6 +1415,7 @@ impl Default for TextFieldConfig {
             prefix_view: None,
             suffix_view: None,
             placeholder_view: None,
+            label_position: LabelPosition::Attached,
             colors: None,
             center_placeholder_when_empty: false,
         }
