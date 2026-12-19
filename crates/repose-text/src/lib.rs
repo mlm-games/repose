@@ -357,6 +357,10 @@ pub struct CacheKey {
     pub glyph_id: u32,
     pub font_size_bits: u32,
     pub variation: Option<Arc<str>>,
+    /// The shaper asked for a faux bold.
+    pub embolden: bool,
+    /// Faux-italic shear requested by the shaper, as `f32` bits (0 when none).
+    pub skew_bits: u32,
 }
 
 /// Canonicalize font-variation settings into an axis-sorted, deduplicated
@@ -404,7 +408,7 @@ type VariationKey = (u64, u32, u32, Option<Arc<str>>);
 
 /// Identity of one outline instance. Outlines are extracted in em-space, so
 /// unlike [`VariationKey`] they carry no size.
-type OutlineKey = (u64, u32, Option<Arc<str>>);
+type OutlineKey = (u64, u32, Option<Arc<str>>, bool, u32);
 
 /// Decode a [`canonical_variation`] key back into `(tag, user value)` pairs
 /// for the shaping and font APIs.
@@ -1508,8 +1512,9 @@ fn collect_shaped_layout(
             let fid = eng.ensure_font(font_data);
             // The shaper may synthesize weight or slant, so the rasterizer has
             // to see the same variation settings or bold/italic draw regular.
+            let synthesis = run.synthesis();
             let run_variation = {
-                let extra: Vec<_> = run.synthesis().variation_settings().collect();
+                let extra: Vec<_> = synthesis.variation_settings().collect();
                 if extra.is_empty() {
                     variation.clone()
                 } else {
@@ -1531,6 +1536,8 @@ fn collect_shaped_layout(
                 glyph_id: 0,
                 font_size_bits: raster_px.to_bits(),
                 variation: run_variation,
+                embolden: synthesis.embolden(),
+                skew_bits: synthesis.skew().unwrap_or(0.0).to_bits(),
             };
             log::debug!(
                 "[shape] run: fid={} font_data_len={}",
@@ -2266,6 +2273,8 @@ pub fn rasterize(key: GlyphKey, px: f32) -> Option<GlyphBitmap> {
         glyph_id: gid,
         font_size_bits: px.to_bits(),
         variation: None,
+        embolden: false,
+        skew_bits: 0,
     };
     rasterize_locked(&mut eng, key, &cache_key, px)
 }
@@ -2307,6 +2316,8 @@ pub fn lookup_cache_key(key: GlyphKey, px: f32) -> Option<CacheKey> {
         glyph_id: gid,
         font_size_bits: px.to_bits(),
         variation: None,
+        embolden: false,
+        skew_bits: 0,
     })
 }
 
@@ -2315,6 +2326,8 @@ fn extract_outlines_for(
     face_index: u32,
     glyph_id: u32,
     variation: Option<&str>,
+    embolden: bool,
+    skew_bits: u32,
 ) -> Option<Box<[Command]>> {
     let font = skrifa::FontRef::from_index(data_bytes, face_index).ok()?;
     let mut pen = OutlinePenCollector(Vec::new());
@@ -2336,7 +2349,45 @@ fn extract_outlines_for(
             )
             .ok()?;
     }
-    Some(pen.0.into_boxed_slice())
+    let skew = f32::from_bits(skew_bits);
+    if !embolden && skew == 0.0 {
+        return Some(pen.0.into_boxed_slice());
+    }
+    // Faux italic is a shear in em space (y up), faux bold a doubled strike.
+    let shear = skew.to_radians().tan();
+    let bold_dx = if embolden { 0.02 } else { 0.0 };
+    let map = |x: f32, y: f32| (x + shear * y, y);
+    let map_bold = |x: f32, y: f32| (x + shear * y + bold_dx, y);
+    let transform = |command: &Command, bold: bool| -> Command {
+        let f = |x: f32, y: f32| if bold { map_bold(x, y) } else { map(x, y) };
+        match *command {
+            Command::MoveTo(x, y) => {
+                let (x, y) = f(x, y);
+                Command::MoveTo(x, y)
+            }
+            Command::LineTo(x, y) => {
+                let (x, y) = f(x, y);
+                Command::LineTo(x, y)
+            }
+            Command::QuadTo(x1, y1, x2, y2) => {
+                let (x1, y1) = f(x1, y1);
+                let (x2, y2) = f(x2, y2);
+                Command::QuadTo(x1, y1, x2, y2)
+            }
+            Command::CurveTo(x1, y1, x2, y2, x3, y3) => {
+                let (x1, y1) = f(x1, y1);
+                let (x2, y2) = f(x2, y2);
+                let (x3, y3) = f(x3, y3);
+                Command::CurveTo(x1, y1, x2, y2, x3, y3)
+            }
+            Command::Close => Command::Close,
+        }
+    };
+    let mut out: Vec<Command> = pen.0.iter().map(|c| transform(c, false)).collect();
+    if embolden {
+        out.extend(pen.0.iter().map(|c| transform(c, true)));
+    }
+    Some(out.into_boxed_slice())
 }
 
 pub fn extract_outline_commands_shared(cache_key: &CacheKey) -> Option<Arc<[Command]>> {
@@ -2344,6 +2395,8 @@ pub fn extract_outline_commands_shared(cache_key: &CacheKey) -> Option<Arc<[Comm
         cache_key.font_id,
         cache_key.glyph_id,
         cache_key.variation.clone(),
+        cache_key.embolden,
+        cache_key.skew_bits,
     );
     if let Some(cached) = engine()
         .lock()
@@ -2367,6 +2420,8 @@ pub fn extract_outline_commands_shared(cache_key: &CacheKey) -> Option<Arc<[Comm
         face_index,
         cache_key.glyph_id,
         cache_key.variation.as_deref(),
+        cache_key.embolden,
+        cache_key.skew_bits,
     )?;
     let commands: Arc<[Command]> = Arc::from(commands);
     engine()
@@ -2399,6 +2454,8 @@ pub fn lookup_and_extract_outline(key: GlyphKey, px: f32) -> Option<(CacheKey, B
         glyph_id: gid,
         font_size_bits: px.to_bits(),
         variation: None,
+        embolden: false,
+        skew_bits: 0,
     };
     let commands = extract_outline_commands_shared(&ck)?;
     Some((ck, commands.as_ref().to_vec().into_boxed_slice()))
