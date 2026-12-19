@@ -109,6 +109,11 @@ pub struct SharedElementState {
 }
 
 impl SharedElementState {
+    /// Stable identity of this handle, for change detection.
+    pub fn identity(&self) -> usize {
+        Rc::as_ptr(&self.inner) as *const () as usize
+    }
+
     /// Whether both handles name the same shared element.
     pub fn same_as(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.inner, &other.inner)

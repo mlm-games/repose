@@ -620,11 +620,17 @@ fn facet_hash_modifier(modifier: &Modifier, hashers: &mut FacetHashers) {
         modifier.on_drop.is_some().hash(h);
         modifier.on_action.is_some().hash(h);
         modifier.focus_requester.is_some().hash(h);
-        modifier.bring_into_view.is_some().hash(h);
-        modifier.on_focused_bounds_changed.is_some().hash(h);
+        match &modifier.bring_into_view {
+            Some(requester) => hash_rc_ptr_identity(&requester.target, h),
+            None => 0usize.hash(h),
+        }
+        hash_rc_identity(&modifier.on_focused_bounds_changed, h);
         modifier.on_focus_changed.is_some().hash(h);
         modifier.interaction_source.is_some().hash(h);
-        modifier.shared_element.is_some().hash(h);
+        match &modifier.shared_element {
+            Some(element) => element.identity().hash(h),
+            None => 0usize.hash(h),
+        }
         modifier.nodes.len().hash(h);
     });
     hashers.hash(FACET_LAYOUT, |h| {
@@ -1158,7 +1164,10 @@ fn hash_f32(v: f32, hasher: &mut impl Hasher) {
 }
 
 fn hash_rc_identity<T: ?Sized>(value: &Option<std::rc::Rc<T>>, hasher: &mut impl Hasher) {
-    value.is_some().hash(hasher);
+    match value {
+        Some(value) => hash_rc_ptr_identity(value, hasher),
+        None => 0usize.hash(hasher),
+    }
 }
 
 fn hash_rc_ptr_identity<T: ?Sized>(value: &std::rc::Rc<T>, hasher: &mut impl Hasher) {
