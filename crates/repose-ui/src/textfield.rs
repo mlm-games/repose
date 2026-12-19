@@ -193,6 +193,12 @@ pub fn ensure_caret_visible_with_metrics(
         (state.text.clone(), caret)
     };
     let wrap_width = state.inner_width.max(1.0);
+    // A single-line field shapes newlines as spaces, like the paint path.
+    let display = if multiline {
+        display
+    } else {
+        single_line_text(&display)
+    };
     if multiline {
         let (cx, cy, _) =
             caret_xy_for_byte_with_metrics(&display, wrap_width, display_caret, metrics);
