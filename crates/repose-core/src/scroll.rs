@@ -970,7 +970,16 @@ impl ScrollState {
             .on_post_fling(
                 move |_consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
                     if available.x.abs() > 0.0 || available.y.abs() > 0.0 {
-                        fling_target.fling(available);
+                        // Reversed containers fling the other way too.
+                        let sign = if fling_target.reversed.get() {
+                            -1.0
+                        } else {
+                            1.0
+                        };
+                        fling_target.fling(Vec2 {
+                            x: available.x * sign,
+                            y: available.y * sign,
+                        });
                     }
                     available
                 },
@@ -1339,7 +1348,16 @@ impl HorizontalScrollState {
             .on_post_fling(
                 move |_consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
                     if available.x.abs() > 0.0 || available.y.abs() > 0.0 {
-                        fling_target.fling(available);
+                        // Reversed containers fling the other way too.
+                        let sign = if fling_target.reversed.get() {
+                            -1.0
+                        } else {
+                            1.0
+                        };
+                        fling_target.fling(Vec2 {
+                            x: available.x * sign,
+                            y: available.y * sign,
+                        });
                     }
                     available
                 },
