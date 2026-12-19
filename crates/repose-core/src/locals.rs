@@ -2198,6 +2198,11 @@ pub(crate) fn local_fingerprint(id: usize) -> u64 {
         id if id == LocalId::AccessibilityTimeout.index() => get_local::<AccessibilityTimeout>()
             .and_then(|v| v.0)
             .unwrap_or(0),
+        id if id == LocalId::MinimumInteractiveComponentSize.index() => {
+            let v = get_local::<MinimumInteractiveComponentSize>()
+                .unwrap_or_else(|| defaults().read().minimum_interactive_component_size);
+            fingerprint_f32(v.0.width.0) ^ fingerprint_f32(v.0.height.0)
+        }
         id if id == LocalId::TonalElevationEnabled.index() => fingerprint_f32(
             if get_local::<TonalElevationEnabled>()
                 .map(|v| v.0)
