@@ -639,9 +639,13 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         .map(Rc::new)
         .unwrap_or_else(|| remember(MutableInteractionSource::new));
 
-    // Compose keys the handle geometry off `thumbContent != null`, not off
-    // what the content measures.
-    let has_content = config.thumb_content.is_some();
+    // Compose grows the handle only when the thumb content actually measures
+    // (Switch.kt: `maxIntrinsicHeight != 0 && maxIntrinsicWidth != 0`).
+    let has_content = config.thumb_content.as_ref().is_some_and(|v| {
+        let mut engine = repose_ui::layout::LayoutEngine::new();
+        let (w, h) = engine.intrinsic_size(v, repose_ui::layout::IntrinsicSizeMode::MaxContent);
+        w > 0.5 && h > 0.5
+    });
     // Compose grows the handle while pressed or dragged, and both the size
     // and the offset animate, so a press never snaps the thumb.
     let pressed = config.enabled && sw_source.source().collect_is_pressed();
