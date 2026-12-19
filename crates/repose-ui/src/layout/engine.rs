@@ -87,9 +87,9 @@ impl LayoutEngine {
         if locals_changed {
             self.layout_valid = false;
             self.paint_cache.clear();
-            self.text_cache.clear();
-            self.intrinsic_cache.clear();
-            self.wrap_keys.clear();
+            // The text caches are cleared after their nodes are marked dirty
+            // in Taffy (see the size/locals block below); clearing them here
+            // would empty that loop.
         }
 
         let density_scale = locals::effective_density_scale();

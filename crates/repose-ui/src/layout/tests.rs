@@ -4437,3 +4437,33 @@ fn a_changed_click_callback_is_not_served_from_the_paint_cache() {
         "the fresh callback runs, not a cached one"
     );
 }
+
+#[test]
+fn a_text_scale_change_remeasures_text() {
+    let mut engine = LayoutEngine::new();
+    let width = |engine: &mut LayoutEngine| {
+        let root = Column(Modifier::new()).child(Text("hello world").size(Sp(16.0)));
+        let (scene, _, _) = engine.layout_frame(
+            &root,
+            (300, 200),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        scene
+            .nodes
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::Text { rect, .. } => Some(rect.w),
+                _ => None,
+            })
+            .expect("text painted")
+    };
+    let base = width(&mut engine);
+    let scaled =
+        repose_core::locals::with_text_scale(repose_core::TextScale(2.0), || width(&mut engine));
+    assert!(
+        (scaled - base * 2.0).abs() < base * 0.1,
+        "text is remeasured after the scale change: {base} -> {scaled}"
+    );
+}
