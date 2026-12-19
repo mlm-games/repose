@@ -399,18 +399,14 @@ impl From<bool> for TriState {
 /// parent checkbox behaves: Indeterminate becomes Checked, and Checked becomes
 /// Unchecked.
 /// Indeterminate shows a dash instead of a checkmark.
+/// M3 Tri-State Checkbox. Like Compose, the caller decides the next state in
+/// `on_click`; the checkbox only reports the activation.
 pub fn TriStateCheckbox(
     state: TriState,
-    on_change: impl Fn(TriState) + 'static,
+    on_click: impl Fn() + 'static,
     config: CheckboxConfig,
 ) -> View {
-    checkbox(
-        state,
-        Some(Rc::new(move || {
-            on_change(TriState::from(state != TriState::Checked))
-        })),
-        config,
-    )
+    checkbox(state, Some(Rc::new(on_click) as Rc<dyn Fn()>), config)
 }
 
 /// Configuration for [`RadioButton`].
