@@ -44,6 +44,8 @@ pub struct CheckboxConfig {
     pub checkmark_stroke: Option<Dp>,
     /// Box outline stroke width; defaults to the M3 value.
     pub outline_stroke: Option<Dp>,
+    /// Fill behind an unchecked box's outline.
+    pub unchecked_box_fill: Option<Color>,
 }
 
 impl Default for CheckboxConfig {
@@ -68,6 +70,7 @@ impl Default for CheckboxConfig {
             styling_fix: false,
             checkmark_stroke: None,
             outline_stroke: None,
+            unchecked_box_fill: None,
         }
     }
 }
@@ -341,6 +344,11 @@ fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxCon
             .outline_stroke
             .unwrap_or(CheckboxDefaults::STROKE_WIDTH);
         box_mod = box_mod.border(stroke, border, CheckboxDefaults::CORNER_RADIUS);
+        if fill.3 == 0
+            && let Some(unchecked_fill) = config.unchecked_box_fill
+        {
+            box_mod = box_mod.background(unchecked_fill);
+        }
         if fill.3 != 0 {
             let inner = sz - stroke * 2.0;
             children.push(Box(Modifier::new()
