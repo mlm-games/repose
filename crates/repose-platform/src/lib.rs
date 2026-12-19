@@ -933,6 +933,9 @@ pub fn run_desktop_app_with_config(
                         }
                         WINDOW_VISIBLE.store(false, Ordering::Relaxed);
                         push_runtime_window_lifecycle(&mut self.rt, false);
+                        // No input can arrive while hidden; drop what is held.
+                        self.clear_input_state();
+                        self.request_redraw();
                     } else {
                         el.exit();
                     }
@@ -1692,7 +1695,17 @@ pub fn run_desktop_app_with_config(
                 if self.frame_pacer.due(now) {
                     self.redraw_deferred = false;
                     rc::request_redraw(&self.window);
-                } else if let Some(deadline) = self.frame_pacer.deadline(now) {
+                } else if let Some(deadline) = self
+                    .frame_pacer
+                    .deadline(now)
+                    .into_iter()
+                    .chain(
+                        self.rt
+                            .next_wakeup_deadline()
+                            .filter(|deadline| *deadline > now),
+                    )
+                    .min()
+                {
                     el.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(deadline));
                 } else {
                     self.redraw_deferred = false;

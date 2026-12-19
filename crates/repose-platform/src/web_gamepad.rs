@@ -92,6 +92,10 @@ impl WebGamepads {
             }
             let id = index as u32;
             live.push(id);
+            // The button/axis indices below assume the standard mapping.
+            if web_sys::Gamepad::mapping(&pad) != web_sys::GamepadMappingType::Standard {
+                continue;
+            }
             let mut state = read_pad(&pad);
             state.browser_id = pad.id();
 
@@ -186,6 +190,16 @@ fn read_pad(pad: &Gamepad) -> PadState {
     for slot in 0..AXIS_COUNT.min(axes.length() as usize) {
         let value = axes.get(slot as u32);
         state.axes[slot] = value.as_f64().unwrap_or(0.0) as f32;
+    }
+    // Sticks get the shared deadzone; triggers are meant to report 0..1 raw.
+    for mapping in AXES {
+        if matches!(
+            mapping.1,
+            GamepadAxis::LeftTrigger | GamepadAxis::RightTrigger
+        ) {
+            continue;
+        }
+        state.axes[mapping.0] = super::gamepad::apply_stick_deadzone(state.axes[mapping.0]);
     }
     state
 }

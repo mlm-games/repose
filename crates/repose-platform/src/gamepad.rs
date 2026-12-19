@@ -35,10 +35,18 @@ pub trait GamepadBackend {
 }
 
 /// Stick deadzone applied by all backends before emitting axis events.
-#[cfg(any(all(feature = "gamepad", not(target_os = "android")), test))]
+#[cfg(any(
+    all(feature = "gamepad", not(target_os = "android")),
+    target_arch = "wasm32",
+    test
+))]
 pub const STICK_DEADZONE: f32 = 0.2;
 
-#[cfg(any(all(feature = "gamepad", not(target_os = "android")), test))]
+#[cfg(any(
+    all(feature = "gamepad", not(target_os = "android")),
+    target_arch = "wasm32",
+    test
+))]
 pub(crate) fn apply_stick_deadzone(v: f32) -> f32 {
     if v.abs() < STICK_DEADZONE {
         0.0
