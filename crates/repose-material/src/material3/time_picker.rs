@@ -1137,6 +1137,47 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_hour_hands_focus_to_the_minute() {
+        use repose_ui_test::UiTest;
+
+        let state = Rc::new(TimePickerState::new(9, 30));
+        let ui = UiTest::new((400, 200), move || {
+            time_input(
+                state.clone(),
+                TimeInputConfig::default(),
+                &TimePickerColors::default(),
+            )
+        });
+        ui.advance_frames(3);
+        let frame = ui.frame();
+        let hour = frame
+            .hit_regions
+            .iter()
+            .filter(|hit| hit.tf_state_key.is_some())
+            .min_by(|a, b| {
+                a.rect
+                    .x
+                    .partial_cmp(&b.rect.x)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .expect("hour field");
+        let change = hour.on_text_change.clone().expect("hour change callback");
+        change("09".into(), 2..2);
+        ui.advance_frames(3);
+        let focused = ui
+            .frame()
+            .semantics_nodes
+            .iter()
+            .find(|node| node.focused)
+            .and_then(|node| node.label.clone());
+        assert_eq!(
+            focused.as_deref(),
+            Some(l10n::get(MaterialString::TimePickerMinuteSelection).as_str()),
+            "a complete hour hands focus to the minute"
+        );
+    }
+
+    #[test]
     fn the_time_input_row_stays_left_to_right_in_rtl() {
         use std::collections::HashMap;
 
@@ -1270,6 +1311,8 @@ fn time_input_field(
     focus_tracker: Rc<Cell<bool>>,
     selected: bool,
     colors: &TimePickerColors,
+    focus_requester: Option<FocusRequester>,
+    advance_to: Option<FocusRequester>,
 ) -> View {
     let th = theme();
     let (bg, fg, border_width, border_color) = if !valid {
@@ -1297,9 +1340,19 @@ fn time_input_field(
     let on_change: Rc<dyn Fn(String)> = {
         let st = state.clone();
         let raw = raw.clone();
+        let advance_to = advance_to.clone();
         Rc::new(move |v: String| {
             let filtered: String = v.chars().filter(|c| c.is_ascii_digit()).take(2).collect();
             raw.set(filtered.clone());
+            // A complete valid hour hands the keyboard to the minute field
+            // (Compose `shouldSwitchFocusToMinute`).
+            if field == TimePickerField::Hour
+                && filtered.len() == 2
+                && parse_hour_input(&filtered).is_some()
+                && let Some(next) = &advance_to
+            {
+                next.request_focus();
+            }
             match field {
                 TimePickerField::Hour => {
                     // The field shows a 12-hour value: an empty field or "0"
@@ -1324,53 +1377,53 @@ fn time_input_field(
         TimePickerField::Hour => l10n::get(MaterialString::TimePickerHourSelection),
         TimePickerField::Minute => l10n::get(MaterialString::TimePickerMinuteSelection),
     };
+    let mut input_modifier = Modifier::new().size(Dp(96.0), Dp(72.0));
+    if let Some(requester) = focus_requester {
+        input_modifier = input_modifier.focus_requester(requester);
+    }
     let input_view = View::new(0, ViewKind::Box)
-        .modifier(
-            Modifier::new()
-                .size(Dp(96.0), Dp(72.0))
-                .text_input(TextInputConfig {
-                    hint: String::new(),
-                    multiline: false,
-                    on_change: Some(Rc::new(
-                        move |text: String, _selection: std::ops::Range<usize>| on_change(text),
-                    )),
-                    on_submit: None,
-                    focus_tracker: Some(focus_tracker),
-                    value: text.clone(),
-                    visual_transformation: None,
-                    input_transformation: None,
-                    output_transformation: None,
-                    selection: None,
-                    keyboard_type: KeyboardType::Number,
-                    capitalization: KeyboardCapitalization::None,
-                    ime_action: match field {
-                        TimePickerField::Hour => ImeAction::Next,
-                        TimePickerField::Minute => ImeAction::Done,
-                    },
-                    auto_correct_enabled: Some(false),
-                    spellcheck_enabled: Some(false),
-                    enabled: true,
-                    read_only: false,
-                    sensitive: false,
-                    max_lines: Some(1),
-                    min_lines: 1,
-                    cursor_color: Some(th.primary),
-                    on_text_layout: None,
-                    text_style: Some(repose_core::TextStyle {
-                        font_size: th.typography.display_medium.font_size,
-                        color: Some(fg),
-                        text_align: TextAlign::Center,
-                        ..Default::default()
-                    }),
-                    keyboard_actions: None,
-                    interaction_source: None,
-                    line_limits: Some(TextFieldLineLimits::SingleLine),
-                    center_hint_when_empty: false,
-                    hint_alpha: 1.0,
-                    center_content_vertically: true,
-                    selection_color: None,
-                }),
-        )
+        .modifier(input_modifier.text_input(TextInputConfig {
+            hint: String::new(),
+            multiline: false,
+            on_change: Some(Rc::new(
+                move |text: String, _selection: std::ops::Range<usize>| on_change(text),
+            )),
+            on_submit: None,
+            focus_tracker: Some(focus_tracker),
+            value: text.clone(),
+            visual_transformation: None,
+            input_transformation: None,
+            output_transformation: None,
+            selection: None,
+            keyboard_type: KeyboardType::Number,
+            capitalization: KeyboardCapitalization::None,
+            ime_action: match field {
+                TimePickerField::Hour => ImeAction::Next,
+                TimePickerField::Minute => ImeAction::Done,
+            },
+            auto_correct_enabled: Some(false),
+            spellcheck_enabled: Some(false),
+            enabled: true,
+            read_only: false,
+            sensitive: false,
+            max_lines: Some(1),
+            min_lines: 1,
+            cursor_color: Some(th.primary),
+            on_text_layout: None,
+            text_style: Some(repose_core::TextStyle {
+                font_size: th.typography.display_medium.font_size,
+                color: Some(fg),
+                text_align: TextAlign::Center,
+                ..Default::default()
+            }),
+            keyboard_actions: None,
+            interaction_source: None,
+            line_limits: Some(TextFieldLineLimits::SingleLine),
+            center_hint_when_empty: false,
+            hint_alpha: 1.0,
+            center_content_vertically: true,
+            selection_color: None,
+        }))
         .semantics(Semantics {
             role: Role::TextField,
             label: Some(label.into()),
@@ -1441,6 +1494,8 @@ fn time_input(
     let minute_raw_text = raw_minute.get().clone();
     let hour_valid = parse_hour_input(&hour_raw_text).is_some();
     let minute_valid = parse_minute_input(&minute_raw_text).is_some();
+    let minute_requester =
+        remember_with_key(state.key("input-minute-requester"), FocusRequester::new);
     let hour_focus = remember_with_key(state.key("input-hour-focus"), || Cell::new(false));
     let minute_focus = remember_with_key(state.key("input-minute-focus"), || Cell::new(false));
     let any_focused = hour_focus.get() || minute_focus.get();
@@ -1468,6 +1523,8 @@ fn time_input(
             hour_focus.clone(),
             hour_selected,
             &colors,
+            None,
+            Some((*minute_requester).clone()),
         ),
     };
     let minute_field = match &config.minute_input {
@@ -1483,6 +1540,8 @@ fn time_input(
             minute_focus.clone(),
             minute_selected,
             &colors,
+            Some((*minute_requester).clone()),
+            None,
         ),
     };
     // Compose pins the time input row to LTR so the hour always leads,
