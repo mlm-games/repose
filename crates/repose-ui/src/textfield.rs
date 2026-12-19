@@ -584,13 +584,22 @@ impl TextFieldBuffer for TransformationBuffer {
     }
 
     fn selection(&self) -> TextRange {
-        TextRange::new(self.selection.start, self.selection.end)
+        // The interface speaks character indices; the field speaks bytes.
+        TextRange::new(
+            char_for_byte(&self.text, self.selection.start),
+            char_for_byte(&self.text, self.selection.end),
+        )
     }
 
     fn set_selection(&mut self, selection: TextRange) {
+        let (start, end) = if selection.start <= selection.end {
+            (selection.start, selection.end)
+        } else {
+            (selection.end, selection.start)
+        };
         self.selection = clamp_range(
             &self.text,
-            selection.start.min(selection.end)..selection.start.max(selection.end),
+            byte_for_char(&self.text, start)..byte_for_char(&self.text, end),
         );
     }
 
@@ -652,6 +661,11 @@ impl TextFieldBuffer for TransformationBuffer {
 
 fn byte_for_char(text: &str, index: usize) -> usize {
     text.char_indices().nth(index).map_or(text.len(), |v| v.0)
+}
+
+fn char_for_byte(text: &str, byte: usize) -> usize {
+    let byte = clamp_to_char_boundary(text, byte.min(text.len()));
+    text[..byte].chars().count()
 }
 
 fn clamp_range(text: &str, range: Range<usize>) -> Range<usize> {
@@ -841,7 +855,9 @@ fn apply_textfield_input_transformation_id(id: Option<u64>, state: &mut TextFiel
     let mut buffer = TransformationBuffer::new(state.text.clone(), state.selection.clone());
     input.transform_input(&mut buffer);
     state.text = buffer.text;
-    state.selection = buffer.selection;
+    let selection = buffer.selection.clone();
+    state.selection = byte_for_char(&state.text, selection.start)
+        ..byte_for_char(&state.text, selection.end);
     if let Some(composition) = composition {
         state.composition = Some(remap_text_range(&before, &state.text, composition));
     }
