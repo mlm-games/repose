@@ -508,6 +508,8 @@ pub struct OutlinedTextFieldConfig {
     pub line_limits: Option<TextFieldLineLimits>,
     /// Wraps the input row (Compose `decorationBox`).
     pub decoration_box: Option<Rc<dyn Fn(View) -> View>>,
+    /// Controlled selection in byte offsets (Compose `TextFieldValue.selection`).
+    pub selection: Option<std::ops::Range<usize>>,
     /// Colors for all text field UI elements.
     pub colors: Option<TextFieldColors>,
     /// Optional external focus tracker. When `None`, an internal focus tracker
@@ -548,6 +550,7 @@ impl Default for OutlinedTextFieldConfig {
             output_transformation: None,
             line_limits: None,
             decoration_box: None,
+            selection: None,
             colors: None,
             focus_tracker: None,
             center_placeholder_when_empty: false,
@@ -620,6 +623,7 @@ pub fn OutlinedTextField(
         hint: tf_placeholder,
         multiline: !config.single_line,
         line_limits: config.line_limits.or(Some(limits)),
+        selection: config.selection.clone(),
         min_lines: limits_min,
         max_lines: Some(limits_max),
         on_change: Some(Rc::new(on_value_change) as _),
@@ -1235,6 +1239,8 @@ pub struct TextFieldConfig {
     pub line_limits: Option<TextFieldLineLimits>,
     /// Wraps the input row (Compose `decorationBox`).
     pub decoration_box: Option<Rc<dyn Fn(View) -> View>>,
+    /// Controlled selection in byte offsets (Compose `TextFieldValue.selection`).
+    pub selection: Option<std::ops::Range<usize>>,
     pub colors: Option<TextFieldColors>,
     pub center_placeholder_when_empty: bool,
 }
@@ -1265,6 +1271,7 @@ impl Default for TextFieldConfig {
             output_transformation: None,
             line_limits: None,
             decoration_box: None,
+            selection: None,
             colors: None,
             center_placeholder_when_empty: false,
         }
@@ -1491,6 +1498,7 @@ pub fn TextField(
         hint: tf_placeholder,
         multiline: !config.single_line,
         line_limits: config.line_limits.or(Some(limits)),
+        selection: config.selection.clone(),
         min_lines: limits_min,
         max_lines: Some(limits_max),
         on_change: Some(Rc::new(on_value_change) as _),
