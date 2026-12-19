@@ -334,14 +334,15 @@ pub(crate) fn push_scrollbar(p: ScrollbarParams<'_>) {
         // a press outside the thumb pages one viewport toward the press
         // immediately, then auto-repeats until release. A press inside the
         // thumb bounds is the thumb's gesture, not the track's.
-        let track_target = Rc::new(RefCell::new(None::<f32>));
+        // (live target position, direction locked at press)
+        let track_target = Rc::new(RefCell::new(None::<(f32, f32)>));
         let page_toward: Rc<dyn Fn()> = {
             let set = s.clone();
             let live_offset = live_offset.clone();
             let thumb_origin = thumb_origin.clone();
             let track_target = track_target.clone();
             Rc::new(move || {
-                let Some(target) = *track_target.borrow() else {
+                let Some((target, locked)) = *track_target.borrow() else {
                     return;
                 };
                 let live = live_offset();
@@ -353,7 +354,9 @@ pub(crate) fn push_scrollbar(p: ScrollbarParams<'_>) {
                 } else {
                     0.0
                 };
-                if dir != 0.0 {
+                // Stop once a page step has carried the thumb past the held
+                // point, like Compose's locked press direction.
+                if dir != 0.0 && dir == locked {
                     // Track space runs opposite to content when mirrored.
                     let content_dir = if mirror { -dir } else { dir };
                     set(live + content_dir * vp_len);
@@ -372,7 +375,8 @@ pub(crate) fn push_scrollbar(p: ScrollbarParams<'_>) {
                 if pos >= start && pos <= start + thumb_len {
                     return;
                 }
-                *track_target.borrow_mut() = Some(pos);
+                let dir = if pos < start { -1.0 } else { 1.0 };
+                *track_target.borrow_mut() = Some((pos, dir));
                 page_toward();
                 crate::scrollbar_repeat::begin_track_repeat(
                     crate::scrollbar_repeat::pointer_key(pe.kind, pe.id),
@@ -385,7 +389,9 @@ pub(crate) fn push_scrollbar(p: ScrollbarParams<'_>) {
             let axis_pos = axis_pos.clone();
             let track_target = track_target.clone();
             Rc::new(move |pe: PointerEvent| {
-                *track_target.borrow_mut() = Some(axis_pos(&pe));
+                if let Some(entry) = track_target.borrow_mut().as_mut() {
+                    entry.0 = axis_pos(&pe);
+                }
             })
         };
         let end_track: Rc<dyn Fn(PointerEvent)> = {
