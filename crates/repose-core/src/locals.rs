@@ -1496,8 +1496,39 @@ pub fn text_selection_colors() -> TextSelectionColors {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RippleConfiguration {
     pub color: Option<Color>,
-    pub ripple_alpha: Option<f32>,
+    pub ripple_alpha: Option<RippleAlpha>,
     pub enabled: bool,
+}
+
+/// Per-state ripple alphas (Compose `RippleAlpha`). Each `None` keeps the
+/// default for that state.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RippleAlpha {
+    pub pressed_alpha: Option<f32>,
+    pub focused_alpha: Option<f32>,
+    pub dragged_alpha: Option<f32>,
+    pub hovered_alpha: Option<f32>,
+}
+
+impl RippleAlpha {
+    pub const fn new() -> Self {
+        Self {
+            pressed_alpha: None,
+            focused_alpha: None,
+            dragged_alpha: None,
+            hovered_alpha: None,
+        }
+    }
+
+    /// The same alpha for every state.
+    pub const fn all(alpha: f32) -> Self {
+        Self {
+            pressed_alpha: Some(alpha),
+            focused_alpha: Some(alpha),
+            dragged_alpha: Some(alpha),
+            hovered_alpha: Some(alpha),
+        }
+    }
 }
 
 impl Default for RippleConfiguration {

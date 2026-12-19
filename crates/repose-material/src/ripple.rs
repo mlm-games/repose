@@ -58,8 +58,13 @@ pub struct RippleConfig {
     pub enable_hover: bool,
     pub enable_drag: bool,
     pub press_offset: Option<Vec2>,
-    /// Global alpha multiplier (Compose `RippleConfiguration.rippleAlpha`).
+    /// Global alpha multiplier.
     pub alpha_scale: f32,
+    /// Per-state alpha overrides (Compose `RippleAlpha`).
+    pub pressed_alpha: Option<f32>,
+    pub focused_alpha: Option<f32>,
+    pub dragged_alpha: Option<f32>,
+    pub hovered_alpha: Option<f32>,
     /// Inset focus ring, when the theme asks for one.
     pub focus_ring: Option<FocusRing>,
 }
@@ -76,6 +81,10 @@ impl Default for RippleConfig {
             enable_drag: true,
             press_offset: None,
             alpha_scale: 1.0,
+            pressed_alpha: None,
+            focused_alpha: None,
+            dragged_alpha: None,
+            hovered_alpha: None,
             focus_ring: None,
         }
     }
@@ -105,7 +114,12 @@ fn resolve_locals(mut config: RippleConfig) -> RippleConfig {
             .color
             .or_else(|| Some(repose_core::locals::content_color()));
     }
-    config.alpha_scale = (config.alpha_scale * cfg.ripple_alpha.unwrap_or(1.0)).clamp(0.0, 1.0);
+    if let Some(overrides) = cfg.ripple_alpha {
+        config.pressed_alpha = overrides.pressed_alpha.or(config.pressed_alpha);
+        config.focused_alpha = overrides.focused_alpha.or(config.focused_alpha);
+        config.dragged_alpha = overrides.dragged_alpha.or(config.dragged_alpha);
+        config.hovered_alpha = overrides.hovered_alpha.or(config.hovered_alpha);
+    }
     config
 }
 
@@ -239,9 +253,15 @@ impl IndicationDrawNode for RippleDrawNode {
                 _ => false,
             });
         let target_layer_alpha = match latest {
-            Some(repose_core::ActiveInteraction::Hover) => HOVER_ALPHA * alpha_scale,
-            Some(repose_core::ActiveInteraction::Focus) => FOCUS_ALPHA * alpha_scale,
-            Some(repose_core::ActiveInteraction::Drag) => DRAG_ALPHA * alpha_scale,
+            Some(repose_core::ActiveInteraction::Hover) => {
+                self.config.hovered_alpha.unwrap_or(HOVER_ALPHA) * alpha_scale
+            }
+            Some(repose_core::ActiveInteraction::Focus) => {
+                self.config.focused_alpha.unwrap_or(FOCUS_ALPHA) * alpha_scale
+            }
+            Some(repose_core::ActiveInteraction::Drag) => {
+                self.config.dragged_alpha.unwrap_or(DRAG_ALPHA) * alpha_scale
+            }
             _ => 0.0,
         };
 
@@ -490,8 +510,10 @@ impl IndicationDrawNode for RippleDrawNode {
             } else {
                 fade_pct
             };
-            let ripple_alpha =
-                PRESS_ALPHA * draw_alpha * alpha * self.config.alpha_scale.clamp(0.0, 1.0);
+            let ripple_alpha = self.config.pressed_alpha.unwrap_or(PRESS_ALPHA)
+                * draw_alpha
+                * alpha
+                * self.config.alpha_scale.clamp(0.0, 1.0);
             idx += 1;
             if ripple_alpha <= 0.001 {
                 continue;
