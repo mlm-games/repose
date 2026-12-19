@@ -484,7 +484,19 @@ pub fn FloatingActionButtonMenu(
     let on_expanded_change = Rc::new(on_expanded_change);
     if reveal <= 0.01 && !expanded {
         let opener = on_expanded_change.clone();
-        return FAB(toggle_icon, move || opener(true), config.fab_config);
+        let mut fab_config = config.fab_config.clone();
+        let key_opener = on_expanded_change.clone();
+        // Tab or Down from the toggle enters the menu (Compose's focus
+        // traversal into the expanded actions).
+        fab_config.modifier = fab_config.modifier.on_key_event(move |ev| {
+            if ev.event_type == KeyEventType::Down && matches!(ev.key, Key::Tab | Key::ArrowDown) {
+                key_opener(true);
+                true
+            } else {
+                false
+            }
+        });
+        return FAB(toggle_icon, move || opener(true), fab_config);
     }
     let menu_content = config.menu_content.clone();
     let mut sub_views: Vec<View> = match menu_content {
