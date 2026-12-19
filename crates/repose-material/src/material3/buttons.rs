@@ -446,11 +446,17 @@ pub fn Button(
         config.border,
         pad,
         config.height,
-        config.resolved_shape_radius(),
+        config
+            .shapes
+            .and_then(|shapes| shapes.shape_radius)
+            .unwrap_or(config.shape_radius),
         config.enabled,
         config.on_long_click.clone(),
         config.text_style,
-        config.resolved_pressed_shape_radius(),
+        config
+            .shapes
+            .and_then(|shapes| shapes.pressed_shape_radius)
+            .or(config.pressed_shape_radius),
         config.interaction_source.clone(),
     )
 }
@@ -479,11 +485,17 @@ pub fn FilledTonalButton(
         config.border,
         pad,
         config.height,
-        config.resolved_shape_radius(),
+        config
+            .shapes
+            .and_then(|shapes| shapes.shape_radius)
+            .unwrap_or(config.shape_radius),
         config.enabled,
         config.on_long_click.clone(),
         config.text_style,
-        config.resolved_pressed_shape_radius(),
+        config
+            .shapes
+            .and_then(|shapes| shapes.pressed_shape_radius)
+            .or(config.pressed_shape_radius),
         config.interaction_source.clone(),
     )
 }
@@ -527,11 +539,17 @@ pub fn OutlinedButton(
         Some(border),
         pad,
         config.height,
-        config.resolved_shape_radius(),
+        config
+            .shapes
+            .and_then(|shapes| shapes.shape_radius)
+            .unwrap_or(config.shape_radius),
         config.enabled,
         config.on_long_click.clone(),
         config.text_style,
-        config.resolved_pressed_shape_radius(),
+        config
+            .shapes
+            .and_then(|shapes| shapes.pressed_shape_radius)
+            .or(config.pressed_shape_radius),
         config.interaction_source.clone(),
     )
 }
@@ -567,11 +585,17 @@ pub fn TextButton(
         None,
         pad,
         config.height,
-        config.resolved_shape_radius(),
+        config
+            .shapes
+            .and_then(|shapes| shapes.shape_radius)
+            .unwrap_or(config.shape_radius),
         config.enabled,
         config.on_long_click.clone(),
         config.text_style,
-        config.resolved_pressed_shape_radius(),
+        config
+            .shapes
+            .and_then(|shapes| shapes.pressed_shape_radius)
+            .or(config.pressed_shape_radius),
         config.interaction_source.clone(),
     )
 }
@@ -607,11 +631,17 @@ pub fn ElevatedButton(
         config.border,
         pad,
         config.height,
-        config.resolved_shape_radius(),
+        config
+            .shapes
+            .and_then(|shapes| shapes.shape_radius)
+            .unwrap_or(config.shape_radius),
         config.enabled,
         config.on_long_click.clone(),
         config.text_style,
-        config.resolved_pressed_shape_radius(),
+        config
+            .shapes
+            .and_then(|shapes| shapes.pressed_shape_radius)
+            .or(config.pressed_shape_radius),
         config.interaction_source.clone(),
     )
 }

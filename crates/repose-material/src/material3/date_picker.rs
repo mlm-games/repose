@@ -1157,9 +1157,12 @@ pub fn DatePicker(
                                     cell_mod = super::util::apply_enabled_click(
                                         cell_mod,
                                         is_selectable,
-                                        move || {
-                                            let (y, m) = s.displayed_month_date();
-                                            s.set_date(y, m, day_num as u32);
+                                        {
+                                            let s = s.clone();
+                                            move || {
+                                                let (y, m) = s.displayed_month_date();
+                                                s.set_date(y, m, day_num as u32);
+                                            }
                                         },
                                     );
                                     cell_mod = cell_mod.focusable(is_selectable).on_key_event({

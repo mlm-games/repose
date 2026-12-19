@@ -1188,7 +1188,7 @@ pub fn VerticalFloatingToolbar(
 }
 
 /// Configuration for [`BottomAppBar`].
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 /// Scroll-driven collapse state of a bottom app bar
 /// (Compose `BottomAppBarState`).
 pub struct BottomAppBarState {
@@ -1222,6 +1222,18 @@ impl BottomAppBarState {
 
 /// Scroll behavior attached to a bottom app bar
 /// (Compose `BottomAppBarScrollBehavior`).
+impl std::fmt::Debug for BottomAppBarState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BottomAppBarState(..)")
+    }
+}
+
+impl std::fmt::Debug for BottomAppBarScrollBehavior {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BottomAppBarScrollBehavior(..)")
+    }
+}
+
 #[derive(Clone)]
 pub struct BottomAppBarScrollBehavior {
     pub state: Rc<BottomAppBarState>,
@@ -1246,6 +1258,7 @@ impl BottomAppBarScrollBehavior {
 
     pub fn nested_scroll_connection(&self) -> NestedScrollConnection {
         let st = self.state.clone();
+        let fling_state = self.state.clone();
         let pinned = self.is_pinned;
         NestedScrollConnection::new()
             .on_pre_scroll(move |available: Vec2, source: NestedScrollSource| -> Vec2 {
@@ -1274,12 +1287,12 @@ impl BottomAppBarScrollBehavior {
                     if pinned {
                         return Vec2::ZERO;
                     }
-                    let limit = st.height_offset_limit.get();
-                    let current = st.height_offset.get();
+                    let limit = fling_state.height_offset_limit.get();
+                    let current = fling_state.height_offset.get();
                     let target = if available.y < 0.0 { limit } else { 0.0 };
                     if (current - target).abs() > 0.5 {
-                        st.height_offset.set_neq(target);
-                        st.content_offset.set_neq(target);
+                        fling_state.height_offset.set_neq(target);
+                        fling_state.content_offset.set_neq(target);
                         repose_core::request_frame();
                     }
                     Vec2::ZERO

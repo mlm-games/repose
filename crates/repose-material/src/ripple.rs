@@ -290,7 +290,7 @@ impl IndicationDrawNode for RippleDrawNode {
                             w: (rect.w - inset_px * 2.0).max(0.0),
                             h: (rect.h - inset_px * 2.0).max(0.0),
                         },
-                        brush: Brush::Solid(color),
+                        brush: repose_core::Brush::Solid(color),
                         width: width.to_px(),
                         radius: radius.map(|r| Px((r.0 - inset_px).max(0.0))),
                         dash: None,

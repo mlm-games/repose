@@ -455,8 +455,6 @@ fn text_field_line_limits(
     }
 }
 
-/// Configuration for an `OutlinedTextField`.
-#[derive(Clone)]
 /// Where the floating label sits relative to the field
 /// (Compose `InputFieldLabelPosition`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -468,11 +466,15 @@ pub enum LabelPosition {
     AlwaysMinimized,
 }
 
+/// Configuration for an `OutlinedTextField`.
+#[derive(Clone)]
 pub struct OutlinedTextFieldConfig {
     /// Floating label shown above the input when the field has text or is focused.
     /// When set, this acts as the visual placeholder (the TextField's own placeholder
     /// is suppressed). When the label floats, it animates to the top border.
     pub label: Option<String>,
+    /// Arbitrary label content, used instead of `label` when set.
+    pub label_view: Option<View>,
     /// Placeholder text shown inside the TextField when empty and unfocused.
     /// Only shown when `label` is `None`. When a label is present the label
     /// itself serves as the visual placeholder.
@@ -556,6 +558,7 @@ impl Default for OutlinedTextFieldConfig {
     fn default() -> Self {
         Self {
             label: None,
+            label_view: None,
             placeholder: None,
             shape_radius: None,
             leading_icon: None,
@@ -704,7 +707,7 @@ pub fn OutlinedTextField(
                 is_focused,
                 value.is_empty(),
             )),
-            ..config.text_style.unwrap_or_default()
+            ..config.text_style.clone().unwrap_or_default()
         }),
         interaction_source: config.interaction_source.as_ref().map(|s| s.source()),
         ..Default::default()
@@ -923,7 +926,7 @@ pub fn OutlinedTextFieldState(
             }),
             on_change: Some(Rc::new(on_value_change)),
             on_submit: config.on_submit.clone(),
-            keyboard_options: config.keyboard_options,
+            keyboard_options: config.keyboard_options.clone(),
             input_transformation: config.input_transformation.clone(),
             output_transformation: config.output_transformation.clone(),
             focus_tracker: Some(focus_tracker),
@@ -1279,8 +1282,7 @@ fn outlined_field_decoration(
                     None => input_row,
                 }
             },
-            if let Some(placeholder) = config.placeholder_view.clone().filter(|_| value.is_empty())
-            {
+            if let Some(placeholder) = config.placeholder_view.clone().filter(|_| !has_content) {
                 Box(Modifier::new()
                     .absolute()
                     .inset(
@@ -1300,6 +1302,8 @@ fn outlined_field_decoration(
                     .hit_passthrough()
                     .alpha(placeholder_alpha(&anim_key, is_focused, true, has_label)))
                 .child(placeholder)
+            } else {
+                Box(Modifier::new())
             },
             if has_label {
                 let lbl = label_str.clone().unwrap_or_else(|| Rc::from(""));
@@ -1341,6 +1345,8 @@ fn outlined_field_decoration(
 #[derive(Clone)]
 pub struct TextFieldConfig {
     pub label: Option<String>,
+    /// Arbitrary label content, used instead of `label` when set.
+    pub label_view: Option<View>,
     pub placeholder: Option<String>,
     pub leading_icon: Option<View>,
     pub trailing_icon: Option<View>,
@@ -1407,6 +1413,7 @@ impl Default for TextFieldConfig {
     fn default() -> Self {
         Self {
             label: None,
+            label_view: None,
             placeholder: None,
             leading_icon: None,
             trailing_icon: None,
@@ -1717,7 +1724,7 @@ pub fn TextField(
                 is_focused,
                 value.is_empty(),
             )),
-            ..config.text_style.unwrap_or_default()
+            ..config.text_style.clone().unwrap_or_default()
         }),
         interaction_source: config.interaction_source.as_ref().map(|s| s.source()),
         ..Default::default()
@@ -1823,6 +1830,8 @@ pub fn TextField(
                     .hit_passthrough()
                     .alpha(placeholder_alpha(&anim_key, is_focused, true, has_label)))
                 .child(placeholder)
+            } else {
+                Box(Modifier::new())
             },
             // Bottom indicator line
             Box(Modifier::new()
