@@ -1858,8 +1858,9 @@ pub fn paint_draw_commands(
         // Graphics-layer ids are handed out from `CANVAS_LAYER_ID_BASE`, the
         // band reserved for canvas hosts: producers that count up from 1 and
         // the renderer's own blur-scratch / flatten ids live outside it, so a
-        // scene can mix all three without collision.
-        let mut next_layer_id = CANVAS_LAYER_ID_BASE;
+        // scene can mix all three without collision. The counter is global so
+        // two Canvas views in one scene never emit the same layer id.
+
         let mut open_layers: Vec<u32> = Vec::new();
         let mut just_closed_layer: Option<u32> = None;
         let push_image = |scene: &mut Scene,
@@ -2300,8 +2301,7 @@ pub fn paint_draw_commands(
                     blur_radius_y,
                     rectangle_edge,
                 } => {
-                    let layer_id = next_layer_id;
-                    next_layer_id = next_layer_id.wrapping_add(1);
+                    let layer_id = next_canvas_layer_id();
                     // Snap to whole pixels so the composite quad matches the
                     // offscreen texture 1:1 (fractional sampling blurs text and
                     // vector content inside the layer).
@@ -2362,6 +2362,32 @@ pub fn paint_draw_commands(
                     });
                 }
             }
+        }
+    }
+}
+
+/// Reserve the next graphics-layer id inside the canvas band.
+fn next_canvas_layer_id() -> u32 {
+    const BAND_END: u32 = 0xE000_0000;
+    static NEXT: std::sync::atomic::AtomicU32 =
+        std::sync::atomic::AtomicU32::new(CANVAS_LAYER_ID_BASE);
+    loop {
+        let current = NEXT.load(std::sync::atomic::Ordering::Relaxed);
+        let next = if current < CANVAS_LAYER_ID_BASE || current + 1 >= BAND_END {
+            CANVAS_LAYER_ID_BASE
+        } else {
+            current + 1
+        };
+        if NEXT
+            .compare_exchange(
+                current,
+                next,
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+            )
+            .is_ok()
+        {
+            return current;
         }
     }
 }

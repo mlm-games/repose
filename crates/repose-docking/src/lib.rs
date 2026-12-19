@@ -1495,7 +1495,7 @@ impl CollapsiblePanelState {
             DockSide::Left | DockSide::Top => pointer_along_axis - a.start_pointer,
             DockSide::Right | DockSide::Bottom => a.start_pointer - pointer_along_axis,
         };
-        let size = (a.start_size + delta).clamp(0.0, self.max_size_px * 2.0);
+        let size = (a.start_size + delta).clamp(0.0, self.max_size_px);
         let old = (self.drag_size_px, self.open, self.open_t);
         self.drag_size_px = Some(size);
         if size < self.min_size_px * 0.5 {
