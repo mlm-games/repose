@@ -29,6 +29,9 @@ pub struct NavigationRailConfig {
     pub indicator_width: Dp,
     pub indicator_height: Dp,
     pub window_insets: Option<repose_core::locals::WindowInsets>,
+    /// Extra content shown only in the expanded wide rail
+    /// (Compose `expandedContent`).
+    pub expanded_content: Option<View>,
 }
 
 impl Default for NavigationRailConfig {
@@ -48,6 +51,7 @@ impl Default for NavigationRailConfig {
             indicator_width: NavigationRailDefaults::ACTIVE_INDICATOR_WIDTH,
             indicator_height: NavigationRailDefaults::ACTIVE_INDICATOR_HEIGHT,
             window_insets: None,
+            expanded_content: None,
         }
     }
 }
@@ -356,7 +360,10 @@ fn wide_expanded_rail(
     let width = Dp(config.width.0.clamp(220.0, 360.0));
     let rtl = locals::text_direction() == locals::TextDirection::Rtl;
     let (left_inset, right_inset, top_inset, bottom_inset) = rail_insets(&config);
-    let top_children = rail_top_children(header, fab);
+    let mut top_children = rail_top_children(header, fab);
+    if let Some(extra) = config.expanded_content.clone() {
+        top_children.push(extra);
+    }
 
     let mut item_views: Vec<View> = Vec::new();
     for (i, item) in items.into_iter().enumerate() {
