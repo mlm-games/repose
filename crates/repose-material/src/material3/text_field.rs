@@ -632,11 +632,15 @@ pub fn OutlinedTextField(
     };
     let is_focused = focus_tracker.get();
     let should_float = !value.is_empty() || is_focused;
-    let float_t = animate_f32(
-        anim_key.clone(),
-        if should_float { 1.0 } else { 0.0 },
-        theme().motion.fast_spatial,
-    );
+    let float_t = if config.label_position == LabelPosition::AlwaysMinimized {
+        1.0
+    } else {
+        animate_f32(
+            anim_key.clone(),
+            if should_float { 1.0 } else { 0.0 },
+            theme().motion.fast_spatial,
+        )
+    };
 
     let tf_placeholder = config.placeholder.clone().unwrap_or_default();
 
