@@ -58,6 +58,13 @@ impl ButtonColors {
     }
 }
 
+/// Resting and pressed shape of a button (Compose `ButtonShapes`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ButtonShapes {
+    pub shape_radius: Option<Dp>,
+    pub pressed_shape_radius: Option<Dp>,
+}
+
 /// Elevation levels for buttons (matching Compose Material3 `ButtonElevation`).
 /// All levels are [`Dp`].
 #[derive(Clone, Copy, Debug)]
@@ -93,6 +100,22 @@ pub struct ButtonConfig {
     pub text_style: Option<repose_core::TextStyle>,
     /// Corner radius while pressed (Compose's M3 Expressive press shape morph).
     pub pressed_shape_radius: Option<Dp>,
+    /// Shape pair overriding `shape_radius` / `pressed_shape_radius`.
+    pub shapes: Option<ButtonShapes>,
+}
+
+impl ButtonConfig {
+    fn resolved_shape_radius(&self) -> Dp {
+        self.shapes
+            .and_then(|shapes| shapes.shape_radius)
+            .unwrap_or(self.shape_radius)
+    }
+
+    fn resolved_pressed_shape_radius(&self) -> Option<Dp> {
+        self.shapes
+            .and_then(|shapes| shapes.pressed_shape_radius)
+            .or(self.pressed_shape_radius)
+    }
 }
 
 impl std::fmt::Debug for ButtonConfig {
@@ -140,6 +163,7 @@ impl Default for ButtonConfig {
             on_long_click: None,
             text_style: None,
             pressed_shape_radius: None,
+            shapes: None,
         }
     }
 }
@@ -402,11 +426,11 @@ pub fn Button(
         config.border,
         pad,
         config.height,
-        config.shape_radius,
+        config.resolved_shape_radius(),
         config.enabled,
         config.on_long_click.clone(),
         config.text_style,
-        config.pressed_shape_radius,
+        config.resolved_pressed_shape_radius(),
         config.interaction_source.clone(),
     )
 }
@@ -435,11 +459,11 @@ pub fn FilledTonalButton(
         config.border,
         pad,
         config.height,
-        config.shape_radius,
+        config.resolved_shape_radius(),
         config.enabled,
         config.on_long_click.clone(),
         config.text_style,
-        config.pressed_shape_radius,
+        config.resolved_pressed_shape_radius(),
         config.interaction_source.clone(),
     )
 }
@@ -483,11 +507,11 @@ pub fn OutlinedButton(
         Some(border),
         pad,
         config.height,
-        config.shape_radius,
+        config.resolved_shape_radius(),
         config.enabled,
         config.on_long_click.clone(),
         config.text_style,
-        config.pressed_shape_radius,
+        config.resolved_pressed_shape_radius(),
         config.interaction_source.clone(),
     )
 }
@@ -523,11 +547,11 @@ pub fn TextButton(
         None,
         pad,
         config.height,
-        config.shape_radius,
+        config.resolved_shape_radius(),
         config.enabled,
         config.on_long_click.clone(),
         config.text_style,
-        config.pressed_shape_radius,
+        config.resolved_pressed_shape_radius(),
         config.interaction_source.clone(),
     )
 }
@@ -563,11 +587,11 @@ pub fn ElevatedButton(
         config.border,
         pad,
         config.height,
-        config.shape_radius,
+        config.resolved_shape_radius(),
         config.enabled,
         config.on_long_click.clone(),
         config.text_style,
-        config.pressed_shape_radius,
+        config.resolved_pressed_shape_radius(),
         config.interaction_source.clone(),
     )
 }
