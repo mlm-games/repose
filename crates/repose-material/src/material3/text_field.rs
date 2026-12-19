@@ -519,6 +519,9 @@ pub struct OutlinedTextFieldConfig {
     /// Arbitrary suffix content, used instead of `suffix` (Compose's
     /// `suffix` slot).
     pub suffix_view: Option<View>,
+    /// Arbitrary placeholder content, drawn over the input while it is empty
+    /// (Compose's `placeholder` slot).
+    pub placeholder_view: Option<View>,
     /// Colors for all text field UI elements.
     pub colors: Option<TextFieldColors>,
     /// Optional external focus tracker. When `None`, an internal focus tracker
@@ -563,6 +566,7 @@ impl Default for OutlinedTextFieldConfig {
             supporting_text_view: None,
             prefix_view: None,
             suffix_view: None,
+            placeholder_view: None,
             colors: None,
             focus_tracker: None,
             center_placeholder_when_empty: false,
@@ -1235,6 +1239,28 @@ fn outlined_field_decoration(
                     None => input_row,
                 }
             },
+            if let Some(placeholder) = config.placeholder_view.clone().filter(|_| value.is_empty())
+            {
+                Box(Modifier::new()
+                    .absolute()
+                    .inset(
+                        Some(
+                            text_field_side_padding(has_leading_icon)
+                                + if has_leading_icon {
+                                    TEXT_FIELD_ICON_SLOT
+                                } else {
+                                    Dp::ZERO
+                                },
+                        ),
+                        Some(Dp::ZERO),
+                        Some(Dp::ZERO),
+                        Some(Dp::ZERO),
+                    )
+                    .align_items(AlignItems::CENTER)
+                    .hit_passthrough()
+                    .alpha(placeholder_alpha(&anim_key, is_focused, true, has_label)))
+                .child(placeholder)
+            },
             if let Some(lbl) = label_str {
                 Box(Modifier::new()
                     .fill_max_width()
@@ -1319,6 +1345,9 @@ pub struct TextFieldConfig {
     /// Arbitrary suffix content, used instead of `suffix` (Compose's
     /// `suffix` slot).
     pub suffix_view: Option<View>,
+    /// Arbitrary placeholder content, drawn over the input while it is empty
+    /// (Compose's `placeholder` slot).
+    pub placeholder_view: Option<View>,
     pub colors: Option<TextFieldColors>,
     pub center_placeholder_when_empty: bool,
 }
@@ -1353,6 +1382,7 @@ impl Default for TextFieldConfig {
             supporting_text_view: None,
             prefix_view: None,
             suffix_view: None,
+            placeholder_view: None,
             colors: None,
             center_placeholder_when_empty: false,
         }
@@ -1714,6 +1744,28 @@ pub fn TextField(
                     Some(decorate) => decorate(input_row),
                     None => input_row,
                 }
+            },
+            if let Some(placeholder) = config.placeholder_view.clone().filter(|_| value.is_empty())
+            {
+                Box(Modifier::new()
+                    .absolute()
+                    .inset(
+                        Some(
+                            text_field_side_padding(has_leading_icon)
+                                + if has_leading_icon {
+                                    TEXT_FIELD_ICON_SLOT
+                                } else {
+                                    Dp::ZERO
+                                },
+                        ),
+                        Some(Dp::ZERO),
+                        Some(Dp::ZERO),
+                        Some(Dp::ZERO),
+                    )
+                    .align_items(AlignItems::CENTER)
+                    .hit_passthrough()
+                    .alpha(placeholder_alpha(&anim_key, is_focused, true, has_label)))
+                .child(placeholder)
             },
             // Bottom indicator line
             Box(Modifier::new()
