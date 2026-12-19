@@ -897,9 +897,7 @@ pub fn run_desktop_app_with_config(
                                 self.request_redraw();
                             }
                             Err(e) => {
-                                log::error!(
-                                    "Failed to create WGPU backend, will retry: {e:?}"
-                                );
+                                log::error!("Failed to create WGPU backend, will retry: {e:?}");
                                 self.backend_retry_at = None;
                                 self.request_redraw();
                             }
@@ -1727,8 +1725,7 @@ pub fn run_desktop_app_with_config(
             let wakeup_due = self.rt.is_wakeup_due(now);
             // Without a backend the redraw is dropped before animations tick,
             // so an active animation must not keep requesting frames.
-            let animating =
-                self.backend.is_some() && repose_core::animation_driver::is_active();
+            let animating = self.backend.is_some() && repose_core::animation_driver::is_active();
             if wakeup_due
                 || self.frame_pacer.idle_due(now, idle_cap)
                 || animating
