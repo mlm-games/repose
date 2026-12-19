@@ -1269,6 +1269,7 @@ pub fn run_desktop_app_with_config(
                 WindowEvent::KeyboardInput {
                     event: key_event, ..
                 } => {
+                    let active_before = self.rt.key_pressed_active;
                     if crate::runner_common::on_keyboard_input(
                         &mut self.rt,
                         &key_event,
@@ -1299,7 +1300,7 @@ pub fn run_desktop_app_with_config(
 
                     // --- A11y: keyboard activation announcement ---
                     if key_event.state == ElementState::Released
-                        && let Some(active_id) = self.rt.key_pressed_active
+                        && let Some(active_id) = active_before
                     {
                         match key_event.physical_key {
                             PhysicalKey::Code(KeyCode::Space)
