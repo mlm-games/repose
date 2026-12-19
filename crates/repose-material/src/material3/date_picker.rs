@@ -1174,6 +1174,7 @@ pub fn DatePicker(
                                     cell_mod = cell_mod.focusable(is_selectable).on_key_event({
                                         let s = s.clone();
                                         let pending = day_focus_pending.clone();
+                                        let focus = day_focus.clone();
                                         move |ev| {
                                             if ev.event_type != KeyEventType::Down {
                                                 return false;
@@ -1188,6 +1189,10 @@ pub fn DatePicker(
                                             let (y, m) = s.displayed_month_date();
                                             let date = shift_date((y, m, day_num as u32), delta);
                                             let moved = s.set_date(date.0, date.1, date.2);
+                                            // The requester still points at the old
+                                            // cell: drop it so the retry waits for the
+                                            // new cell to be laid out.
+                                            *focus.target.borrow_mut() = None;
                                             pending.set(true);
                                             moved
                                         }
@@ -1384,6 +1389,59 @@ mod tests {
         let edge = DatePickerState::new(YEAR_RANGE_FIRST, 1, 15);
         assert!(!edge.navigate_displayed_month(-1));
         assert_eq!(edge.displayed_month_date(), (YEAR_RANGE_FIRST, 1));
+    }
+
+    #[test]
+    fn arrow_keys_move_focus_with_the_selected_day() {
+        use repose_ui_test::UiTest;
+
+        let state = Rc::new(DatePickerState::new(2024, 5, 15));
+        let ui = UiTest::new((400, 1200), move || {
+            DatePicker(
+                state.clone(),
+                Rc::new(|_, _, _| {}),
+                Rc::new(|| {}),
+                DatePickerConfig::default(),
+            )
+        });
+        ui.advance_frames(30);
+        let frame = ui.frame();
+        let label_of = |id: u64| {
+            frame
+                .semantics_nodes
+                .iter()
+                .find(|node| node.id == id)
+                .and_then(|node| node.label.clone())
+        };
+        let dispatch = frame
+            .hit_regions
+            .iter()
+            .filter(|hit| hit.on_key_event.is_some())
+            .find_map(|hit| {
+                (label_of(hit.id).as_deref() == Some("15"))
+                    .then(|| hit.on_key_event.clone().unwrap())
+            })
+            .expect("the selected day handles keys");
+        dispatch(KeyEvent {
+            key: Key::ArrowRight,
+            modifiers: Modifiers::default(),
+            is_repeat: false,
+            event_type: KeyEventType::Down,
+            utf16_code_point: 0,
+            physical: None,
+        });
+        ui.advance_frames(5);
+        let focused = ui
+            .frame()
+            .semantics_nodes
+            .iter()
+            .find(|node| node.focused)
+            .and_then(|node| node.label.clone());
+        assert_eq!(
+            focused.as_deref(),
+            Some("16"),
+            "focus follows the arrow to the next day"
+        );
     }
 
     #[test]
