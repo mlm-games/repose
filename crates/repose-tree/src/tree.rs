@@ -850,7 +850,9 @@ impl ViewTree {
     }
 
     pub fn set_layout_children(&mut self, id: NodeId, children: Vec<View>) {
-        let node = &self.nodes[id];
+        let Some(node) = self.nodes.get(id) else {
+            return;
+        };
         let old = self.node_subtree_hashes(id);
         let hashes = ViewHashes {
             layout: node.layout_hash,
@@ -863,7 +865,9 @@ impl ViewTree {
             .reconcile_children(id, &children, node.depth, &mut ctx)
             .finish(hashes);
         self.collect_explicit_removals(&mut ctx);
-        let node = &mut self.nodes[id];
+        let Some(node) = self.nodes.get_mut(id) else {
+            return;
+        };
         node.subtree_hash = new.combined();
         node.layout_subtree_hash = new.layout;
         node.measurement_subtree_hash = new.measurement;

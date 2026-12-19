@@ -181,16 +181,27 @@ impl DockState {
     fn restore_panel(&mut self, pid: PanelId, prev: Option<(u64, usize)>) {
         if let Some((home_id, idx)) = prev
             && let Some(n) = find_node_mut(&mut self.root, home_id)
-            && let DockKind::Tabs { tabs, active } = &mut n.kind
         {
-            let at = idx.min(tabs.len());
-            if !tabs.contains(&pid) {
-                tabs.insert(at, pid);
+            match &mut n.kind {
+                DockKind::Tabs { tabs, active } => {
+                    let at = idx.min(tabs.len());
+                    if !tabs.contains(&pid) {
+                        tabs.insert(at, pid);
+                    }
+                    if active.is_none() {
+                        *active = Some(pid);
+                    }
+                    return;
+                }
+                DockKind::Empty => {
+                    n.kind = DockKind::Tabs {
+                        tabs: vec![pid],
+                        active: Some(pid),
+                    };
+                    return;
+                }
+                _ => {}
             }
-            if active.is_none() {
-                *active = Some(pid);
-            }
-            return;
         }
         if let DockKind::Tabs { tabs, active } = &mut self.root.kind {
             if !tabs.contains(&pid) {
