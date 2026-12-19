@@ -1227,14 +1227,13 @@ fn outlined_field_decoration(
         .map(|h| (h - label_padding).max(Dp::ZERO));
     let mut zstack_mod = Modifier::new()
         .fill_max_width()
-        .min_width(TextFieldDefaults::MIN_WIDTH)
-        .min_height(OutlinedTextFieldDefaults::MIN_HEIGHT);
+        .default_min_height(OutlinedTextFieldDefaults::MIN_HEIGHT);
     if let Some(max_height) = inner_max_height {
         zstack_mod = zstack_mod.max_height(max_height);
     }
     Column(
         modifier
-            .min_width(OutlinedTextFieldDefaults::MIN_WIDTH)
+            .default_min_width(OutlinedTextFieldDefaults::MIN_WIDTH)
             .padding_values(PaddingValues {
                 top: label_padding,
                 ..Default::default()
@@ -1828,12 +1827,11 @@ pub fn TextField(
     let suffix = config.suffix_view.clone().unwrap_or(suffix);
     let mut zstack_mod = Modifier::new()
         .fill_max_width()
-        .min_width(TextFieldDefaults::MIN_WIDTH)
-        .min_height(field_height);
+        .default_min_height(field_height);
     if let Some(max_height) = modifier.max_height {
         zstack_mod = zstack_mod.max_height(max_height);
     }
-    Column(modifier.min_width(TextFieldDefaults::MIN_WIDTH)).child((
+    Column(modifier.default_min_width(TextFieldDefaults::MIN_WIDTH)).child((
         ZStack(zstack_mod).child((
             // Container: top-rounded only (M3 filled shape)
             Box(Modifier::new()
@@ -2083,6 +2081,45 @@ mod tests {
     }
 
     const LONG: &str = "instruments (comma separated, empty = all)";
+
+    #[test]
+    fn a_field_keeps_its_requested_width() {
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        let input = scope.run(|| {
+            with_density(Density { scale: 1.0 }, || {
+                let view = Box(Modifier::new().padding(Dp(20.0))).child(OutlinedTextField(
+                    Modifier::new().width(Dp(200.0)),
+                    String::new(),
+                    |_| {},
+                    OutlinedTextFieldConfig {
+                        label: Some("Type here".into()),
+                        single_line: true,
+                        ..Default::default()
+                    },
+                ));
+                let mut engine = LayoutEngine::new();
+                let (_, hits, _) = engine.layout_frame(
+                    &view,
+                    (360, 200),
+                    &HashMap::new(),
+                    &Interactions::default(),
+                    None,
+                );
+                hits.iter()
+                    .find(|hit| hit.tf_state_key.is_some())
+                    .map(|hit| hit.rect)
+            })
+        });
+        drop(guard);
+        scope.dispose();
+        let input = input.expect("text input hit region");
+        assert_eq!(
+            (input.x, input.w),
+            (36.0, 168.0),
+            "a 200dp field keeps its width instead of growing to the 280dp default minimum"
+        );
+    }
 
     #[test]
     fn outlined_placeholder_uses_the_same_inset_with_any_small_icon() {

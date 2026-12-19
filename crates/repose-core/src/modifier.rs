@@ -1610,6 +1610,14 @@ impl Modifier {
         self.default_min_height = Some(Dp(h.0.max(0.0)));
         self
     }
+    pub fn default_min_width(mut self, w: Dp) -> Self {
+        self.default_min_width = Some(Dp(w.0.max(0.0)));
+        self
+    }
+    pub fn default_min_height(mut self, h: Dp) -> Self {
+        self.default_min_height = Some(Dp(h.0.max(0.0)));
+        self
+    }
     /// Size to the parent's content without influencing the parent's own
     /// measurement (Compose `Modifier.matchParentSize`).
     pub fn match_parent_size(mut self) -> Self {

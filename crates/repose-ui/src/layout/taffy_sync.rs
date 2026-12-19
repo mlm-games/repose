@@ -1322,11 +1322,13 @@ impl LayoutEngine {
             // Taffy style doesn't have a direct "default min" concept, so we defer
             // to the layout engine's constraint override logic.
             if let Some(v) = m.default_min_width
+                && !width_set
                 && (s.min_size.width.is_auto() || s.min_size.width == length(0.0_f32))
             {
                 s.min_size.width = length(px(v.max(Dp::ZERO)));
             }
             if let Some(v) = m.default_min_height
+                && !height_set
                 && (s.min_size.height.is_auto() || s.min_size.height == length(0.0_f32))
             {
                 s.min_size.height = length(px(v.max(Dp::ZERO)));
