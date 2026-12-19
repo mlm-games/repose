@@ -56,6 +56,8 @@ pub fn set_continuous_redraw(enabled: bool) {
 /// core's frame-locked logic runs that much faster than intended.
 #[cfg(target_os = "android")]
 static MAX_FPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[cfg(target_os = "android")]
+static MAX_FPS_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(target_os = "android")]
 fn pack_fps(fps: Option<f32>) -> u32 {
@@ -73,6 +75,7 @@ fn unpack_fps(bits: u32) -> Option<f32> {
 #[cfg(target_os = "android")]
 pub fn set_max_fps(max_fps: Option<f32>) {
     MAX_FPS.store(pack_fps(max_fps), Ordering::Relaxed);
+    MAX_FPS_SET.store(true, Ordering::Relaxed);
     repose_core::request_frame();
     crate::wake_event_loop();
 }
@@ -80,7 +83,12 @@ pub fn set_max_fps(max_fps: Option<f32>) {
 fn effective_max_fps(configured: Option<f32>) -> Option<f32> {
     #[cfg(target_os = "android")]
     {
-        unpack_fps(MAX_FPS.load(Ordering::Relaxed)).or(configured)
+        // An explicit override wins even when it lifts the cap.
+        if MAX_FPS_SET.load(Ordering::Relaxed) {
+            unpack_fps(MAX_FPS.load(Ordering::Relaxed))
+        } else {
+            configured
+        }
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -1335,6 +1343,9 @@ pub fn run_android_app_with_options(
             let _event_scope =
                 repose_app::lifecycle::enter_dispatchers(self.rt.event_dispatchers());
             let _dnd_guard = self.rt.dnd_context.enter();
+            // A runtime cap must apply on the next loop pass, not only after a
+            // render retry.
+            self.apply_max_fps();
             self.rt.process_deeplinks();
             self.rt.process_lifecycle();
             self.drain_back_events();
@@ -1426,7 +1437,6 @@ pub fn run_android_app_with_options(
                 }
                 self.render_retry_pending = false;
                 self.render_retry_at = None;
-                self.apply_max_fps();
                 if self.frame_pacer.due(now) {
                     rc::request_redraw(&self.window);
                 } else if let Some(deadline) = self.frame_pacer.deadline(now) {
