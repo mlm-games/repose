@@ -1976,7 +1976,21 @@ impl ScrollStateXY {
             Rc::new(move |d: Vec2, source: ScrollSource| -> Vec2 {
                 let available = run_pre_scroll(&state, d);
                 let pre_consumed = d - available;
-                let result = this.apply_delta_with_source(available, source);
+                // Reversed axes see the delta mirrored, and report the
+                // leftover back in the caller's direction.
+                let sign = Vec2 {
+                    x: if this.reversed_x.get() { -1.0 } else { 1.0 },
+                    y: if this.reversed_y.get() { -1.0 } else { 1.0 },
+                };
+                let mirrored = Vec2 {
+                    x: available.x * sign.x,
+                    y: available.y * sign.y,
+                };
+                let applied = this.apply_delta_with_source(mirrored, source);
+                let result = Vec2 {
+                    x: applied.x * sign.x,
+                    y: applied.y * sign.y,
+                };
                 let consumed = pre_consumed + (available - result);
                 let after_parent =
                     run_post_scroll(&state, consumed, result, NestedScrollSource::UserInput);
