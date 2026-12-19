@@ -186,7 +186,7 @@ impl ButtonConfig {
                 letter_spacing: Sp(0.15),
                 ..Default::default()
             }),
-            pressed_shape_radius: Some(Dp(16.0)),
+            pressed_shape_radius: Some(Dp(12.0)),
             ..Default::default()
         }
     }
@@ -209,7 +209,7 @@ impl ButtonConfig {
                 letter_spacing: Sp(0.0),
                 ..Default::default()
             }),
-            pressed_shape_radius: Some(Dp(24.0)),
+            pressed_shape_radius: Some(Dp(16.0)),
             ..Default::default()
         }
     }
@@ -232,7 +232,7 @@ impl ButtonConfig {
                 letter_spacing: Sp(0.0),
                 ..Default::default()
             }),
-            pressed_shape_radius: Some(Dp(28.0)),
+            pressed_shape_radius: Some(Dp(16.0)),
             ..Default::default()
         }
     }
