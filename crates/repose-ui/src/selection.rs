@@ -153,7 +153,6 @@ fn make_selectable(
 
     let on_down = {
         let text = text_for_handlers.clone();
-        let selection = selection.clone();
         let anchor = anchor.clone();
         let dragging = dragging.clone();
         let last_tap_time = last_tap_time.clone();
