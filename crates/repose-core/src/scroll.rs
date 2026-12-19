@@ -1178,7 +1178,10 @@ impl ScrollState {
                 let pre_consumed = d - available;
                 // Clamp this scroller first; leftover goes to the nested parent
                 // chain (post-scroll) BEFORE rubber-band overscroll.
-                let leftover_y = this.apply_delta_with_source(available.y, source);
+                // Reversed containers see the delta mirrored and report the
+                // leftover back in the caller's direction.
+                let sign = if this.reversed.get() { -1.0 } else { 1.0 };
+                let leftover_y = this.apply_delta_with_source(available.y * sign, source) * sign;
                 let result = Vec2 {
                     x: available.x,
                     y: leftover_y,
@@ -1518,7 +1521,8 @@ impl HorizontalScrollState {
             Rc::new(move |d: Vec2, source: ScrollSource| -> Vec2 {
                 let available = run_pre_scroll(&state, d);
                 let pre_consumed = d - available;
-                let leftover_x = this.apply_delta_with_source(available.x, source);
+                let sign = if this.reversed.get() { -1.0 } else { 1.0 };
+                let leftover_x = this.apply_delta_with_source(available.x * sign, source) * sign;
                 let result = Vec2 {
                     x: leftover_x,
                     y: available.y,
