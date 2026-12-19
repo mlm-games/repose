@@ -3262,13 +3262,15 @@ pub(crate) fn paint_text_field(
                 for i in first_visible_line..last_visible_line {
                     let (s, e) = layout.ranges[i];
                     let ln = render_text[s..e].to_string();
+                    let line_w =
+                        measure_text(&ln, font_val, metrics.measure_config()).content_width();
                     let draw_y = rect.y + (i as f32) * lh - st.scroll_offset_y;
                     if draw_y + lh < rect.y - 1.0 || draw_y > rect.y + rect.h + 1.0 {
                         continue;
                     }
                     scene.nodes.push(SceneNode::Text {
                         rect: repose_core::Rect {
-                            x: rect.x,
+                            x: rect.x + align_offset_for(line_w, rect.w),
                             y: draw_y,
                             w: rect.w,
                             h: lh,
@@ -3597,7 +3599,6 @@ pub(crate) fn paint_text_field(
             if text_input.multiline {
                 let l = layout_text_area_with_metrics(&display, rect.w.max(1.0), &metrics);
                 let lc = l.ranges.len();
-                let cw = rect.w.max(0.0);
                 let ch = (lc as f32 * l.line_h_px).max(0.0);
                 let line_infos: Vec<_> = l
                     .ranges
@@ -3621,6 +3622,10 @@ pub(crate) fn paint_text_field(
                         }
                     })
                     .collect();
+                let cw = line_infos
+                    .iter()
+                    .map(|line| line.width)
+                    .fold(0.0f32, f32::max);
                 let fb = line_infos.first().map(|l| l.baseline).unwrap_or(0.0);
                 let lb = line_infos.last().map(|l| l.baseline).unwrap_or(0.0);
                 (lc, cw, ch, fb, lb, cw > rect.w, ch > rect.h, line_infos)
