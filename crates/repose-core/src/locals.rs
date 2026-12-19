@@ -569,6 +569,23 @@ impl ColorScheme {
         );
         let c =
             |i: usize| Color::from_rgba(palette[i][0], palette[i][1], palette[i][2], palette[i][3]);
+        // Fixed roles are the 90/80/10/30 tones of each hue's tonal palette,
+        // which the platform palette does not carry.
+        let fixed_roles = |base: Color| {
+            let tones = crate::hct::TonalPalette::of_color(base.0, base.1, base.2);
+            (
+                tones.tone(90.0),
+                tones.tone(80.0),
+                tones.tone(10.0),
+                tones.tone(30.0),
+            )
+        };
+        let (primary_fixed, primary_fixed_dim, on_primary_fixed, on_primary_fixed_variant) =
+            fixed_roles(c(0));
+        let (secondary_fixed, secondary_fixed_dim, on_secondary_fixed, on_secondary_fixed_variant) =
+            fixed_roles(c(4));
+        let (tertiary_fixed, tertiary_fixed_dim, on_tertiary_fixed, on_tertiary_fixed_variant) =
+            fixed_roles(c(8));
         Self {
             primary: c(0),
             on_primary: c(1),
@@ -610,18 +627,18 @@ impl ColorScheme {
             focus: c(37),
             // The fixed roles are not part of the platform palette; they are
             // approximated from the matching base/container roles.
-            primary_fixed: c(2),
-            primary_fixed_dim: c(0),
-            on_primary_fixed: c(3),
-            on_primary_fixed_variant: c(1),
-            secondary_fixed: c(6),
-            secondary_fixed_dim: c(4),
-            on_secondary_fixed: c(7),
-            on_secondary_fixed_variant: c(5),
-            tertiary_fixed: c(10),
-            tertiary_fixed_dim: c(8),
-            on_tertiary_fixed: c(11),
-            on_tertiary_fixed_variant: c(9),
+            primary_fixed,
+            primary_fixed_dim,
+            on_primary_fixed,
+            on_primary_fixed_variant,
+            secondary_fixed,
+            secondary_fixed_dim,
+            on_secondary_fixed,
+            on_secondary_fixed_variant,
+            tertiary_fixed,
+            tertiary_fixed_dim,
+            on_tertiary_fixed,
+            on_tertiary_fixed_variant,
         }
     }
 
