@@ -108,10 +108,9 @@ pub fn on_cursor_moved(
 }
 
 /// MouseWheel helper - converts delta to px and dispatches.
-pub fn on_mouse_wheel(rt: &mut ReposeRuntime, delta: MouseScrollDelta, scale: f32) -> bool {
+pub fn on_mouse_wheel(rt: &mut ReposeRuntime, delta: MouseScrollDelta) -> bool {
     let (dx_px, dy_px) = match delta {
         MouseScrollDelta::LineDelta(x, y) => {
-            let _ = scale;
             let unit_px = repose_core::Dp(60.0).to_px().0;
             (-(x * unit_px), -(y * unit_px))
         }

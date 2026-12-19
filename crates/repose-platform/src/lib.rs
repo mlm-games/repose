@@ -1100,7 +1100,6 @@ pub fn run_desktop_app_with_config(
                 }
 
                 WindowEvent::MouseWheel { delta, .. } => {
-                    let scale = self.rt.scale;
                     let k = self.input_fit;
                     let delta = match delta {
                         winit::event::MouseScrollDelta::PixelDelta(p) => {
@@ -1110,7 +1109,7 @@ pub fn run_desktop_app_with_config(
                         }
                         other => other,
                     };
-                    if crate::runner_common::on_mouse_wheel(&mut self.rt, delta, scale) {
+                    if crate::runner_common::on_mouse_wheel(&mut self.rt, delta) {
                         self.request_redraw();
                     }
                 }
@@ -1535,7 +1534,7 @@ pub fn run_desktop_app_with_config(
                     let _ = take_present_request();
                     if let Some(backend) = self.backend.as_mut() {
                         let generation = repose_ui::last_layout_stats().scene_generation;
-                        let generation = if overlay.is_some() || ime_allowed {
+                        let generation = if overlay.is_some() {
                             generation.wrapping_add(backend.frame_index())
                         } else {
                             generation

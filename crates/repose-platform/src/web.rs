@@ -2139,7 +2139,7 @@ impl ApplicationHandler<()> for App {
                     other => other,
                 };
                 let scale = self.rt.scale;
-                if crate::runner_common::on_mouse_wheel(&mut self.rt, delta, scale) {
+                if crate::runner_common::on_mouse_wheel(&mut self.rt, delta) {
                     self.request_redraw();
                 }
             }
