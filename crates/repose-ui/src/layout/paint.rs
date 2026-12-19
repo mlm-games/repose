@@ -3459,55 +3459,28 @@ impl LayoutEngine {
             );
             return;
         }
-        // Non-scroll children
-        // For non-scroll containers, the ViewKind determines the children walk pattern.
-        match &kind {
-            ViewKind::OverlayHost => {
-                for &child_id in &children {
-                    self.walk_paint(
-                        child_id,
-                        scene,
-                        hits,
-                        sems,
-                        textfield_states,
-                        interactions,
-                        focused,
-                        child_offset_px,
-                        alpha_accum,
-                        next_sem_parent,
-                        child_interaction_source,
-                        &node_hit_context,
-                        font_px,
-                        allow_cache,
-                        deferred,
-                        skip_defer,
-                        defer_except,
-                    );
-                }
-            }
-            _ => {
-                for &child_id in &children {
-                    self.walk_paint(
-                        child_id,
-                        scene,
-                        hits,
-                        sems,
-                        textfield_states,
-                        interactions,
-                        focused,
-                        child_offset_px,
-                        alpha_accum,
-                        next_sem_parent,
-                        child_interaction_source,
-                        &node_hit_context,
-                        font_px,
-                        allow_cache,
-                        deferred,
-                        skip_defer,
-                        defer_except,
-                    );
-                }
-            }
+        // Non-scroll children. Every kind walks its children the same way;
+        // stacking and clipping are carried by the modifiers above.
+        for &child_id in &children {
+            self.walk_paint(
+                child_id,
+                scene,
+                hits,
+                sems,
+                textfield_states,
+                interactions,
+                focused,
+                child_offset_px,
+                alpha_accum,
+                next_sem_parent,
+                child_interaction_source,
+                &node_hit_context,
+                font_px,
+                allow_cache,
+                deferred,
+                skip_defer,
+                defer_except,
+            );
         }
 
         self.close_node(
