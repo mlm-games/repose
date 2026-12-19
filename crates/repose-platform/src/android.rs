@@ -133,7 +133,8 @@ fn secure_flag_apply() {
     use std::sync::atomic::AtomicU8;
     static APPLIED: AtomicU8 = AtomicU8::new(u8::MAX);
     let desired = match repose_core::secure_flag_policy() {
-        repose_core::SecureFlagPolicy::Inherit => return,
+        // Back to the window's own setting once no dialog overrides it.
+        repose_core::SecureFlagPolicy::Inherit => 0u8,
         repose_core::SecureFlagPolicy::SecureOn => 1u8,
         repose_core::SecureFlagPolicy::SecureOff => 2u8,
     };

@@ -24,6 +24,9 @@ pub struct DialogState {
     opener_focus: Rc<RefCell<Option<FocusRequester>>>,
     focus_disposer: RefCell<Option<Dispose>>,
     secure_policy: std::cell::Cell<SecureFlagPolicy>,
+    /// Policy from before this dialog was shown, restored when it hides.
+    previous_secure: std::cell::Cell<SecureFlagPolicy>,
+    was_visible: std::cell::Cell<bool>,
 }
 
 impl Default for DialogState {
@@ -49,6 +52,8 @@ impl DialogState {
             opener_focus: Rc::new(RefCell::new(None)),
             focus_disposer: RefCell::new(None),
             secure_policy: std::cell::Cell::new(SecureFlagPolicy::Inherit),
+            previous_secure: std::cell::Cell::new(SecureFlagPolicy::Inherit),
+            was_visible: std::cell::Cell::new(false),
         }
     }
 
@@ -537,9 +542,17 @@ fn dialog_impl(
     // Store properties so the overlay closure reads fresh values each frame
     let props = remember_state_with_key(state.key("p"), || properties.clone());
     state.secure_policy.set(properties.secure_policy);
-    // The window backend reads this global; a hidden dialog leaves it alone.
+    // The window backend reads this global; hiding restores what was there
+    // before, so a secure dialog does not latch the flag on the whole app.
     if state.is_visible() {
+        if !state.was_visible.get() {
+            state.previous_secure.set(repose_core::secure_flag_policy());
+            state.was_visible.set(true);
+        }
         repose_core::set_secure_flag_policy(properties.secure_policy);
+    } else if state.was_visible.replace(false) {
+        let previous = state.previous_secure.replace(SecureFlagPolicy::Inherit);
+        repose_core::set_secure_flag_policy(previous);
     }
     *props.borrow_mut() = properties;
 
