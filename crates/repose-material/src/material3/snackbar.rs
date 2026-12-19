@@ -382,8 +382,6 @@ pub enum SnackbarResult {
     ActionPerformed,
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
