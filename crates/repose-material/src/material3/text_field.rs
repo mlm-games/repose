@@ -535,6 +535,8 @@ pub struct OutlinedTextFieldConfig {
     pub placeholder_view: Option<View>,
     /// Resting position of the label (Compose `labelPosition`).
     pub label_position: LabelPosition,
+    /// Hoisted interaction source for the field's hover/press/focus.
+    pub interaction_source: Option<MutableInteractionSource>,
     /// Overrides the input text style (family, weight, line height...).
     pub text_style: Option<repose_core::TextStyle>,
     /// Colors for all text field UI elements.
@@ -583,6 +585,7 @@ impl Default for OutlinedTextFieldConfig {
             suffix_view: None,
             placeholder_view: None,
             label_position: LabelPosition::Attached,
+            interaction_source: None,
             text_style: None,
             colors: None,
             focus_tracker: None,
@@ -703,6 +706,7 @@ pub fn OutlinedTextField(
             )),
             ..config.text_style.unwrap_or_default()
         }),
+        interaction_source: config.interaction_source.as_ref().map(|s| s.source()),
         ..Default::default()
     };
     ti_config.input_transformation = config.input_transformation.clone();
@@ -1387,6 +1391,8 @@ pub struct TextFieldConfig {
     pub placeholder_view: Option<View>,
     /// Resting position of the label (Compose `labelPosition`).
     pub label_position: LabelPosition,
+    /// Hoisted interaction source for the field's hover/press/focus.
+    pub interaction_source: Option<MutableInteractionSource>,
     /// Overrides the input text style (family, weight, line height...).
     pub text_style: Option<repose_core::TextStyle>,
     /// Per-corner radii of the filled container; defaults to the M3
@@ -1428,6 +1434,7 @@ impl Default for TextFieldConfig {
             suffix_view: None,
             placeholder_view: None,
             label_position: LabelPosition::Attached,
+            interaction_source: None,
             text_style: None,
             shape_radii: None,
             colors: None,
@@ -1711,6 +1718,7 @@ pub fn TextField(
             )),
             ..config.text_style.unwrap_or_default()
         }),
+        interaction_source: config.interaction_source.as_ref().map(|s| s.source()),
         ..Default::default()
     };
     ti_config.input_transformation = config.input_transformation.clone();
