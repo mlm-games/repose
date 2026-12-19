@@ -778,7 +778,10 @@ pub fn TimePicker(
     let field_shape = config.time_field_shape.unwrap_or(theme().shapes.small);
     let period_shape = config.period_selector_shape.unwrap_or(theme().shapes.small);
 
-    let numbers = Row(Modifier::new().align_items(AlignItems::CENTER)).child((
+    let numbers = Row(Modifier::new()
+        .align_items(AlignItems::CENTER)
+        .flex_dir(FlexDirection::Row))
+    .child((
         time_selector_box(
             &state,
             TimePickerField::Hour,
@@ -950,7 +953,10 @@ pub fn TimePicker24Hour(state: Rc<TimePickerState>, layout: TimePickerLayoutType
     let selecting_hour = field == TimePickerField::Hour;
 
     let field_shape = theme().shapes.small;
-    let display = Row(Modifier::new().align_items(AlignItems::CENTER)).child((
+    let display = Row(Modifier::new()
+        .align_items(AlignItems::CENTER)
+        .flex_dir(FlexDirection::Row))
+    .child((
         time_selector_box(
             &state,
             TimePickerField::Hour,
