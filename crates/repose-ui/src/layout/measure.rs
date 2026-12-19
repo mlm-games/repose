@@ -1532,6 +1532,8 @@ impl LayoutEngine {
                 };
 
                 let fvs = font_variation_settings.as_deref();
+                // Whether the layout had to drop or elide text.
+                let mut layout_overflow = false;
                 let (lines, line_ranges): (Vec<String>, Vec<(usize, usize)>) = if *soft_wrap {
                     if has_annotations {
                         let width_of = |s: usize, e: usize| annotated_width(s, e);
@@ -1639,6 +1641,7 @@ impl LayoutEngine {
                                 );
                                 all_ranges.append(&mut ranges);
                                 truncated = tr;
+                                layout_overflow = tr;
                             }
                             if all_ranges.is_empty() {
                                 all_ranges.push((0, 0));
@@ -1680,6 +1683,7 @@ impl LayoutEngine {
                             .iter()
                             .map(|&(s, e)| text[s..e].to_string())
                             .collect();
+                        layout_overflow = truncated;
                         if truncated
                             && matches!(overflow, TextOverflow::Ellipsis)
                             && let Some(last) = lns.last_mut()
@@ -1698,6 +1702,7 @@ impl LayoutEngine {
                         (lns, ranges)
                     }
                 } else if matches!(overflow, TextOverflow::Ellipsis) {
+                    layout_overflow = true;
                     let elided = repose_text::ellipsize_line(
                         text,
                         size_px_val,
@@ -1849,7 +1854,7 @@ impl LayoutEngine {
                             first_baseline: infos.first().map(|l| l.baseline).unwrap_or(0.0),
                             last_baseline: infos.last().map(|l| l.baseline).unwrap_or(0.0),
                             did_overflow_width: false,
-                            did_overflow_height: false,
+                            did_overflow_height: layout_overflow,
                             lines: infos,
                         });
                     }
