@@ -1251,7 +1251,7 @@ pub(crate) fn paragraph_range(text: &str, byte: usize) -> (usize, usize) {
 /// Find the word boundaries around the given byte index.
 /// Selects alphanumeric+underscore runs. Falls back to the grapheme cluster.
 pub(crate) fn word_range(text: &str, byte: usize) -> (usize, usize) {
-    let byte = byte.min(text.len());
+    let byte = clamp_to_char_boundary(text, byte.min(text.len()));
 
     let mut start = byte;
     while start > 0 {
@@ -1293,6 +1293,7 @@ fn is_word_grapheme(grapheme: &str) -> bool {
 }
 
 fn step_over(pos: &mut usize, text: &str, want_word: bool) {
+    *pos = clamp_to_char_boundary(text, (*pos).min(text.len()));
     while *pos < text.len() {
         let next = next_grapheme_boundary(text, *pos);
         if is_word_grapheme(&text[*pos..next]) != want_word {
@@ -1315,7 +1316,7 @@ fn step_back(pos: &mut usize, text: &str, want_word: bool) {
 /// Where the caret lands for Ctrl+ArrowLeft: the start of the word it is in, or
 /// the start of the word before the one it just finished.
 pub fn prev_word_boundary(text: &str, byte: usize) -> usize {
-    let origin = byte.min(text.len());
+    let origin = clamp_to_char_boundary(text, byte.min(text.len()));
     let mut pos = origin;
     step_back(&mut pos, text, true);
     if pos == origin {
@@ -1328,7 +1329,7 @@ pub fn prev_word_boundary(text: &str, byte: usize) -> usize {
 /// Where the caret lands for Ctrl+ArrowRight: the end of the word it is in, or
 /// the end of the word after the one it just finished.
 pub fn next_word_boundary(text: &str, byte: usize) -> usize {
-    let origin = byte.min(text.len());
+    let origin = clamp_to_char_boundary(text, byte.min(text.len()));
     let mut pos = origin;
     step_over(&mut pos, text, true);
     if pos == origin {
@@ -2052,7 +2053,7 @@ impl TextFieldState {
 
     /// Select the word at the given byte index.
     pub fn select_word_at(&mut self, byte: usize) {
-        let (s, e) = word_range(&self.text, byte.min(self.text.len()));
+        let (s, e) = word_range(&self.text, byte);
         self.selection = s..e;
         self.drag_anchor = Some(s);
         self.preferred_x_px = None;
@@ -2437,25 +2438,31 @@ pub fn BasicTextField(
     let ka = if let Some(ref handler) = config.on_keyboard_action {
         let default_submit = config.on_submit.clone();
         let default_state = state.clone();
-        let make_action = move |handler: Rc<dyn repose_core::KeyboardActionHandler>| {
+        let make_action = move |handler: Rc<dyn repose_core::KeyboardActionHandler>,
+                                action: repose_core::ImeAction| {
             let default_submit = default_submit.clone();
             let default_state = default_state.clone();
-            Rc::new(move |_: &dyn repose_core::KeyboardActionScope| {
-                handler.on_keyboard_action(&|| {
-                    if let Some(callback) = &default_submit {
-                        let text = default_state.borrow().text.clone();
-                        callback(text);
+            Rc::new(move |scope: &dyn repose_core::KeyboardActionScope| {
+                handler.on_keyboard_action(&|| match action {
+                    repose_core::ImeAction::Next | repose_core::ImeAction::Previous => {
+                        scope.default_keyboard_action(action);
+                    }
+                    _ => {
+                        if let Some(callback) = &default_submit {
+                            let text = default_state.borrow().text.clone();
+                            callback(text);
+                        }
                     }
                 });
             }) as Rc<dyn Fn(&dyn repose_core::KeyboardActionScope)>
         };
         repose_core::KeyboardActions {
-            on_done: Some(make_action(handler.clone())),
-            on_go: Some(make_action(handler.clone())),
-            on_next: Some(make_action(handler.clone())),
-            on_previous: Some(make_action(handler.clone())),
-            on_search: Some(make_action(handler.clone())),
-            on_send: Some(make_action(handler.clone())),
+            on_done: Some(make_action(handler.clone(), repose_core::ImeAction::Done)),
+            on_go: Some(make_action(handler.clone(), repose_core::ImeAction::Go)),
+            on_next: Some(make_action(handler.clone(), repose_core::ImeAction::Next)),
+            on_previous: Some(make_action(handler.clone(), repose_core::ImeAction::Previous)),
+            on_search: Some(make_action(handler.clone(), repose_core::ImeAction::Search)),
+            on_send: Some(make_action(handler.clone(), repose_core::ImeAction::Send)),
         }
     } else {
         repose_core::KeyboardActions::default()
