@@ -1815,7 +1815,10 @@ impl LayoutEngine {
                             None => break,
                         }
                     }
-                    if let Some(cb) = &on_text_layout {
+                    // Speculative min/max-content probes must not report.
+                    let final_measure =
+                        known.width.is_some() || matches!(avail.width, AvailableSpace::Definite(_));
+                    if final_measure && let Some(cb) = &on_text_layout {
                         let (ascent, descent) = repose_text::primary_font_vertical_metrics(
                             *font_family,
                             font_weight.0,
