@@ -854,9 +854,11 @@ pub fn InstallShortcutHandler(handler: Handler) -> Dispose {
 }
 
 pub fn default_chord_for(action: &Action) -> Option<KeyChord> {
-    // On non-macOS, sets ctrl true
+    // Cmd is the physical Meta key on macOS and Ctrl elsewhere, matching
+    // how key events fill the modifiers.
     let cmd = Modifiers {
         command: true,
+        meta: cfg!(target_os = "macos"),
         ctrl: !cfg!(target_os = "macos"),
         ..Modifiers::default()
     };
@@ -870,6 +872,7 @@ pub fn default_chord_for(action: &Action) -> Option<KeyChord> {
             Key::Character('z'),
             Modifiers {
                 command: true,
+                meta: cfg!(target_os = "macos"),
                 shift: true,
                 ctrl: !cfg!(target_os = "macos"),
                 ..Modifiers::default()
