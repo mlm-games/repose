@@ -162,6 +162,13 @@ pub fn SegmentedButton(
                         .weight(1.0)
                         .min_width(Dp(58.0))
                         .fill_max_height()
+                        // Keep the interacted segment's outline above its
+                        // neighbours' shared edges.
+                        .z_index(if seg_source.source().collect_is_pressed() {
+                            1.0
+                        } else {
+                            0.0
+                        })
                         .clip_rounded_radii(radii)
                         .border_radii(Dp(1.0), border_color, radii)
                         .background(bg)
