@@ -2014,12 +2014,37 @@ pub fn TextField(
                     .absolute()
                     .inset(None, Some(label_y), None, None))
                 .child(
-                    Text(lbl.as_ref().to_string())
-                        .color(label_color)
-                        .size(label_size)
-                        .line_height(label_height.to_sp())
-                        .single_line()
-                        .overflow_ellipsize(),
+                    Row(Modifier::new().fill_max_width().justify_content(
+                        match if float_t > 0.5 {
+                            config.minimized_label_alignment
+                        } else {
+                            config.label_alignment
+                        } {
+                            LabelAlignment::Start => {
+                                if locals::text_direction() == locals::TextDirection::Rtl {
+                                    JustifyContent::FLEX_END
+                                } else {
+                                    JustifyContent::FLEX_START
+                                }
+                            }
+                            LabelAlignment::Center => JustifyContent::CENTER,
+                            LabelAlignment::End => {
+                                if locals::text_direction() == locals::TextDirection::Rtl {
+                                    JustifyContent::FLEX_START
+                                } else {
+                                    JustifyContent::FLEX_END
+                                }
+                            }
+                        },
+                    ))
+                    .child(
+                        Text(lbl.as_ref().to_string())
+                            .color(label_color)
+                            .size(label_size)
+                            .line_height(label_height.to_sp())
+                            .single_line()
+                            .overflow_ellipsize(),
+                    ),
                 )
             } else {
                 Box(Modifier::new())
@@ -2292,6 +2317,49 @@ mod tests {
         assert!(
             right < 25.0,
             "the resting label follows expandedAlignment: {label:?} in {container:?}"
+        );
+    }
+
+    #[test]
+    fn the_filled_resting_label_uses_the_expanded_alignment() {
+        let (container, label, _) = measure(|| {
+            TextField(
+                Modifier::new(),
+                String::new(),
+                |_| {},
+                TextFieldConfig {
+                    label: Some("L".into()),
+                    label_alignment: LabelAlignment::End,
+                    minimized_label_alignment: LabelAlignment::Start,
+                    ..Default::default()
+                },
+            )
+        });
+        let right = container.x + container.w - (label.x + label.w);
+        assert!(
+            right < 25.0,
+            "the resting filled label follows expandedAlignment: {label:?} in {container:?}"
+        );
+    }
+
+    #[test]
+    fn the_filled_floated_label_uses_the_minimized_alignment() {
+        let (container, label, _) = measure(|| {
+            TextField(
+                Modifier::new(),
+                "text".to_string(),
+                |_| {},
+                TextFieldConfig {
+                    label: Some("L".into()),
+                    label_alignment: LabelAlignment::End,
+                    minimized_label_alignment: LabelAlignment::Start,
+                    ..Default::default()
+                },
+            )
+        });
+        assert!(
+            label.x - container.x < 20.0,
+            "the floated filled label follows minimizedAlignment: {label:?} in {container:?}"
         );
     }
 
