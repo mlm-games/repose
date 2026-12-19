@@ -29,6 +29,32 @@ mod tests {
     };
     use web_time::{Duration, Instant};
 
+    #[test]
+    fn a_reversed_scroller_rubber_bands_at_its_edge() {
+        use crate::scroll::{ScrollBinding, ScrollState};
+
+        let state = ScrollState::new();
+        state.set_viewport_height(100.0);
+        state.set_content_height(300.0);
+        state.set_reversed(true);
+        let ScrollBinding::Vertical(binding) = state.to_binding() else {
+            panic!("vertical binding");
+        };
+        let scroll = binding.on_scroll.as_ref().expect("scroll handler");
+        // Toward the start edge in caller space: mirrored in offset space,
+        // where the band and the edge check live.
+        let leftover = scroll(Vec2 { x: 0.0, y: 40.0 });
+        assert!(
+            state.overscroll_offset().abs() > 0.5,
+            "reversed edge stretches the band, got {}",
+            state.overscroll_offset()
+        );
+        assert!(
+            leftover.y.abs() < 0.5,
+            "the band consumed the pull: {leftover:?}"
+        );
+    }
+
     const FALLBACK_ID: u64 = 0xF00;
     const CONTENT_ID: u64 = 0xC0;
 

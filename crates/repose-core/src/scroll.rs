@@ -1184,7 +1184,6 @@ impl ScrollState {
             let this = Rc::clone(&this);
             Rc::new(move |d: Vec2, source: ScrollSource| -> Vec2 {
                 let available = run_pre_scroll(&state, d);
-                let pre_consumed = d - available;
                 // Clamp this scroller first; leftover goes to the nested parent
                 // chain (post-scroll) BEFORE rubber-band overscroll.
                 // Reversed containers see the delta mirrored and report the
@@ -1195,14 +1194,15 @@ impl ScrollState {
                     x: available.x,
                     y: leftover_y,
                 };
-                let consumed = pre_consumed
-                    + Vec2 {
-                        x: 0.0,
-                        y: available.y - leftover_y,
-                    };
+                // Post-scroll reports only what this node consumed.
+                let consumed = Vec2 {
+                    x: 0.0,
+                    y: available.y - leftover_y,
+                };
                 let after_parent =
                     run_post_scroll(&state, consumed, result, NestedScrollSource::UserInput);
-                let final_y = this.apply_overscroll(after_parent.y);
+                // The rubber band lives in offset space.
+                let final_y = this.apply_overscroll(after_parent.y * sign) * sign;
                 Vec2 {
                     x: after_parent.x,
                     y: final_y,
@@ -1538,21 +1538,21 @@ impl HorizontalScrollState {
             let this = Rc::clone(&this);
             Rc::new(move |d: Vec2, source: ScrollSource| -> Vec2 {
                 let available = run_pre_scroll(&state, d);
-                let pre_consumed = d - available;
                 let sign = if this.reversed.get() { -1.0 } else { 1.0 };
                 let leftover_x = this.apply_delta_with_source(available.x * sign, source) * sign;
                 let result = Vec2 {
                     x: leftover_x,
                     y: available.y,
                 };
-                let consumed = pre_consumed
-                    + Vec2 {
-                        x: available.x - leftover_x,
-                        y: 0.0,
-                    };
+                // Post-scroll reports only what this node consumed.
+                let consumed = Vec2 {
+                    x: available.x - leftover_x,
+                    y: 0.0,
+                };
                 let after_parent =
                     run_post_scroll(&state, consumed, result, NestedScrollSource::UserInput);
-                let final_x = this.apply_overscroll(after_parent.x);
+                // The rubber band lives in offset space.
+                let final_x = this.apply_overscroll(after_parent.x * sign) * sign;
                 Vec2 {
                     x: final_x,
                     y: after_parent.y,
@@ -1989,7 +1989,6 @@ impl ScrollStateXY {
             let this = Rc::clone(&this);
             Rc::new(move |d: Vec2, source: ScrollSource| -> Vec2 {
                 let available = run_pre_scroll(&state, d);
-                let pre_consumed = d - available;
                 // Reversed axes see the delta mirrored, and report the
                 // leftover back in the caller's direction.
                 let sign = Vec2 {
@@ -2005,10 +2004,19 @@ impl ScrollStateXY {
                     x: applied.x * sign.x,
                     y: applied.y * sign.y,
                 };
-                let consumed = pre_consumed + (available - result);
+                // Post-scroll reports only what this node consumed.
+                let consumed = available - result;
                 let after_parent =
                     run_post_scroll(&state, consumed, result, NestedScrollSource::UserInput);
-                this.apply_overscroll(after_parent)
+                // The rubber band lives in offset space.
+                let band = this.apply_overscroll(Vec2 {
+                    x: after_parent.x * sign.x,
+                    y: after_parent.y * sign.y,
+                });
+                Vec2 {
+                    x: band.x * sign.x,
+                    y: band.y * sign.y,
+                }
             })
         } as Rc<dyn Fn(Vec2, ScrollSource) -> Vec2>;
         let c_on_scroll = {
