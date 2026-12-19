@@ -890,3 +890,44 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
     }
     Box(host.then(config.modifier)).child(Box(track_visual).child(Box(thumb_layer).child(thumb)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use repose_ui_test::UiTest;
+
+    #[test]
+    fn hovering_the_switch_leaves_it_unfocused() {
+        let source = MutableInteractionSource::new();
+        let read = source.clone();
+        let config = SwitchConfig {
+            interaction_source: Some(source),
+            ..Default::default()
+        };
+        let ui = UiTest::new((200, 100), move || {
+            repose_ui::Column(Modifier::new().padding(Dp(20.0))).child(Switch(
+                false,
+                |_| {},
+                config.clone(),
+            ))
+        });
+        ui.move_mouse(Vec2 { x: 46.0, y: 44.0 });
+        assert!(
+            read.source().collect_is_hovered(),
+            "pointer over the switch"
+        );
+        assert!(
+            !read.source().collect_is_focused(),
+            "hover must not focus the switch"
+        );
+        ui.move_mouse(Vec2 { x: 180.0, y: 90.0 });
+        assert!(
+            !read.source().collect_is_hovered(),
+            "hover clears when the pointer leaves"
+        );
+        assert!(
+            !read.source().collect_is_focused(),
+            "no focus lingers after leaving"
+        );
+    }
+}

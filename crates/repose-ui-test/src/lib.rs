@@ -616,15 +616,16 @@ impl UiTest {
 
         let scale = inner.runtime.scale;
         let size = inner.size;
-        let no_hover = HashSet::new();
+        let hover_id = inner.runtime.hover_id;
+        let hover_ancestors = inner.runtime.hover_ancestors.clone();
         let mut root = |_: &mut Scheduler| (content)();
         let frame = Rc::new(compose_frame_inner_with_ancestors(
             &mut inner.runtime.sched,
             &mut root,
             scale,
             size,
-            None,
-            &no_hover,
+            hover_id,
+            &hover_ancestors,
             &inner.pressed,
             &inner.runtime.textfield_states,
         ));
@@ -727,6 +728,14 @@ impl UiTest {
     }
 
     /// Dispatch a scroll delta at a window-space point and compose.
+    /// Move the mouse pointer to `position`, updating hover state, and compose.
+    pub fn move_mouse(&self, position: Vec2) {
+        let mut inner = self.inner.borrow_mut();
+        inner.runtime.handle_pointer_move(position);
+        drop(inner);
+        self.pump_now();
+    }
+
     pub fn scroll_at(&self, pos: Vec2, delta: Vec2) {
         self.inner
             .borrow_mut()
