@@ -141,11 +141,13 @@ pub(crate) fn apply_m3_clickable_ex(
     radius: Option<Dp>,
 ) -> Modifier {
     m = m.interaction_source(source);
-    // The component's color is a stand-in for LocalContentColor, so a
-    // LocalRippleConfiguration color still takes precedence over it.
-    let color = locals::ripple_configuration().color.unwrap_or(ripple_color);
+    // The component's color is only a stand-in for LocalContentColor: let the
+    // ripple's own resolution chain (explicit color, configuration, content
+    // color) pick between them instead of duplicating it here.
+    let color = locals::ripple_configuration().color.or(Some(ripple_color));
+    let _ = color;
     m = m.indication(ripple(RippleConfig {
-        color: Some(color),
+        color: None,
         bounded,
         radius,
         ..Default::default()
@@ -160,9 +162,10 @@ pub(crate) fn apply_m3_clickable_without_indication(
     on_click: impl Fn() + 'static,
 ) -> Modifier {
     m = m.interaction_source(source);
+    // No indication either way: a disabled control must not keep one.
+    m.indication = None;
     if enabled {
         m = m.clickable().on_click(on_click);
-        m.indication = None;
     } else {
         m = m.enabled(false);
     }
