@@ -1548,6 +1548,19 @@ pub fn TextField(
                 bottom: Dp(0.0),
             }))
     });
+    let supporting = config
+        .supporting_text_view
+        .clone()
+        .map(|v| {
+            Box(Modifier::new().padding_values(PaddingValues {
+                left: Dp(16.0),
+                right: Dp(16.0),
+                top: Dp(4.0),
+                bottom: Dp(0.0),
+            }))
+            .child(v)
+        })
+        .or(supporting);
 
     let limits = text_field_line_limits(config.single_line, config.min_lines, config.max_lines);
     let (limits_min, limits_max) = match limits {
