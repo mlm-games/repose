@@ -479,7 +479,16 @@ pub fn os_scroll_axis(
     // At the edge, pushing further: stretch the rubber band.
     let at_edge = (before <= 0.0 && leftover < 0.0) || (before >= max_off && leftover > 0.0);
     if max_off > 5.0 && at_edge && leftover.abs() > 0.5 {
-        os.set(os_val + rubber_band(leftover, SCROLL_OVERSROLL_BAND_MAX));
+        // Recover the undamped pull before adding, so the band follows the
+        // accumulated distance instead of damping each event separately.
+        let current_pull = {
+            let a = os_val.abs().min(SCROLL_OVERSROLL_BAND_MAX * 0.999);
+            a * SCROLL_OVERSROLL_BAND_MAX / (SCROLL_OVERSROLL_BAND_MAX - a)
+        } * os_val.signum();
+        os.set(rubber_band(
+            current_pull + leftover,
+            SCROLL_OVERSROLL_BAND_MAX,
+        ));
         physics.borrow_mut().record_nested_input(0.0);
         return 0.0;
     }
@@ -1763,7 +1772,16 @@ impl ScrollStateXY {
         // At the edge, pushing further: stretch the rubber band.
         let at_edge = (before <= 0.0 && leftover < 0.0) || (before >= max_off && leftover > 0.0);
         if max_off > 5.0 && at_edge && leftover.abs() > 0.5 {
-            os.set(os_val + rubber_band(leftover, SCROLL_OVERSROLL_BAND_MAX));
+            // Recover the undamped pull before adding, so the band follows the
+            // accumulated distance instead of damping each event separately.
+            let current_pull = {
+                let a = os_val.abs().min(SCROLL_OVERSROLL_BAND_MAX * 0.999);
+                a * SCROLL_OVERSROLL_BAND_MAX / (SCROLL_OVERSROLL_BAND_MAX - a)
+            } * os_val.signum();
+            os.set(rubber_band(
+                current_pull + leftover,
+                SCROLL_OVERSROLL_BAND_MAX,
+            ));
             physics.borrow_mut().record_nested_input(0.0);
             return 0.0;
         }
