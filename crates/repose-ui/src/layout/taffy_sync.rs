@@ -1321,17 +1321,25 @@ impl LayoutEngine {
             // Store flags so the constraint-pass can check them.
             // Taffy style doesn't have a direct "default min" concept, so we defer
             // to the layout engine's constraint override logic.
+            // Compose's `defaultMinSize` coerces the default into the incoming
+            // range: `min(minWidth, constraints.maxWidth)`.
+            let clamp = |value: f32, max: taffy::LengthPercentageAuto| match max.expand() {
+                taffy::style::ExpandedLengthPercentageAuto::Length(max) if max.is_finite() => {
+                    value.min(max)
+                }
+                _ => value,
+            };
             if let Some(v) = m.default_min_width
                 && !width_set
                 && (s.min_size.width.is_auto() || s.min_size.width == length(0.0_f32))
             {
-                s.min_size.width = length(px(v.max(Dp::ZERO)));
+                s.min_size.width = length(clamp(px(v.max(Dp::ZERO)), s.max_size.width));
             }
             if let Some(v) = m.default_min_height
                 && !height_set
                 && (s.min_size.height.is_auto() || s.min_size.height == length(0.0_f32))
             {
-                s.min_size.height = length(px(v.max(Dp::ZERO)));
+                s.min_size.height = length(clamp(px(v.max(Dp::ZERO)), s.max_size.height));
             }
         }
         if let Some(r) = m.aspect_ratio {

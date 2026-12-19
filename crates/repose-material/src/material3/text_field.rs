@@ -2122,6 +2122,44 @@ mod tests {
     }
 
     #[test]
+    fn a_field_fits_an_explicit_max_height() {
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        let height = scope.run(|| {
+            with_density(Density { scale: 1.0 }, || {
+                let view = OutlinedTextField(
+                    Modifier::new().max_height(Dp(40.0)),
+                    String::new(),
+                    |_| {},
+                    OutlinedTextFieldConfig::default(),
+                );
+                let mut engine = LayoutEngine::new();
+                let (scene, _, _) = engine.layout_frame(
+                    &view,
+                    (320, 200),
+                    &HashMap::new(),
+                    &Interactions::default(),
+                    None,
+                );
+                scene
+                    .nodes
+                    .iter()
+                    .filter_map(|node| match node {
+                        SceneNode::Rect { rect, .. } => Some(rect.h),
+                        _ => None,
+                    })
+                    .fold(0.0f32, f32::max)
+            })
+        });
+        drop(guard);
+        scope.dispose();
+        assert_eq!(
+            height, 40.0,
+            "the default minimum is coerced into the incoming maximum"
+        );
+    }
+
+    #[test]
     fn a_constrained_single_line_field_scrolls_to_the_caret() {
         use repose_ui_test::UiTest;
 
