@@ -265,6 +265,20 @@ impl LayoutEngine {
             };
             let width = parent_layout.content_box_width().max(0.0);
             let height = parent_layout.content_box_height().max(0.0);
+            let vertical = main_axis_vertical(&parent.kind, &parent.modifier);
+            let main = match vertical {
+                Some(true) => height,
+                Some(false) => width,
+                None => 0.0,
+            };
+            let gap = taffy.style(parent_tid).ok().map_or(0.0, |style| {
+                let gap = match vertical {
+                    Some(true) => style.gap.height,
+                    _ => style.gap.width,
+                };
+                Self::length_percentage_value(gap).unwrap_or(0.0)
+            });
+            let mut occupied = 0.0f32;
             for &child_id in parent.children.iter() {
                 let Some(child) = tree.get(child_id) else {
                     continue;
@@ -275,24 +289,51 @@ impl LayoutEngine {
                 let Ok(style) = taffy.style(child_tid) else {
                     continue;
                 };
+                let (child_main, margin) = match taffy.layout(child_tid) {
+                    Ok(layout) => (
+                        match vertical {
+                            Some(true) => layout.size.height,
+                            Some(false) => layout.size.width,
+                            None => 0.0,
+                        },
+                        match vertical {
+                            Some(true) => layout.margin.top + layout.margin.bottom,
+                            Some(false) => layout.margin.left + layout.margin.right,
+                            None => 0.0,
+                        },
+                    ),
+                    Err(_) => (0.0, 0.0),
+                };
+                let remaining = (main - occupied - margin).max(0.0);
+                let max_w = if vertical == Some(false) {
+                    remaining
+                } else {
+                    width
+                };
+                let max_h = if vertical == Some(true) {
+                    remaining
+                } else {
+                    height
+                };
                 let mut next = style.clone();
                 if child.modifier.default_min_width.is_some()
                     && let taffy::style::ExpandedLengthPercentageAuto::Length(min) =
                         style.min_size.width.expand()
-                    && min > width
+                    && min > max_w
                 {
-                    next.min_size.width = length(width);
+                    next.min_size.width = length(max_w);
                 }
                 if child.modifier.default_min_height.is_some()
                     && let taffy::style::ExpandedLengthPercentageAuto::Length(min) =
                         style.min_size.height.expand()
-                    && min > height
+                    && min > max_h
                 {
-                    next.min_size.height = length(height);
+                    next.min_size.height = length(max_h);
                 }
                 if next != *style && taffy.set_style(child_tid, next).is_ok() {
                     changed = true;
                 }
+                occupied += child_main + margin + gap;
             }
         }
         changed

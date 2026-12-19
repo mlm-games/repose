@@ -2234,6 +2234,48 @@ mod tests {
     }
 
     #[test]
+    fn a_field_shrinks_after_a_fixed_sibling() {
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        let input_width = scope.run(|| {
+            with_density(Density { scale: 1.0 }, || {
+                let view = Column(Modifier::new().fill_max_size()).child(
+                    Row(Modifier::new().width(Dp(300.0))).child((
+                        Box(Modifier::new().width(Dp(200.0))),
+                        OutlinedTextField(
+                            Modifier::new(),
+                            String::new(),
+                            |_| {},
+                            OutlinedTextFieldConfig {
+                                label: Some("L".into()),
+                                ..Default::default()
+                            },
+                        ),
+                    )),
+                );
+                let mut engine = LayoutEngine::new();
+                let (_, hits, _) = engine.layout_frame(
+                    &view,
+                    (320, 200),
+                    &HashMap::new(),
+                    &Interactions::default(),
+                    None,
+                );
+                hits.iter()
+                    .find(|hit| hit.tf_state_key.is_some())
+                    .map(|hit| hit.rect.w)
+                    .expect("text input hit")
+            })
+        });
+        drop(guard);
+        scope.dispose();
+        assert!(
+            input_width <= 68.5,
+            "the field input {input_width} exceeds the 100dp left after its sibling"
+        );
+    }
+
+    #[test]
     fn a_field_fits_an_explicit_max_height() {
         let scope = Scope::new();
         let guard = ComposeGuard::begin();
