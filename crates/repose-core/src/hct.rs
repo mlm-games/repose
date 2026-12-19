@@ -267,6 +267,38 @@ impl Cam16 {
     }
 }
 
+impl Cam16 {
+    /// Adapted cone responses from CAM16 lightness, chroma and hue.
+    pub fn responses_from_jch(hue: f64, chroma: f64, j: f64) -> (f64, f64, f64) {
+        let frame = frame();
+        let alpha = if chroma == 0.0 || j == 0.0 {
+            0.0
+        } else {
+            chroma / (j / 100.0).sqrt()
+        };
+        let t = (alpha / (1.64 - 0.29f64.powf(frame.n)).powf(0.73)).powf(1.0 / 0.9);
+        let h_rad = hue.to_radians();
+        let e_hue = 0.25 * ((h_rad + 2.0).cos() + 3.8);
+        let ac = frame.aw * (j / 100.0).powf(1.0 / (frame.c * frame.z));
+        let p1 = e_hue * (50000.0 / 13.0) * frame.nc * frame.ncb;
+        let p2 = ac / frame.nbb + 0.305;
+        let gamma = 23.0 * (p2 + 0.305) * t
+            / (23.0 * p1 + 11.0 * t * h_rad.cos() + 108.0 * t * h_rad.sin());
+        let a = gamma * h_rad.cos();
+        let b = gamma * h_rad.sin();
+        let r_a = (460.0 * p2 + 451.0 * a + 288.0 * b) / 1403.0;
+        let g_a = (460.0 * p2 - 891.0 * a - 261.0 * b) / 1403.0;
+        let b_a = (460.0 * p2 - 220.0 * a - 6300.0 * b) / 1403.0;
+        (r_a, g_a, b_a)
+    }
+
+    /// XYZ from CAM16 lightness, chroma and hue.
+    pub fn xyz_from_jch(hue: f64, chroma: f64, j: f64) -> (f64, f64, f64) {
+        let (r_a, g_a, b_a) = Self::responses_from_jch(hue, chroma, j);
+        Self::xyz_from_responses(r_a, g_a, b_a)
+    }
+}
+
 /// CIE L* tone of an 8-bit sRGB color.
 pub fn tone_of_rgb(red: u8, green: u8, blue: u8) -> f64 {
     let (_, y, _) = xyz_from_linear_rgb(linearized(red), linearized(green), linearized(blue));
@@ -338,6 +370,25 @@ mod tests {
         let muted = Cam16::from_rgb(120, 100, 110);
         let vivid = Cam16::from_rgb(220, 20, 120);
         assert!(vivid.chroma > muted.chroma);
+    }
+
+    #[test]
+    fn jch_round_trips_through_the_forward_model() {
+        for rgb in [
+            (255u8, 0u8, 0u8),
+            (0, 128, 255),
+            (40, 200, 90),
+            (180, 120, 60),
+        ] {
+            let cam = Cam16::from_rgb(rgb.0, rgb.1, rgb.2);
+            let (x, y, z) =
+                xyz_from_linear_rgb(linearized(rgb.0), linearized(rgb.1), linearized(rgb.2));
+            let (rx, ry, rz) = Cam16::xyz_from_jch(cam.hue, cam.chroma, cam.j);
+            assert!(
+                (rx - x).abs() < 0.5 && (ry - y).abs() < 0.5 && (rz - z).abs() < 0.5,
+                "{rgb:?}: got ({rx}, {ry}, {rz}) from ({x}, {y}, {z})"
+            );
+        }
     }
 
     #[test]
