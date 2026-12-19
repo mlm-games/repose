@@ -914,6 +914,49 @@ fn alpha_brush(brush: Brush, alpha: f32) -> Brush {
             start_color: alpha_color(start_color, alpha),
             end_color: alpha_color(end_color, alpha),
         },
+        Brush::LinearStops {
+            start,
+            end,
+            stops,
+            tile_mode,
+        } => Brush::LinearStops {
+            start,
+            end,
+            stops: alpha_stops(stops, alpha),
+            tile_mode,
+        },
+        Brush::LinearNormalizedStops {
+            start,
+            end,
+            stops,
+            tile_mode,
+        } => Brush::LinearNormalizedStops {
+            start,
+            end,
+            stops: alpha_stops(stops, alpha),
+            tile_mode,
+        },
+        Brush::RadialStops {
+            center,
+            radius,
+            stops,
+            tile_mode,
+        } => Brush::RadialStops {
+            center,
+            radius,
+            stops: alpha_stops(stops, alpha),
+            tile_mode,
+        },
+        Brush::SweepStops {
+            center,
+            stops,
+            tile_mode,
+        } => Brush::SweepStops {
+            center,
+            stops: alpha_stops(stops, alpha),
+            tile_mode,
+        },
+        // `Brush` is non-exhaustive: a future variant is left unchanged.
         _ => brush,
     }
 }
@@ -1074,6 +1117,67 @@ fn offset_brush(brush: Brush, origin: Vec2) -> Brush {
             start_color,
             end_color,
         },
+        Brush::LinearStops {
+            start,
+            end,
+            stops,
+            tile_mode,
+        } => Brush::LinearStops {
+            start: Vec2 {
+                x: start.x + origin.x,
+                y: start.y + origin.y,
+            },
+            end: Vec2 {
+                x: end.x + origin.x,
+                y: end.y + origin.y,
+            },
+            stops,
+            tile_mode,
+        },
+        Brush::LinearNormalizedStops {
+            start,
+            end,
+            stops,
+            tile_mode,
+        } => Brush::LinearNormalizedStops {
+            start: Vec2 {
+                x: start.x + origin.x,
+                y: start.y + origin.y,
+            },
+            end: Vec2 {
+                x: end.x + origin.x,
+                y: end.y + origin.y,
+            },
+            stops,
+            tile_mode,
+        },
+        Brush::RadialStops {
+            center,
+            radius,
+            stops,
+            tile_mode,
+        } => Brush::RadialStops {
+            center: Vec2 {
+                x: center.x + origin.x,
+                y: center.y + origin.y,
+            },
+            radius,
+            stops,
+            tile_mode,
+        },
+        Brush::SweepStops {
+            center,
+            stops,
+            tile_mode,
+        } => Brush::SweepStops {
+            center: Vec2 {
+                x: center.x + origin.x,
+                y: center.y + origin.y,
+            },
+            stops,
+            tile_mode,
+        },
+        // `Brush` is non-exhaustive: a future variant keeps its coordinates.
         _ => brush,
     }
 }
@@ -1096,6 +1200,23 @@ fn resolve_normalized_brush(brush: Brush, size: Vec2) -> Brush {
             },
             start_color,
             end_color,
+        },
+        Brush::LinearNormalizedStops {
+            start,
+            end,
+            stops,
+            tile_mode,
+        } => Brush::LinearStops {
+            start: Vec2 {
+                x: start.x * size.x,
+                y: start.y * size.y,
+            },
+            end: Vec2 {
+                x: end.x * size.x,
+                y: end.y * size.y,
+            },
+            stops,
+            tile_mode,
         },
         brush => brush,
     }
@@ -1135,6 +1256,29 @@ fn brush_to_paint(brush: &Brush, origin: Vec2, size: Vec2) -> PaintDesc {
             start_color,
             end_color,
         },
+        Brush::LinearStops {
+            start, end, stops, ..
+        } => PaintDesc::LinearStops { start, end, stops },
+        Brush::RadialStops {
+            center,
+            radius,
+            stops,
+            ..
+        } => PaintDesc::RadialStops {
+            center,
+            radius,
+            stops,
+        },
+        Brush::SweepStops { center, stops, .. } => {
+            let slice = stops.as_slice();
+            PaintDesc::Sweep {
+                center,
+                start_color: slice.first().map_or(Color::TRANSPARENT, |stop| stop.color),
+                end_color: slice.last().map_or(Color::TRANSPARENT, |stop| stop.color),
+            }
+        }
+        Brush::LinearNormalized { .. } | Brush::LinearNormalizedStops { .. } => PaintDesc::Solid,
+        // `Brush` is non-exhaustive: an unknown brush paints solid.
         _ => PaintDesc::Solid,
     }
 }
