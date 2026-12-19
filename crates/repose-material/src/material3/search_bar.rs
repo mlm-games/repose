@@ -2192,3 +2192,40 @@ pub fn AppBarWithSearch(
         .shadow_rounded(config.shape_radius))
     .child(row)
 }
+
+/// [`SearchBar`] sized for the top of a scaffold: window insets and an
+/// optional scroll behavior, without app-bar navigation or actions
+/// (Compose `TopSearchBar`, now `AppBarWithSearch`).
+#[allow(clippy::too_many_arguments)]
+pub fn TopSearchBar(
+    state: Rc<SearchBarState>,
+    input_field: View,
+    modifier: Modifier,
+    shape_radius: Dp,
+    colors: SearchBarColors,
+    tonal_elevation: Dp,
+    shadow_elevation: Dp,
+    window_insets: WindowInsets,
+    scroll_behavior: Option<Rc<SearchBarScrollBehavior>>,
+) -> View {
+    AppBarWithSearch(
+        state,
+        input_field,
+        None,
+        None,
+        AppBarWithSearchConfig {
+            modifier,
+            colors: AppBarWithSearchColors {
+                search_bar_colors: colors,
+                app_bar_container_color: Color::TRANSPARENT,
+                ..Default::default()
+            },
+            shape_radius,
+            tonal_elevation,
+            shadow_elevation,
+            window_insets,
+            scroll_behavior,
+            ..Default::default()
+        },
+    )
+}
