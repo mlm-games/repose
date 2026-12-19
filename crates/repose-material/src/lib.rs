@@ -54,7 +54,6 @@ pub fn Icon(symbol: Symbol) -> View {
             "Material Symbols Outlined"
         })
         .size(Sp(24.0 / scale))
-        .line_height(Sp(24.0 / scale))
         .letter_spacing(Sp::ZERO)
         .semantics(repose_core::Semantics::new(repose_core::Role::Image).with_hidden())
 }
@@ -80,9 +79,12 @@ pub fn ImageIcon(
     description: Option<String>,
     tint: Option<repose_core::Color>,
 ) -> View {
-    let image = match tint {
-        Some(tint) => repose_ui::tint_content(image, tint),
-        None => image,
+    // `None` is Compose's default: tint with the local content color.
+    let tint = tint.unwrap_or_else(repose_core::locals::content_color);
+    let image = if tint.3 == 0 {
+        image
+    } else {
+        repose_ui::tint_content(image, tint)
     };
     match description {
         Some(description) => image.semantics(
@@ -106,7 +108,6 @@ pub fn DescribedIcon(symbol: Symbol, description: impl Into<String>) -> View {
             "Material Symbols Outlined"
         })
         .size(Sp(24.0 / scale))
-        .line_height(Sp(24.0 / scale))
         .letter_spacing(Sp::ZERO)
         .semantics(
             repose_core::Semantics::new(repose_core::Role::Image).with_label(description.into()),
