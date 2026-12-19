@@ -1289,7 +1289,7 @@ fn is_word_char(c: char) -> bool {
 }
 
 fn is_word_grapheme(grapheme: &str) -> bool {
-    !grapheme.is_empty() && grapheme.chars().all(is_word_char)
+    grapheme.chars().any(is_word_char)
 }
 
 fn step_over(pos: &mut usize, text: &str, want_word: bool) {
@@ -1499,7 +1499,10 @@ impl TextFieldState {
             );
             let end = end.max(idx);
             self.text.replace_range(idx..end, &op.pre_text);
-            self.selection = op.pre_selection.clone();
+            let len = self.text.len();
+            let start = clamp_to_char_boundary(&self.text, op.pre_selection.start.min(len));
+            let end = clamp_to_char_boundary(&self.text, op.pre_selection.end.min(len));
+            self.selection = start..end;
             self.redo_stack.push(op);
             self.preferred_x_px = None;
             self.reset_caret_blink();
@@ -1519,7 +1522,10 @@ impl TextFieldState {
             );
             let end = end.max(idx);
             self.text.replace_range(idx..end, &op.post_text);
-            self.selection = op.post_selection.clone();
+            let len = self.text.len();
+            let start = clamp_to_char_boundary(&self.text, op.post_selection.start.min(len));
+            let end = clamp_to_char_boundary(&self.text, op.post_selection.end.min(len));
+            self.selection = start..end;
             self.undo_stack.push(op);
             self.preferred_x_px = None;
             self.reset_caret_blink();
@@ -1687,8 +1693,10 @@ impl TextFieldState {
             pos
         } else if delta < 0 {
             prev_word_boundary(&self.text, origin)
-        } else {
+        } else if delta > 0 {
             next_word_boundary(&self.text, origin)
+        } else {
+            origin
         };
         if extend_selection {
             self.selection.end = pos;
@@ -1813,7 +1821,7 @@ impl TextFieldState {
             self.selection = new_pos..new_pos;
             self.preferred_x_px = None;
             self.reset_caret_blink();
-            if !text.is_empty() && pre_text != text {
+            if pre_text != text {
                 self.record_edit(TextUndoOp {
                     index: s,
                     pre_text,
@@ -1957,18 +1965,22 @@ impl TextFieldState {
         }
         self.preferred_x_px = None;
         self.reset_caret_blink();
-        if self.selection.start < self.selection.end {
-            repose_core::clipboard::set_primary_selection(
-                &self.text[self.selection.start..self.selection.end],
-            );
+        let (start, end) = (
+            self.selection.start.min(self.selection.end),
+            self.selection.start.max(self.selection.end),
+        );
+        if start < end {
+            repose_core::clipboard::set_primary_selection(&self.text[start..end]);
         }
     }
     pub fn end_drag(&mut self) {
         self.drag_anchor = None;
-        if self.selection.start < self.selection.end {
-            repose_core::clipboard::set_primary_selection(
-                &self.text[self.selection.start..self.selection.end],
-            );
+        let (start, end) = (
+            self.selection.start.min(self.selection.end),
+            self.selection.start.max(self.selection.end),
+        );
+        if start < end {
+            repose_core::clipboard::set_primary_selection(&self.text[start..end]);
         }
     }
 
@@ -2214,6 +2226,10 @@ impl TextFieldState {
             return;
         }
         self.text = value.to_string();
+        // The history describes the old text; replaying it would corrupt this one.
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.staging_undo = None;
         let len = self.text.len();
         let ns = clamp_to_char_boundary(&self.text, self.selection.start.min(len));
         let ne = clamp_to_char_boundary(&self.text, self.selection.end.min(len));
