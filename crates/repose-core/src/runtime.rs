@@ -1368,7 +1368,7 @@ pub struct HitRegion {
     /// Carried from [`Modifier::visible`](crate::Modifier::visible). `None` and
     /// `Some(true)` are visible; `Some(false)` must not receive pointer events.
     pub visible: Option<bool>,
-    pub on_text_change: Option<Rc<dyn Fn(String)>>,
+    pub on_text_change: Option<Rc<dyn Fn(String, std::ops::Range<usize>)>>,
     pub on_text_submit: Option<Rc<dyn Fn(String)>>,
     /// If this hit region belongs to a TextField, this persistent key is used
     /// for looking up platform-managed TextFieldState. Falls back to `id` if None.

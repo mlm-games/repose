@@ -533,6 +533,10 @@ pub struct OutlinedTextFieldConfig {
     pub decoration_box: Option<Rc<dyn Fn(View) -> View>>,
     /// Controlled selection in byte offsets (Compose `TextFieldValue.selection`).
     pub selection: Option<std::ops::Range<usize>>,
+    /// Reports edits with the resulting caret/selection (Compose
+    /// `onValueChange(TextFieldValue)`); used by the [`TextFieldValue`]
+    /// overloads.
+    pub on_value_change: Option<Rc<dyn Fn(String, std::ops::Range<usize>)>>,
     /// Arbitrary supporting-text content, used instead of `supporting_text`
     /// (Compose's `supportingText` slot).
     pub supporting_text_view: Option<View>,
@@ -595,6 +599,7 @@ impl Default for OutlinedTextFieldConfig {
             line_limits: None,
             decoration_box: None,
             selection: None,
+            on_value_change: None,
             supporting_text_view: None,
             prefix_view: None,
             suffix_view: None,
@@ -683,7 +688,17 @@ pub fn OutlinedTextField(
         selection: config.selection.clone(),
         min_lines: limits_min,
         max_lines: Some(limits_max),
-        on_change: Some(Rc::new(on_value_change) as _),
+        on_change: {
+            let value_change = config.on_value_change.clone();
+            Some(
+                Rc::new(move |text: String, selection: std::ops::Range<usize>| {
+                    if let Some(cb) = &value_change {
+                        cb(text.clone(), selection);
+                    }
+                    on_value_change(text);
+                }) as Rc<dyn Fn(String, std::ops::Range<usize>)>,
+            )
+        },
         on_submit: config.on_submit.clone().map(|f| {
             let f = f.clone();
             Rc::new(move |s| f(s)) as Rc<dyn Fn(String)>
@@ -811,22 +826,29 @@ impl TextFieldValue {
 }
 
 /// [`OutlinedTextField`] driven by a [`TextFieldValue`]: the value's text is
-/// the field content and its selection is applied as the controlled selection.
-/// The change callback reports text; compose the next value from it and a
-/// selection of your choosing.
+/// the field content, its selection is applied as the controlled selection,
+/// and the change callback reports the next value, selection included
+/// (Compose `OutlinedTextField(value: TextFieldValue, onValueChange)`).
 pub fn OutlinedTextFieldValue(
     modifier: Modifier,
     value: TextFieldValue,
-    on_value_change: impl Fn(String) + 'static,
+    on_value_change: impl Fn(TextFieldValue) + 'static,
     config: OutlinedTextFieldConfig,
 ) -> View {
     let selection = value.selection.clone();
     OutlinedTextField(
         modifier,
         value.text,
-        on_value_change,
+        |_| {},
         OutlinedTextFieldConfig {
             selection: Some(selection),
+            on_value_change: Some(Rc::new(move |text, selection| {
+                on_value_change(TextFieldValue {
+                    text,
+                    selection,
+                    composition: None,
+                })
+            })),
             ..config
         },
     )
@@ -837,16 +859,23 @@ pub fn OutlinedTextFieldValue(
 pub fn FilledTextFieldValue(
     modifier: Modifier,
     value: TextFieldValue,
-    on_value_change: impl Fn(String) + 'static,
+    on_value_change: impl Fn(TextFieldValue) + 'static,
     config: TextFieldConfig,
 ) -> View {
     let selection = value.selection.clone();
     TextField(
         modifier,
         value.text,
-        on_value_change,
+        |_| {},
         TextFieldConfig {
             selection: Some(selection),
+            on_value_change: Some(Rc::new(move |text, selection| {
+                on_value_change(TextFieldValue {
+                    text,
+                    selection,
+                    composition: None,
+                })
+            })),
             ..config
         },
     )
@@ -1449,6 +1478,10 @@ pub struct TextFieldConfig {
     pub decoration_box: Option<Rc<dyn Fn(View) -> View>>,
     /// Controlled selection in byte offsets (Compose `TextFieldValue.selection`).
     pub selection: Option<std::ops::Range<usize>>,
+    /// Reports edits with the resulting caret/selection (Compose
+    /// `onValueChange(TextFieldValue)`); used by the [`TextFieldValue`]
+    /// overloads.
+    pub on_value_change: Option<Rc<dyn Fn(String, std::ops::Range<usize>)>>,
     /// Arbitrary supporting-text content, used instead of `supporting_text`
     /// (Compose's `supportingText` slot).
     pub supporting_text_view: Option<View>,
@@ -1504,6 +1537,7 @@ impl Default for TextFieldConfig {
             line_limits: None,
             decoration_box: None,
             selection: None,
+            on_value_change: None,
             supporting_text_view: None,
             prefix_view: None,
             suffix_view: None,
@@ -1756,7 +1790,17 @@ pub fn TextField(
         selection: config.selection.clone(),
         min_lines: limits_min,
         max_lines: Some(limits_max),
-        on_change: Some(Rc::new(on_value_change) as _),
+        on_change: {
+            let value_change = config.on_value_change.clone();
+            Some(
+                Rc::new(move |text: String, selection: std::ops::Range<usize>| {
+                    if let Some(cb) = &value_change {
+                        cb(text.clone(), selection);
+                    }
+                    on_value_change(text);
+                }) as Rc<dyn Fn(String, std::ops::Range<usize>)>,
+            )
+        },
         on_submit: config.on_submit.clone().map(|f| {
             let f = f.clone();
             Rc::new(move |s| f(s)) as Rc<dyn Fn(String)>
@@ -2119,6 +2163,35 @@ mod tests {
             (36.0, 168.0),
             "a 200dp field keeps its width instead of growing to the 280dp default minimum"
         );
+    }
+
+    #[test]
+    fn the_value_overload_reports_the_selection() {
+        use repose_ui_test::UiTest;
+
+        let value = signal(TextFieldValue::new(""));
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = seen.clone();
+        let editor = value.clone();
+        let ui = UiTest::new((360, 120), move || {
+            let setter = editor.clone();
+            let sink = sink.clone();
+            Box(Modifier::new().padding(Dp(20.0))).child(OutlinedTextFieldValue(
+                Modifier::new().width(Dp(200.0)),
+                editor.get(),
+                move |v: TextFieldValue| {
+                    sink.borrow_mut().push(v.clone());
+                    setter.set(v);
+                },
+                OutlinedTextFieldConfig::default(),
+            ))
+        });
+        ui.on_node_with_role(repose_core::semantics::Role::TextField)
+            .perform_click();
+        ui.type_text("abcd");
+        let last = seen.borrow().last().cloned().expect("change callback ran");
+        assert_eq!(last.text, "abcd");
+        assert_eq!(last.selection, 4..4, "selection reported with the text");
     }
 
     #[test]

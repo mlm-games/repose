@@ -288,7 +288,7 @@ pub(crate) fn process_a11y_actions(
                     && let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id)
                     && let Some(cb) = &hit.on_text_change
                 {
-                    cb(text.to_string());
+                    cb(text.to_string(), hit.tf_selection.clone().unwrap_or(0..0));
                     handled = true;
                 }
             }

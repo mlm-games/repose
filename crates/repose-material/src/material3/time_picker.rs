@@ -1249,7 +1249,9 @@ fn time_input_field(
                 .text_input(TextInputConfig {
                     hint: String::new(),
                     multiline: false,
-                    on_change: Some(on_change),
+                    on_change: Some(Rc::new(
+                        move |text: String, _selection: std::ops::Range<usize>| on_change(text),
+                    )),
                     on_submit: None,
                     focus_tracker: Some(focus_tracker),
                     value: text.clone(),

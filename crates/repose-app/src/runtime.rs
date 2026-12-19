@@ -2196,7 +2196,7 @@ impl ReposeRuntime {
                     tf_ensure_caret_visible_for_hit(hit, &mut edited);
                     let new_text = edited.text.clone();
                     *state_rc.borrow_mut() = edited;
-                    notify_text_change(f, fid, new_text);
+                    self.notify_text_change(f, fid, new_text);
                     request_frame();
                     return true;
                 }
@@ -2417,7 +2417,7 @@ impl ReposeRuntime {
         let text = changed.then(|| edited.text.clone());
         *state.borrow_mut() = edited;
         if let Some(text) = text {
-            notify_text_change(frame, id, text);
+            self.notify_text_change(frame, id, text);
         }
         request_frame();
         true
@@ -2556,7 +2556,7 @@ impl ReposeRuntime {
                 tf_ensure_caret_visible_for_hit(hit, &mut edited);
                 let new_text = edited.text.clone();
                 *state_rc.borrow_mut() = edited;
-                notify_text_change(&f, fid, new_text);
+                self.notify_text_change(&f, fid, new_text);
                 request_frame();
                 true
             }
@@ -2574,7 +2574,7 @@ impl ReposeRuntime {
                 tf_ensure_caret_visible_for_hit(hit, &mut edited);
                 let new_text = edited.text.clone();
                 *state_rc.borrow_mut() = edited;
-                notify_text_change(&f, fid, new_text);
+                self.notify_text_change(&f, fid, new_text);
                 request_frame();
                 true
             }
@@ -2627,7 +2627,7 @@ impl ReposeRuntime {
                 let new_text = edited.text.clone();
                 *state_rc.borrow_mut() = edited;
                 repose_core::clipboard::copy_to_clipboard(&slice);
-                notify_text_change(&f, fid, new_text);
+                self.notify_text_change(&f, fid, new_text);
                 request_frame();
                 true
             }
@@ -2661,7 +2661,7 @@ impl ReposeRuntime {
                 .find(|hit| hit.tf_state_key.unwrap_or(hit.id) == key)
                 .map(|hit| hit.id)
         {
-            notify_text_change(frame, id, text);
+            self.notify_text_change(frame, id, text);
         }
         request_frame();
     }
@@ -2728,7 +2728,7 @@ impl ReposeRuntime {
         };
         *state.borrow_mut() = edited;
         if let Some(text) = changed {
-            notify_text_change(&frame, fid, text);
+            self.notify_text_change(&frame, fid, text);
         }
         request_frame();
     }
@@ -2925,7 +2925,7 @@ impl ReposeRuntime {
         let text = changed.then(|| edited.text.clone());
         *state_rc.borrow_mut() = edited;
         if let Some(text) = text {
-            notify_text_change(&f, fid, text);
+            self.notify_text_change(&f, fid, text);
         }
         if changed {
             request_frame();
@@ -2986,7 +2986,7 @@ impl ReposeRuntime {
         } else {
             return false;
         };
-        notify_text_change(&f, fid, new_text);
+        self.notify_text_change(&f, fid, new_text);
         request_frame();
         true
     }
@@ -3041,7 +3041,7 @@ impl ReposeRuntime {
             *state_rc.borrow_mut() = edited;
             text
         };
-        notify_text_change(f, fid, new_text);
+        self.notify_text_change(f, fid, new_text);
         request_frame();
     }
 
@@ -3702,11 +3702,20 @@ fn set_caret(state: &mut TextFieldState, position: usize, extend: bool) {
     }
 }
 
-fn notify_text_change(f: &Frame, id: u64, text: String) {
-    if let Some(h) = f.hit_regions.iter().find(|h| h.id == id)
-        && let Some(cb) = &h.on_text_change
-    {
-        cb(text);
+impl ReposeRuntime {
+    fn notify_text_change(&self, f: &Frame, id: u64, text: String) {
+        let Some(h) = f.hit_regions.iter().find(|h| h.id == id) else {
+            return;
+        };
+        let Some(cb) = &h.on_text_change else {
+            return;
+        };
+        let selection = h
+            .tf_state_key
+            .and_then(|key| self.textfield_states.get(&key))
+            .map(|state| state.borrow().selection.clone())
+            .unwrap_or(0..0);
+        cb(text, selection);
     }
 }
 

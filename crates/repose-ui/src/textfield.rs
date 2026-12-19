@@ -3740,6 +3740,10 @@ fn text_field_view(
     center_hint_when_empty: bool,
     hint_alpha: f32,
 ) -> View {
+    let on_change = on_change.map(|cb| {
+        Rc::new(move |text: String, _selection: std::ops::Range<usize>| cb(text))
+            as Rc<dyn Fn(String, std::ops::Range<usize>)>
+    });
     let mut modif = modifier.text_input(TextInputConfig {
         hint,
         multiline,

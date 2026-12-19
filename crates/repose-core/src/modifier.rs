@@ -408,7 +408,9 @@ pub enum PositionType {
 pub struct TextInputConfig {
     pub hint: String,
     pub multiline: bool,
-    pub on_change: Option<Rc<dyn Fn(String)>>,
+    /// Reports the edited text and the caret/selection it left behind
+    /// (Compose `onValueChange(TextFieldValue)`).
+    pub on_change: Option<Rc<dyn Fn(String, std::ops::Range<usize>)>>,
     pub on_submit: Option<Rc<dyn Fn(String)>>,
     pub focus_tracker: Option<Rc<Cell<bool>>>,
     pub value: String,
