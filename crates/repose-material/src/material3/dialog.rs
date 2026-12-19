@@ -1053,6 +1053,7 @@ impl TimePickerDialogConfig {
         Self {
             shape_radius: Some(theme().shapes.extra_large),
             container_color: theme().surface_container,
+            colors: super::TimePickerColors::vibrant_colors(),
             ..Default::default()
         }
     }
@@ -1152,9 +1153,24 @@ mod tests {
 
     #[test]
     fn vibrant_time_picker_dialog_uses_the_vibrant_defaults() {
+        let th = theme();
         let config = TimePickerDialogConfig::vibrant();
-        assert_eq!(config.container_color, theme().surface_container);
-        assert_eq!(config.shape_radius, Some(theme().shapes.extra_large));
+        assert_eq!(config.container_color, th.surface_container);
+        assert_eq!(config.shape_radius, Some(th.shapes.extra_large));
+        assert_eq!(config.colors.clock_dial_color, th.surface_container_lowest);
+        assert_eq!(
+            config.colors.period_selector_selected_container_color,
+            th.primary_container
+        );
+        assert_eq!(
+            config.colors.period_selector_selected_content_color,
+            th.on_primary_container
+        );
+        assert_eq!(
+            config.colors.selector_color,
+            crate::material3::TimePickerDefaults::selector_color(),
+            "unchanged roles keep the default colours"
+        );
     }
     use super::*;
     use repose_core::runtime::ComposeGuard;

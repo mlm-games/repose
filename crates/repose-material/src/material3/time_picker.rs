@@ -156,6 +156,25 @@ pub struct TimePickerColors {
     pub time_selector_unselected_content_color: Color,
 }
 
+impl TimePickerColors {
+    /// Vibrant colour set (Compose `TimePickerDefaults.vibrantColors`).
+    pub fn vibrant_colors() -> Self {
+        let th = theme();
+        Self {
+            clock_dial_color: th.surface_container_lowest,
+            container_color: th.surface_container,
+            period_selector_selected_container_color: th.primary_container,
+            period_selector_unselected_container_color: th.surface_container_lowest,
+            period_selector_selected_content_color: th.on_primary_container,
+            time_selector_selected_container_color: th.surface_container_lowest,
+            time_selector_unselected_container_color: th.surface_container_lowest,
+            time_selector_selected_content_color: th.primary,
+            time_selector_unselected_content_color: th.on_surface,
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for TimePickerColors {
     fn default() -> Self {
         Self {
