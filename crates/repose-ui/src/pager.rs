@@ -125,7 +125,7 @@ impl PagerState {
         Self {
             inner: Rc::new(RefCell::new(PagerInner {
                 position: signal(0.0),
-                page_count: signal(page_count.max(1)),
+                page_count: signal(page_count),
                 animation: None,
                 animation_target: 0.0,
                 settled_frozen: 0,
@@ -159,7 +159,7 @@ impl PagerState {
             return;
         };
         inner.requested.set(None);
-        let max = (inner.page_count.get().max(1) - 1) as f32;
+        let max = inner.page_count.get().saturating_sub(1) as f32;
         let target = (requested as f32).clamp(0.0, max);
         inner.position.set_neq(target);
         inner.animation = None;
@@ -194,7 +194,7 @@ impl PagerState {
     /// animation's destination. See [`target_page`](Self::target_page) for
     /// the intended settle page during a scroll.
     pub fn current_page(&self) -> usize {
-        let max = (self.page_count().max(1) - 1) as f32;
+        let max = self.page_count().saturating_sub(1) as f32;
         self.position().round().clamp(0.0, max) as usize
     }
 
@@ -224,7 +224,7 @@ impl PagerState {
     pub fn target_page(&self) -> usize {
         let inner = self.inner.borrow();
         if inner.animation.is_some() {
-            let max = (inner.page_count.get().max(1) - 1) as f32;
+            let max = inner.page_count.get().saturating_sub(1) as f32;
             inner.animation_target.round().clamp(0.0, max) as usize
         } else {
             drop(inner);
@@ -267,8 +267,7 @@ impl PagerState {
 
     /// Update the page count, clamping the position into range.
     pub fn set_page_count(&self, count: usize) {
-        let count = count.max(1);
-        let max = (count - 1) as f32;
+        let max = count.saturating_sub(1) as f32;
         let mut inner = self.inner.borrow_mut();
         inner.page_count.set_neq(count);
         let position = inner.position.get();
@@ -305,7 +304,7 @@ impl PagerState {
         inner.animation = None;
         let position = inner.position.get();
         if !inner.scroll_in_progress {
-            let max = (inner.page_count.get().max(1) - 1) as f32;
+            let max = inner.page_count.get().saturating_sub(1) as f32;
             inner.settled_frozen = position.round().clamp(0.0, max) as usize;
             inner.scroll_in_progress = true;
         }
@@ -441,7 +440,7 @@ impl PagerState {
             return;
         }
         if !inner.scroll_in_progress {
-            let max = (inner.page_count.get().max(1) - 1) as f32;
+            let max = inner.page_count.get().saturating_sub(1) as f32;
             inner.settled_frozen = current.round().clamp(0.0, max) as usize;
             inner.scroll_in_progress = true;
         }
