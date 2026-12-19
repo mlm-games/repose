@@ -1625,6 +1625,26 @@ pub fn ExposedDropdownMenuBox(
     };
     let field = Box(Modifier::new()
         .fill_max_width()
+        .focusable(true)
+        .on_key_event({
+            let on_expanded_change = on_expanded_change.clone();
+            move |ev| {
+                if ev.event_type != KeyEventType::Down {
+                    return false;
+                }
+                match ev.key {
+                    Key::ArrowDown => {
+                        on_expanded_change(true);
+                        true
+                    }
+                    Key::Escape => {
+                        on_expanded_change(false);
+                        true
+                    }
+                    _ => false,
+                }
+            }
+        })
         .semantics(
             Semantics::new(Role::Button)
                 .with_label(l10n::get(MaterialString::ToggleDropdownMenu))
