@@ -111,9 +111,10 @@ pub(crate) enum LocalId {
     TextSelectionColors,
     RippleConfiguration,
     TonalElevationEnabled,
+    AccessibilityTimeout,
 }
 
-const LOCAL_COUNT: usize = LocalId::TonalElevationEnabled as usize + 1;
+const LOCAL_COUNT: usize = LocalId::AccessibilityTimeout as usize + 1;
 
 impl LocalId {
     fn index(self) -> usize {
@@ -1590,6 +1591,29 @@ pub fn with_tonal_elevation_enabled<R>(enabled: bool, f: impl FnOnce() -> R) -> 
     })
 }
 
+/// User-configured "time to take action" for transient messages, in ms
+/// (Compose's `AccessibilityManager.calculateRecommendedTimeoutMillis`).
+#[derive(Clone, Copy, Debug)]
+pub struct AccessibilityTimeout(pub Option<u64>);
+
+pub fn with_accessibility_timeout<R>(timeout: Option<u64>, f: impl FnOnce() -> R) -> R {
+    with_locals_frame(|| {
+        set_local_boxed(
+            TypeId::of::<AccessibilityTimeout>(),
+            Box::new(AccessibilityTimeout(timeout)),
+        );
+        f()
+    })
+}
+
+pub fn accessibility_timeout() -> Option<u64> {
+    let value = get_local::<AccessibilityTimeout>().and_then(|v| v.0);
+    record_local(LocalId::AccessibilityTimeout, &value, |v| {
+        v.map(|ms| ms as u64).unwrap_or(0)
+    });
+    value
+}
+
 pub fn tonal_elevation_enabled() -> bool {
     let value = get_local::<TonalElevationEnabled>()
         .map(|v| v.0)
@@ -2086,6 +2110,9 @@ pub(crate) fn local_fingerprint(id: usize) -> u64 {
             format!("{v:?}").hash(&mut hasher);
             hasher.finish()
         }
+        id if id == LocalId::AccessibilityTimeout.index() => get_local::<AccessibilityTimeout>()
+            .and_then(|v| v.0)
+            .unwrap_or(0),
         id if id == LocalId::TonalElevationEnabled.index() => fingerprint_f32(
             if get_local::<TonalElevationEnabled>()
                 .map(|v| v.0)

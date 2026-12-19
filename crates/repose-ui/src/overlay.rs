@@ -393,6 +393,17 @@ impl ActiveSnackbar {
     }
 }
 
+/// Extend a snackbar's duration to the user's accessibility "time to take
+/// action" setting when that is longer (Compose consults the platform's
+/// `AccessibilityManager`).
+fn effective_snackbar_duration(duration_ms: u32) -> u32 {
+    if duration_ms == 0 {
+        return 0;
+    }
+    let recommended = repose_core::locals::accessibility_timeout().unwrap_or(0);
+    duration_ms.max(recommended.min(u32::MAX as u64) as u32)
+}
+
 impl SnackbarController {
     pub fn new(overlay: OverlayHandle) -> Self {
         Self::with_handle(overlay)
@@ -458,6 +469,10 @@ impl SnackbarController {
     }
 
     pub fn show(&self, request: SnackbarRequest) {
+        let request = SnackbarRequest {
+            duration_ms: effective_snackbar_duration(request.duration_ms),
+            ..request
+        };
         let mut state = self.inner.state.borrow_mut();
         if state.active.is_none() && state.queue.is_empty() {
             drop(state);
