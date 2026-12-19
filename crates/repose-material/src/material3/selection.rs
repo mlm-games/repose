@@ -802,7 +802,7 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
                             let dt = start.elapsed().as_secs_f32().max(0.008);
                             travelled / dt
                         });
-                        let threshold = (max_bound - min_bound) * 0.3;
+                        let threshold = (max_bound - min_bound) * 0.5;
                         let velocity_threshold = 125.0;
                         if !checked && (travelled > threshold || velocity > velocity_threshold) {
                             cb(true);
