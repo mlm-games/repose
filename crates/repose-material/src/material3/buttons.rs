@@ -408,14 +408,8 @@ fn button_impl(
     m = with_button_semantics(m, enabled);
     m = m.then(outer_modifier);
     let content = with_content_color(content_color, || {
-        let style = text_style.unwrap_or_else(|| {
-            super::util::role_text_style(
-                theme().typography.label_large.font_size,
-                500,
-                Sp(20.0),
-                Sp(0.1),
-            )
-        });
+        let style = text_style
+            .unwrap_or_else(|| super::util::role_text_style_of(theme().typography.label_large));
         repose_core::locals::with_text_style(style, content)
     });
     super::util::min_interactive_wrap(Box(m).child(content))
@@ -820,12 +814,7 @@ fn toggle_button_impl(
     });
     with_content_color(fg, || {
         repose_core::locals::with_text_style(
-            super::util::role_text_style(
-                theme().typography.label_large.font_size,
-                500,
-                Sp(20.0),
-                Sp(0.1),
-            ),
+            super::util::role_text_style_of(theme().typography.label_large),
             || super::util::min_interactive_wrap(Box(m).child(content(checked))),
         )
     })

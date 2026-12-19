@@ -23,6 +23,17 @@ pub(crate) fn measured_size_dp(size: Vec2) -> Vec2 {
     }
 }
 
+pub(crate) fn role_text_style_of(role: repose_core::locals::TypeStyle) -> TextStyle {
+    TextStyle {
+        font_size: role.font_size,
+        font_weight: Some(role.font_weight),
+        line_height: role.line_height,
+        letter_spacing: role.letter_spacing,
+        font_family: role.font_family,
+        ..Default::default()
+    }
+}
+
 pub(crate) fn role_text_style(size: Sp, weight: u16, line: Sp, tracking: Sp) -> TextStyle {
     TextStyle {
         font_size: size,
