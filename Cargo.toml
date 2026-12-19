@@ -64,7 +64,7 @@ console_log = "1"
 getrandom = "0.3"
 bytemuck = { version = "1.25.0", features = ["derive"] }
 
-taffy = "0.16"
+taffy = "0.17"
 winit = "0.30"
 wgpu = { version = "31", features = ["webgl"] }
 wesl = "0.6"
