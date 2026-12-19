@@ -1063,6 +1063,12 @@ pub fn DatePicker(
                     let slot = calendar_slot(bounds.max_width.0);
                     let cell = calendar_cell(slot);
                     let mut rows: Vec<View> = Vec::new();
+                    // Arrows move the selection; keyboard focus follows it to
+                    // the newly selected cell (Compose routes focus with a
+                    // FocusRequester per calendar element).
+                    let day_focus = remember_with_key(state.key("day-focus"), FocusRequester::new);
+                    let day_focus_pending =
+                        remember_mutable_with_key(state.key("day-focus-pending"), || false);
                     let dow_headers: Vec<View> = l10n::weekday_headers(true)
                         .into_iter()
                         .map(|d| {
@@ -1167,6 +1173,7 @@ pub fn DatePicker(
                                     );
                                     cell_mod = cell_mod.focusable(is_selectable).on_key_event({
                                         let s = s.clone();
+                                        let pending = day_focus_pending.clone();
                                         move |ev| {
                                             if ev.event_type != KeyEventType::Down {
                                                 return false;
@@ -1180,9 +1187,19 @@ pub fn DatePicker(
                                             };
                                             let (y, m) = s.displayed_month_date();
                                             let date = shift_date((y, m, day_num as u32), delta);
-                                            s.set_date(date.0, date.1, date.2)
+                                            let moved = s.set_date(date.0, date.1, date.2);
+                                            pending.set(true);
+                                            moved
                                         }
                                     });
+                                    if is_selected {
+                                        cell_mod = cell_mod.focus_requester((*day_focus).clone());
+                                        if day_focus_pending.with(|pending| *pending)
+                                            && day_focus.try_request_focus()
+                                        {
+                                            day_focus_pending.set(false);
+                                        }
+                                    }
                                     cell_mod = cell_mod.semantics(Semantics {
                                         role: Role::Button,
                                         label: Some(day_label),
