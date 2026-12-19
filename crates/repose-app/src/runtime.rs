@@ -4377,6 +4377,52 @@ mod focus_click_tests {
     }
 
     #[test]
+    fn a_long_pressed_second_tap_cancels_the_first() {
+        use std::cell::Cell;
+
+        let clicks = Rc::new(Cell::new(0));
+        let longs = Rc::new(Cell::new(0));
+        let (c, l) = (clicks.clone(), longs.clone());
+        let button = HitRegion {
+            id: 2,
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 100.0,
+                h: 40.0,
+            },
+            focusable: true,
+            on_click: Some(Rc::new(move || c.set(c.get() + 1))),
+            on_double_click: Some(Rc::new(|| {})),
+            on_long_click: Some(Rc::new(move || l.set(l.get() + 1))),
+            ..Default::default()
+        };
+        let frame = Frame {
+            scene: Default::default(),
+            hit_regions: vec![button],
+            semantics_nodes: vec![],
+            focus_chain: vec![2],
+        };
+        let mut rt = ReposeRuntime::new();
+        rt.frame_cache = Some(Rc::new(frame));
+        let pos = Vec2 { x: 10.0, y: 10.0 };
+        rt.handle_touch_press(Some(1), pos, PointerButton::Primary);
+        rt.handle_touch_release(Some(1), pos, PointerButton::Primary);
+        std::thread::sleep(std::time::Duration::from_millis(
+            DOUBLE_TAP_MIN_MS as u64 + 5,
+        ));
+        rt.handle_touch_press(Some(1), pos, PointerButton::Primary);
+        std::thread::sleep(std::time::Duration::from_millis(LONG_PRESS_MS as u64 + 20));
+        rt.poll_taps();
+        assert_eq!(longs.get(), 1, "the second press becomes a long press");
+        std::thread::sleep(std::time::Duration::from_millis(
+            DOUBLE_CLICK_MS as u64 + 20,
+        ));
+        rt.poll_taps();
+        assert_eq!(clicks.get(), 0, "the first tap was cancelled");
+    }
+
+    #[test]
     fn focused_textfield_survives_drag_started_on_clickable() {
         let mut rt = ReposeRuntime::new();
         rt.frame_cache = Some(Rc::new(frame_with_field_and_button()));

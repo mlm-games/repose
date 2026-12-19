@@ -224,7 +224,16 @@ impl ReposeRuntime {
                 continue;
             }
             let id = press.id;
+            let was_double = press.double;
             self.taps.cancel(touch);
+            if was_double {
+                // Compose cancels the first tap once a second press begins,
+                // so a second press that becomes a long press leaves no
+                // stray click behind.
+                self.taps
+                    .pending
+                    .retain(|tap| tap.id != id || tap.touch != touch.is_some());
+            }
             let pos = match touch {
                 Some(tid) => self.touch_positions.get(&tid).copied(),
                 None => self.sched.pointer_pos_px.map(|(x, y)| Vec2 { x, y }),
