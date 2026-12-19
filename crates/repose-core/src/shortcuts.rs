@@ -147,7 +147,15 @@ impl ShortcutMap {
         self.bindings
             .iter()
             .rev()
-            .find(|binding| &binding.chord == chord)
+            .find(|binding| {
+                // `command` is derived from the physical modifiers, so it must
+                // not take part in chord equality.
+                binding.chord.key == chord.key
+                    && binding.chord.modifiers.shift == chord.modifiers.shift
+                    && binding.chord.modifiers.ctrl == chord.modifiers.ctrl
+                    && binding.chord.modifiers.alt == chord.modifiers.alt
+                    && binding.chord.modifiers.meta == chord.modifiers.meta
+            })
             .map(|binding| binding.action.clone())
     }
 }
