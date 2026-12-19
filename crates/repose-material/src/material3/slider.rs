@@ -47,6 +47,7 @@ struct SliderAxis {
     step: Option<f32>,
     rtl: bool,
     snap: bool,
+    vertical: bool,
 }
 
 impl SliderAxis {
@@ -57,6 +58,7 @@ impl SliderAxis {
             step,
             rtl: locals::text_direction() == locals::TextDirection::Rtl,
             snap: true,
+            vertical: false,
         }
     }
 
@@ -93,6 +95,10 @@ impl SliderAxis {
         let page = step * (span / step / 10.0).floor().clamp(1.0, 10.0);
         let right = if self.rtl { -step } else { step };
         let value = match key {
+            // A horizontal slider ignores Up/Down and a vertical one ignores
+            // Left/Right, as in Compose.
+            Key::ArrowUp | Key::ArrowDown if !self.vertical => return None,
+            Key::ArrowLeft | Key::ArrowRight if self.vertical => return None,
             Key::ArrowLeft => value - right,
             Key::ArrowRight => value + right,
             Key::ArrowDown => value - step,
@@ -555,6 +561,7 @@ fn slider_impl(
     }
     let mut axis = SliderAxis::new(min, max, step);
     axis.snap = config.should_auto_snap;
+    axis.vertical = vertical;
     if vertical {
         // A vertical slider never mirrors: bottom is always the minimum.
         axis.rtl = false;
