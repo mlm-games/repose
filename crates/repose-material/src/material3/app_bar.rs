@@ -540,14 +540,39 @@ fn top_app_bar_layout(
         && behavior.mode != TopAppBarScrollMode::Pinned
     {
         let off = behavior.collapsed_offset.clone();
+        let settle = behavior.settle.clone();
+        let settle_id = behavior.id;
         let max_collapse = -(behavior.height - behavior.collapsed_height).max(0.0);
+        let drag_velocity = Rc::new(Cell::new(0.0f32));
+        let drag_time = Rc::new(Cell::new(None::<web_time::Instant>));
+        let velocity_track = drag_velocity.clone();
+        let time_track = drag_time.clone();
+        let drag_off = off.clone();
+        let drag_settle = settle.clone();
         root_m = root_m.draggable_with_end(
             move |delta| {
-                let next = (off.get() + delta.y).clamp(max_collapse, 0.0);
-                off.set_neq(next);
+                cancel_appbar_settle(&drag_settle);
+                let now = web_time::Instant::now();
+                if let Some(previous) = time_track.get() {
+                    let dt = (now - previous).as_secs_f32().max(0.001);
+                    velocity_track.set(delta.y / dt);
+                }
+                time_track.set(Some(now));
+                let next = (drag_off.get() + delta.y).clamp(max_collapse, 0.0);
+                drag_off.set_neq(next);
                 request_frame();
             },
-            move || {},
+            move || {
+                // Compose settles the bar to an end on release, using the
+                // drag's velocity.
+                start_appbar_settle(
+                    off.clone(),
+                    settle.clone(),
+                    settle_id,
+                    max_collapse,
+                    drag_velocity.get(),
+                );
+            },
         );
     }
 
@@ -1725,6 +1750,59 @@ mod title_slot_tests {
         assert_eq!(config.container_color, theme().primary_container);
         assert_eq!(config.content_color, theme().on_primary_container);
         assert_eq!(config.fab_content_color, theme().on_tertiary_container);
+    }
+
+    #[test]
+    fn releasing_a_drag_settles_the_bar() {
+        use repose_ui_test::UiTest;
+
+        let behavior = Rc::new(TopAppBarScrollBehavior::new(
+            112.0,
+            64.0,
+            TopAppBarScrollMode::ExitUntilCollapsed,
+        ));
+        let read = behavior.clone();
+        let ui = UiTest::new((400, 400), move || {
+            Column(Modifier::new().fill_max_size()).child((
+                TopAppBar(
+                    Text("Title"),
+                    None,
+                    None,
+                    vec![],
+                    TopAppBarConfig {
+                        scroll_behavior: Some(behavior.clone()),
+                        ..Default::default()
+                    },
+                ),
+                Box(Modifier::new().fill_max_size()),
+            ))
+        });
+        ui.advance_frames(2);
+        let frame = ui.frame();
+        let bar = frame
+            .hit_regions
+            .iter()
+            .find(|hit| hit.on_pointer_down.is_some() && hit.on_pointer_up.is_some())
+            .expect("the bar is draggable");
+        let down = bar.on_pointer_down.clone().unwrap();
+        let moved = bar.on_pointer_move.clone().unwrap();
+        let up = bar.on_pointer_up.clone().unwrap();
+        let event = |kind: PointerEventKind, y: f32| {
+            PointerEvent::new(
+                PointerId(0),
+                PointerKind::Mouse,
+                kind,
+                Vec2 { x: 380.0, y },
+                1.0,
+                Modifiers::default(),
+            )
+        };
+        down(event(PointerEventKind::Down(PointerButton::Primary), 90.0));
+        // 30px into the 48px collapse: past halfway, so it settles collapsed.
+        moved(event(PointerEventKind::Move, 60.0));
+        up(event(PointerEventKind::Up(PointerButton::Primary), 60.0));
+        ui.advance_until_idle();
+        assert_eq!(read.offset(), -48.0, "the bar settles fully collapsed");
     }
 
     #[test]
