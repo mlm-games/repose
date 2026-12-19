@@ -1085,7 +1085,7 @@ fn horizontal_floating_toolbar(
                 .scale(fab_scale)
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER))
-            .child(fab),
+            .child(repose_ui::tint_content(fab, config.fab_content_color)),
         );
     }
     Box(config.modifier).child(
