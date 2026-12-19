@@ -162,7 +162,7 @@ fn checkbox_check(fraction: f32, gravitation: f32, color: Color, styling_fix: bo
     let (left_x, cross_x, cross_y, right_x) = if styling_fix {
         (0.25, 0.4, 0.65, 0.75)
     } else {
-        (0.2, 0.5, 0.7, 0.8)
+        (0.2, 0.4, 0.7, 0.8)
     };
     let p0 = (size * left_x, size * 0.5);
     let p1 = (
