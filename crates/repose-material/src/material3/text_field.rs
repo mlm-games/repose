@@ -1389,6 +1389,9 @@ pub struct TextFieldConfig {
     pub label_position: LabelPosition,
     /// Overrides the input text style (family, weight, line height...).
     pub text_style: Option<repose_core::TextStyle>,
+    /// Per-corner radii of the filled container; defaults to the M3
+    /// top-rounded shape.
+    pub shape_radii: Option<[Dp; 4]>,
     pub colors: Option<TextFieldColors>,
     pub center_placeholder_when_empty: bool,
 }
@@ -1426,6 +1429,7 @@ impl Default for TextFieldConfig {
             placeholder_view: None,
             label_position: LabelPosition::Attached,
             text_style: None,
+            shape_radii: None,
             colors: None,
             center_placeholder_when_empty: false,
         }
@@ -1749,12 +1753,12 @@ pub fn TextField(
             // Container: top-rounded only (M3 filled shape)
             Box(Modifier::new()
                 .fill_max_size()
-                .clip_rounded_radii([
+                .clip_rounded_radii(config.shape_radii.unwrap_or([
                     th.shapes.extra_small,
                     th.shapes.extra_small,
                     Dp::ZERO,
                     Dp::ZERO,
-                ])
+                ]))
                 .background(container_bg)),
             // Input row. Compose places the input at `top padding + label height`,
             // i.e. directly beneath the floated label with a visible gap. The
