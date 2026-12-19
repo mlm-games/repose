@@ -4394,3 +4394,46 @@ fn vertical_scroll_nested_row_panes_fill_body() {
         rect.h
     );
 }
+
+#[test]
+fn a_changed_click_callback_is_not_served_from_the_paint_cache() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let make = |name: &'static str| {
+        let calls = calls.clone();
+        Column(Modifier::new().fill_max_size()).child(RBox(
+            Modifier::new()
+                .size(Dp(100.0), Dp(50.0))
+                .repaint_boundary()
+                .clickable()
+                .on_click(move || calls.borrow_mut().push(name)),
+        ))
+    };
+    let mut engine = LayoutEngine::new();
+    let _ = engine.layout_frame(
+        &make("first"),
+        (200, 200),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let (_, hits, _) = engine.layout_frame(
+        &make("second"),
+        (200, 200),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let click = hits
+        .iter()
+        .find_map(|hit| hit.on_click.clone())
+        .expect("the clickable hit");
+    click();
+    assert_eq!(
+        *calls.borrow(),
+        vec!["second"],
+        "the fresh callback runs, not a cached one"
+    );
+}
