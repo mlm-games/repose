@@ -695,6 +695,35 @@ fn clock_face(
             .size(Dp(dial_size), Dp(dial_size))
             .clip_rounded(Dp(dial_size / 2.0))
             .background(colors.clock_dial_color)
+            .focusable(true)
+            .on_key_event({
+                let st = state.clone();
+                move |ev| {
+                    if ev.event_type != KeyEventType::Down {
+                        return false;
+                    }
+                    let delta: i32 = match ev.key {
+                        Key::ArrowUp | Key::ArrowRight => 1,
+                        Key::ArrowDown | Key::ArrowLeft => -1,
+                        _ => return false,
+                    };
+                    match mode {
+                        DialMode::Minute => {
+                            let m = st.minute.get() as i32;
+                            st.set_minute((m + delta).rem_euclid(60) as u32);
+                        }
+                        DialMode::Hour12 => {
+                            let h = st.display_hour() as i32;
+                            st.set_display_hour((((h - 1 + delta).rem_euclid(12)) + 1) as u32);
+                        }
+                        DialMode::Hour24 => {
+                            let (h, _) = st.selected_time();
+                            st.set_hour(((h as i32 + delta).rem_euclid(24)) as u32);
+                        }
+                    }
+                    true
+                }
+            })
             .on_pointer_down({
                 let active_pointer = active_pointer.clone();
                 move |event| {
