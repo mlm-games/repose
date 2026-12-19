@@ -95,6 +95,12 @@ impl Default for AppBarWithSearchColors {
     }
 }
 
+/// Whether a focused search input should expand the bar: touch mode only
+/// (Compose `SearchBar.kt` `onFocusChanged` checks `isInTouchMode`).
+fn focus_expands() -> bool {
+    repose_core::input::input_mode() == repose_core::input::InputMode::Touch
+}
+
 /// Configuration for [`SearchBar`].
 #[derive(Clone, Debug)]
 pub struct SearchBarConfig {
@@ -871,9 +877,12 @@ pub fn SearchBarInputField(
                 if let Some(requester) = &restore_requester {
                     s2.set_restore_focus(requester.as_ref().clone());
                 }
-                // Focus from any source expands the bar, like upstream's
-                // InputField, not just touch focus.
-                s2.activate();
+                // Upstream only expands for a focused input in touch mode
+                // (`SearchBar.kt` onFocusChanged), so a keyboard collapse
+                // isn't undone by the restored focus.
+                if focus_expands() {
+                    s2.activate();
+                }
             }
         });
     }
@@ -2228,4 +2237,21 @@ pub fn TopSearchBar(
             ..Default::default()
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focus_expands_only_in_touch_mode() {
+        assert!(repose_core::locals::with_input_mode(
+            repose_core::input::InputMode::Touch,
+            focus_expands
+        ));
+        assert!(!repose_core::locals::with_input_mode(
+            repose_core::input::InputMode::Keyboard,
+            focus_expands
+        ));
+    }
 }
