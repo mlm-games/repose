@@ -1025,6 +1025,9 @@ pub struct TimePickerDialogConfig {
     pub properties: DialogProperties,
     pub title: Option<View>,
     pub show_mode_toggle: bool,
+    /// Whether the dialog draws its title row. Compose's vibrant layout has
+    /// none.
+    pub show_title: bool,
 }
 
 impl Default for TimePickerDialogConfig {
@@ -1042,6 +1045,7 @@ impl Default for TimePickerDialogConfig {
             },
             title: None,
             show_mode_toggle: true,
+            show_title: true,
         }
     }
 }
@@ -1054,6 +1058,7 @@ impl TimePickerDialogConfig {
             shape_radius: Some(theme().shapes.extra_large),
             container_color: theme().surface_container,
             colors: super::TimePickerColors::vibrant_colors(),
+            show_title: false,
             ..Default::default()
         }
     }
@@ -1109,13 +1114,17 @@ pub fn TimePickerDialog(
         ))
     .child(
         Column(Modifier::new()).child((
-            Box(Modifier::new().padding_values(PaddingValues {
-                left: Dp(24.0),
-                right: Dp::ZERO,
-                top: Dp(24.0),
-                bottom: Dp(20.0),
-            }))
-            .child(title_view),
+            if config.show_title {
+                Box(Modifier::new().padding_values(PaddingValues {
+                    left: Dp(24.0),
+                    right: Dp::ZERO,
+                    top: Dp(24.0),
+                    bottom: Dp(20.0),
+                }))
+                .child(title_view)
+            } else {
+                Box(Modifier::new())
+            },
             Box(Modifier::new().padding_values(PaddingValues {
                 left: Dp(24.0),
                 right: Dp(24.0),
@@ -1157,6 +1166,7 @@ mod tests {
         let config = TimePickerDialogConfig::vibrant();
         assert_eq!(config.container_color, th.surface_container);
         assert_eq!(config.shape_radius, Some(th.shapes.extra_large));
+        assert!(!config.show_title, "the vibrant layout has no title row");
         assert_eq!(config.colors.clock_dial_color, th.surface_container_lowest);
         assert_eq!(
             config.colors.period_selector_selected_container_color,
