@@ -1389,6 +1389,8 @@ pub struct TextFieldState {
     redo_stack: Vec<TextUndoOp>,
     /// Staging area for the latest operation that may still merge.
     staging_undo: Option<TextUndoOp>,
+    /// A host value that arrived during IME composition, applied when it ends.
+    pending_controlled_value: Option<String>,
 }
 
 impl std::fmt::Debug for TextFieldState {
@@ -1454,6 +1456,7 @@ impl Clone for TextFieldState {
             undo_stack: self.undo_stack.clone(),
             redo_stack: self.redo_stack.clone(),
             staging_undo: self.staging_undo.clone(),
+            pending_controlled_value: self.pending_controlled_value.clone(),
         }
     }
 }
@@ -1484,6 +1487,7 @@ impl TextFieldState {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             staging_undo: None,
+            pending_controlled_value: None,
         }
     }
 
@@ -1850,6 +1854,9 @@ impl TextFieldState {
         self.composition = None;
         self.preferred_x_px = None;
         self.reset_caret_blink();
+        if let Some(value) = self.pending_controlled_value.take() {
+            self.apply_controlled_value(&value);
+        }
     }
 
     pub fn cancel_composition(&mut self) {
@@ -1863,6 +1870,9 @@ impl TextFieldState {
         }
         self.preferred_x_px = None;
         self.reset_caret_blink();
+        if let Some(value) = self.pending_controlled_value.take() {
+            self.apply_controlled_value(&value);
+        }
     }
 }
 
@@ -2234,6 +2244,8 @@ impl TextFieldState {
             return;
         }
         if self.composition.is_some() {
+            // Applying now would fight the IME; keep it for when it ends.
+            self.pending_controlled_value = Some(value.to_string());
             return;
         }
         self.text = value.to_string();
