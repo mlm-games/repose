@@ -364,6 +364,12 @@ fn record_scope_stat(key: &str, run: bool, reason: Option<&'static str>) {
     });
 }
 
+/// Decide whether a scope runs this frame.
+///
+/// Only leaf scopes are cached: a scope with nested scopes always re-runs
+/// (`cached_children`), because a child's input hash is only known once that
+/// child is evaluated. Pending dirty marks, a dirty cache, a changed input
+/// hash and changed locals re-run a scope as well.
 pub fn should_run(key: &str, input_hash: u64) -> bool {
     let (run, reason) = if SCOPES.with(|scopes| scopes.pending_dirty.borrow().contains(key)) {
         (true, Some("pending_dirty"))
