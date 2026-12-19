@@ -339,6 +339,9 @@ impl TextLayoutResult {
     }
 
     pub fn get_line_for_vertical_position(&self, vertical: f32) -> usize {
+        if vertical < self.lines.first().map_or(0.0, |line| line.top) {
+            return 0;
+        }
         for (i, line) in self.lines.iter().enumerate() {
             if vertical >= line.top && vertical < line.bottom {
                 return i;
@@ -350,8 +353,11 @@ impl TextLayoutResult {
     pub fn get_horizontal_position(&self, offset: usize, _use_primary_direction: bool) -> f32 {
         self.lines
             .iter()
-            .find(|l| offset >= l.start && offset <= l.end)
-            .map(|l| l.left)
+            .find(|l| offset >= l.start && offset < l.end)
+            .map(|l| {
+                let span = (l.end - l.start).max(1) as f32;
+                l.left + l.width * (offset - l.start) as f32 / span
+            })
             .unwrap_or(0.0)
     }
 
