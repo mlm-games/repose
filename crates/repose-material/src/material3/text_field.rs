@@ -2122,6 +2122,68 @@ mod tests {
     }
 
     #[test]
+    fn a_constrained_single_line_field_scrolls_to_the_caret() {
+        use repose_ui_test::UiTest;
+
+        let value = signal(String::new());
+        let editor = value.clone();
+        let ui = UiTest::new((360, 120), move || {
+            let setter = editor.clone();
+            Box(Modifier::new().padding(Dp(20.0))).child(OutlinedTextField(
+                Modifier::new().width(Dp(200.0)),
+                editor.get(),
+                move |text| setter.set(text),
+                OutlinedTextFieldConfig {
+                    single_line: true,
+                    ..Default::default()
+                },
+            ))
+        });
+        ui.on_node_with_role(repose_core::semantics::Role::TextField)
+            .perform_click();
+        let typed = "this is a very long text that overflows the field";
+        ui.type_text(typed);
+        ui.advance_frames(2);
+        let frame = ui.frame();
+        let input = frame
+            .hit_regions
+            .iter()
+            .find(|hit| hit.tf_state_key.is_some())
+            .expect("text input hit")
+            .rect;
+        let text = frame
+            .scene
+            .nodes
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::Text { text, rect, .. } if typed.starts_with(text.as_ref()) => {
+                    Some((*rect, text.to_string()))
+                }
+                _ => None,
+            })
+            .expect("typed text painted");
+        assert_eq!(input.w, 168.0, "the field keeps its 200dp width");
+        assert!(
+            text.0.x < input.x,
+            "the text must scroll left inside the field: text {:?} input {input:?}",
+            text
+        );
+        let caret = frame
+            .scene
+            .nodes
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::Rect { rect, .. } if rect.w <= 2.5 && rect.h > 1.0 => Some(*rect),
+                _ => None,
+            })
+            .expect("caret painted");
+        assert!(
+            caret.x >= input.x - 1.0 && caret.x <= input.x + input.w + 1.0,
+            "the caret stays inside the field: caret {caret:?} input {input:?}"
+        );
+    }
+
+    #[test]
     fn outlined_placeholder_uses_the_same_inset_with_any_small_icon() {
         for (icon_width, expected_inset) in [(0.0, 16.0), (20.0, 50.0), (24.0, 50.0)] {
             let (container, placeholder, text) = measure(|| {

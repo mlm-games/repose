@@ -2111,13 +2111,17 @@ impl TextFieldState {
     ) {
         let inset_px = inset_px.max(0.0);
 
-        // Compute target X scroll based on current display offset
+        // Compute target X scroll based on current display offset. The offset
+        // is applied at once, like Compose's `TextFieldScroll` (`-offset`),
+        // instead of easing while the caret sits outside the field.
         let left_px = self.scroll_offset + inset_px;
         let right_px = self.scroll_offset + inner_w_px - inset_px;
         if caret_x_px < left_px {
             self.scroll_target = (caret_x_px - inset_px).max(0.0);
+            self.scroll_offset = self.scroll_target;
         } else if caret_x_px > right_px {
             self.scroll_target = (caret_x_px - inner_w_px + inset_px).max(0.0);
+            self.scroll_offset = self.scroll_target;
         }
 
         // Compute target Y scroll based on current display offset
@@ -2125,8 +2129,10 @@ impl TextFieldState {
         let bot_px = self.scroll_offset_y + inner_h_px - inset_px;
         if caret_y_px < top_px {
             self.scroll_target_y = (caret_y_px - inset_px).max(0.0);
+            self.scroll_offset_y = self.scroll_target_y;
         } else if caret_y_px > bot_px {
             self.scroll_target_y = (caret_y_px - inner_h_px + inset_px).max(0.0);
+            self.scroll_offset_y = self.scroll_target_y;
         }
     }
 
