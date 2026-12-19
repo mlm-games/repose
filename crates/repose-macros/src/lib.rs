@@ -14,7 +14,7 @@ struct ViewMacro {
 impl Parse for ViewMacro {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         // If it's a single expression, treat as pass-through
-        if input.peek(syn::token::Paren) || input.peek(syn::token::Bracket) {
+        if input.peek(syn::token::Bracket) {
             return Err(syn::Error::new(input.span(), "unexpected delimiters"));
         }
 
