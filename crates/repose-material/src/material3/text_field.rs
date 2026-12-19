@@ -2216,7 +2216,7 @@ mod tests {
             })
             .expect("caret painted");
         assert!(
-            caret.x >= input.x - 1.0 && caret.x <= input.x + input.w + 1.0,
+            caret.x >= input.x - 1.0 && caret.x + caret.w <= input.x + input.w + 0.01,
             "the caret stays inside the field: caret {caret:?} input {input:?}"
         );
     }

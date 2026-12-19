@@ -3226,7 +3226,10 @@ pub(crate) fn paint_text_field(
                     - st.scroll_offset;
                 scene.nodes.push(SceneNode::Rect {
                     rect: repose_core::Rect {
-                        x: rect.x + (cx + align_x).max(0.0),
+                        // Compose clamps the drawn cursor into the field so a
+                        // caret at the end of overflowing text stays visible.
+                        x: rect.x
+                            + (cx + align_x).clamp(0.0, (rect.w - Dp(1.0).to_px().0).max(0.0)),
                         y: rect.y + text_off_y,
                         w: Dp(1.0).to_px().0,
                         h: line_h,
@@ -3476,7 +3479,8 @@ pub(crate) fn paint_text_field(
                 let draw_y = rect.y + cy - st.scroll_offset_y;
                 scene.nodes.push(SceneNode::Rect {
                     rect: repose_core::Rect {
-                        x: draw_x,
+                        x: rect.x
+                            + (draw_x - rect.x).clamp(0.0, (rect.w - Dp(1.0).to_px().0).max(0.0)),
                         y: draw_y,
                         w: Dp(1.0).to_px().0,
                         h: lh,
