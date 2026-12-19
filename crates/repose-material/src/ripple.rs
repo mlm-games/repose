@@ -274,9 +274,27 @@ impl IndicationDrawNode for RippleDrawNode {
             Self::register_driver(&layer_driver_key, layer_alpha.clone());
         }
         let layer_a = *layer_alpha.borrow().get() * alpha;
+        // The inset ring has its own focus-driven animation: it must stay
+        // while focused, even when another interaction (hover) is the latest.
+        let is_focused = self.interaction_source.collect_is_focused();
+        let ring_a = {
+            let key = format!("{}:ra", base);
+            let anim = remember_state_with_key(&key, || {
+                AnimatedValue::new(
+                    0.0f32,
+                    AnimationSpec::tween(Duration::from_millis(45), Easing::Linear),
+                )
+            });
+            anim.borrow_mut()
+                .set_target(if is_focused { 1.0 } else { 0.0 });
+            if anim.borrow_mut().update() {
+                request_frame();
+            }
+            *anim.borrow().get()
+        };
         if layer_a > 0.001 {
             if let Some(ring) = self.config.focus_ring
-                && matches!(latest, Some(repose_core::ActiveInteraction::Focus))
+                && ring_a > 0.001
             {
                 let ring_node = |scene: &mut Scene, inset: Dp, width: Dp, color: Color| {
                     if width.0 <= 0.0 {
@@ -296,8 +314,18 @@ impl IndicationDrawNode for RippleDrawNode {
                         dash: None,
                     });
                 };
-                ring_node(scene, ring.outer_inset, ring.outer_width, ring.outer_color);
-                ring_node(scene, ring.inner_inset, ring.inner_width, ring.inner_color);
+                ring_node(
+                    scene,
+                    ring.outer_inset,
+                    Dp(ring.outer_width.0 * ring_a),
+                    ring.outer_color.with_alpha_f32(ring_a),
+                );
+                ring_node(
+                    scene,
+                    ring.inner_inset,
+                    Dp(ring.inner_width.0 * ring_a),
+                    ring.inner_color.with_alpha_f32(ring_a),
+                );
             } else {
                 let brush = base_color.with_alpha_f32(layer_a).into();
                 if bounded {
