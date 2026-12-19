@@ -210,6 +210,40 @@ fn fractional_max_width_caps_long_content_and_preserves_short_content() {
 }
 
 #[test]
+fn multiline_text_input_starts_at_the_top_unless_centering_is_asked_for() {
+    let first_line_y = |center: bool| {
+        let input = repose_core::modifier::TextInputConfig {
+            value: "one\ntwo".into(),
+            multiline: true,
+            center_content_vertically: center,
+            ..Default::default()
+        };
+        let root = Column(Modifier::new().size(Dp(200.0), Dp(100.0)))
+            .child(RBox(Modifier::new().fill_max_size().text_input(input)));
+        let (scene, _, _) = LayoutEngine::new().layout_frame(
+            &root,
+            (200, 100),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        scene
+            .nodes
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::Text { rect, text, .. } if text.as_ref() == "one" => Some(rect.y),
+                _ => None,
+            })
+            .expect("first line painted")
+    };
+    assert_eq!(first_line_y(false), 0.0, "multiline text is top-aligned");
+    assert!(
+        first_line_y(true) > 20.0,
+        "explicit centering still moves the block down"
+    );
+}
+
+#[test]
 fn filled_viewport_reserves_the_header_and_rail_and_wraps_capped_cards() {
     let cards = crate::FlowRow(
         Modifier::new().fill_max_width().gap(Dp(12.0)),

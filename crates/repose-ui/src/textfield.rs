@@ -2960,7 +2960,13 @@ pub(crate) fn paint_text_field(
     let metrics = TextFieldMetrics::from_config(text_input);
     let font_val = metrics.font_px;
     let line_h = metrics.line_height_px;
-    let text_off_y = (rect.h - line_h) / 2.0;
+    // Compose centers single-line text in the field and top-aligns multiline
+    // text at the content padding (TextFieldImpl `calculateVerticalPosition`).
+    let text_off_y = if text_input.multiline {
+        0.0
+    } else {
+        (rect.h - line_h) / 2.0
+    };
     let hint_align_factor = if text_input.value.is_empty() && !is_focused {
         match ts.text_align {
             repose_core::TextAlign::Center => 0.5,
@@ -3757,7 +3763,7 @@ fn text_field_view(
         text_style: Some(text_style),
         center_hint_when_empty,
         hint_alpha,
-        center_content_vertically: true,
+        center_content_vertically: false,
         keyboard_actions: Some(keyboard_actions),
         interaction_source: interaction_source.as_ref().map(|s| s.source()),
         line_limits,
