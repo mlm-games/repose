@@ -3453,9 +3453,6 @@ impl LayoutEngine {
                 scene.nodes.push(SceneNode::PopTransform);
                 scene.nodes.push(SceneNode::EndLayer { layer_id: id });
             }
-            if scope_transform_pushed {
-                scene.nodes.push(SceneNode::PopTransform);
-            }
             // Pop clips and transforms pushed before the scroll branch
             if push_bounds_clip {
                 scene.nodes.push(SceneNode::PopClip);
@@ -3468,6 +3465,11 @@ impl LayoutEngine {
             }
             if shape_clip.is_some() {
                 scene.nodes.push(SceneNode::PopClip);
+            }
+            // A projective scope snapshots the clip stacks, so it closes
+            // after the clips it was opened before.
+            if scope_transform_pushed {
+                scene.nodes.push(SceneNode::PopTransform);
             }
             if let Some(id) = layer_id
                 && let Some(shadow) = &modifier.shadow
@@ -3562,10 +3564,6 @@ impl LayoutEngine {
             scene.nodes.push(SceneNode::PopTransform);
             scene.nodes.push(SceneNode::EndLayer { layer_id: id });
         }
-        if scope_transform_pushed {
-            scene.nodes.push(SceneNode::PopTransform);
-        }
-
         if push_bounds_clip {
             scene.nodes.push(SceneNode::PopClip);
         }
@@ -3577,6 +3575,11 @@ impl LayoutEngine {
         }
         if shape_clip.is_some() {
             scene.nodes.push(SceneNode::PopClip);
+        }
+        // A projective scope snapshots the clip stacks, so it closes after
+        // the clips it was opened before.
+        if scope_transform_pushed {
+            scene.nodes.push(SceneNode::PopTransform);
         }
         if let Some(id) = layer_id
             && let Some(shadow) = &modifier.shadow
