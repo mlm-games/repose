@@ -1036,6 +1036,18 @@ pub struct FloatingToolbarConfig {
     pub fab_content_color: Color,
 }
 
+impl FloatingToolbarConfig {
+    /// Vibrant colour variant (Compose `vibrantFloatingToolbarColors`).
+    pub fn vibrant() -> Self {
+        Self {
+            container_color: FloatingToolbarDefaults::vibrant_container_color(),
+            content_color: FloatingToolbarDefaults::vibrant_content_color(),
+            fab_content_color: FloatingToolbarDefaults::vibrant_fab_content_color(),
+            ..Default::default()
+        }
+    }
+}
+
 impl Default for FloatingToolbarConfig {
     fn default() -> Self {
         Self {
@@ -1225,6 +1237,25 @@ fn horizontal_floating_toolbar(
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::CENTER))
         .with_children(row_children),
+    )
+}
+
+/// FAB for a vibrant floating toolbar (Compose
+/// `FloatingToolbarDefaults.VibrantFloatingActionButton`).
+pub fn VibrantFloatingActionButton(
+    icon: View,
+    on_click: impl Fn() + 'static,
+    modifier: Modifier,
+) -> View {
+    FAB(
+        icon,
+        on_click,
+        FABConfig {
+            modifier,
+            container_color: FloatingToolbarDefaults::vibrant_fab_container_color(),
+            content_color: FloatingToolbarDefaults::vibrant_fab_content_color(),
+            ..FABConfig::default()
+        },
     )
 }
 
@@ -1686,6 +1717,14 @@ mod title_slot_tests {
         drop(guard);
         scope.dispose();
         assert!(painted, "the title slot content is painted");
+    }
+
+    #[test]
+    fn vibrant_toolbar_uses_the_vibrant_roles() {
+        let config = FloatingToolbarConfig::vibrant();
+        assert_eq!(config.container_color, theme().primary_container);
+        assert_eq!(config.content_color, theme().on_primary_container);
+        assert_eq!(config.fab_content_color, theme().on_tertiary_container);
     }
 
     #[test]

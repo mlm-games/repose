@@ -996,6 +996,23 @@ pub fn DatePickerDialog(
     )
 }
 
+/// Time picker dialog with the vibrant container and shape
+/// (Compose `VibrantTimePickerDialog`).
+pub fn VibrantTimePickerDialog(
+    state: Rc<DialogState>,
+    picker_state: Rc<TimePickerState>,
+    on_confirm: Rc<dyn Fn(u32, u32)>,
+    on_dismiss: Rc<dyn Fn()>,
+) -> View {
+    TimePickerDialog(
+        state,
+        picker_state,
+        on_confirm,
+        on_dismiss,
+        TimePickerDialogConfig::vibrant(),
+    )
+}
+
 /// Configuration for [`TimePickerDialog`].
 #[derive(Clone)]
 pub struct TimePickerDialogConfig {
@@ -1025,6 +1042,18 @@ impl Default for TimePickerDialogConfig {
             },
             title: None,
             show_mode_toggle: true,
+        }
+    }
+}
+
+impl TimePickerDialogConfig {
+    /// Vibrant variant (Compose `TimePickerDialogDefaults.vibrantShape` /
+    /// `vibrantContainerColor`).
+    pub fn vibrant() -> Self {
+        Self {
+            shape_radius: Some(theme().shapes.extra_large),
+            container_color: theme().surface_container,
+            ..Default::default()
         }
     }
 }
@@ -1120,6 +1149,13 @@ pub fn TimePickerDialog(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn vibrant_time_picker_dialog_uses_the_vibrant_defaults() {
+        let config = TimePickerDialogConfig::vibrant();
+        assert_eq!(config.container_color, theme().surface_container);
+        assert_eq!(config.shape_radius, Some(theme().shapes.extra_large));
+    }
     use super::*;
     use repose_core::runtime::ComposeGuard;
     use repose_core::scope::Scope;

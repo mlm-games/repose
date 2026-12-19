@@ -1653,4 +1653,18 @@ impl FloatingToolbarDefaults {
     pub fn content_color() -> Color {
         theme().on_surface_variant
     }
+    /// Vibrant toolbar container (Compose `FloatingToolbarTokens.VibrantContainerColor`
+    /// = `primaryContainer`).
+    pub fn vibrant_container_color() -> Color {
+        theme().primary_container
+    }
+    pub fn vibrant_content_color() -> Color {
+        theme().on_primary_container
+    }
+    pub fn vibrant_fab_container_color() -> Color {
+        theme().tertiary_container
+    }
+    pub fn vibrant_fab_content_color() -> Color {
+        theme().on_tertiary_container
+    }
 }
