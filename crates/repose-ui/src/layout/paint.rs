@@ -3528,7 +3528,6 @@ struct SemExtras {
     progress: Option<ProgressRangeInfo>,
     error: Option<String>,
     expanded: Option<bool>,
-
 }
 
 impl LayoutEngine {
