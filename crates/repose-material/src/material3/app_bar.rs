@@ -528,12 +528,28 @@ fn top_app_bar_layout(
     let bg = config.colors.container_color(scroll_fraction);
     let colors = config.colors;
 
-    let root_m = Modifier::new()
+    let mut root_m = Modifier::new()
         .fill_max_width()
         .min_height(config.height + Px(insets.top).to_dp())
         .background(bg)
         .translate(0.0, scroll_offset)
         .semantics(Semantics::new(Role::Container));
+    // Dragging the bar itself collapses or expands it, like Compose's
+    // draggable modifier on non-pinned top app bars.
+    if let Some(behavior) = config.scroll_behavior.clone()
+        && behavior.mode != TopAppBarScrollMode::Pinned
+    {
+        let off = behavior.collapsed_offset.clone();
+        let max_collapse = -(behavior.height - behavior.collapsed_height).max(0.0);
+        root_m = root_m.draggable_with_end(
+            move |delta| {
+                let next = (off.get() + delta.y).clamp(max_collapse, 0.0);
+                off.set_neq(next);
+                request_frame();
+            },
+            move || {},
+        );
+    }
 
     let nav = navigation_icon
         .map(|icon| tint_content(icon, colors.navigation_icon(scroll_fraction)))
