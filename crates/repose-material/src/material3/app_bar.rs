@@ -893,6 +893,18 @@ pub fn TwoRowsTopAppBar(
     )
 }
 
+/// Expanded height of the medium flexible bar
+/// (Compose `AppBarMediumFlexibleTokens.ContainerHeight` / `LargeContainerHeight`).
+pub(crate) fn medium_flexible_height(has_subtitle: bool) -> Dp {
+    if has_subtitle { Dp(136.0) } else { Dp(112.0) }
+}
+
+/// Expanded height of the large flexible bar
+/// (Compose `AppBarLargeFlexibleTokens.ContainerHeight` / `LargeContainerHeight`).
+pub(crate) fn large_flexible_height(has_subtitle: bool) -> Dp {
+    if has_subtitle { Dp(152.0) } else { Dp(120.0) }
+}
+
 /// Medium flexible top app bar: the medium bar with an optional subtitle under
 /// the expanded title (Compose `MediumFlexibleTopAppBar`).
 pub fn MediumFlexibleTopAppBar(
@@ -902,6 +914,7 @@ pub fn MediumFlexibleTopAppBar(
     actions: Vec<View>,
     config: TopAppBarConfig,
 ) -> View {
+    let height = medium_flexible_height(subtitle.is_some());
     flexible_app_bar(
         title,
         None,
@@ -909,7 +922,7 @@ pub fn MediumFlexibleTopAppBar(
         navigation_icon,
         actions,
         config,
-        Dp(112.0),
+        height,
         Sp(24.0),
         Sp(22.0),
         Dp(24.0),
@@ -924,6 +937,7 @@ pub fn LargeFlexibleTopAppBar(
     actions: Vec<View>,
     config: TopAppBarConfig,
 ) -> View {
+    let height = large_flexible_height(subtitle.is_some());
     flexible_app_bar(
         title,
         None,
@@ -931,7 +945,7 @@ pub fn LargeFlexibleTopAppBar(
         navigation_icon,
         actions,
         config,
-        Dp(152.0),
+        height,
         Sp(28.0),
         Sp(22.0),
         Dp(28.0),
@@ -1593,6 +1607,14 @@ mod title_slot_tests {
         });
         drop(guard);
         scope.dispose();
+    }
+
+    #[test]
+    fn flexible_bar_heights_match_the_tokens() {
+        assert_eq!(medium_flexible_height(false), Dp(112.0));
+        assert_eq!(medium_flexible_height(true), Dp(136.0));
+        assert_eq!(large_flexible_height(false), Dp(120.0));
+        assert_eq!(large_flexible_height(true), Dp(152.0));
     }
 
     #[test]
