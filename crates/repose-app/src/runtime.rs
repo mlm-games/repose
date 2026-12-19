@@ -45,8 +45,10 @@ fn ensure_all_tf_states_from_frame(
         if let Some(key) = hit.tf_state_key {
             let st = ensure_tf_state(map, key, hit.tf_value.as_str());
             // Only sync text; do not move caret.
-            st.borrow_mut()
-                .apply_controlled_value(hit.tf_value.as_str());
+            st.borrow_mut().apply_controlled_value_and_selection(
+                hit.tf_value.as_str(),
+                hit.tf_selection.clone(),
+            );
         }
     }
 }
@@ -723,7 +725,8 @@ impl ReposeRuntime {
             && let Some(key) = hit.tf_state_key
         {
             let st = ensure_tf_state(&mut self.textfield_states, key, hit.tf_value.as_str());
-            st.borrow_mut().apply_controlled_value(&hit.tf_value);
+            st.borrow_mut()
+                .apply_controlled_value_and_selection(&hit.tf_value, hit.tf_selection.clone());
         }
     }
 
@@ -1407,7 +1410,7 @@ impl ReposeRuntime {
                     let st =
                         ensure_tf_state(&mut self.textfield_states, key, hit.tf_value.as_str());
                     let mut s = st.borrow_mut();
-                    s.apply_controlled_value(&hit.tf_value);
+                    s.apply_controlled_value_and_selection(&hit.tf_value, hit.tf_selection.clone());
                     s.reset_caret_blink();
                 } else {
                     // Buttons and other clickables receive focus on click, not
@@ -2504,7 +2507,7 @@ impl ReposeRuntime {
                 let st = ensure_tf_state(&mut self.textfield_states, key, hit.tf_value.as_str());
                 {
                     let mut s = st.borrow_mut();
-                    s.apply_controlled_value(&hit.tf_value);
+                    s.apply_controlled_value_and_selection(&hit.tf_value, hit.tf_selection.clone());
                     s.reset_caret_blink();
                 }
             }

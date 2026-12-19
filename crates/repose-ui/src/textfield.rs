@@ -2177,6 +2177,29 @@ impl TextFieldState {
     /// Apply host-controlled value without clobbering IME composition or a
     /// user-placed caret more than necessary.
     /// Call *before* paint and *before* pointer→index mapping.
+    /// Apply a controlled text value and, when the text actually changed,
+    /// the caller's selection too (so a stale selection never pins the caret).
+    pub fn apply_controlled_value_and_selection(
+        &mut self,
+        value: &str,
+        selection: Option<std::ops::Range<usize>>,
+    ) {
+        let changed = self.text.as_str() != value;
+        self.apply_controlled_value(value);
+        if !changed {
+            return;
+        }
+        let Some(selection) = selection else {
+            return;
+        };
+        let len = self.text.len();
+        let selection = selection.start.min(len)..selection.end.min(len);
+        if self.selection != selection {
+            self.selection = selection;
+            self.drag_anchor = None;
+        }
+    }
+
     pub fn apply_controlled_value(&mut self, value: &str) {
         if self.text.as_str() == value {
             return;
