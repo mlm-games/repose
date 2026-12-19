@@ -3628,6 +3628,7 @@ fn text_field_view(
         visual_transformation,
         input_transformation: None,
         output_transformation: None,
+        selection: None,
         keyboard_type,
         capitalization,
         ime_action,

@@ -418,6 +418,8 @@ pub struct TextInputConfig {
     pub input_transformation: Option<Rc<dyn crate::text::InputTransformation>>,
     /// Transforms text for display only (Compose `OutputTransformation`).
     pub output_transformation: Option<Rc<dyn crate::text::OutputTransformation>>,
+    /// Controlled selection in byte offsets (Compose `TextFieldValue.selection`).
+    pub selection: Option<std::ops::Range<usize>>,
     pub keyboard_type: crate::text::KeyboardType,
     pub capitalization: crate::text::KeyboardCapitalization,
     pub ime_action: crate::text::ImeAction,
@@ -471,6 +473,7 @@ impl Default for TextInputConfig {
             visual_transformation: None,
             input_transformation: None,
             output_transformation: None,
+            selection: None,
             keyboard_type: crate::text::KeyboardType::default(),
             capitalization: crate::text::KeyboardCapitalization::default(),
             ime_action: crate::text::ImeAction::default(),
