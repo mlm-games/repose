@@ -266,25 +266,13 @@ pub fn on_touch_with_ime(
     let pos_px = (t.location.x as f32, t.location.y as f32);
     let tid = t.id;
     if t.phase == winit::event::TouchPhase::Started {
-        let focused = touch_gestures.touch_started(rt, tid, pos_px);
+        touch_gestures.touch_started(rt, tid, pos_px);
         sync_touch_points(rt, touch_gestures);
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(fid) = focused {
-            let editable = rt
-                .frame_cache
-                .as_ref()
-                .is_some_and(|frame| crate::common::is_editable_textfield_hit(frame, fid));
-            if rt.sched.window_focused && editable {
-                let (purpose, ac, cap) = rt.focused_keyboard_hints();
-                crate::common::set_ime_for_textfield_ex(_window, true, purpose, ac, cap);
-            } else {
-                crate::common::set_ime_for_textfield(_window, false);
-            }
-        } else {
-            crate::common::set_ime_for_textfield(_window, false);
+        match rt.frame_cache.as_ref() {
+            Some(frame) => crate::common::sync_ime_for_focused(_window, rt, frame),
+            None => crate::common::set_ime_for_textfield(_window, false),
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = focused;
         return true;
     }
     on_touch(rt, touch_gestures, t, scale, dispatch)
