@@ -239,6 +239,34 @@ impl Cam16 {
     }
 }
 
+/// CAM16 cone responses back to XYZ.
+const CAM16RGB_TO_XYZ: [[f64; 3]; 3] = [
+    [1.8620678, -1.0112547, 0.14918678],
+    [0.38752654, 0.62144744, -0.00897398],
+    [-0.0158415, -0.03412294, 1.0499644],
+];
+
+impl Cam16 {
+    /// XYZ from adapted cone responses - the inverse of the response stage
+    /// the forward transform computes.
+    pub fn xyz_from_responses(r_a: f64, g_a: f64, b_a: f64) -> (f64, f64, f64) {
+        let frame = frame();
+        let response = |a: f64, d: f64| -> f64 {
+            let af = 27.13 * a.abs() / (400.0 - a.abs());
+            let d_value = 100.0 / frame.fl * af.powf(1.0 / 0.42);
+            a.signum() * d_value / d
+        };
+        let r = response(r_a, frame.rgb_d[0]);
+        let g = response(g_a, frame.rgb_d[1]);
+        let b = response(b_a, frame.rgb_d[2]);
+        (
+            CAM16RGB_TO_XYZ[0][0] * r + CAM16RGB_TO_XYZ[0][1] * g + CAM16RGB_TO_XYZ[0][2] * b,
+            CAM16RGB_TO_XYZ[1][0] * r + CAM16RGB_TO_XYZ[1][1] * g + CAM16RGB_TO_XYZ[1][2] * b,
+            CAM16RGB_TO_XYZ[2][0] * r + CAM16RGB_TO_XYZ[2][1] * g + CAM16RGB_TO_XYZ[2][2] * b,
+        )
+    }
+}
+
 /// CIE L* tone of an 8-bit sRGB color.
 pub fn tone_of_rgb(red: u8, green: u8, blue: u8) -> f64 {
     let (_, y, _) = xyz_from_linear_rgb(linearized(red), linearized(green), linearized(blue));
@@ -310,6 +338,28 @@ mod tests {
         let muted = Cam16::from_rgb(120, 100, 110);
         let vivid = Cam16::from_rgb(220, 20, 120);
         assert!(vivid.chroma > muted.chroma);
+    }
+
+    #[test]
+    fn adapted_responses_invert_back_to_xyz() {
+        let frame = frame();
+        let (x, y, z) = xyz_from_linear_rgb(50.0, 20.0, 80.0);
+        let cone = |row: usize| {
+            XYZ_TO_CAM16RGB[row][0] * x + XYZ_TO_CAM16RGB[row][1] * y + XYZ_TO_CAM16RGB[row][2] * z
+        };
+        let response = |t: f64, d: f64| {
+            let value = frame.fl * (d * t).abs() / 100.0;
+            let af = value.powf(0.42);
+            (d * t).signum() * 400.0 * af / (af + 27.13)
+        };
+        let r_a = response(cone(0), frame.rgb_d[0]);
+        let g_a = response(cone(1), frame.rgb_d[1]);
+        let b_a = response(cone(2), frame.rgb_d[2]);
+        let (rx, ry, rz) = Cam16::xyz_from_responses(r_a, g_a, b_a);
+        assert!(
+            (rx - x).abs() < 1e-2 && (ry - y).abs() < 1e-2 && (rz - z).abs() < 1e-2,
+            "got ({rx}, {ry}, {rz}) from ({x}, {y}, {z})"
+        );
     }
 
     #[test]
