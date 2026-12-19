@@ -134,7 +134,7 @@ pub fn Snackbar(
                             .dismiss_action_content_color
                             .with_alpha_f32(0.38),
                     },
-                    container_size: Some(Dp(48.0)),
+                    container_size: Some(DpSize::new(Dp(48.0), Dp(48.0))),
                     ..Default::default()
                 },
             )

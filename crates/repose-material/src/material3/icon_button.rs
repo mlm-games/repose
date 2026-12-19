@@ -61,7 +61,7 @@ pub struct IconButtonConfig {
     pub modifier: Modifier,
     pub enabled: bool,
     pub colors: IconButtonColors,
-    pub container_size: Option<Dp>,
+    pub container_size: Option<DpSize>,
     pub interaction_source: Option<MutableInteractionSource>,
     pub shape_radius: Option<Dp>,
 }
@@ -84,29 +84,59 @@ impl Default for IconButtonConfig {
     }
 }
 
+/// Width of an icon button's container around its icon
+/// (Compose `IconButtonWidthOption`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IconButtonWidthOption {
+    Narrow,
+    #[default]
+    Uniform,
+    Wide,
+}
+
 impl IconButtonConfig {
-    /// Medium size preset: 56dp container.
-    pub fn medium() -> Self {
+    fn sized(
+        height: f32,
+        icon: f32,
+        uniform: f32,
+        narrow: f32,
+        wide: f32,
+        width: IconButtonWidthOption,
+    ) -> Self {
+        let space = match width {
+            IconButtonWidthOption::Narrow => narrow,
+            IconButtonWidthOption::Uniform => uniform,
+            IconButtonWidthOption::Wide => wide,
+        };
         Self {
-            container_size: Some(Dp(56.0)),
+            container_size: Some(DpSize::new(Dp(icon + space * 2.0), Dp(height))),
             ..Default::default()
         }
     }
 
-    /// Large size preset: 96dp container.
-    pub fn large() -> Self {
-        Self {
-            container_size: Some(Dp(96.0)),
-            ..Default::default()
-        }
+    /// Extra-small preset (Compose `extraSmallContainerSize`).
+    pub fn extra_small(width: IconButtonWidthOption) -> Self {
+        Self::sized(32.0, 20.0, 6.0, 4.0, 10.0, width)
     }
 
-    /// Extra-large size preset: 136dp container.
-    pub fn xlarge() -> Self {
-        Self {
-            container_size: Some(Dp(136.0)),
-            ..Default::default()
-        }
+    /// Small preset (Compose `smallContainerSize`).
+    pub fn small(width: IconButtonWidthOption) -> Self {
+        Self::sized(40.0, 24.0, 8.0, 4.0, 14.0, width)
+    }
+
+    /// Medium preset (Compose `mediumContainerSize`).
+    pub fn medium(width: IconButtonWidthOption) -> Self {
+        Self::sized(56.0, 24.0, 16.0, 12.0, 24.0, width)
+    }
+
+    /// Large preset (Compose `largeContainerSize`).
+    pub fn large(width: IconButtonWidthOption) -> Self {
+        Self::sized(96.0, 32.0, 32.0, 16.0, 48.0, width)
+    }
+
+    /// Extra-large preset (Compose `extraLargeContainerSize`).
+    pub fn xlarge(width: IconButtonWidthOption) -> Self {
+        Self::sized(136.0, 40.0, 48.0, 32.0, 72.0, width)
     }
 }
 
@@ -230,7 +260,7 @@ fn icon_button_render(
     on_click: impl Fn() + 'static,
     config: &IconButtonConfig,
     colors: IconButtonColors,
-    sz: Dp,
+    sz: DpSize,
     bg: Option<Color>,
     bdr: Option<(Dp, Color)>,
     state_colors: StateColors,
@@ -238,10 +268,10 @@ fn icon_button_render(
 ) -> View {
     let is_enabled = config.enabled;
     let content_color = colors.content(is_enabled);
-    let radius = config.shape_radius.unwrap_or(sz * 0.5);
+    let radius = config.shape_radius.unwrap_or(sz.height * 0.5);
     let local = locals::minimum_interactive_component_size().0;
-    let touch_w = local.width.max(sz);
-    let touch_h = local.height.max(sz);
+    let touch_w = local.width.max(sz.width);
+    let touch_h = local.height.max(sz.height);
 
     let outer = Modifier::new()
         .size(touch_w, touch_h)
@@ -250,7 +280,7 @@ fn icon_button_render(
         .then(config.modifier.clone());
 
     let mut inner = Modifier::new()
-        .size(sz, sz)
+        .size(sz.width, sz.height)
         .clip_rounded(radius)
         .overflow(Overflow::Visible)
         .state_colors(state_colors)
@@ -301,9 +331,10 @@ fn icon_button_render(
 /// M3 standard Icon Button (transparent container).
 pub fn IconButton(icon: View, on_click: impl Fn() + 'static, config: IconButtonConfig) -> View {
     let colors = resolve_colors(&config, IconButtonDefaults::colors());
-    let sz = config
-        .container_size
-        .unwrap_or(IconButtonDefaults::CONTAINER_SIZE);
+    let sz = config.container_size.unwrap_or(DpSize::new(
+        IconButtonDefaults::CONTAINER_SIZE,
+        IconButtonDefaults::CONTAINER_SIZE,
+    ));
     let cc = colors.content(config.enabled);
     icon_button_render(
         icon,
@@ -332,9 +363,10 @@ pub fn FilledIconButton(
 ) -> View {
     let colors = resolve_colors(&config, IconButtonDefaults::filled_colors());
     let is_enabled = config.enabled;
-    let sz = config
-        .container_size
-        .unwrap_or(IconButtonDefaults::FILLED_CONTAINER_SIZE);
+    let sz = config.container_size.unwrap_or(DpSize::new(
+        IconButtonDefaults::FILLED_CONTAINER_SIZE,
+        IconButtonDefaults::FILLED_CONTAINER_SIZE,
+    ));
     let bg = colors.container(is_enabled);
     let content_color = colors.content(is_enabled);
     icon_button_render(
@@ -364,9 +396,10 @@ pub fn FilledTonalIconButton(
 ) -> View {
     let colors = resolve_colors(&config, IconButtonDefaults::filled_tonal_colors());
     let is_enabled = config.enabled;
-    let sz = config
-        .container_size
-        .unwrap_or(IconButtonDefaults::FILLED_CONTAINER_SIZE);
+    let sz = config.container_size.unwrap_or(DpSize::new(
+        IconButtonDefaults::FILLED_CONTAINER_SIZE,
+        IconButtonDefaults::FILLED_CONTAINER_SIZE,
+    ));
     let bg = colors.container(is_enabled);
     let content_color = colors.content(is_enabled);
     icon_button_render(
@@ -395,9 +428,10 @@ pub fn OutlinedIconButton(
     config: IconButtonConfig,
 ) -> View {
     let colors = resolve_colors(&config, IconButtonDefaults::outlined_colors());
-    let sz = config
-        .container_size
-        .unwrap_or(IconButtonDefaults::CONTAINER_SIZE);
+    let sz = config.container_size.unwrap_or(DpSize::new(
+        IconButtonDefaults::CONTAINER_SIZE,
+        IconButtonDefaults::CONTAINER_SIZE,
+    ));
     let border_color = colors.content(config.enabled);
     icon_button_render(
         icon,
@@ -564,9 +598,10 @@ pub fn OutlinedIconToggleButton(
         disabled_content_color: colors.disabled_content_color,
     };
     let enabled = config.enabled;
-    let sz = config
-        .container_size
-        .unwrap_or(IconButtonDefaults::CONTAINER_SIZE);
+    let sz = config.container_size.unwrap_or(DpSize::new(
+        IconButtonDefaults::CONTAINER_SIZE,
+        IconButtonDefaults::CONTAINER_SIZE,
+    ));
     let border = if checked {
         None
     } else {
@@ -595,4 +630,29 @@ pub fn OutlinedIconToggleButton(
         enabled,
         label,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn size_presets_match_the_tokens() {
+        let size = |config: IconButtonConfig| {
+            let size = config.container_size.expect("a preset has a size");
+            (size.width.0, size.height.0)
+        };
+        use IconButtonWidthOption::{Narrow, Uniform, Wide};
+        assert_eq!(size(IconButtonConfig::extra_small(Uniform)), (32.0, 32.0));
+        assert_eq!(size(IconButtonConfig::extra_small(Narrow)), (28.0, 32.0));
+        assert_eq!(size(IconButtonConfig::extra_small(Wide)), (40.0, 32.0));
+        assert_eq!(size(IconButtonConfig::small(Uniform)), (40.0, 40.0));
+        assert_eq!(size(IconButtonConfig::small(Narrow)), (32.0, 40.0));
+        assert_eq!(size(IconButtonConfig::small(Wide)), (52.0, 40.0));
+        assert_eq!(size(IconButtonConfig::medium(Uniform)), (56.0, 56.0));
+        assert_eq!(size(IconButtonConfig::medium(Narrow)), (48.0, 56.0));
+        assert_eq!(size(IconButtonConfig::medium(Wide)), (72.0, 56.0));
+        assert_eq!(size(IconButtonConfig::large(Uniform)), (96.0, 96.0));
+        assert_eq!(size(IconButtonConfig::xlarge(Uniform)), (136.0, 136.0));
+    }
 }
