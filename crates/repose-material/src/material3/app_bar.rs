@@ -721,6 +721,7 @@ pub fn CenterAlignedTopAppBar(
 fn flexible_app_bar(
     title: String,
     small_title: Option<String>,
+    expanded_subtitle: Option<View>,
     navigation_icon: Option<View>,
     actions: Vec<View>,
     config: TopAppBarConfig,
@@ -797,11 +798,14 @@ fn flexible_app_bar(
         .content_alignment(config.expanded_title_alignment))
     .child(
         Box(Modifier::new().alpha(1.0 - fraction)).child(
-            Text(title.clone())
-                .size(Sp(
-                    expanded_title.0 + (collapsed_title.0 - expanded_title.0) * fraction
-                ))
-                .color(colors.title(fraction)),
+            Column(Modifier::new()).child((
+                Text(title.clone())
+                    .size(Sp(
+                        expanded_title.0 + (collapsed_title.0 - expanded_title.0) * fraction
+                    ))
+                    .color(colors.title(fraction)),
+                expanded_subtitle.unwrap_or_else(|| Box(Modifier::new())),
+            )),
         ),
     );
 
@@ -855,6 +859,7 @@ pub fn MediumTopAppBar(
     flexible_app_bar(
         title,
         None,
+        None,
         navigation_icon,
         actions,
         config,
@@ -877,6 +882,7 @@ pub fn TwoRowsTopAppBar(
     flexible_app_bar(
         title,
         Some(small_title),
+        None,
         navigation_icon,
         actions,
         config,
@@ -884,6 +890,51 @@ pub fn TwoRowsTopAppBar(
         Sp(24.0),
         Sp(22.0),
         Dp(24.0),
+    )
+}
+
+/// Medium flexible top app bar: the medium bar with an optional subtitle under
+/// the expanded title (Compose `MediumFlexibleTopAppBar`).
+pub fn MediumFlexibleTopAppBar(
+    title: String,
+    subtitle: Option<View>,
+    navigation_icon: Option<View>,
+    actions: Vec<View>,
+    config: TopAppBarConfig,
+) -> View {
+    flexible_app_bar(
+        title,
+        None,
+        subtitle,
+        navigation_icon,
+        actions,
+        config,
+        Dp(112.0),
+        Sp(24.0),
+        Sp(22.0),
+        Dp(24.0),
+    )
+}
+
+/// Large flexible top app bar (Compose `LargeFlexibleTopAppBar`).
+pub fn LargeFlexibleTopAppBar(
+    title: String,
+    subtitle: Option<View>,
+    navigation_icon: Option<View>,
+    actions: Vec<View>,
+    config: TopAppBarConfig,
+) -> View {
+    flexible_app_bar(
+        title,
+        None,
+        subtitle,
+        navigation_icon,
+        actions,
+        config,
+        Dp(152.0),
+        Sp(28.0),
+        Sp(22.0),
+        Dp(28.0),
     )
 }
 
@@ -895,6 +946,7 @@ pub fn LargeTopAppBar(
 ) -> View {
     flexible_app_bar(
         title,
+        None,
         None,
         navigation_icon,
         actions,
