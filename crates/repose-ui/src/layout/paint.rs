@@ -2770,10 +2770,11 @@ impl LayoutEngine {
                                         &action_metrics,
                                     );
                                     let value = edited.text.clone();
+                                    let selection = edited.selection.clone();
                                     *st.borrow_mut() = edited;
                                     repose_core::clipboard::copy_to_clipboard(&text);
                                     if let Some(cb) = &change_cb {
-                                        cb(value);
+                                        cb(value, selection);
                                     }
                                     true
                                 }
@@ -2805,9 +2806,10 @@ impl LayoutEngine {
                                         &action_metrics,
                                     );
                                     let value = edited.text.clone();
+                                    let selection = edited.selection.clone();
                                     *st.borrow_mut() = edited;
                                     if let Some(cb) = &change_cb {
-                                        cb(value);
+                                        cb(value, selection);
                                     }
                                     true
                                 }
@@ -2840,9 +2842,10 @@ impl LayoutEngine {
                                         &action_metrics,
                                     );
                                     let value = edited.text.clone();
+                                    let selection = edited.selection.clone();
                                     *st.borrow_mut() = edited;
                                     if let Some(cb) = &change_cb {
-                                        cb(value);
+                                        cb(value, selection);
                                     }
                                     true
                                 }
@@ -2860,9 +2863,10 @@ impl LayoutEngine {
                                         &action_metrics,
                                     );
                                     let value = edited.text.clone();
+                                    let selection = edited.selection.clone();
                                     *st.borrow_mut() = edited;
                                     if let Some(cb) = &change_cb {
-                                        cb(value);
+                                        cb(value, selection);
                                     }
                                     true
                                 }
@@ -3438,63 +3442,21 @@ impl LayoutEngine {
                     scene.nodes.push(SceneNode::PopClip);
                 }
             }
-            // Pop focus group scope
-            if modifier.focus_group {
-                self.focus_group_stack.pop();
-            }
-            if modifier.paint_order > 0 {
-                emit_painter(&modifier.painter, scene, rect, alpha_accum);
-            }
-            if let Some(indication) = &indication {
-                indication.draw(scene, rect, round_clip_px, alpha_accum);
-            }
-            // Pop layer if present
-            if let Some(id) = layer_id {
-                scene.nodes.push(SceneNode::PopTransform);
-                scene.nodes.push(SceneNode::EndLayer { layer_id: id });
-            }
-            // Pop clips and transforms pushed before the scroll branch
-            if push_bounds_clip {
-                scene.nodes.push(SceneNode::PopClip);
-            }
-            if modifier.clip_rect.is_some() && overflow_clip {
-                scene.nodes.push(SceneNode::PopClip);
-            }
-            if push_round_clip && overflow_clip {
-                scene.nodes.push(SceneNode::PopClip);
-            }
-            if shape_clip.is_some() {
-                scene.nodes.push(SceneNode::PopClip);
-            }
-            // A projective scope snapshots the clip stacks, so it closes
-            // after the clips it was opened before.
-            if scope_transform_pushed {
-                scene.nodes.push(SceneNode::PopTransform);
-            }
-            if let Some(id) = layer_id
-                && let Some(shadow) = &modifier.shadow
-            {
-                scene.nodes.push(SceneNode::CompositeShadow {
-                    layer_id: id,
-                    blur_px: shadow.blur_radius.to_px(),
-                    offset_px: (shadow.offset_x.to_px(), shadow.offset_y.to_px()),
-                    color: shadow.color,
-                    shape_px: modifier
-                        .shadow_shape
-                        .map(|r| r.map(|v| v.to_px()))
-                        .unwrap_or([Px::ZERO; 4]),
-                    spread_px: shadow.spread.to_px(),
-                    inset: shadow.inset,
-                });
-            }
-            if modifier.transform.is_some() {
-                scene.nodes.push(SceneNode::PopTransform);
-            }
-            // Wire up FocusRequester if present on the modifier
-            set_focus_requester(&modifier, view_id);
-            if let Some(cb) = &modifier.on_focus_changed {
-                self.focus_callbacks.insert(view_id, cb.clone());
-            }
+            self.close_node(
+                scene,
+                &modifier,
+                layer_id,
+                scope_transform_pushed,
+                push_bounds_clip,
+                overflow_clip,
+                push_round_clip,
+                shape_clip.is_some(),
+                indication.as_deref(),
+                view_id,
+                rect,
+                round_clip_px,
+                alpha_accum,
+            );
             return;
         }
         // Non-scroll children
@@ -3548,65 +3510,21 @@ impl LayoutEngine {
             }
         }
 
-        // Pop focus group scope
-        if modifier.focus_group {
-            self.focus_group_stack.pop();
-        }
-
-        if modifier.paint_order > 0 {
-            emit_painter(&modifier.painter, scene, rect, alpha_accum);
-        }
-        if let Some(indication) = &indication {
-            indication.draw(scene, rect, round_clip_px, alpha_accum);
-        }
-
-        if let Some(id) = layer_id {
-            scene.nodes.push(SceneNode::PopTransform);
-            scene.nodes.push(SceneNode::EndLayer { layer_id: id });
-        }
-        if push_bounds_clip {
-            scene.nodes.push(SceneNode::PopClip);
-        }
-        if modifier.clip_rect.is_some() && overflow_clip {
-            scene.nodes.push(SceneNode::PopClip);
-        }
-        if push_round_clip && overflow_clip {
-            scene.nodes.push(SceneNode::PopClip);
-        }
-        if shape_clip.is_some() {
-            scene.nodes.push(SceneNode::PopClip);
-        }
-        // A projective scope snapshots the clip stacks, so it closes after
-        // the clips it was opened before.
-        if scope_transform_pushed {
-            scene.nodes.push(SceneNode::PopTransform);
-        }
-        if let Some(id) = layer_id
-            && let Some(shadow) = &modifier.shadow
-        {
-            scene.nodes.push(SceneNode::CompositeShadow {
-                layer_id: id,
-                blur_px: shadow.blur_radius.to_px(),
-                offset_px: (shadow.offset_x.to_px(), shadow.offset_y.to_px()),
-                color: shadow.color,
-                shape_px: modifier
-                    .shadow_shape
-                    .map(|r| r.map(|v| v.to_px()))
-                    .unwrap_or([Px::ZERO; 4]),
-                spread_px: shadow.spread.to_px(),
-                inset: shadow.inset,
-            });
-        }
-        if modifier.transform.is_some() {
-            scene.nodes.push(SceneNode::PopTransform);
-        }
-
-        // Wire up FocusRequester if present on the modifier
-        set_focus_requester(&modifier, view_id);
-
-        if let Some(cb) = &modifier.on_focus_changed {
-            self.focus_callbacks.insert(view_id, cb.clone());
-        }
+        self.close_node(
+            scene,
+            &modifier,
+            layer_id,
+            scope_transform_pushed,
+            push_bounds_clip,
+            overflow_clip,
+            push_round_clip,
+            shape_clip.is_some(),
+            indication.as_deref(),
+            view_id,
+            rect,
+            round_clip_px,
+            alpha_accum,
+        );
     }
 }
 
@@ -3637,6 +3555,84 @@ struct SemExtras {
     progress: Option<ProgressRangeInfo>,
     error: Option<String>,
     expanded: Option<bool>,
+
+}
+
+impl LayoutEngine {
+    /// Emits everything that closes a painted node: focus scope, painter,
+    /// indication, layer, clips, scope transform and focus wiring. Both the
+    /// scroll and non-scroll paint paths must close a node the same way.
+    #[allow(clippy::too_many_arguments)]
+    fn close_node(
+        &mut self,
+        scene: &mut Scene,
+        modifier: &Modifier,
+        layer_id: Option<u32>,
+        scope_transform_pushed: bool,
+        push_bounds_clip: bool,
+        overflow_clip: bool,
+        push_round_clip: bool,
+        shape_clip_is_some: bool,
+        indication: Option<&dyn IndicationDrawNode>,
+        view_id: u64,
+        rect: Rect,
+        round_clip_px: [Px; 4],
+        alpha_accum: f32,
+    ) {
+        if modifier.focus_group {
+            self.focus_group_stack.pop();
+        }
+        if modifier.paint_order > 0 {
+            emit_painter(&modifier.painter, scene, rect, alpha_accum);
+        }
+        if let Some(indication) = indication {
+            indication.draw(scene, rect, round_clip_px, alpha_accum);
+        }
+        if let Some(id) = layer_id {
+            scene.nodes.push(SceneNode::PopTransform);
+            scene.nodes.push(SceneNode::EndLayer { layer_id: id });
+        }
+        if push_bounds_clip {
+            scene.nodes.push(SceneNode::PopClip);
+        }
+        if modifier.clip_rect.is_some() && overflow_clip {
+            scene.nodes.push(SceneNode::PopClip);
+        }
+        if push_round_clip && overflow_clip {
+            scene.nodes.push(SceneNode::PopClip);
+        }
+        if shape_clip_is_some {
+            scene.nodes.push(SceneNode::PopClip);
+        }
+        // A projective scope snapshots the clip stacks, so it closes after
+        // the clips it was opened before.
+        if scope_transform_pushed {
+            scene.nodes.push(SceneNode::PopTransform);
+        }
+        if let Some(id) = layer_id
+            && let Some(shadow) = &modifier.shadow
+        {
+            scene.nodes.push(SceneNode::CompositeShadow {
+                layer_id: id,
+                blur_px: shadow.blur_radius.to_px(),
+                offset_px: (shadow.offset_x.to_px(), shadow.offset_y.to_px()),
+                color: shadow.color,
+                shape_px: modifier
+                    .shadow_shape
+                    .map(|r| r.map(|v| v.to_px()))
+                    .unwrap_or([Px::ZERO; 4]),
+                spread_px: shadow.spread.to_px(),
+                inset: shadow.inset,
+            });
+        }
+        if modifier.transform.is_some() {
+            scene.nodes.push(SceneNode::PopTransform);
+        }
+        set_focus_requester(modifier, view_id);
+        if let Some(cb) = &modifier.on_focus_changed {
+            self.focus_callbacks.insert(view_id, cb.clone());
+        }
+    }
 }
 
 impl SemExtras {
