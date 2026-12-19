@@ -342,7 +342,9 @@ macro_rules! scope {
 macro_rules! scope_auto {
     ($s:expr, [$($input:expr),* $(,)?], $body:block) => {{
         $crate::scope!(
-            concat!(module_path!(), ":", file!(), ":", line!(), ":", column!()),
+            $crate::runtime::scope_occurrence(concat!(
+                module_path!(), ":", file!(), ":", line!(), ":", column!()
+            )),
             $s,
             [$($input),*],
             $body

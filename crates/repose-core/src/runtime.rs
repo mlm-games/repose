@@ -18,6 +18,9 @@ use crate::{
 thread_local! {
     pub static COMPOSER: RefCell<Composer> = RefCell::new(Composer::default());
     static COMPOSE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Occurrence index per (enclosing scope, call site) for this frame.
+    static SCOPE_OCCURRENCES: RefCell<rustc_hash::FxHashMap<String, u32>> =
+        RefCell::new(rustc_hash::FxHashMap::default());
     static ROOT_SCOPE: RefCell<Option<Scope>> = const { RefCell::new(None) };
     static INITIALIZER_STACK: RefCell<Vec<InitializerKind>> =
         const { RefCell::new(Vec::new()) };
@@ -1879,6 +1882,22 @@ impl Scheduler {
         (self.next_id - prev_id) as u32
     }
 
+    /// Distinguish sibling instances of one `scope_auto!` call site: the
+    /// enclosing scope plus the call site is the identity, and the index is
+    /// the order within the frame.
+    pub fn scope_occurrence(base: &str) -> String {
+        let parent = crate::scope_cache::current_scope_key().unwrap_or_default();
+        SCOPE_OCCURRENCES.with(|occurrences| {
+            let mut occurrences = occurrences.borrow_mut();
+            let counter = occurrences
+                .entry(format!("{parent}\u{1f}{base}"))
+                .or_insert(0);
+            let occurrence = *counter;
+            *counter += 1;
+            format!("{base}#{occurrence}")
+        })
+    }
+
     pub fn gc_scope_state(&mut self, live_keys: &rustc_hash::FxHashSet<String>) {
         self.scope_key_to_id
             .retain(|key, _| live_keys.contains(key));
@@ -1889,6 +1908,7 @@ impl Scheduler {
         for counter in self.scope_local_counters.values_mut() {
             *counter = 0;
         }
+        SCOPE_OCCURRENCES.with(|occurrences| occurrences.borrow_mut().clear());
     }
 }
 
