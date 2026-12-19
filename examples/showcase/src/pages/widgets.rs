@@ -227,6 +227,7 @@ pub fn screen() -> View {
                     tab_index.get(),
                     vec![
                         Tab {
+                            label_view: None,
                             label: "Tab A".into(),
                             icon: Some(Icon(Symbols::home).size(Sp(18.0))),
                             on_click: Rc::new({
@@ -237,6 +238,7 @@ pub fn screen() -> View {
                             interaction_source: None,
                         },
                         Tab {
+                            label_view: None,
                             label: "Tab B".into(),
                             icon: None,
                             on_click: Rc::new({
@@ -247,6 +249,7 @@ pub fn screen() -> View {
                             interaction_source: None,
                         },
                         Tab {
+                            label_view: None,
                             label: "Tab C".into(),
                             icon: Some(Icon(Symbols::settings).size(Sp(18.0))),
                             on_click: Rc::new({

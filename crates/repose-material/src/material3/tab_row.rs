@@ -17,6 +17,9 @@ use super::*;
 /// A single tab definition for use with `TabRow`.
 pub struct Tab {
     pub label: String,
+    /// Arbitrary label content, used instead of `label` when set
+    /// (Compose `text` slot).
+    pub label_view: Option<View>,
     pub icon: Option<View>,
     pub on_click: Rc<dyn Fn()>,
     pub enabled: bool,
@@ -81,6 +84,23 @@ fn content_width_px(label: &str, style_px: f32, has_icon: bool) -> f32 {
     let text = metrics.content_width();
     let icon = if has_icon { Dp(24.0).to_px().0 } else { 0.0 };
     text.max(icon).max(Dp(24.0).to_px().0)
+}
+
+fn tab_content_width(tab: &Tab, style_px: f32) -> f32 {
+    match &tab.label_view {
+        Some(view) => {
+            let mut engine = repose_ui::layout::LayoutEngine::new();
+            let (width, _) =
+                engine.intrinsic_size(view, repose_ui::layout::IntrinsicSizeMode::MaxContent);
+            let icon = if tab.icon.is_some() {
+                Dp(24.0).to_px().0
+            } else {
+                0.0
+            };
+            width.max(icon).max(Dp(24.0).to_px().0)
+        }
+        None => content_width_px(&tab.label, style_px, tab.icon.is_some()),
+    }
 }
 
 fn tab_cell(
@@ -148,7 +168,7 @@ fn tab_cell(
         move || cb(),
     );
 
-    let gap = if tab.icon.is_some() && !tab.label.is_empty() {
+    let gap = if tab.icon.is_some() && (!tab.label.is_empty() || tab.label_view.is_some()) {
         Dp(4.0)
     } else {
         Dp::ZERO
@@ -157,11 +177,14 @@ fn tab_cell(
         tab.icon
             .map(|icon| tint_content(icon, color))
             .unwrap_or(Box(Modifier::new())),
-        Text(tab.label)
-            .color(color)
-            .size(th.typography.title_small)
-            .font_weight(FontWeight::MEDIUM)
-            .single_line(),
+        match tab.label_view {
+            Some(view) => with_content_color(color, || view),
+            None => Text(tab.label)
+                .color(color)
+                .size(th.typography.title_small)
+                .font_weight(FontWeight::MEDIUM)
+                .single_line(),
+        },
     ))
 }
 
@@ -240,11 +263,11 @@ fn fixed_tab_row(
     let label_size = th.typography.title_small.font_size;
     let content_widths: Vec<f32> = tabs
         .iter()
-        .map(|tab| content_width_px(&tab.label, label_size.to_px().0, tab.icon.is_some()))
+        .map(|tab| tab_content_width(tab, label_size.to_px().0))
         .collect();
     let row_height = if tabs
         .iter()
-        .any(|tab| tab.icon.is_some() && !tab.label.is_empty())
+        .any(|tab| tab.icon.is_some() && (!tab.label.is_empty() || tab.label_view.is_some()))
     {
         Dp(72.0)
     } else {
@@ -420,7 +443,7 @@ pub fn ScrollableTabRow(
     let label_size = th.typography.title_small.font_size;
     let content_widths: Vec<f32> = tabs
         .iter()
-        .map(|tab| content_width_px(&tab.label, label_size.to_px().0, tab.icon.is_some()))
+        .map(|tab| tab_content_width(tab, label_size.to_px().0))
         .collect();
     let widths: Vec<Mutable<f32>> = (0..tabs.len())
         .map(|i| remember_mutable_with_key(format!("stab_w_{}_{}", id, i), || 0.0f32))
@@ -447,7 +470,7 @@ pub fn ScrollableTabRow(
     let edge_px = config.edge_padding.to_px().0;
     let row_height = if tabs
         .iter()
-        .any(|tab| tab.icon.is_some() && !tab.label.is_empty())
+        .any(|tab| tab.icon.is_some() && (!tab.label.is_empty() || tab.label_view.is_some()))
     {
         Dp(72.0)
     } else {

@@ -10,6 +10,7 @@ fn tabs() -> Vec<Tab> {
     ["A", "B", "C"]
         .iter()
         .map(|label| Tab {
+            label_view: None,
             label: (*label).to_string(),
             icon: None,
             on_click: Rc::new(|| {}),
@@ -83,6 +84,7 @@ fn secondary_tab_indicator_fills_the_tab_cell() {
 fn many_tabs() -> Vec<Tab> {
     (0..8)
         .map(|i| Tab {
+            label_view: None,
             label: format!("T{i}"),
             icon: None,
             on_click: Rc::new(|| {}),
@@ -111,4 +113,38 @@ fn scrollable_tab_indicator_stays_within_the_selected_tab() {
         indicator.x >= 0.0 && indicator.x + indicator.w <= 300.0,
         "indicator stays inside the viewport: {indicator:?}"
     );
+}
+
+#[test]
+fn a_tab_can_render_a_label_view() {
+    use repose_ui::{Box, Text, TextStyle, ViewExt};
+
+    let marker = Color::from_rgb(0, 200, 0);
+    let harness = UiTest::new((300, 48), move || {
+        TabRow(
+            0,
+            vec![Tab {
+                label: "plain".to_string(),
+                label_view: Some(Box(Modifier::new()).child(Text("rich").color(marker))),
+                icon: None,
+                on_click: Rc::new(|| {}),
+                enabled: true,
+                interaction_source: None,
+            }],
+            config(),
+        )
+    });
+    harness.pump();
+    let texts: Vec<String> = harness
+        .frame()
+        .scene
+        .nodes
+        .iter()
+        .filter_map(|node| match node {
+            SceneNode::Text { text, .. } => Some(text.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.iter().any(|text| text == "rich"), "{texts:?}");
+    assert!(!texts.iter().any(|text| text == "plain"), "{texts:?}");
 }

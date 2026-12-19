@@ -6,6 +6,7 @@ use std::rc::Rc;
 fn tabs() -> Vec<Tab> {
     (0..3)
         .map(|i| Tab {
+            label_view: None,
             label: format!("Tab{i}"),
             icon: None,
             on_click: Rc::new(|| {}),
