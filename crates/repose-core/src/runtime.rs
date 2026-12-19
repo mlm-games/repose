@@ -1796,9 +1796,10 @@ impl Scheduler {
     /// `(scope_id << 32) | local_id` values that are stable across sibling
     /// recompositions. Nested scopes push; `exit_scope` pops.
     pub fn enter_scope(&mut self, key: &str) {
-        if !self.current_scope.iter().any(|k| k == key) {
-            self.scope_local_counters.insert(key.to_string(), 0);
-        }
+        // The counter is reset once per frame (in `gc_scope_state`), never on
+        // entry: two instances of one scope in the same frame must not reuse
+        // local ids.
+        self.scope_local_counters.entry(key.to_string()).or_insert(0);
         self.current_scope.push(key.to_string());
         self.get_or_create_scope_id(key);
     }
@@ -1883,6 +1884,11 @@ impl Scheduler {
             .retain(|key, _| live_keys.contains(key));
         self.scope_local_counters
             .retain(|key, _| live_keys.contains(key));
+        // One reset per frame: local ids restart deterministically, and two
+        // instances of a scope never collide within a frame.
+        for counter in self.scope_local_counters.values_mut() {
+            *counter = 0;
+        }
     }
 }
 
