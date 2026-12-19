@@ -718,8 +718,34 @@ pub fn CenterAlignedTopAppBar(
     top_app_bar_layout(title, subtitle, navigation_icon, actions, config, true)
 }
 
+/// Title of a collapsing app bar: plain text or arbitrary content
+/// (Compose's `title: @Composable () -> Unit` slot).
+#[derive(Clone)]
+pub enum AppBarTitle {
+    Text(String),
+    View(View),
+}
+
+impl From<String> for AppBarTitle {
+    fn from(title: String) -> Self {
+        Self::Text(title)
+    }
+}
+
+impl From<&str> for AppBarTitle {
+    fn from(title: &str) -> Self {
+        Self::Text(title.to_string())
+    }
+}
+
+impl From<View> for AppBarTitle {
+    fn from(view: View) -> Self {
+        Self::View(view)
+    }
+}
+
 fn flexible_app_bar(
-    title: String,
+    title: AppBarTitle,
     small_title: Option<String>,
     expanded_subtitle: Option<View>,
     navigation_icon: Option<View>,
@@ -797,16 +823,26 @@ fn flexible_app_bar(
         })
         .content_alignment(config.expanded_title_alignment))
     .child(
-        Box(Modifier::new().alpha(1.0 - fraction)).child(
-            Column(Modifier::new()).child((
-                Text(title.clone())
-                    .size(Sp(
-                        expanded_title.0 + (collapsed_title.0 - expanded_title.0) * fraction
-                    ))
-                    .color(colors.title(fraction)),
-                expanded_subtitle.unwrap_or_else(|| Box(Modifier::new())),
-            )),
-        ),
+        Box(Modifier::new().alpha(1.0 - fraction)).child(Column(Modifier::new()).child((
+            {
+                let size = Sp(expanded_title.0 + (collapsed_title.0 - expanded_title.0) * fraction);
+                match &title {
+                    AppBarTitle::Text(text) => {
+                        Text(text.clone()).size(size).color(colors.title(fraction))
+                    }
+                    AppBarTitle::View(view) => with_content_color(colors.title(fraction), || {
+                        with_text_style(
+                            repose_core::TextStyle {
+                                font_size: size,
+                                ..Default::default()
+                            },
+                            || view.clone(),
+                        )
+                    }),
+                }
+            },
+            expanded_subtitle.unwrap_or_else(|| Box(Modifier::new())),
+        ))),
     );
 
     let pinned_row = Row(Modifier::new()
@@ -826,11 +862,25 @@ fn flexible_app_bar(
             })
             .content_alignment(Alignment::CenterStart))
         .child(
-            Box(Modifier::new().alpha(collapsed_alpha)).child(
-                Text(small_title.unwrap_or(title))
+            Box(Modifier::new().alpha(collapsed_alpha)).child(match &small_title {
+                Some(small) => Text(small.clone())
                     .size(collapsed_title)
                     .color(colors.title(fraction)),
-            ),
+                None => match &title {
+                    AppBarTitle::Text(text) => Text(text.clone())
+                        .size(collapsed_title)
+                        .color(colors.title(fraction)),
+                    AppBarTitle::View(view) => with_content_color(colors.title(fraction), || {
+                        with_text_style(
+                            repose_core::TextStyle {
+                                font_size: collapsed_title,
+                                ..Default::default()
+                            },
+                            || view.clone(),
+                        )
+                    }),
+                },
+            }),
         ),
         actions_row,
     ));
@@ -851,13 +901,13 @@ fn flexible_app_bar(
 }
 
 pub fn MediumTopAppBar(
-    title: String,
+    title: impl Into<AppBarTitle>,
     navigation_icon: Option<View>,
     actions: Vec<View>,
     config: TopAppBarConfig,
 ) -> View {
     flexible_app_bar(
-        title,
+        title.into(),
         None,
         None,
         navigation_icon,
@@ -873,14 +923,14 @@ pub fn MediumTopAppBar(
 /// Two-row top app bar: a large title row that collapses away above a pinned
 /// row showing `small_title` (Compose `TwoRowsTopAppBar`).
 pub fn TwoRowsTopAppBar(
-    title: String,
+    title: impl Into<AppBarTitle>,
     small_title: String,
     navigation_icon: Option<View>,
     actions: Vec<View>,
     config: TopAppBarConfig,
 ) -> View {
     flexible_app_bar(
-        title,
+        title.into(),
         Some(small_title),
         None,
         navigation_icon,
@@ -908,7 +958,7 @@ pub(crate) fn large_flexible_height(has_subtitle: bool) -> Dp {
 /// Medium flexible top app bar: the medium bar with an optional subtitle under
 /// the expanded title (Compose `MediumFlexibleTopAppBar`).
 pub fn MediumFlexibleTopAppBar(
-    title: String,
+    title: impl Into<AppBarTitle>,
     subtitle: Option<View>,
     navigation_icon: Option<View>,
     actions: Vec<View>,
@@ -916,7 +966,7 @@ pub fn MediumFlexibleTopAppBar(
 ) -> View {
     let height = medium_flexible_height(subtitle.is_some());
     flexible_app_bar(
-        title,
+        title.into(),
         None,
         subtitle,
         navigation_icon,
@@ -931,7 +981,7 @@ pub fn MediumFlexibleTopAppBar(
 
 /// Large flexible top app bar (Compose `LargeFlexibleTopAppBar`).
 pub fn LargeFlexibleTopAppBar(
-    title: String,
+    title: impl Into<AppBarTitle>,
     subtitle: Option<View>,
     navigation_icon: Option<View>,
     actions: Vec<View>,
@@ -939,7 +989,7 @@ pub fn LargeFlexibleTopAppBar(
 ) -> View {
     let height = large_flexible_height(subtitle.is_some());
     flexible_app_bar(
-        title,
+        title.into(),
         None,
         subtitle,
         navigation_icon,
@@ -953,13 +1003,13 @@ pub fn LargeFlexibleTopAppBar(
 }
 
 pub fn LargeTopAppBar(
-    title: String,
+    title: impl Into<AppBarTitle>,
     navigation_icon: Option<View>,
     actions: Vec<View>,
     config: TopAppBarConfig,
 ) -> View {
     flexible_app_bar(
-        title,
+        title.into(),
         None,
         None,
         navigation_icon,
@@ -1607,6 +1657,35 @@ mod title_slot_tests {
         });
         drop(guard);
         scope.dispose();
+    }
+
+    #[test]
+    fn a_collapsing_bar_can_host_a_title_view() {
+        let marker = Color::from_rgb(0, 255, 0);
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        let painted = scope.run(|| {
+            let view = MediumTopAppBar(
+                Box(Modifier::new().size(Dp(30.0), Dp(10.0)).background(marker)),
+                None,
+                vec![],
+                TopAppBarConfig::default(),
+            );
+            let mut engine = LayoutEngine::new();
+            let (scene, _, _) = engine.layout_frame(
+                &view,
+                (400, 300),
+                &std::collections::HashMap::new(),
+                &repose_ui::Interactions::default(),
+                None,
+            );
+            scene.nodes.iter().any(|node| {
+                matches!(node, SceneNode::Rect { brush: Brush::Solid(color), .. } if *color == marker)
+            })
+        });
+        drop(guard);
+        scope.dispose();
+        assert!(painted, "the title slot content is painted");
     }
 
     #[test]
