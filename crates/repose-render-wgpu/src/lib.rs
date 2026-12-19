@@ -305,6 +305,7 @@ struct RetainedKey {
     mask_epoch: u32,
     color_epoch: u32,
     font_generation: u64,
+    pixels_per_point: u32,
     clear_override: Option<[u64; 4]>,
 }
 
@@ -7527,8 +7528,15 @@ impl WgpuSceneRenderer {
         };
         let w = gb.placement.width;
         let h = gb.placement.height;
-        let expected = checked_image_bytes_usize(w, h, 4).ok()?;
-        if w == 0 || h == 0 || gb.data.len() < expected {
+        if w == 0 || h == 0 {
+            self.mark_atlas_color_failure(keyp);
+            return None;
+        }
+        let Ok(expected) = checked_image_bytes_usize(w, h, 4) else {
+            self.mark_atlas_color_failure(keyp);
+            return None;
+        };
+        if gb.data.len() < expected {
             self.mark_atlas_color_failure(keyp);
             return None;
         }
@@ -9952,6 +9960,7 @@ impl WgpuSceneRenderer {
             mask_epoch: self.atlas_mask_epoch,
             color_epoch: self.atlas_color_epoch,
             font_generation: self.atlas_generation,
+            pixels_per_point: self.pixels_per_point.to_bits(),
             clear_override: clear_color_override.map(|color| color.map(f64::to_bits)),
         }
     }
@@ -10006,6 +10015,8 @@ impl WgpuSceneRenderer {
             return;
         }
         let stats_start = web_time::Instant::now();
+        // Sync before keying: the atlas epochs are part of the retained key.
+        self.sync_text_caches();
         let retained_key = self.retained_key_now(clear_color_override);
         let retained_clone = if self.scene_generation_set {
             self.retained_passes
@@ -10023,7 +10034,6 @@ impl WgpuSceneRenderer {
             passes = cached;
             true
         } else {
-            self.sync_text_caches();
             fn visible(aabb: repose_core::Rect, clip: repose_core::Rect) -> bool {
                 if !aabb.x.is_finite()
                     || !aabb.y.is_finite()
