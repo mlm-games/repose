@@ -1628,21 +1628,23 @@ pub fn ExposedDropdownMenuBox(
         .focusable(true)
         .on_key_event({
             let on_expanded_change = on_expanded_change.clone();
-            move |ev| {
-                if ev.event_type != KeyEventType::Down {
-                    return false;
+            let menu_state = menu_state.clone();
+            move |ev| match (ev.event_type, ev.key) {
+                (KeyEventType::Down, Key::ArrowDown) => {
+                    on_expanded_change(true);
+                    true
                 }
-                match ev.key {
-                    Key::ArrowDown => {
-                        on_expanded_change(true);
-                        true
-                    }
-                    Key::Escape => {
-                        on_expanded_change(false);
-                        true
-                    }
-                    _ => false,
+                (KeyEventType::Down, Key::Escape) => {
+                    on_expanded_change(false);
+                    true
                 }
+                // Compose toggles on key-up for Enter and Spacebar
+                // (`KeyEvent.isClick` in ExposedDropdownMenuBox).
+                (KeyEventType::Up, Key::Enter | Key::NumpadEnter | Key::Space) => {
+                    on_expanded_change(!menu_state.is_open());
+                    true
+                }
+                _ => false,
             }
         })
         .semantics(
@@ -1736,5 +1738,68 @@ mod tests {
         scope.dispose();
         let below = card_rects.iter().any(|r| r.y >= 155.0 && r.h > 20.0);
         assert!(below, "menu card below field; rects={card_rects:?}");
+    }
+
+    #[test]
+    fn enter_space_and_arrows_toggle_the_exposed_dropdown() {
+        let press = |initial: bool, key: Key, event_type: KeyEventType| -> bool {
+            let overlay = OverlayHandle::new();
+            let state = Rc::new(MenuState::new());
+            let open = signal(initial);
+            let setter = open.clone();
+            let reader = open.clone();
+            let scope = Scope::new();
+            let guard = ComposeGuard::begin();
+            scope.run(|| {
+                let view = with_ambient_overlay(overlay.clone(), || {
+                    Column(Modifier::new()).child(ExposedDropdownMenuBox(
+                        reader.get(),
+                        move |value| setter.set(value),
+                        Box(Modifier::new().size(Dp(200.0), Dp(56.0))).child(Text("Field")),
+                        state.clone(),
+                        Modifier::new().fill_max_width(),
+                        Modifier::new(),
+                        vec![],
+                        DropdownMenuConfig::default(),
+                    ))
+                });
+                let root = overlay.host(Modifier::new().fill_max_size(), view);
+                let mut engine = LayoutEngine::new();
+                let (_, hits, _) = engine.layout_frame(
+                    &root,
+                    (800, 600),
+                    &HashMap::new(),
+                    &repose_ui::Interactions::default(),
+                    None,
+                );
+                let dispatch = hits
+                    .iter()
+                    .find_map(|hit| hit.on_key_event.clone())
+                    .expect("field handles keys");
+                dispatch(KeyEvent {
+                    key,
+                    modifiers: Modifiers::default(),
+                    is_repeat: false,
+                    event_type,
+                    utf16_code_point: 0,
+                    physical: None,
+                });
+            });
+            drop(guard);
+            scope.dispose();
+            open.get()
+        };
+        assert!(press(false, Key::Enter, KeyEventType::Up), "enter opens");
+        assert!(press(false, Key::Space, KeyEventType::Up), "space opens");
+        assert!(
+            press(false, Key::ArrowDown, KeyEventType::Down),
+            "down opens"
+        );
+        assert!(!press(true, Key::Space, KeyEventType::Up), "space closes");
+        assert!(!press(true, Key::Enter, KeyEventType::Up), "enter closes");
+        assert!(
+            !press(true, Key::Escape, KeyEventType::Down),
+            "escape closes"
+        );
     }
 }
