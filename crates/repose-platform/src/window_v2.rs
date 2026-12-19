@@ -49,15 +49,17 @@ pub fn apply_window_state_to_winit(
 ) {
     let scale = window.scale_factor() as f32;
     let inner = window.inner_size();
-    let outer_pos = window
-        .outer_position()
+    // The content area, so position and size describe the same rect.
+    let inner_pos = window
+        .inner_position()
+        .or_else(|_| window.outer_position())
         .map(|p| {
             winit::dpi::LogicalPosition::new(p.x as f64 / scale as f64, p.y as f64 / scale as f64)
         })
         .unwrap_or(winit::dpi::LogicalPosition::new(0.0, 0.0));
     let current_bounds = Rect {
-        x: outer_pos.x as f32,
-        y: outer_pos.y as f32,
+        x: inner_pos.x as f32,
+        y: inner_pos.y as f32,
         w: inner.width as f32 / scale,
         h: inner.height as f32 / scale,
     };
@@ -142,12 +144,14 @@ pub fn sync_window_state_from_winit(
     state: &mut WindowState,
     window: &winit::window::Window,
     new_inner_size: Option<winit::dpi::PhysicalSize<u32>>,
-    new_outer_position: Option<winit::dpi::PhysicalPosition<i32>>,
+    _new_outer_position: Option<winit::dpi::PhysicalPosition<i32>>,
 ) {
     let scale = window.scale_factor() as f32;
     let size = new_inner_size.unwrap_or_else(|| window.inner_size());
-    let pos = new_outer_position
-        .or_else(|| window.outer_position().ok())
+    // The content area, so position and size describe the same rect.
+    let pos = window
+        .inner_position()
+        .or_else(|_| window.outer_position())
         .map(|p| {
             winit::dpi::LogicalPosition::new(p.x as f64 / scale as f64, p.y as f64 / scale as f64)
         })
