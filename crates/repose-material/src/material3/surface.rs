@@ -86,7 +86,7 @@ pub fn Surface(config: SurfaceConfig, content: impl FnOnce() -> View) -> View {
     let m = surface_modifier(config, &sf_source)
         .input_blocker()
         .semantics(Semantics::new(Role::Container));
-    Box(m)
+    Box(m.propagate_min_constraints(true))
         .color(content_color)
         .child(locals::with_absolute_tonal_elevation(absolute, || {
             with_content_color(content_color, content)
@@ -133,11 +133,20 @@ pub fn ClickableSurface(
             None => m.border(w, c, config.shape_radius),
         };
     }
-    m = apply_m3_clickable(m, &sf_source, content_color, config.enabled, on_click);
-    let visual = Box(m)
+    let visual = Box(m.propagate_min_constraints(true))
         .color(content_color)
         .child(locals::with_absolute_tonal_elevation(absolute, || {
             with_content_color(content_color, content)
         }));
-    super::util::min_interactive_wrap(visual)
+    // The click lives on the interactive slot, not only the visual inside it,
+    // so the whole minimum-size target responds.
+    let mut wrapped = super::util::min_interactive_wrap(visual);
+    wrapped.modifier = apply_m3_clickable(
+        wrapped.modifier,
+        &sf_source,
+        content_color,
+        config.enabled,
+        on_click,
+    );
+    wrapped
 }
