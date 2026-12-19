@@ -1,27 +1,38 @@
 #![allow(non_snake_case)]
 
+use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use repose_core::*;
-use repose_ui::{Box, Column, TextStyle, ViewExt};
+use repose_ui::pager::{PagerConfig, PagerPageSize, PagerState, VerticalPager};
+use repose_ui::{Box, ViewExt};
 
 use super::*;
 
+/// Page count of the wrapping wheel (Compose `InfinitePageCount`).
+const INFINITE_PAGE_COUNT: usize = 100_000;
+
+static SCROLL_FIELD_IDS: AtomicU64 = AtomicU64::new(0);
+
 /// State of a [`ScrollField`] wheel (Compose `ScrollFieldState`).
 pub struct ScrollFieldState {
+    id: u64,
     item_count: usize,
-    selected: Signal<usize>,
-    target: Signal<usize>,
+    pager: Rc<PagerState>,
 }
 
 impl ScrollFieldState {
     pub fn new(item_count: usize, index: usize) -> Rc<Self> {
         let count = item_count.max(1);
         let index = index.min(count - 1);
+        let middle = INFINITE_PAGE_COUNT / 2;
+        let pager = Rc::new(PagerState::new(INFINITE_PAGE_COUNT));
+        pager.scroll_to_page(middle - middle % count + index);
         Rc::new(Self {
+            id: SCROLL_FIELD_IDS.fetch_add(1, Ordering::Relaxed),
             item_count: count,
-            selected: signal(index),
-            target: signal(index),
+            pager,
         })
     }
 
@@ -29,30 +40,38 @@ impl ScrollFieldState {
         self.item_count
     }
 
+    /// The index of the option closest to the snap position.
     pub fn selected_option(&self) -> usize {
-        self.selected.get()
+        self.pager.current_page() % self.item_count
     }
 
-    /// Option the wheel is moving to (Compose `targetOption`).
+    /// Option the wheel will settle on once any scroll finishes
+    /// (Compose `targetOption`).
     pub fn target_option(&self) -> usize {
-        self.target.get()
+        self.pager.target_page() % self.item_count
     }
 
     pub fn is_scroll_in_progress(&self) -> bool {
-        self.selected.get() != self.target.get()
+        self.pager.is_animating() || self.pager.current_page_offset_fraction() != 0.0
     }
 
     /// Jump to an option (Compose `scrollToOption`).
     pub fn scroll_to_option(&self, option: usize) {
-        let option = option.min(self.item_count.saturating_sub(1));
-        self.target.set(option);
-        self.selected.set(option);
+        self.pager.scroll_to_page(self.target_page_for(option));
     }
 
-    /// Same as [`scroll_to_option`](Self::scroll_to_option); the wheel
-    /// animates its slide from the selection change.
+    /// Animate to an option (Compose `animateScrollToOption`).
     pub fn animate_scroll_to_option(&self, option: usize) {
-        self.scroll_to_option(option);
+        self.pager
+            .animate_scroll_to_page(self.target_page_for(option), theme().motion.fast_spatial);
+    }
+
+    /// Nearest page showing `option`, so a short move never wraps the long way.
+    fn target_page_for(&self, option: usize) -> usize {
+        let option = option.min(self.item_count - 1) as isize;
+        let current = self.pager.current_page();
+        let delta = option - (current % self.item_count) as isize;
+        (current as isize + delta).max(0) as usize
     }
 }
 
@@ -61,12 +80,19 @@ impl ScrollFieldState {
 pub struct ScrollFieldConfig {
     pub modifier: Modifier,
     pub enabled: bool,
+    /// Height of one item slot, also the distance between item centers
+    /// (Compose `ScrollFieldDefaults.ItemHeight`).
     pub item_height: Dp,
-    /// Rows shown at once; the middle one is selected.
-    pub visible_items: usize,
+    /// Height of the wheel (Compose `ScrollFieldDefaults.ScrollFieldHeight`).
+    pub height: Dp,
+    pub container_color: Color,
     pub selected_color: Color,
     pub unselected_color: Color,
-    pub divider_color: Color,
+    /// Text spoken for the centered option (Compose
+    /// `fieldAccessibilityDescription`).
+    pub accessibility_description: Option<Rc<dyn Fn(usize) -> String>>,
+    pub content_description: Option<String>,
+    pub interaction_source: Option<MutableInteractionSource>,
     pub on_option_change: Option<Rc<dyn Fn(usize)>>,
 }
 
@@ -76,10 +102,16 @@ impl std::fmt::Debug for ScrollFieldConfig {
             .field("modifier", &self.modifier)
             .field("enabled", &self.enabled)
             .field("item_height", &self.item_height)
-            .field("visible_items", &self.visible_items)
+            .field("height", &self.height)
+            .field("container_color", &self.container_color)
             .field("selected_color", &self.selected_color)
             .field("unselected_color", &self.unselected_color)
-            .field("divider_color", &self.divider_color)
+            .field(
+                "accessibility_description",
+                &self.accessibility_description.is_some(),
+            )
+            .field("content_description", &self.content_description)
+            .field("interaction_source", &self.interaction_source.is_some())
             .field("on_option_change", &self.on_option_change.is_some())
             .finish()
     }
@@ -90,105 +122,220 @@ impl Default for ScrollFieldConfig {
         Self {
             modifier: Modifier::new(),
             enabled: true,
-            item_height: Dp(36.0),
-            visible_items: 3,
+            item_height: Dp(52.0),
+            height: Dp(120.0),
+            container_color: theme().surface_container_lowest,
             selected_color: theme().on_surface,
-            unselected_color: theme().on_surface_variant,
-            divider_color: theme().outline_variant,
+            unselected_color: theme().outline,
+            accessibility_description: None,
+            content_description: None,
+            interaction_source: None,
             on_option_change: None,
         }
     }
 }
 
-/// Scrollable value wheel used by the time picker (Compose `ScrollField`).
+/// A vertical wheel of options that snaps the centered one into place
+/// (Compose `ScrollField`).
 ///
-/// The value in the middle row is selected; clicking a row selects it and the
-/// mouse wheel steps the selection.
+/// Drags with inertia, steps on Up and Down, and reports its progress to
+/// accessibility services.
 pub fn ScrollField(
     state: Rc<ScrollFieldState>,
     config: ScrollFieldConfig,
     item: impl Fn(usize, bool, bool) -> View + 'static,
 ) -> View {
     let count = state.item_count();
-    let selected = state.selected_option();
-    let visible = config.visible_items.max(1);
-    let half = (visible - 1) / 2;
-    let item_height = config.item_height;
     let enabled = config.enabled;
+    let item_height = config.item_height;
+    let height = config.height;
+    let half_gap = ((height - item_height) * 0.5).max(Dp::ZERO);
+    let spec = theme().motion.fast_spatial;
     let selected_color = config.selected_color;
     let unselected_color = config.unselected_color;
-    let change = config.on_option_change.clone();
 
-    let rows: Vec<View> = (0..visible)
-        .map(|row| {
-            let offset = row as i32 - half as i32;
-            let value_index = (selected as i32 + offset).rem_euclid(count as i32) as usize;
-            let is_selected = offset == 0;
-            let alpha = 1.0 - offset.abs() as f32 / (half as f32 + 1.0);
+    let settled = state.selected_option();
+    let last_settled =
+        remember_state_with_key(format!("sf_settled_{}", state.id), || Cell::new(settled));
+    if last_settled.borrow().get() != settled {
+        last_settled.borrow_mut().set(settled);
+        if let Some(change) = &config.on_option_change {
+            change(settled);
+        }
+    }
+
+    let page_state = state.pager.clone();
+    let item_state = state.pager.clone();
+    let item_spec = spec.clone();
+    let wheel = VerticalPager(
+        format!("scroll_field_{}", state.id),
+        state.pager.clone(),
+        move |page| {
+            let index = page % count;
+            let is_selected = page == item_state.current_page();
             let color = if is_selected {
                 selected_color
             } else {
                 unselected_color
             };
-            let view = item(value_index, is_selected, enabled);
-            let st = state.clone();
-            let change = change.clone();
-            let mut row_m = Modifier::new()
-                .fill_max_width()
-                .height(item_height)
-                .alpha(alpha)
+            let click_pager = item_state.clone();
+            let click_spec = item_spec.clone();
+            let mut row = Modifier::new()
+                .fill_max_size()
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER);
-            row_m = super::util::apply_enabled_click(row_m, enabled, move || {
-                st.scroll_to_option(value_index);
-                if let Some(cb) = &change {
-                    cb(value_index);
-                }
+            row = super::util::apply_enabled_click(row, enabled, move || {
+                click_pager.animate_scroll_to_page(page, click_spec.clone());
             });
-            Box(row_m).child(with_content_color(color, move || view))
-        })
-        .collect();
+            Box(row).child(with_content_color(color, || {
+                item(index, is_selected, enabled)
+            }))
+        },
+        PagerConfig {
+            modifier: Modifier::new().fill_max_width().height(height),
+            page_size: PagerPageSize::Fixed(item_height),
+            content_padding: PaddingValues {
+                top: half_gap,
+                bottom: half_gap,
+                ..Default::default()
+            },
+            user_scroll_enabled: enabled,
+            snap_spec: spec.clone(),
+            ..Default::default()
+        },
+    );
 
-    let scroll_state = state.clone();
-    Column(
-        config
-            .modifier
-            .height(item_height * visible as f32)
-            .on_scroll(move |d: Vec2| {
-                if !enabled {
-                    return d;
-                }
-                // Positive d.y is wheel-down, which advances like Compose's
-                // vertical pager.
-                if d.y.abs() > 0.5 {
-                    let current = scroll_state.selected_option();
-                    let next = if d.y > 0.0 {
-                        (current + 1) % count
-                    } else {
-                        (current + count - 1) % count
-                    };
-                    scroll_state.scroll_to_option(next);
-                }
-                d
+    let key_pager = state.pager.clone();
+    let key_spec = spec.clone();
+    let progress_pager = state.pager.clone();
+    let progress_spec = spec.clone();
+    let description = config.accessibility_description.clone();
+    let state_description = description
+        .as_ref()
+        .map(|describe| describe(state.target_option()))
+        .unwrap_or_else(|| state.target_option().to_string());
+
+    let mut modifier = config
+        .modifier
+        .focusable(enabled)
+        .on_key_event(move |event: KeyEvent| {
+            if event.event_type != KeyEventType::Down {
+                return false;
+            }
+            let direction = match event.key {
+                Key::ArrowDown => 1isize,
+                Key::ArrowUp => -1,
+                _ => return false,
+            };
+            let target = key_pager.target_page().saturating_add_signed(direction);
+            key_pager.animate_scroll_to_page(target, key_spec.clone());
+            true
+        })
+        .on_set_progress(move |value: f32| {
+            if value.is_finite() && value >= 0.0 {
+                progress_pager
+                    .animate_scroll_to_page(value.round() as usize, progress_spec.clone());
+            }
+        })
+        .semantics(Semantics {
+            role: Role::Slider,
+            label: config.content_description.clone(),
+            state_description: Some(state_description),
+            progress: Some(ProgressRangeInfo {
+                current: state.pager.target_page() as f32,
+                min: 0.0,
+                max: (INFINITE_PAGE_COUNT - 1) as f32,
+                step: Some(1.0),
             }),
-    )
-    .child((
-        Box(Modifier::new()
-            .absolute()
-            .fill_max_width()
-            .height(Dp(1.0))
-            .inset(None, Some(item_height * half as f32), None, None)
-            .background(config.divider_color)
-            .hit_passthrough())
-        .child(Box(Modifier::new())),
-        Box(Modifier::new()
-            .absolute()
-            .fill_max_width()
-            .height(Dp(1.0))
-            .inset(None, Some(item_height * (half as f32 + 1.0)), None, None)
-            .background(config.divider_color)
-            .hit_passthrough())
-        .child(Box(Modifier::new())),
-    ))
-    .with_children(rows)
+            enabled,
+            ..Default::default()
+        });
+    if let Some(source) = &config.interaction_source {
+        modifier = modifier.interaction_source(source);
+    }
+
+    let shape = theme().shapes.large;
+    Box(modifier
+        .clip_rounded(shape)
+        .background(config.container_color))
+    .child(wheel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use repose_ui::layout::LayoutEngine;
+    use repose_ui::{Interactions, Text, TextStyle, ViewExt};
+    use std::collections::HashMap;
+
+    fn wheel_view(state: Rc<ScrollFieldState>) -> View {
+        ScrollField(
+            state,
+            ScrollFieldConfig {
+                modifier: Modifier::new().width(Dp(96.0)),
+                ..Default::default()
+            },
+            |index, _selected, _enabled| Text(index.to_string()).size(Sp(32.0)),
+        )
+    }
+
+    #[test]
+    fn the_wheel_centers_the_selected_option() {
+        let state = ScrollFieldState::new(10, 3);
+        let mut engine = LayoutEngine::new();
+        let (scene, _, _) = engine.layout_frame(
+            &wheel_view(state.clone()),
+            (96, 120),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        let center = scene.nodes.iter().find_map(|node| match node {
+            SceneNode::Text { text, rect, .. } if text.as_ref() == "3" => {
+                Some(rect.y + rect.h * 0.5)
+            }
+            _ => None,
+        });
+        let center = center.expect("selected item painted");
+        assert!(
+            (center - 60.0).abs() < 2.0,
+            "selected option centered in the 120dp wheel, got {center}"
+        );
+    }
+
+    #[test]
+    fn arrow_keys_step_the_wheel() {
+        use repose_ui_test::UiTest;
+
+        let state = ScrollFieldState::new(10, 0);
+        let view_state = state.clone();
+        let ui = UiTest::new((96, 120), move || wheel_view(view_state.clone()));
+        ui.press_key(Key::Tab);
+        ui.press_key(Key::ArrowDown);
+        ui.advance_until_idle();
+        assert_eq!(state.selected_option(), 1, "arrow down steps one option");
+        ui.press_key(Key::ArrowUp);
+        ui.advance_until_idle();
+        assert_eq!(state.selected_option(), 0, "arrow up steps back");
+
+        let frame = ui.frame();
+        let node = frame
+            .semantics_nodes
+            .iter()
+            .find(|node| node.progress.is_some())
+            .expect("wheel exposes its progress");
+        assert_eq!(node.state_description.as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn state_scrolls_and_wraps_between_options() {
+        let state = ScrollFieldState::new(10, 0);
+        state.animate_scroll_to_option(9);
+        assert_eq!(state.target_option(), 9);
+        assert_eq!(state.selected_option(), 0);
+        state.scroll_to_option(9);
+        assert_eq!(state.selected_option(), 9);
+        state.scroll_to_option(0);
+        assert_eq!(state.selected_option(), 0);
+    }
 }
