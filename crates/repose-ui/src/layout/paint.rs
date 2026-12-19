@@ -3705,9 +3705,19 @@ impl SemExtras {
 }
 
 fn resolved_transform(rect: repose_core::Rect, transform: Transform) -> Transform {
-    let mut adjusted = transform;
     let pivot_x = rect.x + rect.w * transform.origin_x;
     let pivot_y = rect.y + rect.h * transform.origin_y;
+    if transform.rotation_x != 0.0 || transform.rotation_y != 0.0 {
+        // The 3D rotation lives outside `linear()`, so the pivot must be baked
+        // into the projective rows themselves.
+        let m = transform.projective_matrix();
+        return Transform::from_projective_rows(
+            [m[0], m[1], m[0] * pivot_x + m[1] * pivot_y + m[2] - pivot_x],
+            [m[3], m[4], m[3] * pivot_x + m[4] * pivot_y + m[5] - pivot_y],
+            [m[6], m[7], m[6] * pivot_x + m[7] * pivot_y + m[8]],
+        );
+    }
+    let mut adjusted = transform;
     let linear = transform.linear();
     adjusted.translate_x += pivot_x - (linear[0] * pivot_x + linear[1] * pivot_y);
     adjusted.translate_y += pivot_y - (linear[2] * pivot_x + linear[3] * pivot_y);
