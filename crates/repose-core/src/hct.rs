@@ -341,27 +341,317 @@ pub fn sanitize_radians(angle: f64) -> f64 {
     (angle + PI * 8.0) % (PI * 2.0)
 }
 
-/// Solve for the sRGB color with the given CAM16 hue/chroma at a target tone.
-///
-/// HCT lightness (`J`) is bisected until the resulting Y matches the tone's
-/// luminance; channels outside the gamut are clamped.
-pub fn solve_rgb(hue: f64, chroma: f64, tone: f64) -> (u8, u8, u8) {
-    let target_y = y_from_lstar(tone.clamp(0.0, 100.0));
-    let mut low = 0.0f64;
-    let mut high = 100.0f64;
-    let mut rgb = (0, 0, 0);
-    for _ in 0..32 {
-        let j = 0.5 * (low + high);
-        let (x, y, z) = Cam16::xyz_from_jch(hue, chroma, j);
-        let (r, g, b) = linear_rgb_from_xyz(x, y, z);
-        rgb = (delinearized(r), delinearized(g), delinearized(b));
-        if y > target_y {
-            high = j;
+/// Linear-RGB weights of Y in XYZ.
+const Y_FROM_LINRGB: [f64; 3] = [0.2126, 0.7152, 0.0722];
+
+/// CAM16 scaled-discount responses back to linear RGB.
+const LINRGB_FROM_SCALED_DISCOUNT: [f64; 9] = [
+    1373.2198709594231,
+    -1100.4251190754821,
+    -7.278681089101213,
+    -271.815969077903,
+    559.6580465940733,
+    -32.46047482791194,
+    1.9622899599665666,
+    -57.173814538844006,
+    308.7233197812385,
+];
+
+/// Linear RGB to CAM16 scaled-discount responses.
+const SCALED_DISCOUNT_FROM_LINRGB: [f64; 9] = [
+    0.001200833568784504,
+    0.002389694492170889,
+    0.0002795742885861124,
+    0.0005891086651375999,
+    0.0029785502573438758,
+    0.0003270666104008398,
+    0.00010146692491640572,
+    0.0005364214359186694,
+    0.0032979401770712076,
+];
+
+/// `1 / (1.64 - 0.29^n)^0.73` for the default frame.
+fn t_inner_coeff() -> f64 {
+    let n = frame().n;
+    1.0 / (1.64 - 0.29f64.powf(n)).powf(0.73)
+}
+
+/// `1 / (c * z)` for the default frame.
+fn ac_exponent() -> f64 {
+    let f = frame();
+    1.0 / (f.c * f.z)
+}
+
+/// Midpoint linear-RGB values of the 8-bit channel boundaries, the critical
+/// planes the solver bisects between.
+fn critical_planes() -> &'static [f64; 256] {
+    static PLANES: OnceLock<[f64; 256]> = OnceLock::new();
+    PLANES.get_or_init(|| {
+        let mut planes = [0.0; 256];
+        for (i, plane) in planes.iter_mut().enumerate() {
+            *plane = if i == 0 {
+                0.0
+            } else if i == 255 {
+                100.0
+            } else {
+                let normalized = (i as f64 - 0.5) / 255.0;
+                if normalized <= 0.040449936 {
+                    normalized / 12.92 * 100.0
+                } else {
+                    ((normalized + 0.055) / 1.055).powf(2.4) * 100.0
+                }
+            };
+        }
+        planes
+    })
+}
+
+fn signum(num: f64) -> f64 {
+    if num < 0.0 {
+        -1.0
+    } else if num == 0.0 {
+        0.0
+    } else {
+        1.0
+    }
+}
+
+/// Delinearize a linear-RGB component on the 0..255 scale without rounding.
+fn true_delinearized(component: f64) -> f64 {
+    let normalized = component / 100.0;
+    let delinearized = if normalized <= 0.0031308 {
+        normalized * 12.92
+    } else {
+        1.055 * normalized.powf(1.0 / 2.4) - 0.055
+    };
+    delinearized * 255.0
+}
+
+fn argb_from_linrgb(red: f64, green: f64, blue: f64) -> (u8, u8, u8) {
+    (delinearized(red), delinearized(green), delinearized(blue))
+}
+
+/// CAM16 hue of a linear-RGB color, in radians.
+fn hue_of(red: f64, green: f64, blue: f64) -> f64 {
+    let m = SCALED_DISCOUNT_FROM_LINRGB;
+    let r_d = red * m[0] + green * m[1] + blue * m[2];
+    let g_d = red * m[3] + green * m[4] + blue * m[5];
+    let b_d = red * m[6] + green * m[7] + blue * m[8];
+    let r_a = chromatic_adaptation(r_d);
+    let g_a = chromatic_adaptation(g_d);
+    let b_a = chromatic_adaptation(b_d);
+    let a = (11.0 * r_a - 12.0 * g_a + b_a) / 11.0;
+    let b = (r_a + g_a - 2.0 * b_a) / 9.0;
+    b.atan2(a)
+}
+
+fn are_in_cyclic_order(a: f64, b: f64, c: f64) -> bool {
+    let delta_ab = sanitize_radians(b - a);
+    let delta_ac = sanitize_radians(c - a);
+    delta_ab < delta_ac
+}
+
+fn intercept(source: f64, mid: f64, target: f64) -> f64 {
+    if target == source {
+        return target;
+    }
+    (mid - source) / (target - source)
+}
+
+fn coordinate(axis: usize, red: f64, green: f64, blue: f64) -> f64 {
+    match axis {
+        0 => red,
+        1 => green,
+        _ => blue,
+    }
+}
+
+/// Newton iteration for J given a hue, chroma and target Y; `None` when the
+/// result leaves the sRGB cube.
+fn find_result_by_j(hue_rad: f64, chroma: f64, y: f64) -> Option<(u8, u8, u8)> {
+    let frame = frame();
+    let mut j = y.sqrt() * 11.0;
+    let e_hue = 0.25 * ((hue_rad + 2.0).cos() + 3.8);
+    let p1 = e_hue * (50000.0 / 13.0) * frame.nc * frame.ncb;
+    let h_sin = hue_rad.sin();
+    let h_cos = hue_rad.cos();
+    let t_inner = t_inner_coeff();
+    let ac_exp = ac_exponent();
+    let m = LINRGB_FROM_SCALED_DISCOUNT;
+    for round in 0..5 {
+        let j_normalized = j / 100.0;
+        let alpha = if chroma == 0.0 || j == 0.0 {
+            0.0
         } else {
-            low = j;
+            chroma / j_normalized.sqrt()
+        };
+        let t = (alpha * t_inner).powf(1.0 / 0.9);
+        let ac = frame.aw * j_normalized.powf(ac_exp);
+        let p2 = ac / frame.nbb;
+        let gamma = 23.0 * (p2 + 0.305) * t / (23.0 * p1 + 11.0 * t * h_cos + 108.0 * t * h_sin);
+        let a = gamma * h_cos;
+        let b = gamma * h_sin;
+        let r_a = (460.0 * p2 + 451.0 * a + 288.0 * b) / 1403.0;
+        let g_a = (460.0 * p2 - 891.0 * a - 261.0 * b) / 1403.0;
+        let b_a = (460.0 * p2 - 220.0 * a - 6300.0 * b) / 1403.0;
+        let r_c = inverse_chromatic_adaptation(r_a);
+        let g_c = inverse_chromatic_adaptation(g_a);
+        let b_c = inverse_chromatic_adaptation(b_a);
+        let lin_r = r_c * m[0] + g_c * m[1] + b_c * m[2];
+        let lin_g = r_c * m[3] + g_c * m[4] + b_c * m[5];
+        let lin_b = r_c * m[6] + g_c * m[7] + b_c * m[8];
+        if lin_r < 0.0 || lin_g < 0.0 || lin_b < 0.0 {
+            return None;
+        }
+        let fnj = Y_FROM_LINRGB[0] * lin_r + Y_FROM_LINRGB[1] * lin_g + Y_FROM_LINRGB[2] * lin_b;
+        if fnj <= 0.0 {
+            return None;
+        }
+        if round == 4 || (fnj - y).abs() < 0.002 {
+            if lin_r > 100.01 || lin_g > 100.01 || lin_b > 100.01 {
+                return None;
+            }
+            return Some(argb_from_linrgb(lin_r, lin_g, lin_b));
+        }
+        j -= (fnj - y) * j / (2.0 * fnj);
+    }
+    None
+}
+
+/// Bisect the edge of the Y-plane/RGB-cube intersection with the target hue
+/// along the critical planes, giving the most saturated in-gamut color.
+fn bisect_to_limit(y: f64, target_hue: f64) -> (u8, u8, u8) {
+    let planes = critical_planes();
+    let (mut left_r, mut left_g, mut left_b) = (-1.0, -1.0, -1.0);
+    let mut left_hue = 0.0;
+    let (mut right_r, mut right_g, mut right_b) = (-1.0, -1.0, -1.0);
+    let mut right_hue = 0.0;
+    let mut initialized = false;
+    let mut uncut = true;
+    for n in 0..12 {
+        let coord_a = if n % 4 <= 1 { 0.0 } else { 100.0 };
+        let coord_b = if n % 2 == 0 { 0.0 } else { 100.0 };
+        let (mid_r, mid_g, mid_b);
+        if n < 4 {
+            mid_r =
+                (y - coord_a * Y_FROM_LINRGB[1] - coord_b * Y_FROM_LINRGB[2]) / Y_FROM_LINRGB[0];
+            mid_g = coord_a;
+            mid_b = coord_b;
+            if !is_bounded(mid_r) {
+                continue;
+            }
+        } else if n < 8 {
+            mid_r = coord_b;
+            mid_g =
+                (y - coord_b * Y_FROM_LINRGB[0] - coord_a * Y_FROM_LINRGB[2]) / Y_FROM_LINRGB[1];
+            mid_b = coord_a;
+            if !is_bounded(mid_g) {
+                continue;
+            }
+        } else {
+            mid_r = coord_a;
+            mid_g = coord_b;
+            mid_b =
+                (y - coord_a * Y_FROM_LINRGB[0] - coord_b * Y_FROM_LINRGB[1]) / Y_FROM_LINRGB[2];
+            if !is_bounded(mid_b) {
+                continue;
+            }
+        }
+        let mid_hue = hue_of(mid_r, mid_g, mid_b);
+        if !initialized {
+            left_r = mid_r;
+            left_g = mid_g;
+            left_b = mid_b;
+            left_hue = mid_hue;
+            right_r = mid_r;
+            right_g = mid_g;
+            right_b = mid_b;
+            right_hue = mid_hue;
+            initialized = true;
+            continue;
+        }
+        if uncut || are_in_cyclic_order(left_hue, mid_hue, right_hue) {
+            uncut = false;
+            if are_in_cyclic_order(left_hue, target_hue, mid_hue) {
+                right_r = mid_r;
+                right_g = mid_g;
+                right_b = mid_b;
+                right_hue = mid_hue;
+            } else {
+                left_r = mid_r;
+                left_g = mid_g;
+                left_b = mid_b;
+                left_hue = mid_hue;
+            }
         }
     }
-    rgb
+
+    for axis in 0..3 {
+        let left = coordinate(axis, left_r, left_g, left_b);
+        let right = coordinate(axis, right_r, right_g, right_b);
+        if left == right {
+            continue;
+        }
+        let (mut l_plane, mut r_plane) = if left < right {
+            (
+                critical_plane_below(true_delinearized(left)),
+                critical_plane_above(true_delinearized(right)),
+            )
+        } else {
+            (
+                critical_plane_above(true_delinearized(left)),
+                critical_plane_below(true_delinearized(right)),
+            )
+        };
+        for _ in 0..8 {
+            if (r_plane - l_plane).abs() <= 1 {
+                break;
+            }
+            let m_plane = (l_plane + r_plane).div_euclid(2);
+            let t = intercept(
+                coordinate(axis, left_r, left_g, left_b),
+                planes[m_plane.clamp(0, 255) as usize],
+                coordinate(axis, right_r, right_g, right_b),
+            );
+            let mid_r = left_r + (right_r - left_r) * t;
+            let mid_g = left_g + (right_g - left_g) * t;
+            let mid_b = left_b + (right_b - left_b) * t;
+            let mid_hue = hue_of(mid_r, mid_g, mid_b);
+            if are_in_cyclic_order(left_hue, target_hue, mid_hue) {
+                right_r = mid_r;
+                right_g = mid_g;
+                right_b = mid_b;
+                r_plane = m_plane;
+            } else {
+                left_r = mid_r;
+                left_g = mid_g;
+                left_b = mid_b;
+                left_hue = mid_hue;
+                l_plane = m_plane;
+            }
+        }
+    }
+    argb_from_linrgb(
+        (left_r + right_r) / 2.0,
+        (left_g + right_g) / 2.0,
+        (left_b + right_b) / 2.0,
+    )
+}
+
+/// Solve for the sRGB color with the given CAM16 hue/chroma at a target tone,
+/// following Material's `HctSolver.solveToInt`: an exact Newton solve first,
+/// then a bisection along the gamut boundary.
+pub fn solve_rgb(hue: f64, chroma: f64, tone: f64) -> (u8, u8, u8) {
+    if chroma < 0.0001 || tone < 0.0001 || tone > 99.9999 {
+        let gray = delinearized(y_from_lstar(tone.clamp(0.0, 100.0)));
+        return (gray, gray, gray);
+    }
+    let hue_rad = sanitize_degrees(hue).to_radians();
+    let y = y_from_lstar(tone);
+    if let Some(rgb) = find_result_by_j(hue_rad, chroma, y) {
+        return rgb;
+    }
+    bisect_to_limit(y, hue_rad)
 }
 
 /// One hue/chroma family of colors at every tone
