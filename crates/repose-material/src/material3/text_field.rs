@@ -510,6 +510,9 @@ pub struct OutlinedTextFieldConfig {
     pub decoration_box: Option<Rc<dyn Fn(View) -> View>>,
     /// Controlled selection in byte offsets (Compose `TextFieldValue.selection`).
     pub selection: Option<std::ops::Range<usize>>,
+    /// Arbitrary supporting-text content, used instead of `supporting_text`
+    /// (Compose's `supportingText` slot).
+    pub supporting_text_view: Option<View>,
     /// Colors for all text field UI elements.
     pub colors: Option<TextFieldColors>,
     /// Optional external focus tracker. When `None`, an internal focus tracker
@@ -551,6 +554,7 @@ impl Default for OutlinedTextFieldConfig {
             line_limits: None,
             decoration_box: None,
             selection: None,
+            supporting_text_view: None,
             colors: None,
             focus_tracker: None,
             center_placeholder_when_empty: false,
@@ -1105,6 +1109,19 @@ fn outlined_field_decoration(
                 bottom: Dp(0.0),
             }))
     });
+    let supporting = config
+        .supporting_text_view
+        .clone()
+        .map(|v| {
+            Box(Modifier::new().padding_values(PaddingValues {
+                left: Dp(16.0),
+                right: Dp(16.0),
+                top: Dp(4.0),
+                bottom: Dp(0.0),
+            }))
+            .child(v)
+        })
+        .or(supporting);
 
     // Outer Stack holds both the clipped content and the unclipped label.
     // The label sits outside the clipped Box so it can extend above the border.
@@ -1283,6 +1300,9 @@ pub struct TextFieldConfig {
     pub decoration_box: Option<Rc<dyn Fn(View) -> View>>,
     /// Controlled selection in byte offsets (Compose `TextFieldValue.selection`).
     pub selection: Option<std::ops::Range<usize>>,
+    /// Arbitrary supporting-text content, used instead of `supporting_text`
+    /// (Compose's `supportingText` slot).
+    pub supporting_text_view: Option<View>,
     pub colors: Option<TextFieldColors>,
     pub center_placeholder_when_empty: bool,
 }
@@ -1314,6 +1334,7 @@ impl Default for TextFieldConfig {
             line_limits: None,
             decoration_box: None,
             selection: None,
+            supporting_text_view: None,
             colors: None,
             center_placeholder_when_empty: false,
         }
