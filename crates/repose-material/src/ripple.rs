@@ -47,6 +47,45 @@ pub struct FocusRing {
     pub inner_color: Color,
 }
 
+impl FocusRing {
+    /// Compose's `InsetFocusRingThemeConfiguration` geometry (outer 0/2dp,
+    /// inner 1/3dp) with the given stroke colors.
+    pub fn inset(outer_color: Color, inner_color: Color) -> Self {
+        Self {
+            outer_inset: Dp::ZERO,
+            outer_width: Dp(2.0),
+            outer_color,
+            inner_inset: Dp(1.0),
+            inner_width: Dp(3.0),
+            inner_color,
+        }
+    }
+}
+
+thread_local! {
+    static FOCUS_RING: std::cell::RefCell<Option<FocusRing>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Provide the inset focus ring for the ripples composed inside `f`
+/// (Compose `LocalRippleThemeConfiguration` with `Focus.InsetRing`).
+pub fn with_focus_ring<R>(ring: Option<FocusRing>, f: impl FnOnce() -> R) -> R {
+    struct Guard(Option<FocusRing>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            FOCUS_RING.with(|slot| *slot.borrow_mut() = previous);
+        }
+    }
+    let previous = FOCUS_RING.with(|slot| slot.replace(ring));
+    let _guard = Guard(previous);
+    f()
+}
+
+fn focus_ring() -> Option<FocusRing> {
+    FOCUS_RING.with(|slot| *slot.borrow())
+}
+
 #[derive(Clone, Debug)]
 pub struct RippleConfig {
     pub bounded: bool,
@@ -113,6 +152,9 @@ fn resolve_locals(mut config: RippleConfig) -> RippleConfig {
         config.color = cfg
             .color
             .or_else(|| Some(repose_core::locals::content_color()));
+    }
+    if config.focus_ring.is_none() {
+        config.focus_ring = focus_ring();
     }
     if let Some(overrides) = cfg.ripple_alpha {
         config.pressed_alpha = overrides.pressed_alpha.or(config.pressed_alpha);
@@ -784,6 +826,27 @@ mod tests {
         scope.dispose();
         set_clock(Box::new(SystemClock));
         repose_core::input::set_input_mode_default(repose_core::input::InputMode::Touch);
+    }
+
+    #[test]
+    fn the_inset_focus_ring_is_opt_in() {
+        let ring = FocusRing::inset(Color::WHITE, Color::BLACK);
+        let resolved = with_focus_ring(Some(ring), || resolve_locals(RippleConfig::default()));
+        assert_eq!(resolved.focus_ring, Some(ring), "the theme's ring applies");
+        assert_eq!(resolve_locals(RippleConfig::default()).focus_ring, None);
+
+        let explicit = FocusRing::inset(Color::from_rgb(1, 2, 3), Color::BLACK);
+        let resolved = with_focus_ring(Some(ring), || {
+            resolve_locals(RippleConfig {
+                focus_ring: Some(explicit),
+                ..Default::default()
+            })
+        });
+        assert_eq!(
+            resolved.focus_ring,
+            Some(explicit),
+            "a call-site ring wins over the theme"
+        );
     }
 
     #[test]
