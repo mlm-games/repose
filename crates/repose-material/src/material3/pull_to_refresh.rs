@@ -71,12 +71,6 @@ impl PullToRefreshState {
         *self.scroll_state.borrow_mut() = Some(state);
     }
 
-    /// Set the adjusted trigger threshold in px (default 80dp). The raw
-    /// overscroll required is twice this (Compose DragMultiplier 0.5).
-    pub fn set_threshold(&self, px: f32) {
-        self.threshold.set(px);
-    }
-
     pub fn is_refreshing(&self) -> bool {
         self.refreshing.get()
     }
@@ -143,6 +137,8 @@ pub fn PullToRefresh(
 ) -> View {
     let pull = state.pull_offset();
     let refreshing = state.is_refreshing();
+    // `config.threshold` is the single owner of the trigger threshold; the
+    // state only caches it in px for the release callback.
     let threshold = config.threshold.to_px().0;
     if (state.threshold.get() - threshold).abs() > 1e-3 {
         state.threshold.set(threshold);
