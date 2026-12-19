@@ -151,12 +151,12 @@ pub struct SliderConfig {
     pub inverse_colors: bool,
     /// Snap dragged values to `step` (Compose `SliderState.shouldAutoSnap`).
     pub should_auto_snap: bool,
-    /// Custom track drawing (Compose `track` slot). Replaces the default
-    /// active/inactive track, ticks and their visuals.
-    pub track_painter: Option<Rc<dyn Fn(&mut Scene, SliderPaintInfo)>>,
-    /// Custom thumb drawing (Compose `thumb` slot). Replaces the default
-    /// thumb visual.
-    pub thumb_painter: Option<Rc<dyn Fn(&mut Scene, SliderPaintInfo)>>,
+    /// Custom track content (Compose `track` slot), placed over the track.
+    /// Replaces the default active/inactive track, ticks and their visuals.
+    pub track: Option<Rc<dyn Fn(SliderPaintInfo) -> View>>,
+    /// Custom thumb content (Compose `thumb` slot), placed over the thumb.
+    /// Replaces the default thumb visual.
+    pub thumb: Option<Rc<dyn Fn(SliderPaintInfo) -> View>>,
 }
 
 /// Geometry and state handed to the [`SliderConfig`] track/thumb slots.
@@ -211,8 +211,8 @@ impl std::fmt::Debug for SliderConfig {
             .field("thumb_visuals", &self.thumb_visuals)
             .field("start_thumb_visuals", &self.start_thumb_visuals)
             .field("end_thumb_visuals", &self.end_thumb_visuals)
-            .field("track_painter", &self.track_painter.is_some())
-            .field("thumb_painter", &self.thumb_painter.is_some())
+            .field("track", &self.track.is_some())
+            .field("thumb", &self.thumb.is_some())
             .field("state_colors", &self.state_colors)
             .field(
                 "on_value_change_finished",
@@ -251,8 +251,8 @@ impl Default for SliderConfig {
             thumb_visuals: ControlVisualSet::default(),
             start_thumb_visuals: None,
             end_thumb_visuals: None,
-            track_painter: None,
-            thumb_painter: None,
+            track: None,
+            thumb: None,
             state_colors: SliderDefaults::state_colors_default(),
             on_value_change_finished: None,
             interaction_source: None,
@@ -354,33 +354,37 @@ pub fn CenteredSlider(
     on_change: impl Fn(f32) + 'static,
     mut config: SliderConfig,
 ) -> View {
-    config.track_painter = Some(Rc::new(|scene: &mut Scene, info: SliderPaintInfo| {
-        let cy = info.track_rect.y + info.track_rect.h * 0.5;
-        let center = info.track_rect.x + info.track_rect.w * 0.5;
-        let thumb_x = info.thumb_rect.x + info.thumb_rect.w * 0.5;
-        let radius = [Px(info.track_rect.h * 0.5); 4];
-        scene.nodes.push(SceneNode::Rect {
-            rect: info.track_rect,
-            brush: Brush::Solid(info.inactive_color),
-            radius,
-        });
-        let (x0, x1) = if thumb_x >= center {
-            (center, thumb_x)
-        } else {
-            (thumb_x, center)
-        };
-        if x1 - x0 > 1.0 {
-            scene.nodes.push(SceneNode::Rect {
-                rect: Rect {
-                    x: x0,
-                    y: cy - info.track_rect.h * 0.5,
-                    w: x1 - x0,
-                    h: info.track_rect.h,
-                },
-                brush: Brush::Solid(info.active_color),
-                radius,
-            });
-        }
+    config.track = Some(Rc::new(|info: SliderPaintInfo| {
+        Box(Modifier::new().fill_max_size().painter(
+            move |scene: &mut Scene, _rect: Rect, _alpha: f32| {
+                let cy = info.track_rect.y + info.track_rect.h * 0.5;
+                let center = info.track_rect.x + info.track_rect.w * 0.5;
+                let thumb_x = info.thumb_rect.x + info.thumb_rect.w * 0.5;
+                let radius = [Px(info.track_rect.h * 0.5); 4];
+                scene.nodes.push(SceneNode::Rect {
+                    rect: info.track_rect,
+                    brush: Brush::Solid(info.inactive_color),
+                    radius,
+                });
+                let (x0, x1) = if thumb_x >= center {
+                    (center, thumb_x)
+                } else {
+                    (thumb_x, center)
+                };
+                if x1 - x0 > 1.0 {
+                    scene.nodes.push(SceneNode::Rect {
+                        rect: Rect {
+                            x: x0,
+                            y: cy - info.track_rect.h * 0.5,
+                            w: x1 - x0,
+                            h: info.track_rect.h,
+                        },
+                        brush: Brush::Solid(info.active_color),
+                        radius,
+                    });
+                }
+            },
+        ))
     }));
     Slider(value, range, step, on_change, config)
 }
@@ -547,8 +551,9 @@ fn slider_impl(
     let active_track_visuals = config.active_track_visuals.clone();
     let inactive_track_visuals = config.inactive_track_visuals.clone();
     let thumb_visuals = config.thumb_visuals.clone();
-    let track_painter = config.track_painter.clone();
-    let thumb_painter = config.thumb_painter.clone();
+    let track_slot = config.track.clone();
+    let thumb_slot = config.thumb.clone();
+    let last_info = remember(|| RefCell::new(None::<SliderPaintInfo>));
     // Compose's Slider track uses fillMaxWidth(), so the slider grows into
     // whatever horizontal space the parent gives it. Keep the 200dp floor.
     let mut host = Modifier::new()
@@ -567,7 +572,10 @@ fn slider_impl(
         axis.rtl = false;
     }
     host = host.focusable(is_enabled);
-    Box(host
+    let last_info_for_slots = last_info.clone();
+    let track_slot_paint = track_slot.clone();
+    let thumb_slot_paint = thumb_slot.clone();
+    let slider = Box(host
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
             let mul_c = |c: Color| {
                 Color(
@@ -642,9 +650,8 @@ fn slider_impl(
                 inactive_color: mul_c(inact_trk),
                 thumb_color: mul_c(thumb_col),
             };
-            if let Some(track_painter) = &track_painter {
-                track_painter(scene, info);
-            } else {
+            *last_info.borrow_mut() = Some(info);
+            if track_slot_paint.is_none() {
                 let inactive_x = track_x.max(kx + gap);
                 let inactive_w = (track_x + track_w - inactive_x).max(0.0);
                 if inactive_w > corner {
@@ -707,9 +714,7 @@ fn slider_impl(
                     });
                 }
             }
-            if let Some(thumb_painter) = &thumb_painter {
-                thumb_painter(scene, info);
-            } else {
+            if thumb_slot_paint.is_none() {
                 paint_slider_part(
                     scene,
                     Rect {
@@ -889,7 +894,30 @@ fn slider_impl(
             step,
         }),
         ..Default::default()
-    })
+    });
+    let mut children: Vec<View> = Vec::new();
+    if let Some(info) = *last_info_for_slots.borrow() {
+        let place = |rect: Rect, view: View| -> View {
+            Box(Modifier::new()
+                .absolute()
+                .inset(
+                    Some(Dp(rect.x - info.rect.x)),
+                    Some(Dp(rect.y - info.rect.y)),
+                    None,
+                    None,
+                )
+                .size(Dp(rect.w), Dp(rect.h))
+                .hit_passthrough())
+            .child(view)
+        };
+        if let Some(track) = &track_slot {
+            children.push(place(info.track_rect, track(info)));
+        }
+        if let Some(thumb) = &thumb_slot {
+            children.push(place(info.thumb_rect, thumb(info)));
+        }
+    }
+    slider.with_children(children)
 }
 
 /// M3 `VerticalSlider`: a slider whose track runs bottom-to-top.
@@ -1471,6 +1499,56 @@ pub fn RangeSlider(
 #[cfg(test)]
 mod tests {
     use super::slider_tick_fractions;
+    use super::*;
+    use repose_ui::Interactions;
+    use repose_ui::layout::LayoutEngine;
+    use std::collections::HashMap;
+
+    #[test]
+    fn thumb_slot_follows_the_thumb() {
+        use repose_ui_test::UiTest;
+
+        let marker = Color::from_rgb(0, 255, 0);
+        let slot_x = |value: f32| {
+            let ui = UiTest::new((300, 60), move || {
+                Column(Modifier::new().width(Dp(300.0))).child(Slider(
+                    value,
+                    (0.0, 1.0),
+                    None,
+                    |_| {},
+                    SliderConfig {
+                        thumb: Some(Rc::new(move |_info| {
+                            Box(Modifier::new().size(Dp(12.0), Dp(12.0)).background(marker))
+                        })),
+                        ..Default::default()
+                    },
+                ))
+            });
+            ui.advance_frames(3);
+            let rect = ui
+                .frame()
+                .scene
+                .nodes
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::Rect {
+                        rect,
+                        brush: Brush::Solid(color),
+                        ..
+                    } if *color == marker => Some(*rect),
+                    _ => None,
+                })
+                .expect("thumb slot painted");
+            rect.x + rect.w * 0.5
+        };
+        assert!(slot_x(0.0) < 30.0, "slot at the start: {}", slot_x(0.0));
+        assert!(
+            (slot_x(0.5) - 150.0).abs() < 12.0,
+            "slot in the middle: {}",
+            slot_x(0.5)
+        );
+        assert!(slot_x(1.0) > 270.0, "slot at the end: {}", slot_x(1.0));
+    }
 
     #[test]
     fn ticks_include_every_step() {
