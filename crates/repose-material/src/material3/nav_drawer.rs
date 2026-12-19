@@ -24,6 +24,8 @@ pub struct NavigationDrawerConfig {
     /// Whether dragging the drawer or its scrim moves it
     /// (Compose `gesturesEnabled`).
     pub gestures_enabled: bool,
+    /// Window insets the drawer sheet respects (Compose `windowInsets`).
+    pub window_insets: Option<repose_core::locals::WindowInsets>,
 }
 
 impl Default for NavigationDrawerConfig {
@@ -36,6 +38,7 @@ impl Default for NavigationDrawerConfig {
             tonal_elevation: NavigationDrawerDefaults::TONAL_ELEVATION,
             width: NavigationDrawerDefaults::WIDTH,
             gestures_enabled: true,
+            window_insets: None,
             shape_radius: NavigationDrawerDefaults::SHAPE_RADIUS,
         }
     }
@@ -213,6 +216,17 @@ pub fn ModalNavigationDrawer(
                 [config.shape_radius, Dp::ZERO, Dp::ZERO, config.shape_radius]
             } else {
                 [Dp::ZERO, config.shape_radius, config.shape_radius, Dp::ZERO]
+            })
+            .padding_values({
+                let insets = config
+                    .window_insets
+                    .unwrap_or_else(repose_core::locals::window_insets);
+                PaddingValues {
+                    left: Dp::ZERO,
+                    right: Dp::ZERO,
+                    top: Px(insets.top).to_dp(),
+                    bottom: Px(insets.bottom).to_dp(),
+                }
             });
         drawer_m = apply_tonal_elevation(drawer_m, config.tonal_elevation, config.container_color);
         Some(Box(drawer_m).child(drawer_content))
