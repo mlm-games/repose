@@ -32,6 +32,10 @@ pub struct NavigationRailConfig {
     /// Extra content shown only in the expanded wide rail
     /// (Compose `expandedContent`).
     pub expanded_content: Option<View>,
+    /// Extra padding inside the rail container (Compose `contentPadding`).
+    pub content_padding: Option<PaddingValues>,
+    /// Corner radius of the rail container (Compose `shape`).
+    pub shape_radius: Option<Dp>,
 }
 
 impl Default for NavigationRailConfig {
@@ -52,6 +56,8 @@ impl Default for NavigationRailConfig {
             indicator_height: NavigationRailDefaults::ACTIVE_INDICATOR_HEIGHT,
             window_insets: None,
             expanded_content: None,
+            content_padding: None,
+            shape_radius: None,
         }
     }
 }
@@ -455,15 +461,24 @@ fn wide_expanded_rail(
     with_content_color(config.content_color, move || {
         Column(
             Modifier::new()
-                .padding_values(PaddingValues {
-                    left: left_inset,
-                    right: right_inset,
-                    top: Dp(44.0) + top_inset,
-                    bottom: bottom_inset,
+                .padding_values({
+                    let content_padding = config.content_padding.unwrap_or(PaddingValues {
+                        left: Dp::ZERO,
+                        right: Dp::ZERO,
+                        top: Dp(44.0),
+                        bottom: Dp::ZERO,
+                    });
+                    PaddingValues {
+                        left: content_padding.left + left_inset,
+                        right: content_padding.right + right_inset,
+                        top: content_padding.top + top_inset,
+                        bottom: content_padding.bottom + bottom_inset,
+                    }
                 })
                 .width(width)
                 .fill_max_height()
                 .background(config.container_color)
+                .clip_rounded(config.shape_radius.unwrap_or(Dp::ZERO))
                 .align_items(AlignItems::START)
                 .semantics(
                     Semantics::new(Role::Container)
