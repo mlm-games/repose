@@ -21,6 +21,9 @@ pub struct NavigationDrawerConfig {
     pub tonal_elevation: Dp,
     pub width: Dp,
     pub shape_radius: Dp,
+    /// Whether dragging the drawer or its scrim moves it
+    /// (Compose `gesturesEnabled`).
+    pub gestures_enabled: bool,
 }
 
 impl Default for NavigationDrawerConfig {
@@ -32,6 +35,7 @@ impl Default for NavigationDrawerConfig {
             scrim_color: NavigationDrawerDefaults::scrim_color(),
             tonal_elevation: NavigationDrawerDefaults::TONAL_ELEVATION,
             width: NavigationDrawerDefaults::WIDTH,
+            gestures_enabled: true,
             shape_radius: NavigationDrawerDefaults::SHAPE_RADIUS,
         }
     }
@@ -258,23 +262,15 @@ pub fn ModalNavigationDrawer(
     };
     let on_drag = Rc::new(on_drag);
     let on_drag_end = Rc::new(on_drag_end);
-    let mut children: Vec<View> = vec![
-        Box(Modifier::new().fill_max_size()).child(content),
-        Box(scrim_m.draggable_with_end(
-            {
-                let on_drag = on_drag.clone();
-                move |d| on_drag(d)
-            },
-            {
-                let on_drag_end = on_drag_end.clone();
-                move || on_drag_end()
-            },
-        ))
-        .child(Box(Modifier::new())),
-    ];
-    if let Some(drawer) = drawer {
-        children.push(
-            Box(Modifier::new().draggable_with_end(
+    let gestures_enabled = config.gestures_enabled;
+    let apply_drag = {
+        let on_drag = on_drag.clone();
+        let on_drag_end = on_drag_end.clone();
+        move |m: Modifier| {
+            if !gestures_enabled {
+                return m;
+            }
+            m.draggable_with_end(
                 {
                     let on_drag = on_drag.clone();
                     move |d| on_drag(d)
@@ -283,9 +279,15 @@ pub fn ModalNavigationDrawer(
                     let on_drag_end = on_drag_end.clone();
                     move || on_drag_end()
                 },
-            ))
-            .child(drawer),
-        );
+            )
+        }
+    };
+    let mut children: Vec<View> = vec![
+        Box(Modifier::new().fill_max_size()).child(content),
+        Box(apply_drag(scrim_m)).child(Box(Modifier::new())),
+    ];
+    if let Some(drawer) = drawer {
+        children.push(Box(apply_drag(Modifier::new())).child(drawer));
     }
     let key_state = drawer_state.clone();
     ZStack(Modifier::new().fill_max_size().on_key_event(move |ev| {
