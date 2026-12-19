@@ -81,15 +81,18 @@ pub fn scrollbar_alpha(key: u64, offset: f32, engaged: bool, style: &ScrollbarSt
             }
         }
     });
-    // M3 `tween(fadeDurationMillis)` (FastOutSlowIn, like every M3 tween).
-    crate::anim::animate_f32(
-        format!("scrollbar_fade:{key}"),
-        target,
-        AnimationSpec::tween(
-            Duration::from_millis(style.fade_duration_ms),
-            Easing::FastOutSlowIn,
-        ),
-    )
+    // M3 `tween(fadeDurationMillis)` (FastOutSlowIn, like every M3 tween),
+    // but the bar snaps visible and only the fade-out is animated.
+    let spec = AnimationSpec::tween(
+        Duration::from_millis(style.fade_duration_ms),
+        Easing::FastOutSlowIn,
+    );
+    let key = format!("scrollbar_fade:{key}");
+    if target >= 1.0 {
+        crate::anim::animate_f32_snapping(key, 1.0, true, spec)
+    } else {
+        crate::anim::animate_f32(key, target, spec)
+    }
 }
 
 /// Earliest fade-out edge across tracked scrollbars, for the host wakeup
