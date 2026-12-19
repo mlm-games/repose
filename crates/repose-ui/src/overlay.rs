@@ -179,9 +179,9 @@ impl OverlayHandle {
                 .map(|(_, _, handler)| handler)
                 .collect::<Vec<_>>()
         };
-        // Only the topmost overlay with a back handler runs; the rest is
-        // navigation's job (see `has_back_handler`).
-        handlers.into_iter().next().is_some_and(|handler| handler())
+        // Like OnBackPressedDispatcher: the topmost handler that consumes
+        // wins, and a declining handler lets the one below it run.
+        handlers.into_iter().any(|handler| handler())
     }
 
     /// Whether any overlay registered a back handler.
@@ -664,6 +664,37 @@ mod tests {
         overlay.dismiss(lower_id);
         assert!(overlay.handle_back());
         assert_eq!(upper.get(), 2);
+    }
+
+    #[test]
+    fn a_declining_back_handler_falls_through() {
+        let overlay = OverlayHandle::new();
+        let lower = Rc::new(Cell::new(0u32));
+        let upper = Rc::new(Cell::new(0u32));
+        let lower_handler = lower.clone();
+        let upper_handler = upper.clone();
+        let builder: Rc<dyn Fn() -> View> = Rc::new(|| View::new(0, ViewKind::OverlayHost));
+        overlay.show_entry_with_back(
+            builder.clone(),
+            1.0,
+            false,
+            Some(Rc::new(move || {
+                lower_handler.set(lower_handler.get() + 1);
+                true
+            })),
+        );
+        overlay.show_entry_with_back(
+            builder,
+            2.0,
+            false,
+            Some(Rc::new(move || {
+                upper_handler.set(upper_handler.get() + 1);
+                false
+            })),
+        );
+        assert!(overlay.handle_back());
+        assert_eq!(upper.get(), 1, "the top handler ran");
+        assert_eq!(lower.get(), 1, "and the one below handled it");
     }
 
     #[test]
