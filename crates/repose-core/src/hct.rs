@@ -281,7 +281,9 @@ impl Cam16 {
         let e_hue = 0.25 * ((h_rad + 2.0).cos() + 3.8);
         let ac = frame.aw * (j / 100.0).powf(1.0 / (frame.c * frame.z));
         let p1 = e_hue * (50000.0 / 13.0) * frame.nc * frame.ncb;
-        let p2 = ac / frame.nbb + 0.305;
+        // The forward model defines A = p2 * nbb without the CIECAM02
+        // -0.305 term, so p2 is recovered directly.
+        let p2 = ac / frame.nbb;
         let gamma = 23.0 * (p2 + 0.305) * t
             / (23.0 * p1 + 11.0 * t * h_rad.cos() + 108.0 * t * h_rad.sin());
         let a = gamma * h_rad.cos();
