@@ -896,6 +896,12 @@ pub struct FloatingToolbarConfig {
     pub container_color: Color,
     pub content_color: Color,
     pub shape_radius: Dp,
+    /// Height of the toolbar bar when expanded.
+    pub height: Dp,
+    /// Inner padding of the bar.
+    pub content_padding: PaddingValues,
+    /// Content color applied to the FAB slot.
+    pub fab_content_color: Color,
 }
 
 impl Default for FloatingToolbarConfig {
@@ -905,6 +911,14 @@ impl Default for FloatingToolbarConfig {
             container_color: FloatingToolbarDefaults::container_color(),
             content_color: FloatingToolbarDefaults::content_color(),
             shape_radius: FloatingToolbarDefaults::SHAPE_RADIUS,
+            height: Dp(64.0),
+            content_padding: PaddingValues {
+                left: Dp(16.0),
+                right: Dp(16.0),
+                top: Dp(8.0),
+                bottom: Dp(8.0),
+            },
+            fab_content_color: FloatingToolbarDefaults::content_color(),
         }
     }
 }
@@ -1052,17 +1066,12 @@ fn horizontal_floating_toolbar(
     }
 
     let bar = Row(Modifier::new()
-        .height(Dp(64.0))
+        .height(config.height)
         .background(config.container_color)
         .clip_rounded(config.shape_radius)
         .shadow(shadow, shadow * 0.5)
         .shadow_rounded(config.shape_radius)
-        .padding_values(PaddingValues {
-            left: Dp(16.0),
-            right: Dp(16.0),
-            top: Dp(8.0),
-            bottom: Dp(8.0),
-        })
+        .padding_values(config.content_padding)
         .align_items(AlignItems::CENTER))
     .with_children(bar_children);
 
