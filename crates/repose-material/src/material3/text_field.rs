@@ -513,6 +513,12 @@ pub struct OutlinedTextFieldConfig {
     /// Arbitrary supporting-text content, used instead of `supporting_text`
     /// (Compose's `supportingText` slot).
     pub supporting_text_view: Option<View>,
+    /// Arbitrary prefix content, used instead of `prefix` (Compose's
+    /// `prefix` slot).
+    pub prefix_view: Option<View>,
+    /// Arbitrary suffix content, used instead of `suffix` (Compose's
+    /// `suffix` slot).
+    pub suffix_view: Option<View>,
     /// Colors for all text field UI elements.
     pub colors: Option<TextFieldColors>,
     /// Optional external focus tracker. When `None`, an internal focus tracker
@@ -555,6 +561,8 @@ impl Default for OutlinedTextFieldConfig {
             decoration_box: None,
             selection: None,
             supporting_text_view: None,
+            prefix_view: None,
+            suffix_view: None,
             colors: None,
             focus_tracker: None,
             center_placeholder_when_empty: false,
@@ -1146,6 +1154,8 @@ fn outlined_field_decoration(
         config.suffix.as_deref(),
         (prefix_color, suffix_color),
     );
+    let prefix = config.prefix_view.clone().unwrap_or(prefix);
+    let suffix = config.suffix_view.clone().unwrap_or(suffix);
     let label_padding = if has_label {
         label_metrics(1.0).1 * 0.5
     } else {
@@ -1303,6 +1313,12 @@ pub struct TextFieldConfig {
     /// Arbitrary supporting-text content, used instead of `supporting_text`
     /// (Compose's `supportingText` slot).
     pub supporting_text_view: Option<View>,
+    /// Arbitrary prefix content, used instead of `prefix` (Compose's
+    /// `prefix` slot).
+    pub prefix_view: Option<View>,
+    /// Arbitrary suffix content, used instead of `suffix` (Compose's
+    /// `suffix` slot).
+    pub suffix_view: Option<View>,
     pub colors: Option<TextFieldColors>,
     pub center_placeholder_when_empty: bool,
 }
@@ -1335,6 +1351,8 @@ impl Default for TextFieldConfig {
             decoration_box: None,
             selection: None,
             supporting_text_view: None,
+            prefix_view: None,
+            suffix_view: None,
             colors: None,
             center_placeholder_when_empty: false,
         }
@@ -1643,6 +1661,8 @@ pub fn TextField(
         config.suffix.as_deref(),
         (prefix_color, suffix_color),
     );
+    let prefix = config.prefix_view.clone().unwrap_or(prefix);
+    let suffix = config.suffix_view.clone().unwrap_or(suffix);
     let mut zstack_mod = Modifier::new()
         .fill_max_width()
         .min_width(TextFieldDefaults::MIN_WIDTH)
