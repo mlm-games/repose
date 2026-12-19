@@ -1441,6 +1441,7 @@ impl LayoutEngine {
             });
         }
         // rendered behind the component
+        let mut pending_shadow: Option<(Rect, [Px; 4], Px, Color)> = None;
         if let Some(se) = &modifier.state_elevation {
             let target = match state_kind {
                 5 => se.disabled,
@@ -1472,12 +1473,14 @@ impl LayoutEngine {
                 let shadow_alpha = (((elev_dp / 24.0).clamp(0.0, 1.0) * 0.25 * 255.0) as u8 as f32
                     * alpha_accum)
                     .round() as u8;
-                scene.nodes.push(SceneNode::Shadow {
+                // Emitted inside the node's layer when there is one, so the
+                // layer's alpha and transform apply to the shadow too.
+                pending_shadow = Some((
                     rect,
-                    radius: round_clip_px,
-                    elevation: Dp(elev_dp).to_px(),
-                    color: Color(0, 0, 0, shadow_alpha),
-                });
+                    round_clip_px,
+                    Dp(elev_dp).to_px(),
+                    Color(0, 0, 0, shadow_alpha),
+                ));
             }
         }
 
@@ -1642,6 +1645,18 @@ impl LayoutEngine {
             scene.nodes.push(SceneNode::PushTransform {
                 transform: layer_transform,
             });
+            if let Some((shadow_rect, radius, elevation, color)) = pending_shadow.take() {
+                scene.nodes.push(SceneNode::Shadow {
+                    rect: repose_core::Rect {
+                        x: shadow_rect.x + shift_x,
+                        y: shadow_rect.y + shift_y,
+                        ..shadow_rect
+                    },
+                    radius,
+                    elevation,
+                    color,
+                });
+            }
             node_hit_context = node_hit_context
                 .with_clip(layer_rect, ClipOp::Intersect)
                 .with_layer();
@@ -1649,6 +1664,14 @@ impl LayoutEngine {
         } else {
             None
         };
+        if let Some((shadow_rect, radius, elevation, color)) = pending_shadow {
+            scene.nodes.push(SceneNode::Shadow {
+                rect: shadow_rect,
+                radius,
+                elevation,
+                color,
+            });
+        }
         // Draw background (always)
         if let Some(bg) = modifier.background {
             let bg_alpha = modifier.background_alpha.unwrap_or(1.0).clamp(0.0, 1.0);
