@@ -2092,16 +2092,22 @@ impl LayoutEngine {
                         out
                     });
                     let widths = line_widths.clone().unwrap_or_default();
+                    let (ascent, descent) = repose_text::primary_font_vertical_metrics(
+                        *font_family,
+                        font_weight.0,
+                        size_px,
+                    );
                     let mut infos = Vec::with_capacity(lines.len());
                     for (i, range) in ranges.iter().enumerate() {
                         let top = line_y_offsets.get(i).copied().unwrap_or(0.0);
                         let h = line_h_for(i);
                         let w = widths.get(i).copied().unwrap_or(0.0);
+                        let half_leading = ((h - (ascent + descent)) * 0.5).max(0.0);
                         infos.push(repose_core::TextLineInfo {
                             start: range.0,
                             end: range.1,
                             top,
-                            baseline: top + h * 0.8,
+                            baseline: top + half_leading + ascent,
                             bottom: top + h,
                             left: 0.0,
                             right: w,
