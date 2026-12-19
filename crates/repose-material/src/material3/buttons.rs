@@ -42,6 +42,26 @@ impl ButtonColors {
         }
     }
 
+    pub(super) fn outlined() -> Self {
+        let th = theme();
+        Self {
+            container_color: Color::TRANSPARENT,
+            content_color: ButtonDefaults::outlined_content_color(),
+            disabled_container_color: Color::TRANSPARENT,
+            disabled_content_color: th.on_surface.with_alpha_f32(0.38),
+        }
+    }
+
+    pub(super) fn elevated() -> Self {
+        let th = theme();
+        Self {
+            container_color: ButtonDefaults::elevated_container_color(),
+            content_color: ButtonDefaults::elevated_content_color(),
+            disabled_container_color: th.on_surface.with_alpha_f32(0.12),
+            disabled_content_color: th.on_surface.with_alpha_f32(0.38),
+        }
+    }
+
     pub fn container(&self, enabled: bool) -> Color {
         if enabled {
             self.container_color

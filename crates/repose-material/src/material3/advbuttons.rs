@@ -293,6 +293,70 @@ pub fn SplitButtonTonalTrailingToggleButton(
     )
 }
 
+pub fn SplitButtonOutlinedLeadingButton(
+    modifier: Modifier,
+    on_click: impl Fn() + 'static,
+    config: super::ButtonConfig,
+    content: impl FnOnce() -> View,
+) -> View {
+    split_button_impl(
+        modifier,
+        on_click,
+        content,
+        config,
+        ButtonColors::outlined(),
+        SplitPart::Leading,
+    )
+}
+
+pub fn SplitButtonOutlinedTrailingButton(
+    modifier: Modifier,
+    on_click: impl Fn() + 'static,
+    config: super::ButtonConfig,
+    content: impl FnOnce() -> View,
+) -> View {
+    split_button_impl(
+        modifier,
+        on_click,
+        content,
+        config,
+        ButtonColors::outlined(),
+        SplitPart::Trailing,
+    )
+}
+
+pub fn SplitButtonElevatedLeadingButton(
+    modifier: Modifier,
+    on_click: impl Fn() + 'static,
+    config: super::ButtonConfig,
+    content: impl FnOnce() -> View,
+) -> View {
+    split_button_impl(
+        modifier,
+        on_click,
+        content,
+        config,
+        ButtonColors::elevated(),
+        SplitPart::Leading,
+    )
+}
+
+pub fn SplitButtonElevatedTrailingButton(
+    modifier: Modifier,
+    on_click: impl Fn() + 'static,
+    config: super::ButtonConfig,
+    content: impl FnOnce() -> View,
+) -> View {
+    split_button_impl(
+        modifier,
+        on_click,
+        content,
+        config,
+        ButtonColors::elevated(),
+        SplitPart::Trailing,
+    )
+}
+
 /// State for the overflow menu in [`ButtonGroup`] (Compose
 /// `ButtonGroupMenuState`). Cloning shares the same open state, so menu
 /// content can dismiss the popup from its click handlers.
