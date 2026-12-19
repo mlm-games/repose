@@ -215,6 +215,9 @@ pub struct TimePickerConfig {
     pub confirm_label: String,
     pub dismiss_label: String,
     pub show_mode_toggle: bool,
+    /// Whether the picker draws its own confirm/dismiss row. Compose keeps
+    /// those in the dialog, so a dialog may take them over.
+    pub show_actions: bool,
     /// Shape of the hour/minute selector fields (Compose `TimePickerShapes`).
     pub time_field_shape: Option<Dp>,
     /// Shape of the AM/PM toggle (Compose `TimePickerShapes`).
@@ -230,6 +233,7 @@ impl Default for TimePickerConfig {
             confirm_label: TimePickerDefaults::CONFIRM_LABEL.to_string(),
             dismiss_label: TimePickerDefaults::DISMISS_LABEL.to_string(),
             show_mode_toggle: true,
+            show_actions: true,
             time_field_shape: None,
             period_selector_shape: None,
         }
@@ -917,79 +921,89 @@ pub fn TimePicker(
     .child((
         content,
         Box(Modifier::new().fill_max_width().height(Dp(16.0))),
-        Row(Modifier::new()
-            .fill_max_width()
-            .align_items(AlignItems::CENTER))
-        .child((
-            if config.show_mode_toggle {
-                let mode = state.display_mode.get();
-                let (symbol, label) = match mode {
-                    TimePickerDisplayMode::Dial => (
-                        Symbol::new("keyboard", '\u{E312}'),
-                        l10n::get(MaterialString::TimePickerToggleKeyboard),
-                    ),
-                    TimePickerDisplayMode::Input => (
-                        Symbol::new("schedule", '\u{E8B5}'),
-                        l10n::get(MaterialString::TimePickerToggleTouch),
-                    ),
-                };
-                Box(Modifier::new()
-                    .padding(Dp(8.0))
-                    .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
-                        color: Some(theme().on_surface),
-                        bounded: true,
-                        ..Default::default()
-                    }))
-                    .clickable()
-                    .on_click({
-                        let s = state.clone();
+        if !config.show_actions {
+            Box(Modifier::new())
+        } else {
+            Row(Modifier::new()
+                .fill_max_width()
+                .align_items(AlignItems::CENTER))
+            .child((
+                if config.show_mode_toggle {
+                    TimePickerModeToggle(state.clone(), config.colors.clone())
+                } else {
+                    Box(Modifier::new())
+                },
+                Spacer().modifier(Modifier::new().weight(1.0)),
+                TextButton(
+                    Modifier::new(),
+                    {
+                        let on_dismiss = on_dismiss.clone();
+                        move || on_dismiss()
+                    },
+                    ButtonConfig::default(),
+                    move || Text(dismiss_label.clone()).single_line(),
+                ),
+                Box(Modifier::new().width(Dp(8.0)).height(Dp(1.0))),
+                TextButton(
+                    Modifier::new(),
+                    {
+                        let on_confirm = on_confirm.clone();
+                        let state = state.clone();
                         move || {
-                            s.set_display_mode(match s.display_mode.get() {
-                                TimePickerDisplayMode::Dial => TimePickerDisplayMode::Input,
-                                TimePickerDisplayMode::Input => TimePickerDisplayMode::Dial,
-                            });
+                            let (h, m) = state.selected_time();
+                            on_confirm(h, m);
                         }
-                    })
-                    .semantics(Semantics {
-                        role: Role::Button,
-                        label: Some(label.into()),
-                        enabled: true,
-                        ..Default::default()
-                    }))
-                .child(
-                    Icon(symbol)
-                        .size(Sp(24.0))
-                        .color(config.colors.period_selector_unselected_content_color),
-                )
-            } else {
-                Box(Modifier::new())
-            },
-            Spacer().modifier(Modifier::new().weight(1.0)),
-            TextButton(
-                Modifier::new(),
-                {
-                    let on_dismiss = on_dismiss.clone();
-                    move || on_dismiss()
-                },
-                ButtonConfig::default(),
-                move || Text(dismiss_label.clone()).single_line(),
-            ),
-            Box(Modifier::new().width(Dp(8.0)).height(Dp(1.0))),
-            TextButton(
-                Modifier::new(),
-                {
-                    let on_confirm = on_confirm.clone();
-                    let state = state.clone();
-                    move || {
-                        let (h, m) = state.selected_time();
-                        on_confirm(h, m);
-                    }
-                },
-                ButtonConfig::default(),
-                move || Text(confirm_label.clone()).single_line(),
-            ),
-        )),
+                    },
+                    ButtonConfig::default(),
+                    move || Text(confirm_label.clone()).single_line(),
+                ),
+            ))
+        },
     ))
+}
+
+/// Button that switches between the clock dial and the text input
+/// (Compose's time picker mode toggle).
+pub fn TimePickerModeToggle(state: Rc<TimePickerState>, colors: TimePickerColors) -> View {
+    let mode = state.display_mode.get();
+    let (symbol, label) = match mode {
+        TimePickerDisplayMode::Dial => (
+            Symbol::new("keyboard", '\u{E312}'),
+            l10n::get(MaterialString::TimePickerToggleKeyboard),
+        ),
+        TimePickerDisplayMode::Input => (
+            Symbol::new("schedule", '\u{E8B5}'),
+            l10n::get(MaterialString::TimePickerToggleTouch),
+        ),
+    };
+    Box(Modifier::new()
+        .padding(Dp(8.0))
+        .indication(crate::ripple::ripple(crate::ripple::RippleConfig {
+            color: Some(theme().on_surface),
+            bounded: true,
+            ..Default::default()
+        }))
+        .clickable()
+        .on_click({
+            let s = state.clone();
+            move || {
+                s.set_display_mode(match s.display_mode.get() {
+                    TimePickerDisplayMode::Dial => TimePickerDisplayMode::Input,
+                    TimePickerDisplayMode::Input => TimePickerDisplayMode::Dial,
+                });
+            }
+        })
+        .semantics(Semantics {
+            role: Role::Button,
+            label: Some(label.into()),
+            enabled: true,
+            ..Default::default()
+        }))
+    .child(
+        Icon(symbol)
+            .size(Sp(24.0))
+            .color(colors.period_selector_unselected_content_color),
+    )
 }
 
 /// Material 3 clock face for a 24-hour selection.
@@ -1134,6 +1148,47 @@ mod tests {
         assert_eq!(state.selected_time(), (23, 7));
         state.set_period(true);
         assert_eq!(state.selected_time(), (11, 7));
+    }
+
+    #[test]
+    fn the_picker_can_hand_its_actions_to_the_dialog() {
+        use repose_ui_test::UiTest;
+
+        let texts = |show_actions: bool| {
+            let state = Rc::new(TimePickerState::new(9, 30));
+            let ui = UiTest::new((400, 400), move || {
+                TimePicker(
+                    state.clone(),
+                    Rc::new(|_, _| {}),
+                    Rc::new(|| {}),
+                    TimePickerConfig {
+                        show_actions,
+                        ..Default::default()
+                    },
+                )
+            });
+            ui.advance_frames(2);
+            ui.frame()
+                .scene
+                .nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::Text { text, .. } => Some(text.to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let confirm = TimePickerDefaults::CONFIRM_LABEL;
+        let with_actions = texts(true);
+        assert!(
+            with_actions.iter().any(|text| text == confirm),
+            "{with_actions:?}"
+        );
+        let without_actions = texts(false);
+        assert!(
+            !without_actions.iter().any(|text| text == confirm),
+            "the dialog can own the actions: {without_actions:?}"
+        );
     }
 
     #[test]

@@ -6,13 +6,16 @@ use std::cell::{Cell, RefCell};
 
 use repose_core::*;
 use repose_ui::overlay::{OverlayGuard, ambient_overlay};
-use repose_ui::{Box, Column, Text, TextStyle, ViewExt, ZStack, box_with_constraints_with_key};
+use repose_ui::{
+    Box, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack, box_with_constraints_with_key,
+};
 use web_time::Duration;
 
 use super::AlertDialogDefaults;
 use super::DatePickerDefaults;
 use super::l10n::{self, MaterialString};
 use super::util::apply_tonal_elevation;
+use super::{ButtonConfig, TextButton};
 use super::{DatePicker, DatePickerConfig, DatePickerState};
 use super::{TimePicker, TimePickerConfig, TimePickerDisplayMode, TimePickerState};
 
@@ -1031,6 +1034,9 @@ pub struct TimePickerDialogConfig {
     /// Inset around the picker, overriding the standard padding
     /// (Compose's vibrant layout uses 12dp).
     pub content_padding: Option<PaddingValues>,
+    /// Whether the dialog draws the action row itself instead of the picker
+    /// (Compose's vibrant layout).
+    pub actions_in_dialog: bool,
 }
 
 impl Default for TimePickerDialogConfig {
@@ -1050,6 +1056,7 @@ impl Default for TimePickerDialogConfig {
             show_mode_toggle: true,
             show_title: true,
             content_padding: None,
+            actions_in_dialog: false,
         }
     }
 }
@@ -1063,6 +1070,7 @@ impl TimePickerDialogConfig {
             container_color: theme().surface_container,
             colors: super::TimePickerColors::vibrant_colors(),
             show_title: false,
+            actions_in_dialog: true,
             content_padding: Some(PaddingValues {
                 left: Dp(12.0),
                 right: Dp(12.0),
@@ -1099,6 +1107,7 @@ pub fn TimePickerDialog(
         confirm_state.dismiss();
         confirm_callback(hour, minute);
     }) as Rc<dyn Fn(u32, u32)>;
+    let confirm_for_row = confirm.clone();
     let win_w = get_window_container_width();
     let win_h = get_window_container_height();
     let layout_type = if win_w > win_h && win_w >= 556.0 {
@@ -1151,14 +1160,55 @@ pub fn TimePickerDialog(
                 confirm,
                 dismiss.clone(),
                 TimePickerConfig {
-                    colors: config.colors,
+                    colors: config.colors.clone(),
                     layout_type,
-                    confirm_label: config.confirm_label,
-                    dismiss_label: config.dismiss_label,
-                    show_mode_toggle: config.show_mode_toggle,
+                    confirm_label: config.confirm_label.clone(),
+                    dismiss_label: config.dismiss_label.clone(),
+                    show_mode_toggle: config.show_mode_toggle && !config.actions_in_dialog,
+                    show_actions: !config.actions_in_dialog,
                     ..TimePickerConfig::default()
                 },
             )),
+            if config.actions_in_dialog {
+                let colors = config.colors.clone();
+                let confirm_label = config.confirm_label.clone();
+                let dismiss_label = config.dismiss_label.clone();
+                let dismiss_row = dismiss.clone();
+                let confirm_row = confirm_for_row.clone();
+                let picker_row = picker_state.clone();
+                Box(Modifier::new().padding_values(PaddingValues {
+                    left: Dp(12.0),
+                    right: Dp(12.0),
+                    top: Dp(12.0),
+                    bottom: Dp(12.0),
+                }))
+                .child(
+                    Row(Modifier::new()
+                        .fill_max_width()
+                        .align_items(AlignItems::CENTER))
+                    .child((
+                        super::TimePickerModeToggle(picker_row.clone(), colors),
+                        Spacer().modifier(Modifier::new().weight(1.0)),
+                        TextButton(
+                            Modifier::new(),
+                            move || dismiss_row(),
+                            ButtonConfig::default(),
+                            move || Text(dismiss_label.clone()).single_line(),
+                        ),
+                        TextButton(
+                            Modifier::new(),
+                            move || {
+                                let (hour, minute) = picker_row.selected_time();
+                                confirm_row(hour, minute);
+                            },
+                            ButtonConfig::default(),
+                            move || Text(confirm_label.clone()).single_line(),
+                        ),
+                    )),
+                )
+            } else {
+                Box(Modifier::new())
+            },
         )),
     );
 
@@ -1179,6 +1229,10 @@ mod tests {
         assert_eq!(config.container_color, th.surface_container);
         assert_eq!(config.shape_radius, Some(th.shapes.extra_large));
         assert!(!config.show_title, "the vibrant layout has no title row");
+        assert!(
+            config.actions_in_dialog,
+            "the vibrant layout draws the actions itself"
+        );
         let inset = config.content_padding.expect("vibrant inset");
         assert_eq!(
             (inset.left, inset.right, inset.top, inset.bottom),
