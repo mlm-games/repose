@@ -6,7 +6,9 @@ use repose_core::*;
 use repose_tree::{NodeId, ViewTree};
 use rustc_hash::FxHashMap;
 use taffy::TaffyTree;
+use taffy::geometry::AbsoluteAxis;
 use taffy::prelude::*;
+use taffy::util::MaybeResolve;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::textfield::{
@@ -94,9 +96,7 @@ impl LayoutEngine {
         }
 
         let mut changed = false;
-        let entries: Vec<(NodeId, taffy::NodeId)> =
-            taffy_map.iter().map(|(k, v)| (*k, *v)).collect();
-        for (parent_id, parent_tid) in entries {
+        for (&parent_id, &parent_tid) in taffy_map {
             let Some(parent) = tree.get(parent_id) else {
                 continue;
             };
@@ -104,134 +104,108 @@ impl LayoutEngine {
                 Some(v) => v,
                 None => continue,
             };
-            let Ok(parent_style) = taffy.style(parent_tid).cloned() else {
+            let Ok(parent_style) = taffy.style(parent_tid) else {
                 continue;
             };
-            if parent_style.flex_wrap != taffy::style::FlexWrap::NoWrap {
-                continue;
-            }
-            let Ok(parent_layout) = taffy.layout(parent_tid).cloned() else {
-                continue;
-            };
-            let main_layout = if vertical {
-                parent_layout.size.height
-            } else {
-                parent_layout.size.width
-            };
-            if !main_layout.is_finite() || main_layout <= 0.0 {
+            if parent_style.display != Display::Flex
+                || parent_style.flex_wrap != taffy::style::FlexWrap::NoWrap
+            {
                 continue;
             }
-            let size_dim = if vertical {
-                parent_style.size.height
+            let axis = if vertical {
+                AbsoluteAxis::Vertical
             } else {
-                parent_style.size.width
+                AbsoluteAxis::Horizontal
             };
-            let main_size = match size_dim.expand() {
-                taffy::style::ExpandedDimension::Length(v) if v.is_finite() && v > 0.0 => v,
-                taffy::style::ExpandedDimension::Percent(_) => main_layout,
-                _ => continue,
+            if !matches!(
+                parent_style.size.get_abs(axis).expand(),
+                taffy::style::ExpandedDimension::Length(_)
+                    | taffy::style::ExpandedDimension::Percent(_)
+            ) || scroll_exempt(tree, Some(parent_id), vertical)
+            {
+                continue;
+            }
+            let Ok(parent_layout) = taffy.layout(parent_tid) else {
+                continue;
             };
-            let pad_border = if vertical {
-                Self::length_percentage_value(parent_style.padding.top).unwrap_or(0.0)
-                    + Self::length_percentage_value(parent_style.padding.bottom).unwrap_or(0.0)
-                    + Self::length_percentage_value(parent_style.border.top).unwrap_or(0.0)
-                    + Self::length_percentage_value(parent_style.border.bottom).unwrap_or(0.0)
-            } else {
-                Self::length_percentage_value(parent_style.padding.left).unwrap_or(0.0)
-                    + Self::length_percentage_value(parent_style.padding.right).unwrap_or(0.0)
-                    + Self::length_percentage_value(parent_style.border.left).unwrap_or(0.0)
-                    + Self::length_percentage_value(parent_style.border.right).unwrap_or(0.0)
-            };
-            let effective_main = (main_size.min(main_layout) - pad_border).max(0.0);
-            let gap_len = if vertical {
-                parent_style.gap.height
-            } else {
-                parent_style.gap.width
-            };
-            let gap = Self::length_percentage_value(gap_len)
+            let effective_main = parent_layout.content_box_size().get_abs(axis).max(0.0);
+            let gap = Self::length_percentage_value(parent_style.gap.get_abs(axis))
                 .unwrap_or(0.0)
                 .max(0.0);
-            let mut sequential: Vec<(NodeId, taffy::NodeId, taffy::Style, f32, f32)> = Vec::new();
             let mut occupied = 0.0f32;
             for &child_id in parent.children.iter() {
                 let Some(child) = tree.get(child_id) else {
                     continue;
                 };
-                if matches!(child.modifier.position_type, Some(PositionType::Absolute))
-                    || child.modifier.match_parent_size
-                {
+                let m = &child.modifier;
+                if m.weight_value.is_some_and(|w| w > 0.0) {
                     continue;
                 }
                 let Some(&child_tid) = taffy_map.get(&child_id) else {
                     continue;
                 };
-                let Ok(child_style) = taffy.style(child_tid).cloned() else {
+                let Ok(child_style) = taffy.style(child_tid) else {
                     continue;
                 };
-                let Ok(child_layout) = taffy.layout(child_tid).cloned() else {
-                    continue;
-                };
-                let cur = if vertical {
-                    child_layout.size.height
-                } else {
-                    child_layout.size.width
-                };
-                let margin = if vertical {
-                    child_style.margin.top
-                } else {
-                    child_style.margin.left
-                };
-                let margin_sum = if vertical {
-                    Self::length_value(child_style.margin.top).unwrap_or(0.0)
-                        + Self::length_value(child_style.margin.bottom).unwrap_or(0.0)
-                } else {
-                    Self::length_value(child_style.margin.left).unwrap_or(0.0)
-                        + Self::length_value(child_style.margin.right).unwrap_or(0.0)
-                };
-                let _ = margin;
-                let remaining = (effective_main - occupied - margin_sum).max(0.0);
-                sequential.push((child_id, child_tid, child_style.clone(), cur, remaining));
-                occupied += cur + margin_sum;
-                if parent.children.len() > 1 {
-                    occupied += gap;
-                }
-            }
-            for (child_id, child_tid, child_style, cur, remaining) in sequential {
-                if cur <= remaining + 0.01 {
+                if child_style.display == Display::None
+                    || child_style.position == Position::Absolute
+                {
                     continue;
                 }
-                let Some(child) = tree.get(child_id) else {
+                let Ok(child_layout) = taffy.layout(child_tid) else {
                     continue;
                 };
-                let m = &child.modifier;
+                let cur = child_layout.size.get_abs(axis);
+                let margin = child_layout.margin.sum_axes().get_abs(axis);
+                let remaining = (effective_main - occupied - margin).max(0.0);
+                occupied += cur + margin + gap;
                 let exact = if vertical {
                     m.size_lock_h
                 } else {
                     m.size_lock_w
                 };
-                if !exact {
+                let fill = if vertical { m.fill_max_h } else { m.fill_max_w }.or(m.fill_max);
+                if !exact
+                    && fill.is_some()
+                    && parent.children.len() > 1
+                    && m.flex_basis.is_none()
+                    && !m.flex_basis_content
+                    && m.flex_grow.is_none()
+                    && m.flex_shrink.is_none()
+                    && let taffy::style::ExpandedDimension::Percent(fraction) =
+                        child_style.size.get_abs(axis).expand()
+                {
+                    let resolve = |v: taffy::LengthPercentageAuto| {
+                        v.maybe_resolve(effective_main, |_, _| 0.0)
+                    };
+                    let min = resolve(child_style.min_size.get_abs(axis)).unwrap_or(0.0);
+                    let max = resolve(child_style.max_size.get_abs(axis)).unwrap_or(remaining);
+                    let target = (remaining * fraction)
+                        .round()
+                        .min(max)
+                        .max(min)
+                        .min(remaining);
+                    occupied += target - cur;
+                    if (cur - target).abs() > 0.01 || !child_style.flex_basis.is_auto() {
+                        let mut style = child_style.clone();
+                        style.flex_basis = length(target);
+                        style.flex_shrink = 0.0;
+                        if style != *child_style && taffy.set_style(child_tid, style).is_ok() {
+                            changed = true;
+                        }
+                    }
                     continue;
                 }
-                if m.required_size.is_some() {
-                    continue;
-                }
-                if m.weight_value.is_some_and(|w| w > 0.0) {
-                    continue;
-                }
-                if matches!(m.position_type, Some(PositionType::Absolute)) || m.match_parent_size {
-                    continue;
-                }
-                if m.layout_offset.is_some()
+                if !exact
+                    || cur <= remaining + 0.01
+                    || m.required_size.is_some()
+                    || m.layout_offset.is_some()
                     || m.absolute_layout_offset.is_some()
                     || m.padding_from_baseline.is_some()
                     || m.baseline_align.is_some()
                 {
                     continue;
                 }
-                if scroll_exempt(tree, child.parent, vertical) {
-                    continue;
-                }
-                let _ = child;
                 let mut style = child_style.clone();
                 let target = remaining;
                 if vertical {
@@ -265,7 +239,7 @@ impl LayoutEngine {
                         style.min_size.width = length(target);
                     }
                 }
-                if style != child_style && taffy.set_style(child_tid, style).is_ok() {
+                if style != *child_style && taffy.set_style(child_tid, style).is_ok() {
                     changed = true;
                 }
             }

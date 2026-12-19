@@ -780,18 +780,17 @@ impl LayoutEngine {
                 }
             }
         }
-        if node.children.len() == 1 && node.modifier.scroll.is_none() {
-            let child = node.children[0];
+        if m.scroll.is_none() {
             if s.size.height.is_auto()
                 && !(m.offset_top.is_some() && m.offset_bottom.is_some())
-                && let Some(f) = self.fill_fraction_below(child, true)
+                && let Some(f) = self.content_fill(node, true)
                 && !self.has_forcing_parent(node, true)
             {
                 s.size.height = percent(f);
             }
             if s.size.width.is_auto()
                 && !(m.offset_left.is_some() && m.offset_right.is_some())
-                && let Some(f) = self.fill_fraction_below(child, false)
+                && let Some(f) = self.content_fill(node, false)
                 && !self.has_forcing_parent(node, false)
             {
                 s.size.width = percent(f);
@@ -814,6 +813,47 @@ impl LayoutEngine {
             s.size.width = percent(1.0);
         }
         s
+    }
+
+    fn content_fill(&self, node: &TreeNode, vertical: bool) -> Option<f32> {
+        if let [child] = node.children.as_slice() {
+            return self.fill_fraction_below(*child, vertical);
+        }
+        if !matches!(
+            (&node.kind, vertical),
+            (ViewKind::Column, false) | (ViewKind::Row, true)
+        ) || node.modifier.grid.is_some()
+            || node.modifier.flex_wrap.is_some()
+        {
+            return None;
+        }
+        node.children
+            .iter()
+            .any(|&id| {
+                let Some(child) = self.tree.get(id) else {
+                    return false;
+                };
+                let m = &child.modifier;
+                if m.gone
+                    || m.visible == Some(false)
+                    || m.match_parent_size
+                    || matches!(m.position_type, Some(PositionType::Absolute))
+                    || m.scroll.is_some()
+                {
+                    return false;
+                }
+                if vertical {
+                    m.fill_max_h.or(m.fill_max) == Some(1.0)
+                        && !m.size_lock_h
+                        && m.max_height.is_none()
+                } else {
+                    m.fill_max_w.or(m.fill_max) == Some(1.0)
+                        && !m.size_lock_w
+                        && m.max_width.is_none()
+                        && m.max_width_fraction.is_none()
+                }
+            })
+            .then_some(1.0)
     }
 
     fn fill_fraction_below(&self, mut cur_id: NodeId, vertical: bool) -> Option<f32> {
@@ -1177,24 +1217,16 @@ impl LayoutEngine {
             height_set = true;
         }
 
-        let fill_w = m.fill_max_w.or(m.fill_max);
-        if let Some(frac) = fill_w {
-            if !width_set {
-                s.size.width = percent(frac);
-            }
+        if !width_set && let Some(frac) = m.fill_max_w.or(m.fill_max) {
+            s.size.width = percent(frac);
             if s.min_size.width.is_auto() {
-                // Compose's fill sets min = max, so a filled child cannot be
-                // shrunk below its fraction.
-                s.min_size.width = percent(frac);
+                s.min_size.width = length(0.0_f32);
             }
         }
-        let fill_h = m.fill_max_h.or(m.fill_max);
-        if let Some(frac) = fill_h {
-            if !height_set {
-                s.size.height = percent(frac);
-            }
+        if !height_set && let Some(frac) = m.fill_max_h.or(m.fill_max) {
+            s.size.height = percent(frac);
             if s.min_size.height.is_auto() {
-                s.min_size.height = percent(frac);
+                s.min_size.height = length(0.0_f32);
             }
         }
 

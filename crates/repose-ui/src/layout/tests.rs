@@ -210,6 +210,142 @@ fn fractional_max_width_caps_long_content_and_preserves_short_content() {
 }
 
 #[test]
+fn filled_viewport_reserves_the_header_and_rail_and_wraps_capped_cards() {
+    let cards = crate::FlowRow(
+        Modifier::new().fill_max_width().gap(Dp(12.0)),
+        Default::default(),
+    )
+    .child(
+        (0..4)
+            .map(|_| {
+                RBox(
+                    Modifier::new()
+                        .fill_max_width()
+                        .max_width(Dp(280.0))
+                        .height(Dp(64.0))
+                        .background(Color::WHITE),
+                )
+            })
+            .collect::<Vec<_>>(),
+    );
+    let page = Column(Modifier::new().fill_max_width().max_width(Dp(1180.0))).child((
+        RBox(Modifier::new().fill_max_width()).child(
+            Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+                RBox(
+                    Modifier::new()
+                        .size(Dp(80.0), Dp(24.0))
+                        .background(Color::BLACK),
+                ),
+                RBox(Modifier::new().fill_max_width().height(Dp(16.0))),
+            )),
+        ),
+        cards,
+    ));
+    let root = Column(Modifier::new().fill_max_size()).child((
+        RBox(Modifier::new().height(Dp(88.0)).fill_max_width()),
+        Row(Modifier::new().fill_max_size()).child((
+            RBox(Modifier::new().width(Dp(292.0)).fill_max_height()),
+            crate::scroll::ScrollArea(
+                Modifier::new()
+                    .fill_max_size()
+                    .padding(Dp(24.0))
+                    .background(Color::WHITE),
+                std::rc::Rc::new(crate::scroll::ScrollState::new()),
+                page,
+            ),
+        )),
+    ));
+    let mut engine = LayoutEngine::new();
+    for (width, columns) in [(1600, 4), (1200, 2), (560, 1), (1600, 4)] {
+        let (scene, _, _) = engine.layout_frame(
+            &root,
+            (width, 800),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        let rects: Vec<_> = scene
+            .nodes
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::Rect { rect, .. } => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        let pane = rects[0];
+        assert_eq!(
+            (pane.x, pane.y, pane.w, pane.h),
+            (292.0, 88.0, width as f32 - 292.0, 712.0)
+        );
+        let page_width = (pane.w - 48.0).min(1180.0);
+        assert_eq!(rects[1].x + 40.0, pane.x + 24.0 + page_width / 2.0);
+        assert_eq!(rects.len(), 6);
+        for (i, card) in rects[2..].iter().enumerate() {
+            assert_eq!(card.w, page_width.min(280.0));
+            assert_eq!(card.x, pane.x + 24.0 + (i % columns) as f32 * 292.0);
+            assert_eq!(card.y, rects[2].y + (i / columns) as f32 * 76.0);
+        }
+    }
+}
+
+#[test]
+fn fractional_fills_use_remaining_space_before_weight_distribution() {
+    let root = Row(Modifier::new()
+        .fill_max_size()
+        .padding(Dp(10.0))
+        .gap(Dp(8.0)))
+    .child((
+        RBox(
+            Modifier::new()
+                .weight(1.0)
+                .height(Dp(20.0))
+                .background(Color::BLACK),
+        ),
+        RBox(
+            Modifier::new()
+                .fill_max_size()
+                .width(Dp(72.0))
+                .background(Color::WHITE),
+        ),
+        RBox(
+            Modifier::new()
+                .fill_max_width_frac(0.5)
+                .height(Dp(20.0))
+                .background(Color::WHITE),
+        ),
+        RBox(
+            Modifier::new()
+                .fill_max_width_frac(0.5)
+                .height(Dp(20.0))
+                .background(Color::WHITE),
+        ),
+    ));
+    let mut engine = LayoutEngine::new();
+    for (width, expected) in [
+        (500, [88.0, 72.0, 200.0, 96.0]),
+        (300, [38.0, 72.0, 100.0, 46.0]),
+        (500, [88.0, 72.0, 200.0, 96.0]),
+    ] {
+        let (scene, _, _) = engine.layout_frame(
+            &root,
+            (width, 80),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        let widths: Vec<_> = scene
+            .nodes
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::Rect { rect, .. } => Some(rect.w),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(widths, expected);
+    }
+}
+
+#[test]
 fn fractional_fill_width_sizes_box_in_zstack_row() {
     let red = Color::from_rgb(255, 0, 0);
     let width_of = |inner: View| {
