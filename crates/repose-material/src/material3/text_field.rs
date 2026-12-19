@@ -466,6 +466,16 @@ pub enum LabelPosition {
     AlwaysMinimized,
 }
 
+/// Horizontal alignment of the floating label
+/// (Compose `InputFieldLabelPosition` alignment).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LabelAlignment {
+    #[default]
+    Start,
+    Center,
+    End,
+}
+
 /// Configuration for an `OutlinedTextField`.
 #[derive(Clone)]
 pub struct OutlinedTextFieldConfig {
@@ -539,6 +549,8 @@ pub struct OutlinedTextFieldConfig {
     pub label_position: LabelPosition,
     /// Hoisted interaction source for the field's hover/press/focus.
     pub interaction_source: Option<MutableInteractionSource>,
+    /// Horizontal alignment of the floating label.
+    pub label_alignment: LabelAlignment,
     /// Overrides the input text style (family, weight, line height...).
     pub text_style: Option<repose_core::TextStyle>,
     /// Colors for all text field UI elements.
@@ -589,6 +601,7 @@ impl Default for OutlinedTextFieldConfig {
             placeholder_view: None,
             label_position: LabelPosition::Attached,
             interaction_source: None,
+            label_alignment: LabelAlignment::Start,
             text_style: None,
             colors: None,
             focus_tracker: None,
@@ -1234,19 +1247,58 @@ fn outlined_field_decoration(
                 .clip_rounded(radius)
                 .background(container_bg)),
             if has_label {
-                let mut bm = Modifier::new().fill_max_size().clip_rounded(radius).border(
-                    Dp(border_w),
-                    border_color,
-                    radius,
-                );
-                if let Some((l, t, w, b)) = label_cutout {
-                    bm = if is_rtl {
-                        bm.clip_rect_from_end(l, t, w, b, ClipOp::Difference)
-                    } else {
-                        bm.clip_rect(l, t, l + w, b, ClipOp::Difference)
-                    };
-                }
-                Box(bm)
+                // The cutout follows the label, which needs the field's real
+                // width, so the border is built inside layout.
+                let label_w = label_cutout.map(|(_, _, w, _)| w).unwrap_or(Dp::ZERO);
+                let cutout = label_cutout.is_some();
+                let half_height = label_height * (float_t * 0.5);
+                let alignment = config.label_alignment;
+                let start_x = label_end_x;
+                let end_x = label_far_x;
+                let rtl = is_rtl;
+                let mut outer = Modifier::new().fill_max_size();
+                outer.layout_content = Some(std::rc::Rc::new(move |viewport, _| {
+                    let field_w = Px(viewport.x).to_dp();
+                    let mut bm = Modifier::new().fill_max_size().clip_rounded(radius).border(
+                        Dp(border_w),
+                        border_color,
+                        radius,
+                    );
+                    if cutout {
+                        let pad = Dp(4.0);
+                        let (left, right) = match alignment {
+                            LabelAlignment::Start => {
+                                if rtl {
+                                    (field_w - start_x + pad - label_w, field_w - start_x + pad)
+                                } else {
+                                    (start_x - pad, start_x - pad + label_w)
+                                }
+                            }
+                            LabelAlignment::Center => {
+                                let center = start_x + (field_w - start_x - end_x) * 0.5;
+                                (center - label_w * 0.5, center + label_w * 0.5)
+                            }
+                            LabelAlignment::End => {
+                                if rtl {
+                                    (start_x - pad, start_x - pad + label_w)
+                                } else {
+                                    (field_w - end_x + pad - label_w, field_w - end_x + pad)
+                                }
+                            }
+                        };
+                        let left = left.max(Dp::ZERO);
+                        let right = right.min(field_w).max(left);
+                        bm = bm.clip_rect(
+                            left,
+                            Dp::ZERO - half_height,
+                            right,
+                            half_height,
+                            ClipOp::Difference,
+                        );
+                    }
+                    vec![Box(bm)]
+                }));
+                Box(outer)
             } else {
                 Box(Modifier::new().fill_max_size().clip_rounded(radius).border(
                     Dp(border_w),
@@ -1318,11 +1370,25 @@ fn outlined_field_decoration(
                     .absolute()
                     .inset(None, Some(label_y), None, None))
                 .child(
-                    Row(Modifier::new().fill_max_width().justify_content(if is_rtl {
-                        JustifyContent::FLEX_END
-                    } else {
-                        JustifyContent::FLEX_START
-                    }))
+                    Row(Modifier::new().fill_max_width().justify_content(
+                        match config.label_alignment {
+                            LabelAlignment::Start => {
+                                if is_rtl {
+                                    JustifyContent::FLEX_END
+                                } else {
+                                    JustifyContent::FLEX_START
+                                }
+                            }
+                            LabelAlignment::Center => JustifyContent::CENTER,
+                            LabelAlignment::End => {
+                                if is_rtl {
+                                    JustifyContent::FLEX_START
+                                } else {
+                                    JustifyContent::FLEX_END
+                                }
+                            }
+                        },
+                    ))
                     .child(match label_view.clone() {
                         Some(view) => view,
                         None => Text(lbl.as_ref().to_string())
@@ -1400,6 +1466,8 @@ pub struct TextFieldConfig {
     pub label_position: LabelPosition,
     /// Hoisted interaction source for the field's hover/press/focus.
     pub interaction_source: Option<MutableInteractionSource>,
+    /// Horizontal alignment of the floating label.
+    pub label_alignment: LabelAlignment,
     /// Overrides the input text style (family, weight, line height...).
     pub text_style: Option<repose_core::TextStyle>,
     /// Per-corner radii of the filled container; defaults to the M3
@@ -1443,6 +1511,7 @@ impl Default for TextFieldConfig {
             placeholder_view: None,
             label_position: LabelPosition::Attached,
             interaction_source: None,
+            label_alignment: LabelAlignment::Start,
             text_style: None,
             shape_radii: None,
             colors: None,
