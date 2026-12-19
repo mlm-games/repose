@@ -869,9 +869,14 @@ pub fn run_desktop_app_with_config(
                         let size = w.inner_size();
                         let sf = w.scale_factor() as f32;
                         self.input_fit = rc::sync_viewport(&mut self.rt, &mut None, size, sf);
+                        // Keep the window even if the backend fails: the retry
+                        // path in about_to_wait needs it.
+                        self.window = Some(w.clone());
+                        set_app_window(w.clone());
+                        self.backend_lifecycle.begin();
 
                         match repose_render_wgpu::WgpuBackend::new_with_options(
-                            w.clone(),
+                            w,
                             Some(el.owned_display_handle()),
                             self.msaa_samples,
                             self.present_mode,
@@ -883,8 +888,7 @@ pub fn run_desktop_app_with_config(
                                     b.queue.clone(),
                                 );
                                 self.backend = Some(b);
-                                set_app_window(w.clone());
-                                self.window = Some(w);
+                                self.backend_lifecycle.ready();
                                 // Window-level state is per-window: a
                                 // recreated window starts ungrabbed, so
                                 // force the declared mode to be applied
@@ -893,8 +897,11 @@ pub fn run_desktop_app_with_config(
                                 self.request_redraw();
                             }
                             Err(e) => {
-                                log::error!("Failed to create WGPU backend: {e:?}");
-                                el.exit();
+                                log::error!(
+                                    "Failed to create WGPU backend, will retry: {e:?}"
+                                );
+                                self.backend_retry_at = None;
+                                self.request_redraw();
                             }
                         }
                     }
