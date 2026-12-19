@@ -1118,6 +1118,69 @@ mod tests {
     }
 
     #[test]
+    fn the_time_input_row_stays_left_to_right_in_rtl() {
+        use std::collections::HashMap;
+
+        use repose_core::locals::{Density, with_density, with_text_direction};
+        use repose_core::runtime::ComposeGuard;
+        use repose_core::scope::Scope;
+        use repose_ui::Interactions;
+        use repose_ui::layout::LayoutEngine;
+
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        let xs = scope.run(|| {
+            with_density(Density { scale: 1.0 }, || {
+                with_text_direction(TextDirection::Rtl, || {
+                    let state = Rc::new(TimePickerState::new(9, 30));
+                    let view = time_input(
+                        state,
+                        TimeInputConfig {
+                            modifier: Modifier::new(),
+                            hour_label: "Hour".into(),
+                            minute_label: "Minute".into(),
+                            hour_input: None,
+                            minute_input: None,
+                        },
+                        &TimePickerColors::default(),
+                    );
+                    let mut engine = LayoutEngine::new();
+                    let (_, _, sems) = engine.layout_frame(
+                        &view,
+                        (400, 120),
+                        &HashMap::new(),
+                        &Interactions::default(),
+                        None,
+                    );
+                    let hour = l10n::get(MaterialString::TimePickerHourSelection);
+                    let minute = l10n::get(MaterialString::TimePickerMinuteSelection);
+                    sems.iter()
+                        .filter(|node| node.role == Role::TextField)
+                        .filter_map(|node| {
+                            let label = node.label.clone()?;
+                            (label == hour || label == minute).then_some((label, node.rect.x))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+        });
+        drop(guard);
+        scope.dispose();
+        let x = |label: &str| {
+            xs.iter()
+                .find(|(l, _)| l == label)
+                .map(|(_, x)| *x)
+                .unwrap_or_else(|| panic!("{label} field missing: {xs:?}"))
+        };
+        let hour = l10n::get(MaterialString::TimePickerHourSelection);
+        let minute = l10n::get(MaterialString::TimePickerMinuteSelection);
+        assert!(
+            x(&hour) < x(&minute),
+            "the hour field stays left of the minute field in RTL: {xs:?}"
+        );
+    }
+
+    #[test]
     fn public_hour_updates_keep_twelve_hour_values() {
         let state = TimePickerState::new(0, 0);
         state.hour.set(0);
@@ -1403,7 +1466,13 @@ fn time_input(
             &colors,
         ),
     };
-    Row(config.modifier.align_items(AlignItems::START)).child((
+    // Compose pins the time input row to LTR so the hour always leads,
+    // even in RTL layouts (`LocalLayoutDirection provides Ltr`).
+    Row(config
+        .modifier
+        .align_items(AlignItems::START)
+        .flex_dir(FlexDirection::Row))
+    .child((
         hour_field,
         Box(Modifier::new()
             .width(Dp(24.0))
