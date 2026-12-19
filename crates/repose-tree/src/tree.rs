@@ -38,7 +38,6 @@ pub struct ViewTree {
     /// entry is the lookup owner.
     view_id_members: FxHashMap<ViewId, SmallVec<[NodeId; 2]>>,
 
-    duplicate_view_ids: FxHashSet<ViewId>,
 
     /// Statistics from the last reconcile operation.
     pub stats: TreeStats,
@@ -210,7 +209,7 @@ fn cursor_identity_changed(
         (
             Some(repose_core::CursorIcon::Custom(old)),
             Some(repose_core::CursorIcon::Custom(new)),
-        ) => !std::sync::Arc::ptr_eq(old, new) || old != new,
+        ) => old != new,
         (None, None) => false,
         _ => true,
     }
@@ -530,7 +529,6 @@ impl ViewTree {
             generation: 0,
             view_id_map: FxHashMap::default(),
             view_id_members: FxHashMap::default(),
-            duplicate_view_ids: FxHashSet::default(),
             stats: TreeStats::default(),
             removed_ids: Vec::new(),
             pending_removals: Vec::new(),
@@ -1334,28 +1332,21 @@ impl ViewTree {
         id
     }
 
-    /// Recompute the lookup owner and duplicate flag for one id from its
-    /// member list. The first member owns the id; anything longer is a
-    /// duplicate the user has to fix with unique `View.id`s.
+    /// Recompute the lookup owner for one id from its member list. The first
+    /// member owns the id; anything longer is a duplicate the user has to fix
+    /// with unique `View.id`s.
     fn sync_view_id_owner(&mut self, view_id: ViewId) {
         let Some(members) = self.view_id_members.get(&view_id) else {
             self.view_id_map.remove(&view_id);
-            self.duplicate_view_ids.remove(&view_id);
             return;
         };
         match members.split_first() {
-            Some((owner, rest)) => {
+            Some((owner, _)) => {
                 self.view_id_map.insert(view_id, *owner);
-                if rest.is_empty() {
-                    self.duplicate_view_ids.remove(&view_id);
-                } else {
-                    self.duplicate_view_ids.insert(view_id);
-                }
             }
             None => {
                 self.view_id_members.remove(&view_id);
                 self.view_id_map.remove(&view_id);
-                self.duplicate_view_ids.remove(&view_id);
             }
         }
     }
