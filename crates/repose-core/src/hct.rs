@@ -118,7 +118,7 @@ fn frame() -> &'static Frame {
         } else {
             lerp(0.525, 0.59, (f - 0.8) * 10.0)
         };
-        let d = f * (1.0 - 1.0 / 3.0 * ((-adapting_luminance - 42.0) / 92.0).exp());
+        let d = f * (1.0 - 1.0 / 3.6 * ((-adapting_luminance - 42.0) / 92.0).exp());
         let d = d.clamp(0.0, 1.0);
         let nc = f;
         let rgb_d = [
@@ -389,12 +389,11 @@ fn critical_planes() -> &'static [f64; 256] {
     PLANES.get_or_init(|| {
         let mut planes = [0.0; 256];
         for (i, plane) in planes.iter_mut().enumerate() {
-            *plane = if i == 0 {
-                0.0
-            } else if i == 255 {
+            *plane = if i == 255 {
                 100.0
             } else {
-                let normalized = (i as f64 - 0.5) / 255.0;
+                // Same buckets as the reference: midpoint of each 8-bit step.
+                let normalized = (i as f64 + 0.5) / 255.0;
                 if normalized <= 0.040449936 {
                     normalized / 12.92 * 100.0
                 } else {
