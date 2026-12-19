@@ -698,39 +698,33 @@ impl CodepointOffsetMapping {
             .map(|(index, _)| index)
             .chain(std::iter::once(transformed.len()))
             .collect();
-        if original_offsets.len() == transformed_offsets.len() {
-            Self {
-                original: original_offsets,
-                transformed: transformed_offsets,
-            }
-        } else {
-            Self {
-                original: vec![0, original.len()],
-                transformed: vec![0, transformed.len()],
-            }
+        Self {
+            original: original_offsets,
+            transformed: transformed_offsets,
         }
     }
 
-    fn map(offsets: &[usize], value: usize) -> usize {
-        let index = match offsets.binary_search(&value) {
+    /// The offset in `to` for the character boundary at or before `value` in
+    /// `from`. Past the shared characters the tail collapses to the end.
+    fn map(from: &[usize], to: &[usize], value: usize) -> usize {
+        let index = match from.binary_search(&value) {
             Ok(index) => index,
             Err(index) => index.saturating_sub(1),
         };
-        offsets
-            .get(index)
+        to.get(index)
             .copied()
-            .or_else(|| offsets.last().copied())
+            .or_else(|| to.last().copied())
             .unwrap_or(0)
     }
 }
 
 impl OffsetMapping for CodepointOffsetMapping {
     fn original_to_transformed(&self, offset: usize) -> usize {
-        Self::map(&self.original, offset)
+        Self::map(&self.original, &self.transformed, offset)
     }
 
     fn transformed_to_original(&self, offset: usize) -> usize {
-        Self::map(&self.transformed, offset)
+        Self::map(&self.transformed, &self.original, offset)
     }
 
     fn clone_box(&self) -> Box<dyn OffsetMapping> {
