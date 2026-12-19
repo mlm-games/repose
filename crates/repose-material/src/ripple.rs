@@ -35,6 +35,18 @@ const DRAG_ALPHA: f32 = 0.16;
 
 const HOVER_TRANSITION_MS: u64 = 15;
 
+/// Inset focus ring drawn instead of the focus state layer
+/// (Compose `RippleThemeConfiguration.Focus.InsetRing`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FocusRing {
+    pub outer_inset: Dp,
+    pub outer_width: Dp,
+    pub outer_color: Color,
+    pub inner_inset: Dp,
+    pub inner_width: Dp,
+    pub inner_color: Color,
+}
+
 #[derive(Clone, Debug)]
 pub struct RippleConfig {
     pub bounded: bool,
@@ -48,6 +60,8 @@ pub struct RippleConfig {
     pub press_offset: Option<Vec2>,
     /// Global alpha multiplier (Compose `RippleConfiguration.rippleAlpha`).
     pub alpha_scale: f32,
+    /// Inset focus ring, when the theme asks for one.
+    pub focus_ring: Option<FocusRing>,
 }
 
 impl Default for RippleConfig {
@@ -62,6 +76,7 @@ impl Default for RippleConfig {
             enable_drag: true,
             press_offset: None,
             alpha_scale: 1.0,
+            focus_ring: None,
         }
     }
 }
@@ -260,25 +275,50 @@ impl IndicationDrawNode for RippleDrawNode {
         }
         let layer_a = *layer_alpha.borrow().get() * alpha;
         if layer_a > 0.001 {
-            let brush = base_color.with_alpha_f32(layer_a).into();
-            if bounded {
-                scene.nodes.push(SceneNode::PushClip {
-                    rect,
-                    radius,
-                    op: repose_core::ClipOp::Intersect,
+            if let Some(ring) = self.config.focus_ring
+                && matches!(latest, Some(repose_core::ActiveInteraction::Focus))
+            {
+                let ring_node = |scene: &mut Scene, inset: Dp, width: Dp, color: Color| {
+                    if width.0 <= 0.0 {
+                        return;
+                    }
+                    let inset_px = inset.to_px().0;
+                    scene.nodes.push(SceneNode::Border {
+                        rect: Rect {
+                            x: rect.x + inset_px,
+                            y: rect.y + inset_px,
+                            w: (rect.w - inset_px * 2.0).max(0.0),
+                            h: (rect.h - inset_px * 2.0).max(0.0),
+                        },
+                        brush: Brush::Solid(color),
+                        width: width.to_px(),
+                        radius: radius.map(|r| Px((r.0 - inset_px).max(0.0))),
+                        dash: None,
+                    });
+                };
+                ring_node(scene, ring.outer_inset, ring.outer_width, ring.outer_color);
+                ring_node(scene, ring.inner_inset, ring.inner_width, ring.inner_color);
+            } else {
+                let brush = base_color.with_alpha_f32(layer_a).into();
+                if bounded {
+                    scene.nodes.push(SceneNode::PushClip {
+                        rect,
+                        radius,
+                        op: repose_core::ClipOp::Intersect,
+                    });
+                }
+                scene.nodes.push(SceneNode::Ellipse {
+                    rect: Rect {
+                        x: center_scene.x - target_radius,
+                        y: center_scene.y - target_radius,
+                        w: target_radius * 2.0,
+                        h: target_radius * 2.0,
+                    },
+                    brush,
                 });
-            }
-            scene.nodes.push(SceneNode::Ellipse {
-                rect: Rect {
-                    x: center_scene.x - target_radius,
-                    y: center_scene.y - target_radius,
-                    w: target_radius * 2.0,
-                    h: target_radius * 2.0,
-                },
-                brush,
-            });
-            if bounded {
-                scene.nodes.push(SceneNode::PopClip);
+                if bounded {
+                    scene.nodes.push(SceneNode::PopClip);
+                }
             }
         }
 
