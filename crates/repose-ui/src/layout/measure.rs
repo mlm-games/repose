@@ -247,6 +247,57 @@ impl LayoutEngine {
         changed
     }
 
+    /// Compose's `defaultMinSize` coerces its minimum into the incoming
+    /// constraints. The style alone can't see them, so clamp against the
+    /// parent's content box once the layout exists.
+    fn resolve_default_minimums(
+        tree: &ViewTree,
+        taffy: &mut TaffyTree<NodeContext>,
+        taffy_map: &FxHashMap<NodeId, taffy::NodeId>,
+    ) -> bool {
+        let mut changed = false;
+        for (&parent_id, &parent_tid) in taffy_map {
+            let Some(parent) = tree.get(parent_id) else {
+                continue;
+            };
+            let Ok(parent_layout) = taffy.layout(parent_tid) else {
+                continue;
+            };
+            let width = parent_layout.content_box_width().max(0.0);
+            let height = parent_layout.content_box_height().max(0.0);
+            for &child_id in parent.children.iter() {
+                let Some(child) = tree.get(child_id) else {
+                    continue;
+                };
+                let Some(&child_tid) = taffy_map.get(&child_id) else {
+                    continue;
+                };
+                let Ok(style) = taffy.style(child_tid) else {
+                    continue;
+                };
+                let mut next = style.clone();
+                if child.modifier.default_min_width.is_some()
+                    && let taffy::style::ExpandedLengthPercentageAuto::Length(min) =
+                        style.min_size.width.expand()
+                    && min > width
+                {
+                    next.min_size.width = length(width);
+                }
+                if child.modifier.default_min_height.is_some()
+                    && let taffy::style::ExpandedLengthPercentageAuto::Length(min) =
+                        style.min_size.height.expand()
+                    && min > height
+                {
+                    next.min_size.height = length(height);
+                }
+                if next != *style && taffy.set_style(child_tid, next).is_ok() {
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     fn restore_definite_sizes(
         tree: &ViewTree,
         taffy: &mut TaffyTree<NodeContext>,
@@ -485,6 +536,7 @@ impl LayoutEngine {
                 baseline_map,
             );
             changed |= Self::resolve_definite_sizes(tree, taffy, taffy_map, active);
+            changed |= Self::resolve_default_minimums(tree, taffy, taffy_map);
             changed |= Self::resolve_weight_shares(tree, taffy, taffy_map);
             changed |=
                 Self::resolve_baseline_padding(tree, taffy, taffy_map, baseline_map, pad_map);
@@ -636,6 +688,7 @@ impl LayoutEngine {
                 &st.taffy_map,
                 st.definite_size_active,
             );
+            changed |= Self::resolve_default_minimums(tree, &mut st_taffy, &st.taffy_map);
             changed |= Self::resolve_weight_shares(tree, &mut st_taffy, &st.taffy_map);
             changed |= Self::resolve_baseline_padding(
                 tree,
