@@ -765,6 +765,21 @@ fn tooltip_box_impl(
     if host.align_self.is_none() {
         host = host.align_self(AlignSelf::FLEX_START);
     }
+    if config.focusable {
+        // Compose `BasicTooltipBox`: Escape dismisses a visible tooltip.
+        let escape = state.clone();
+        host = host.on_preview_key_event(move |event: KeyEvent| {
+            if event.event_type == KeyEventType::Down
+                && event.key == Key::Escape
+                && escape.is_visible()
+            {
+                escape.dismiss();
+                true
+            } else {
+                false
+            }
+        });
+    }
     if config.enable_user_input {
         let enter = state.clone();
         let leave = state.clone();
@@ -1093,6 +1108,31 @@ mod tests {
             caret_side(TooltipAnchorPosition::Right, 150.0, 154.0, anchor),
             CaretSide::Left
         );
+    }
+
+    #[test]
+    fn escape_dismisses_a_focusable_tooltip() {
+        use repose_ui_test::UiTest;
+
+        let state = Rc::new(TooltipState::new());
+        let read = state.clone();
+        let ui = UiTest::new((300, 200), move || {
+            TooltipBox(
+                "tip",
+                state.clone(),
+                Modifier::new(),
+                Box(Modifier::new().size(Dp(60.0), Dp(40.0)).focusable(true)),
+                TooltipConfig {
+                    focusable: true,
+                    ..Default::default()
+                },
+            )
+        });
+        read.show_no_timeout();
+        ui.pump();
+        ui.press_key(Key::Tab);
+        ui.press_key(Key::Escape);
+        assert!(!read.is_visible(), "escape dismisses the tooltip");
     }
 
     #[test]
