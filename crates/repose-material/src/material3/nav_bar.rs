@@ -258,8 +258,10 @@ pub fn NavigationBar(
                     let view = if config.horizontal_items {
                         // Compose's horizontal item puts the active indicator
                         // behind the whole icon+label pill, not just the icon.
+                        // The horizontal item's indicator is taller than the
+                        // vertical one (NavigationBarHorizontalItemTokens).
                         let pill = Row(Modifier::new()
-                            .height(config.indicator_height)
+                            .height(Dp(40.0))
                             .align_items(AlignItems::CENTER)
                             .justify_content(JustifyContent::CENTER)
                             .padding_values(PaddingValues {
@@ -279,7 +281,8 @@ pub fn NavigationBar(
                         .child((
                             icon_view,
                             Box(Modifier::new().width(Dp(4.0))),
-                            label_view,
+                            // The start-icon item never hides its label.
+                            label_view.modifier(Modifier::new().alpha(1.0)),
                         ));
                         Box(item_m).child(
                             Row(Modifier::new()
