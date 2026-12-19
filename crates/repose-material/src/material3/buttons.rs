@@ -122,6 +122,11 @@ pub struct ButtonConfig {
     pub pressed_shape_radius: Option<Dp>,
     /// Shape pair overriding `shape_radius` / `pressed_shape_radius`.
     pub shapes: Option<ButtonShapes>,
+    /// Arbitrary container shape (Compose `ButtonShapes.shape`), taking
+    /// precedence over the corner radii.
+    pub shape: Option<Shape>,
+    /// Container shape while pressed (Compose `ButtonShapes.pressedShape`).
+    pub pressed_shape: Option<Shape>,
 }
 
 impl ButtonConfig {
@@ -184,6 +189,8 @@ impl Default for ButtonConfig {
             text_style: None,
             pressed_shape_radius: None,
             shapes: None,
+            shape: None,
+            pressed_shape: None,
         }
     }
 }
@@ -345,6 +352,8 @@ fn button_impl(
     text_style: Option<repose_core::TextStyle>,
     pressed_shape_radius: Option<Dp>,
     interaction_source: Option<MutableInteractionSource>,
+    shape: Option<Shape>,
+    pressed_shape: Option<Shape>,
 ) -> View {
     let source: Rc<MutableInteractionSource> =
         interaction_source
@@ -382,21 +391,39 @@ fn button_impl(
         .min_height(height)
         .min_width(ButtonDefaults::MIN_WIDTH.max(Dp(48.0)))
         .flex_shrink(0.0);
+    let active_shape = if enabled && source.source().collect_is_pressed() {
+        pressed_shape.or(shape)
+    } else {
+        shape
+    };
+    if let Some(ref shape) = active_shape {
+        m = m.clip(shape.clone());
+    }
     if let Some(bg) = container_color {
-        m = m.background(bg);
+        m = match &active_shape {
+            Some(shape) => m.background_shape_color(bg, shape.clone()),
+            None => m.background(bg),
+        };
     }
     m = m.state_colors(state_colors);
     if let Some(se) = state_elevation {
         m = m.state_elevation(se);
     }
     if let Some((w, c, r)) = border {
-        // An unspecified radius follows the animated shape, so a pressed
-        // shape morph moves the border with the fill.
-        let r = if r.0.is_finite() { r } else { shape_radius };
-        m = m.border(w, c, r);
+        m = match &active_shape {
+            Some(shape) => m.border_with_shape(w, Brush::Solid(c), shape.clone()),
+            None => {
+                // An unspecified radius follows the animated shape, so a
+                // pressed shape morph moves the border with the fill.
+                let r = if r.0.is_finite() { r } else { shape_radius };
+                m.border(w, c, r)
+            }
+        };
+    }
+    if active_shape.is_none() {
+        m = m.clip_rounded(shape_radius);
     }
     m = m
-        .clip_rounded(shape_radius)
         .padding_values(pad)
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER);
@@ -452,6 +479,8 @@ pub fn Button(
             .and_then(|shapes| shapes.pressed_shape_radius)
             .or(config.pressed_shape_radius),
         config.interaction_source.clone(),
+        config.shape.clone(),
+        config.pressed_shape.clone(),
     )
 }
 
@@ -491,6 +520,8 @@ pub fn FilledTonalButton(
             .and_then(|shapes| shapes.pressed_shape_radius)
             .or(config.pressed_shape_radius),
         config.interaction_source.clone(),
+        config.shape.clone(),
+        config.pressed_shape.clone(),
     )
 }
 
@@ -545,6 +576,8 @@ pub fn OutlinedButton(
             .and_then(|shapes| shapes.pressed_shape_radius)
             .or(config.pressed_shape_radius),
         config.interaction_source.clone(),
+        config.shape.clone(),
+        config.pressed_shape.clone(),
     )
 }
 
@@ -591,6 +624,8 @@ pub fn TextButton(
             .and_then(|shapes| shapes.pressed_shape_radius)
             .or(config.pressed_shape_radius),
         config.interaction_source.clone(),
+        config.shape.clone(),
+        config.pressed_shape.clone(),
     )
 }
 
@@ -637,6 +672,8 @@ pub fn ElevatedButton(
             .and_then(|shapes| shapes.pressed_shape_radius)
             .or(config.pressed_shape_radius),
         config.interaction_source.clone(),
+        config.shape.clone(),
+        config.pressed_shape.clone(),
     )
 }
 
@@ -1045,4 +1082,59 @@ pub fn ElevatedToggleButton(
         config.interaction_source.clone(),
         false,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use repose_core::runtime::ComposeGuard;
+    use repose_core::scope::Scope;
+    use repose_ui::layout::LayoutEngine;
+    use repose_ui::{Interactions, Text};
+
+    use super::*;
+
+    fn paints_shape_rect(shape: Option<Shape>) -> bool {
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        let painted = scope.run(|| {
+            let view = Button(
+                Modifier::new().width(Dp(200.0)),
+                || {},
+                ButtonConfig {
+                    shape,
+                    ..Default::default()
+                },
+                || Text("Go"),
+            );
+            let mut engine = LayoutEngine::new();
+            let (scene, _, _) = engine.layout_frame(
+                &view,
+                (300, 100),
+                &HashMap::new(),
+                &Interactions::default(),
+                None,
+            );
+            scene
+                .nodes
+                .iter()
+                .any(|node| matches!(node, SceneNode::ShapeRect { .. }))
+        });
+        drop(guard);
+        scope.dispose();
+        painted
+    }
+
+    #[test]
+    fn a_button_can_take_an_arbitrary_shape() {
+        assert!(
+            paints_shape_rect(Some(Shape::Circle)),
+            "the circle container is painted"
+        );
+        assert!(
+            !paints_shape_rect(None),
+            "the default paints rounded rects, not a shape"
+        );
+    }
 }
