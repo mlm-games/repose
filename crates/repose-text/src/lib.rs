@@ -4100,8 +4100,19 @@ fn ellipsis_width_with_style(
 mod tests {
     use super::*;
 
+    /// Serializes tests that change the global font provider with tests that
+    /// shape through it, or a concurrent registration flakes them.
+    static FONT_CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn font_config_guard() -> std::sync::MutexGuard<'static, ()> {
+        FONT_CONFIG_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
     #[test]
     fn emoji_glyph_rasterizes_as_color() {
+        let _font_config = font_config_guard();
         let glyphs = shape_line_with_options("\u{1FAE0}", 20.0, 1.0, ShapeOptions::default())
             .expect("shape");
         assert_eq!(glyphs.len(), 1);
@@ -4114,6 +4125,7 @@ mod tests {
 
     #[test]
     fn font_alias_override_replaces_the_existing_faces() {
+        let _font_config = font_config_guard();
         let system = include_bytes!("assets/OpenSans-Regular.ttf");
         let replacement = include_bytes!("assets/MaterialSymbolsOutlined.ttf");
         let alias = "Open Sans Replacement Test";
@@ -4235,6 +4247,7 @@ mod tests {
 
     #[test]
     fn font_alias_override_does_not_duplicate_faces() {
+        let _font_config = font_config_guard();
         let bytes = include_bytes!("assets/OpenSans-Regular.ttf");
         let alias = "Open Sans Override Test";
         assert!(register_font_as(bytes, alias));
