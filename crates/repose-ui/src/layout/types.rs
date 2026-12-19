@@ -281,6 +281,8 @@ pub(crate) enum NodeContext {
         line_height: Sp,
         font_variation_settings: Option<Arc<str>>,
         annotations: Option<Arc<[TextSpan]>>,
+        /// Delivered once per computed text layout.
+        on_text_layout: Option<Rc<dyn Fn(&crate::text::TextLayoutResult)>>,
     },
     Container,
     ScrollContainer,
@@ -325,6 +327,7 @@ pub(crate) fn context_layout_eq(a: &NodeContext, b: &NodeContext) -> bool {
                 line_height: lh1,
                 font_variation_settings: fvs1,
                 annotations: an1,
+                on_text_layout: _,
             },
             NodeContext::Text {
                 text: t2,
@@ -339,6 +342,7 @@ pub(crate) fn context_layout_eq(a: &NodeContext, b: &NodeContext) -> bool {
                 line_height: lh2,
                 font_variation_settings: fvs2,
                 annotations: an2,
+                on_text_layout: _,
             },
         ) => {
             t1 == t2

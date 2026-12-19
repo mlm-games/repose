@@ -1252,6 +1252,7 @@ impl LayoutEngine {
                 line_height,
                 font_variation_settings,
                 annotations,
+                on_text_layout,
             }) => {
                 let has_annotations = annotations.as_ref().is_some_and(|a| !a.is_empty());
                 let size_px_val = font_px(*font_sp);
@@ -1813,6 +1814,41 @@ impl LayoutEngine {
                             }
                             None => break,
                         }
+                    }
+                    if let Some(cb) = &on_text_layout {
+                        let (ascent, descent) = repose_text::primary_font_vertical_metrics(
+                            *font_family,
+                            font_weight.0,
+                            size_px_val,
+                        );
+                        let mut top = 0.0f32;
+                        let mut infos = Vec::with_capacity(lines.len());
+                        for (i, range) in line_ranges.iter().enumerate() {
+                            let h = line_heights.get(i).copied().unwrap_or(cache_line_h);
+                            let w = line_widths.get(i).copied().unwrap_or(0.0);
+                            let half_leading = ((h - (ascent + descent)) * 0.5).max(0.0);
+                            infos.push(repose_core::TextLineInfo {
+                                start: range.0,
+                                end: range.1,
+                                top,
+                                baseline: top + half_leading + ascent,
+                                bottom: top + h,
+                                left: 0.0,
+                                right: w,
+                                width: w,
+                            });
+                            top += h;
+                        }
+                        cb(&repose_core::TextLayoutResult {
+                            line_count: infos.len(),
+                            width_px: max_line_w,
+                            height_px: total_h,
+                            first_baseline: infos.first().map(|l| l.baseline).unwrap_or(0.0),
+                            last_baseline: infos.last().map(|l| l.baseline).unwrap_or(0.0),
+                            did_overflow_width: false,
+                            did_overflow_height: false,
+                            lines: infos,
+                        });
                     }
                     text_cache.insert(
                         (*node_id, wrap_w_px.to_bits()),
