@@ -79,6 +79,12 @@ impl UnicodePropertyLookup {
     }
 
     pub fn try_lookup(&self, value: u32) -> Option<&FallbackFontComponent> {
+        self.try_lookup_index(value)
+            .and_then(|index| self.values.get(index))
+    }
+
+    /// The component index `try_lookup` would use, when it is in range.
+    pub fn try_lookup_index(&self, value: u32) -> Option<usize> {
         if value > MAX_CODE_POINT {
             return None;
         }
@@ -86,7 +92,7 @@ impl UnicodePropertyLookup {
         let mut end: usize = self.boundaries.len();
         loop {
             if start == end {
-                return self.values.get(start);
+                return (start < self.values.len()).then_some(start);
             }
             let mid = start + (end - start) / 2;
             if value >= self.boundaries[mid] {
@@ -222,25 +228,6 @@ impl NotoFontDownloader {
         let mut cover_counts: HashMap<usize, usize> = HashMap::new();
         let mut font_index_to_obj: HashMap<usize, IndexedNotoFont> = HashMap::new();
 
-        fn lookup_idx(boundaries: &[u32], value: u32) -> Option<usize> {
-            if value > MAX_CODE_POINT {
-                return None;
-            }
-            let mut start = 0usize;
-            let mut end = boundaries.len();
-            loop {
-                if start == end {
-                    return Some(start);
-                }
-                let mid = start + (end - start) / 2;
-                if value >= boundaries[mid] {
-                    start = mid + 1;
-                } else {
-                    end = mid;
-                }
-            }
-        }
-
         let mut required_component_indices: Vec<usize> = Vec::new();
         let mut codepoints: Vec<u32> = codepoints.iter().copied().collect();
         codepoints.sort_unstable();
@@ -249,12 +236,10 @@ impl NotoFontDownloader {
             if self.code_points_with_no_known_font.contains(&cp) || cp > MAX_CODE_POINT {
                 continue;
             }
-            let Some(idx) = lookup_idx(&self.lookup.boundaries, cp) else {
+            let Some(idx) = self.lookup.try_lookup_index(cp) else {
                 continue;
             };
-            let Some(comp) = self.lookup.values.get(idx) else {
-                continue;
-            };
+            let comp = &self.lookup.values[idx];
             if comp.fonts.is_empty() {
                 self.code_points_with_no_known_font.insert(cp);
             } else {
