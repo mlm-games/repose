@@ -184,6 +184,15 @@ pub(crate) fn remove_keyed_disposer_for_owner(key: &str, disposer: &Dispose, own
             return true;
         };
         if !entry.disposer.ptr_eq(disposer) {
+            // A newer registration replaced the stored disposer: still drop
+            // this owner, and run the surviving disposer once nobody is left.
+            owner_removed = entry.owners.remove(owner);
+            if entry.owners.is_empty()
+                && let Some(entry) = registry.remove(key)
+            {
+                to_run = Some(entry.disposer);
+                registry_removed = true;
+            }
             return true;
         }
         owner_removed = entry.owners.remove(owner);
