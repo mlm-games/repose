@@ -53,8 +53,18 @@ pub(crate) fn selection_rects(
     }
     let mut rects = Vec::with_capacity(last - first + 1);
     for (i, line) in lines.iter().enumerate().take(last + 1).skip(first) {
-        let sel_start = if i == first { range.start } else { line.start };
-        let sel_end = if i == last { range.end } else { line.end };
+        // Clamp to the line: a selection ending on a newline or at the start
+        // of the next line still fills this one (Compose clamps per paragraph).
+        let sel_start = if i == first {
+            range.start.max(line.start)
+        } else {
+            line.start
+        };
+        let sel_end = if i == last {
+            range.end.min(line.end)
+        } else {
+            line.end
+        };
         let x0 = x_for(line, sel_start).max(line.left);
         let x1 = x_for(line, sel_end).min(line.right);
         let w = x1 - x0;
@@ -98,7 +108,11 @@ mod tests {
         vec![line(0, 3, 30, 0), line(4, 6, 20, 20), line(7, 8, 10, 40)]
     }
 
+    /// Mirrors the real mapper: offsets outside the line have no position.
     fn x_for(line: &SelectionLine, byte: usize) -> f32 {
+        if byte < line.start || byte > line.end {
+            return 0.0;
+        }
         (byte - line.start) as f32 * 10.0
     }
 
