@@ -225,7 +225,7 @@ fn keyboard_dispatch_reaches_focused_handler() {
                 }),
         )
     });
-    ui.on_node_with_tag("keys").perform_click();
+    ui.press_key(Key::Tab);
     ui.press_key(Key::Character('a'));
     ui.type_text("bc");
     ui.press_key(Key::Enter);

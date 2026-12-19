@@ -920,6 +920,12 @@ mod tests {
             !read.source().collect_is_focused(),
             "hover must not focus the switch"
         );
+        ui.on_node_with_role(repose_core::semantics::Role::Switch)
+            .perform_click();
+        assert!(
+            !read.source().collect_is_focused(),
+            "a pointer click must not focus the switch"
+        );
         ui.move_mouse(Vec2 { x: 180.0, y: 90.0 });
         assert!(
             !read.source().collect_is_hovered(),

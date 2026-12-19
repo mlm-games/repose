@@ -4391,7 +4391,7 @@ mod focus_click_tests {
     }
 
     #[test]
-    fn clickable_receives_focus_on_tap() {
+    fn pointer_tap_does_not_move_focus_to_the_clickable() {
         let mut rt = ReposeRuntime::new();
         rt.frame_cache = Some(Rc::new(frame_with_field_and_button()));
         rt.sched.focused = Some(1);
@@ -4400,8 +4400,8 @@ mod focus_click_tests {
         rt.handle_touch_release(Some(11), Vec2 { x: 50.0, y: 80.0 }, PointerButton::Primary);
         assert_eq!(
             rt.sched.focused,
-            Some(2),
-            "a completed tap moves focus to the clickable"
+            Some(1),
+            "pointer input is touch mode, where Compose's clickables cannot take focus"
         );
     }
 }

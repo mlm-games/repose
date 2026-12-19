@@ -84,7 +84,11 @@ impl TapState {
                 id: hit.id,
                 origin: pos,
                 double,
-                focus_on_click: hit.focusable && !is_tf_hit(frame, hit.id),
+                // Compose's `focusableInNonTouchMode`: pointer input leaves the
+                // manager in Touch mode, where clickables cannot take focus.
+                focus_on_click: hit.focusable
+                    && !is_tf_hit(frame, hit.id)
+                    && repose_core::input::input_mode() != repose_core::input::InputMode::Touch,
                 long_at: hit
                     .on_long_click
                     .as_ref()
