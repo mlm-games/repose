@@ -1394,6 +1394,9 @@ pub struct HitRegion {
     /// Controlled text snapshot for this field (last compose).
     pub tf_value: String,
 
+    /// Controlled selection for this field, in byte offsets.
+    pub tf_selection: Option<std::ops::Range<usize>>,
+
     /// Font size for this text field in [`Sp`](crate::units::Sp)
     /// (for hit-test / caret mapping). `Sp::ZERO` means use `TF_FONT_SP` default.
     pub tf_font_size: crate::units::Sp,
