@@ -576,6 +576,8 @@ impl FocusManager {
                     } else {
                         sub_chain[(idx + 1) % sub_chain.len()]
                     }
+                } else if reverse {
+                    sub_chain[sub_chain.len() - 1]
                 } else {
                     sub_chain[0]
                 }
@@ -2069,6 +2071,25 @@ mod focus_trap_tests {
         assert_eq!(fm.move_tab(false), Some(3));
         assert_eq!(fm.move_tab(false), Some(2));
         assert_eq!(fm.move_tab(true), Some(3));
+    }
+
+    #[test]
+    fn reverse_tab_from_a_missing_target_starts_at_the_group_end() {
+        let chain = vec![1, 2, 3];
+        let regions = vec![
+            region(1, 0.0, None),
+            region(2, 20.0, Some(9)),
+            region(3, 40.0, Some(9)),
+            // Focused, grouped, but no longer in the chain.
+            region(4, 10.0, Some(9)),
+        ];
+        let mut fm = FocusManager::new(chain, Some(4));
+        fm.hit_regions = regions;
+        assert_eq!(
+            fm.move_tab(true),
+            Some(3),
+            "shift-tab enters the group at its end"
+        );
     }
 
     #[test]
