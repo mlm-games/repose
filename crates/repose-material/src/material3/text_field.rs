@@ -535,6 +535,8 @@ pub struct OutlinedTextFieldConfig {
     pub placeholder_view: Option<View>,
     /// Resting position of the label (Compose `labelPosition`).
     pub label_position: LabelPosition,
+    /// Overrides the input text style (family, weight, line height...).
+    pub text_style: Option<repose_core::TextStyle>,
     /// Colors for all text field UI elements.
     pub colors: Option<TextFieldColors>,
     /// Optional external focus tracker. When `None`, an internal focus tracker
@@ -581,6 +583,7 @@ impl Default for OutlinedTextFieldConfig {
             suffix_view: None,
             placeholder_view: None,
             label_position: LabelPosition::Attached,
+            text_style: None,
             colors: None,
             focus_tracker: None,
             center_placeholder_when_empty: false,
@@ -698,7 +701,7 @@ pub fn OutlinedTextField(
                 is_focused,
                 value.is_empty(),
             )),
-            ..Default::default()
+            ..config.text_style.unwrap_or_default()
         }),
         ..Default::default()
     };
@@ -1384,6 +1387,8 @@ pub struct TextFieldConfig {
     pub placeholder_view: Option<View>,
     /// Resting position of the label (Compose `labelPosition`).
     pub label_position: LabelPosition,
+    /// Overrides the input text style (family, weight, line height...).
+    pub text_style: Option<repose_core::TextStyle>,
     pub colors: Option<TextFieldColors>,
     pub center_placeholder_when_empty: bool,
 }
@@ -1420,6 +1425,7 @@ impl Default for TextFieldConfig {
             suffix_view: None,
             placeholder_view: None,
             label_position: LabelPosition::Attached,
+            text_style: None,
             colors: None,
             center_placeholder_when_empty: false,
         }
@@ -1699,7 +1705,7 @@ pub fn TextField(
                 is_focused,
                 value.is_empty(),
             )),
-            ..Default::default()
+            ..config.text_style.unwrap_or_default()
         }),
         ..Default::default()
     };
