@@ -154,7 +154,12 @@ impl Default for NavigationSuiteScaffoldConfig {
 }
 
 fn suite_selected_index(items: &[NavigationSuiteItem]) -> usize {
-    items.iter().position(|item| item.selected).unwrap_or(0)
+    // No destination selected must not highlight the first one; both the bar
+    // and the rail compare against this index directly.
+    items
+        .iter()
+        .position(|item| item.selected)
+        .unwrap_or(usize::MAX)
 }
 
 fn suite_bar(
