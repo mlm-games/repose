@@ -752,6 +752,48 @@ impl TextFieldValue {
     }
 }
 
+/// [`OutlinedTextField`] driven by a [`TextFieldValue`]: the value's text is
+/// the field content and its selection is applied as the controlled selection.
+/// The change callback reports text; compose the next value from it and a
+/// selection of your choosing.
+pub fn OutlinedTextFieldValue(
+    modifier: Modifier,
+    value: TextFieldValue,
+    on_value_change: impl Fn(String) + 'static,
+    config: OutlinedTextFieldConfig,
+) -> View {
+    let selection = value.selection.clone();
+    OutlinedTextField(
+        modifier,
+        value.text,
+        on_value_change,
+        OutlinedTextFieldConfig {
+            selection: Some(selection),
+            ..config
+        },
+    )
+}
+
+/// [`TextField`] driven by a [`TextFieldValue`] (the filled variant of
+/// [`OutlinedTextFieldValue`]).
+pub fn FilledTextFieldValue(
+    modifier: Modifier,
+    value: TextFieldValue,
+    on_value_change: impl Fn(String) + 'static,
+    config: TextFieldConfig,
+) -> View {
+    let selection = value.selection.clone();
+    TextField(
+        modifier,
+        value.text,
+        on_value_change,
+        TextFieldConfig {
+            selection: Some(selection),
+            ..config
+        },
+    )
+}
+
 /// [`OutlinedTextFieldState`] with a [`TextFieldValue`]: the caller-owned
 /// state receives the text, selection and composition before layout.
 pub fn OutlinedTextFieldValueState(
