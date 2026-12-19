@@ -72,6 +72,38 @@ impl ThemedColor {
     }
 }
 
+/// Custom popup placement for a tooltip (Compose `PopupPositionProvider`).
+pub trait TooltipPositionProvider {
+    /// Return the popup's top-left corner given the anchor rect, the popup
+    /// size, the anchor spacing and the window size, all in Dp.
+    fn position(&self, anchor: Rect, tooltip: Vec2, spacing: f32, window: Vec2) -> (f32, f32);
+}
+
+impl<F> TooltipPositionProvider for F
+where
+    F: Fn(Rect, Vec2, f32, Vec2) -> (f32, f32),
+{
+    fn position(&self, anchor: Rect, tooltip: Vec2, spacing: f32, window: Vec2) -> (f32, f32) {
+        self(anchor, tooltip, spacing, window)
+    }
+}
+
+/// Shared position provider with the comparison semantics of a handle.
+#[derive(Clone)]
+pub struct PositionProviderRef(pub Rc<dyn TooltipPositionProvider>);
+
+impl std::fmt::Debug for PositionProviderRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PositionProviderRef(..)")
+    }
+}
+
+impl PartialEq for PositionProviderRef {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// Configuration for tooltip.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TooltipConfig {
@@ -93,6 +125,9 @@ pub struct TooltipConfig {
     pub shadow_elevation: Dp,
     pub enable_user_input: bool,
     pub focusable: bool,
+    /// Custom placement, overriding `position` (Compose
+    /// `PopupPositionProvider`).
+    pub position_provider: Option<PositionProviderRef>,
 }
 
 impl Default for TooltipConfig {
@@ -114,6 +149,7 @@ impl Default for TooltipConfig {
             shadow_elevation: Dp::ZERO,
             enable_user_input: true,
             focusable: false,
+            position_provider: None,
         }
     }
 }
@@ -847,15 +883,26 @@ fn tooltip_box_impl(
                     } else {
                         TooltipDefaults::MIN_HEIGHT.0
                     };
-                    let (x, y) = tooltip_position(
-                        config.position,
-                        anchor,
-                        popup_w,
-                        popup_h,
-                        config.spacing.0,
-                        win_w,
-                        win_h,
-                    );
+                    let (x, y) = match &config.position_provider {
+                        Some(provider) => provider.0.position(
+                            anchor,
+                            Vec2 {
+                                x: popup_w,
+                                y: popup_h,
+                            },
+                            config.spacing.0,
+                            Vec2 { x: win_w, y: win_h },
+                        ),
+                        None => tooltip_position(
+                            config.position,
+                            anchor,
+                            popup_w,
+                            popup_h,
+                            config.spacing.0,
+                            win_w,
+                            win_h,
+                        ),
+                    };
                     let scale = 0.8 + 0.2 * frame_alpha.min(1.0);
                     let popup_scale = dp_to_px(Dp(1.0)).0;
                     let reusable = popup_cache.borrow().as_ref().is_some_and(|cached| {
