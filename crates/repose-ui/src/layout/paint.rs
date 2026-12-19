@@ -2917,6 +2917,7 @@ impl LayoutEngine {
                         tf_sensitive: ti.sensitive,
                         tf_value: ti.value.clone(),
                         tf_font_size: font_size_sp,
+                        tf_selection: ti.selection.clone(),
                         on_action: combined,
                         cursor: Some(crate::CursorIcon::Text),
                         keyboard_type: ti.keyboard_type,
