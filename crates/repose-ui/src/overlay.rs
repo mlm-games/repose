@@ -479,6 +479,9 @@ impl SnackbarController {
             self.activate_next(request);
         } else {
             state.queue.push_back(request);
+            // The queued item is shown on the next tick; wake an idle loop so
+            // that tick happens.
+            repose_core::request_frame();
         }
     }
 
