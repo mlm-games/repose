@@ -239,9 +239,11 @@ fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxCon
             config.disabled_indeterminate_border_color,
         ),
     };
+    // The styling flag is what makes the checkmark enabled-aware; the legacy
+    // path keys only off the toggle state (Checkbox.kt:438-445).
     let check_target = if !filled {
         Color::TRANSPARENT
-    } else if config.enabled {
+    } else if config.enabled || !config.styling_fix {
         config.checkmark_color
     } else {
         config.disabled_checkmark_color
