@@ -36,6 +36,9 @@ pub struct NavigationRailConfig {
     pub content_padding: Option<PaddingValues>,
     /// Corner radius of the rail container (Compose `shape`).
     pub shape_radius: Option<Dp>,
+    /// Vertical arrangement of the expanded rail's items
+    /// (Compose `arrangement`).
+    pub vertical_arrangement: JustifyContent,
 }
 
 impl Default for NavigationRailConfig {
@@ -58,6 +61,7 @@ impl Default for NavigationRailConfig {
             expanded_content: None,
             content_padding: None,
             shape_radius: None,
+            vertical_arrangement: JustifyContent::FLEX_START,
         }
     }
 }
@@ -489,8 +493,10 @@ fn wide_expanded_rail(
         )
         .child((
             Column(Modifier::new()).with_children(top_children),
-            Box(Modifier::new().flex_grow(1.0))
-                .child(Column(Modifier::new().fill_max_width()).with_children(item_views)),
+            Box(Modifier::new()
+                .flex_grow(1.0)
+                .justify_content(config.vertical_arrangement))
+            .child(Column(Modifier::new().fill_max_width()).with_children(item_views)),
         ))
     })
 }
