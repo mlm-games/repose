@@ -1028,6 +1028,9 @@ pub struct TimePickerDialogConfig {
     /// Whether the dialog draws its title row. Compose's vibrant layout has
     /// none.
     pub show_title: bool,
+    /// Inset around the picker, overriding the standard padding
+    /// (Compose's vibrant layout uses 12dp).
+    pub content_padding: Option<PaddingValues>,
 }
 
 impl Default for TimePickerDialogConfig {
@@ -1046,6 +1049,7 @@ impl Default for TimePickerDialogConfig {
             title: None,
             show_mode_toggle: true,
             show_title: true,
+            content_padding: None,
         }
     }
 }
@@ -1059,6 +1063,12 @@ impl TimePickerDialogConfig {
             container_color: theme().surface_container,
             colors: super::TimePickerColors::vibrant_colors(),
             show_title: false,
+            content_padding: Some(PaddingValues {
+                left: Dp(12.0),
+                right: Dp(12.0),
+                top: Dp(12.0),
+                bottom: Dp(12.0),
+            }),
             ..Default::default()
         }
     }
@@ -1125,15 +1135,17 @@ pub fn TimePickerDialog(
             } else {
                 Box(Modifier::new())
             },
-            Box(Modifier::new().padding_values(PaddingValues {
-                left: Dp(24.0),
-                right: Dp(24.0),
-                top: Dp::ZERO,
-                bottom: match layout_type {
-                    super::TimePickerLayoutType::Horizontal => Dp(8.0),
-                    super::TimePickerLayoutType::Vertical => Dp(24.0),
-                },
-            }))
+            Box(
+                Modifier::new().padding_values(config.content_padding.unwrap_or(PaddingValues {
+                    left: Dp(24.0),
+                    right: Dp(24.0),
+                    top: Dp::ZERO,
+                    bottom: match layout_type {
+                        super::TimePickerLayoutType::Horizontal => Dp(8.0),
+                        super::TimePickerLayoutType::Vertical => Dp(24.0),
+                    },
+                })),
+            )
             .child(TimePicker(
                 picker_state.clone(),
                 confirm,
@@ -1167,6 +1179,12 @@ mod tests {
         assert_eq!(config.container_color, th.surface_container);
         assert_eq!(config.shape_radius, Some(th.shapes.extra_large));
         assert!(!config.show_title, "the vibrant layout has no title row");
+        let inset = config.content_padding.expect("vibrant inset");
+        assert_eq!(
+            (inset.left, inset.right, inset.top, inset.bottom),
+            (Dp(12.0), Dp(12.0), Dp(12.0), Dp(12.0)),
+            "the vibrant layout insets the picker by 12dp"
+        );
         assert_eq!(config.colors.clock_dial_color, th.surface_container_lowest);
         assert_eq!(
             config.colors.period_selector_selected_container_color,
