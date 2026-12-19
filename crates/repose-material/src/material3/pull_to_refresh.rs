@@ -190,11 +190,9 @@ pub fn PullToRefresh(
     } else {
         0.3
     };
-    let alpha = if refreshing || progress >= 1.0 {
-        1.0
-    } else {
-        animate_f32_from(state.key("alpha"), 0.3, alpha_target, theme().motion.color)
-    };
+    // Animate both directions: snapping to 1.0 at the threshold left the
+    // fade-in missing and the next transition starting from a stale value.
+    let alpha = animate_f32_from(state.key("alpha"), 0.3, alpha_target, theme().motion.color);
     let indicator_y_px = progress * Dp(80.0).to_px().0 - Dp(40.0).to_px().0;
 
     let glyph: View = if refreshing {
