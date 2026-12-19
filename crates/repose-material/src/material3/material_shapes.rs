@@ -302,6 +302,8 @@ impl Corner {
 pub struct RoundedPolygon {
     vertices: Vec<(f32, f32)>,
     roundings: Vec<CornerRounding>,
+    /// Affine `[a, b, c, d, e, f]` applied to the generated outline.
+    transform: Option<[f64; 6]>,
 }
 
 impl RoundedPolygon {
@@ -310,6 +312,7 @@ impl RoundedPolygon {
         Self {
             vertices,
             roundings,
+            transform: None,
         }
     }
 
@@ -318,6 +321,7 @@ impl RoundedPolygon {
         Self {
             vertices,
             roundings,
+            transform: None,
         }
     }
 
@@ -425,8 +429,20 @@ impl RoundedPolygon {
             result.extend(corner_cubics[i]);
             let next_start = corner_cubics[(i + 1) % n][0].p0;
             let end = corner_cubics[i][2].p1;
-            if i + 1 < n {
-                result.push(Cubic::straight_line(end, next_start));
+            result.push(Cubic::straight_line(end, next_start));
+        }
+        if let Some(matrix) = self.transform {
+            let map = |p: (f32, f32)| {
+                (
+                    (matrix[0] * p.0 as f64 + matrix[1] * p.1 as f64 + matrix[4]) as f32,
+                    (matrix[2] * p.0 as f64 + matrix[3] * p.1 as f64 + matrix[5]) as f32,
+                )
+            };
+            for c in &mut result {
+                c.p0 = map(c.p0);
+                c.c0 = map(c.c0);
+                c.c1 = map(c.c1);
+                c.p1 = map(c.p1);
             }
         }
         result
@@ -450,12 +466,14 @@ impl RoundedPolygon {
         (min_x, min_y, max_x, max_y)
     }
 
-    pub fn transformed(self, f: impl Fn(f32, f32) -> (f32, f32)) -> Self {
-        let vertices = self.vertices.into_iter().map(|p| f(p.0, p.1)).collect();
-        Self {
-            vertices,
-            roundings: self.roundings,
-        }
+    /// Compose an affine transform (applied after any earlier one) onto the
+    /// generated outline, so arcs stay exact under non-uniform scales.
+    pub fn transformed(mut self, matrix: [f64; 6]) -> Self {
+        self.transform = Some(match self.transform {
+            Some(inner) => compose_transforms(matrix, inner),
+            None => matrix,
+        });
+        self
     }
 
     /// Move and uniformly scale the shape into the unit square, centered when
@@ -468,23 +486,14 @@ impl RoundedPolygon {
         let offset_x = (side - width) / 2.0 - min_x;
         let offset_y = (side - height) / 2.0 - min_y;
         let scale = 1.0 / side;
-        // Rounding radii are absolute distances, so they scale with the shape.
-        let roundings = self
-            .roundings
-            .into_iter()
-            .map(|r| CornerRounding {
-                radius: r.radius * scale,
-                smoothing: r.smoothing,
-            })
-            .collect();
-        Self {
-            vertices: self
-                .vertices
-                .into_iter()
-                .map(|(x, y)| ((x + offset_x) * scale, (y + offset_y) * scale))
-                .collect(),
-            roundings,
-        }
+        self.transformed([
+            scale as f64,
+            0.0,
+            0.0,
+            scale as f64,
+            (offset_x * scale) as f64,
+            (offset_y * scale) as f64,
+        ])
     }
 
     /// The outline as a Repose path in Dp-local coordinates.
@@ -539,10 +548,28 @@ const fn point_rs(x: f32, y: f32, radius: f32, smoothing: f32) -> PointNRound {
     }
 }
 
-fn rotate_degrees(p: (f32, f32), degrees: f32) -> (f32, f32) {
-    let a = degrees / 180.0 * PI;
+/// Affine matrix rotating around the origin (y down).
+fn matrix_rotate(degrees: f64) -> [f64; 6] {
+    let a = degrees / 180.0 * std::f64::consts::PI;
     let (sin, cos) = a.sin_cos();
-    (p.0 * cos - p.1 * sin, p.0 * sin + p.1 * cos)
+    [cos, -sin, sin, cos, 0.0, 0.0]
+}
+
+/// Affine matrix scaling each axis.
+fn matrix_scale(sx: f64, sy: f64) -> [f64; 6] {
+    [sx, 0.0, 0.0, sy, 0.0, 0.0]
+}
+
+/// `outer(inner(p))`.
+fn compose_transforms(outer: [f64; 6], inner: [f64; 6]) -> [f64; 6] {
+    [
+        outer[0] * inner[0] + outer[1] * inner[2],
+        outer[0] * inner[1] + outer[1] * inner[3],
+        outer[2] * inner[0] + outer[3] * inner[2],
+        outer[2] * inner[1] + outer[3] * inner[3],
+        outer[0] * inner[4] + outer[1] * inner[5] + outer[4],
+        outer[2] * inner[4] + outer[3] * inner[5] + outer[5],
+    ]
 }
 
 fn custom_polygon(
@@ -673,7 +700,7 @@ impl MaterialShapes {
                 .collect(),
             vec![Self::C100, Self::C100, Self::C20, Self::C20],
         )
-        .transformed(|x, y| rotate_degrees((x, y), -135.0))
+        .transformed(matrix_rotate(-135.0))
         .normalized()
     }
 
@@ -717,8 +744,8 @@ impl MaterialShapes {
 
     pub fn Oval() -> RoundedPolygon {
         RoundedPolygon::circle(8)
-            .transformed(|x, y| (x, y * 0.64))
-            .transformed(|x, y| rotate_degrees((x, y), -45.0))
+            .transformed(matrix_scale(1.0, 0.64))
+            .transformed(matrix_rotate(-45.0))
             .normalized()
     }
 
@@ -738,7 +765,7 @@ impl MaterialShapes {
 
     pub fn Triangle() -> RoundedPolygon {
         RoundedPolygon::polygon(3, Self::C20)
-            .transformed(|x, y| rotate_degrees((x, y), -90.0))
+            .transformed(matrix_rotate(-90.0))
             .normalized()
     }
 
@@ -834,19 +861,19 @@ impl MaterialShapes {
 
     pub fn Cookie7Sided() -> RoundedPolygon {
         RoundedPolygon::star(7, 1.0, 0.75, Self::C50, None)
-            .transformed(|x, y| rotate_degrees((x, y), -90.0))
+            .transformed(matrix_rotate(-90.0))
             .normalized()
     }
 
     pub fn Cookie9Sided() -> RoundedPolygon {
         RoundedPolygon::star(9, 1.0, 0.8, Self::C50, None)
-            .transformed(|x, y| rotate_degrees((x, y), -90.0))
+            .transformed(matrix_rotate(-90.0))
             .normalized()
     }
 
     pub fn Cookie12Sided() -> RoundedPolygon {
         RoundedPolygon::star(12, 1.0, 0.8, Self::C50, None)
-            .transformed(|x, y| rotate_degrees((x, y), -90.0))
+            .transformed(matrix_rotate(-90.0))
             .normalized()
     }
 
@@ -963,7 +990,7 @@ impl MaterialShapes {
             (0.5, 0.5),
             true,
         )
-        .transformed(|x, y| (x, y * 0.742))
+        .transformed(matrix_scale(1.0, 0.742))
         .normalized()
     }
 
