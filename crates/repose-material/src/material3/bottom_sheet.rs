@@ -1612,6 +1612,30 @@ pub fn DragHandle(modifier: Modifier, color: Option<Color>) -> View {
         )))))
 }
 
+/// Drag handle for a vertically docked sheet: the same pill, rotated
+/// (Compose `VerticalDragHandle`).
+pub fn VerticalDragHandle(modifier: Modifier, color: Option<Color>) -> View {
+    let th = theme();
+    Box(Modifier::new()
+        .fill_max_height()
+        .align_items(repose_core::AlignItems::CENTER)
+        .padding_values(PaddingValues {
+            left: Dp(22.0),
+            right: Dp(22.0),
+            top: Dp::ZERO,
+            bottom: Dp::ZERO,
+        })
+        .then(modifier))
+    .child(Box(Modifier::new()
+        .width(Dp(4.0))
+        .height(Dp(32.0))
+        .background(color.unwrap_or(th.on_surface_variant))
+        .clip_rounded(Dp(2.0))
+        .semantics(Semantics::new(Role::Image).with_label(l10n::get(
+            MaterialString::BottomSheetDragHandleDescription,
+        )))))
+}
+
 pub fn Scrim(on_click: impl Fn() + 'static, color: Color, modifier: Modifier) -> View {
     let source: Rc<MutableInteractionSource> = remember(MutableInteractionSource::new);
     let m = apply_m3_clickable_without_indication(
