@@ -2809,6 +2809,9 @@ struct GlyphInfo {
     /// buffer already holds their UVs, and a repack would move them.
     last_touch: u64,
     last_used_frame: u64,
+    /// Bytes this entry accounts for in the mask atlas. Zero for LCD glyphs,
+    /// whose pixels live in their own texture.
+    mask_area: u64,
 }
 
 #[derive(Clone, Hash, PartialEq, Eq)]
@@ -3099,7 +3102,10 @@ fn evict_atlas_lru<K: Clone + Eq + std::hash::Hash>(
 ) -> bool {
     let mut victims: Vec<(u64, K)> = map
         .iter()
-        .filter(|(_, info)| info.last_used_frame != frame_index)
+        // Keep this frame's and the previous frame's glyphs: compaction runs
+        // after the frame counter advances, so last frame's batch would
+        // otherwise be evictable while still in flight.
+        .filter(|(_, info)| info.last_used_frame.saturating_add(1) < frame_index)
         .map(|(key, info)| (info.last_touch, key.clone()))
         .collect();
     if victims.is_empty() {
@@ -3123,7 +3129,7 @@ fn evict_atlas_lru<K: Clone + Eq + std::hash::Hash>(
 /// Pixels a packed cell occupies. `w`/`h` are exact small integers by the time
 /// they reach `GlyphInfo`, so the round trip through `f32` is lossless.
 fn glyph_cell_area(info: &GlyphInfo) -> u64 {
-    (info.w as u64).saturating_mul(info.h as u64)
+    info.mask_area
 }
 
 /// Remember that a glyph had no room, so it is skipped instead of re-rasterized
@@ -7465,6 +7471,14 @@ impl WgpuSceneRenderer {
             defer_atlas_glyph(&mut self.atlas_mask_deferred, keyp);
             return None;
         };
+        if keyp.lcd {
+            // The shelf still reserves the space, but the pixels go to the LCD
+            // atlas, so the mask budget must not be charged for them.
+            self.atlas_mask.used_area = self
+                .atlas_mask
+                .used_area
+                .saturating_sub(u64::from(w) * u64::from(h));
+        }
 
         let kind = if keyp.lcd {
             let _ = self.atlas_lcd.get_or_insert_with(|| {
@@ -7507,6 +7521,11 @@ impl WgpuSceneRenderer {
             top: gb.placement.top,
             last_touch: touch,
             last_used_frame: self.frame_index,
+            mask_area: if keyp.lcd {
+                0
+            } else {
+                u64::from(w) * u64::from(h)
+            },
         };
         self.atlas_mask.map.insert(keyp, info);
         Some(info)
@@ -7572,6 +7591,7 @@ impl WgpuSceneRenderer {
             top: gb.placement.top,
             last_touch: touch,
             last_used_frame: self.frame_index,
+            mask_area: 0,
         };
         self.atlas_color.map.insert(keyp, info);
         Some(info)
@@ -14896,6 +14916,7 @@ mod tests {
                     top: 0,
                     last_touch,
                     last_used_frame,
+                    mask_area: 100,
                 },
             );
         }
@@ -14931,6 +14952,7 @@ mod tests {
                 top: 0,
                 last_touch: 1,
                 last_used_frame: 1,
+                mask_area: 100,
             },
         );
         let mut used_area = 100;
