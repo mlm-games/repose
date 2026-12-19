@@ -3350,7 +3350,9 @@ fn wrap_one_hard_line_ranges(
         push_trimmed_range_atomic(text, 0, text.len(), atomic_ranges, &mut out);
         let hold = if out.len() == 1 {
             Some(WidthRange {
-                min: visual_width(measurement, out[0].0, out[0].1),
+                // The untrimmed line is what has to fit, not the visible
+                // range with its trailing whitespace removed.
+                min: visual_width(measurement, 0, text.len()),
                 max: f32::INFINITY,
             })
         } else {
@@ -3910,7 +3912,7 @@ pub fn ellipsize_line_with_family(
         if containing_atomic_range(&measurement.atomic_ranges, candidate).is_some() {
             continue;
         }
-        if visual_width(&measurement, 0, candidate) + ellipsis_width <= max_width + 0.5 {
+        if visual_width(&measurement, 0, candidate) + ellipsis_width <= max_width {
             byte = candidate;
         }
     }
