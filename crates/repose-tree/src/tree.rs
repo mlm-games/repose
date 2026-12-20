@@ -1168,7 +1168,15 @@ impl ViewTree {
                         fresh.modifier.key = Some(salt);
                         self.create_node(&fresh, Some(parent_id), child_depth, i as u32, ctx)
                     }
-                } else if is_subcompose && unkeyed_index < unkeyed_children.len() {
+                } else if is_subcompose
+                    && unkeyed_index < unkeyed_children.len()
+                    && self
+                        .get(unkeyed_children[unkeyed_index])
+                        .is_some_and(|old| matches!(old.kind, ViewKind::SubcomposeLayout { .. }))
+                {
+                    // Only another SubcomposeLayout may be adopted: a keyed
+                    // child with a new key must never take over an unrelated
+                    // sibling's node and state.
                     let existing_id = unkeyed_children[unkeyed_index];
                     unkeyed_index += 1;
                     if used_nodes.insert(existing_id) {
