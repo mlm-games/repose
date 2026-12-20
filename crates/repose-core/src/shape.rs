@@ -93,6 +93,62 @@ impl Shape {
         Shape::Path(Arc::new(path))
     }
 
+    /// Interpolate from this shape toward `other` by `fraction`, resolved
+    /// against `rect` (Compose `Morph`).
+    ///
+    /// Rectangle-like shapes interpolate their corner radii, an ellipse counts
+    /// as a rectangle with fully rounded corners, and paths interpolate
+    /// command by command when both share the same structure. Shapes that
+    /// cannot be paired fall back to the nearer one.
+    pub fn resolve_morph(&self, other: &Shape, fraction: f32, rect: Rect) -> ResolvedShape {
+        let f = fraction.clamp(0.0, 1.0);
+        let lerp = |x: f32, y: f32| x + (y - x) * f;
+        let lerp_px = |x: Px, y: Px| Px(lerp(x.0, y.0));
+        let half_min = [Px(rect.w.min(rect.h) * 0.5); 4];
+        let lerp_radii = |from: [Px; 4], to: [Px; 4]| {
+            let mut out = [Px::ZERO; 4];
+            for (slot, (a, b)) in out.iter_mut().zip(from.into_iter().zip(to)) {
+                *slot = lerp_px(a, b);
+            }
+            out
+        };
+        let a = self.resolve(rect);
+        let b = other.resolve(rect);
+        match (a, b) {
+            (ResolvedShape::Rect(from), ResolvedShape::Rect(to)) => {
+                ResolvedShape::Rect(lerp_radii(from, to))
+            }
+            (ResolvedShape::Ellipse, ResolvedShape::Ellipse) => ResolvedShape::Ellipse,
+            (ResolvedShape::Ellipse, ResolvedShape::Rect(to)) => {
+                ResolvedShape::Rect(lerp_radii(half_min, to))
+            }
+            (ResolvedShape::Rect(from), ResolvedShape::Ellipse) => {
+                ResolvedShape::Rect(lerp_radii(from, half_min))
+            }
+            (
+                ResolvedShape::Path { path: from, offset },
+                ResolvedShape::Path {
+                    path: to,
+                    offset: _,
+                },
+            ) => match morph_paths(&from, &to, f) {
+                Some(path) => ResolvedShape::Path {
+                    path: Arc::new(path),
+                    offset,
+                },
+                None if f < 0.5 => ResolvedShape::Path { path: from, offset },
+                None => ResolvedShape::Path { path: to, offset },
+            },
+            (a, b) => {
+                if f < 0.5 {
+                    a
+                } else {
+                    b
+                }
+            }
+        }
+    }
+
     /// Resolve this shape against a px-space layout rect.
     pub fn resolve(&self, rect: Rect) -> ResolvedShape {
         match self {
@@ -121,6 +177,41 @@ impl Shape {
     }
 }
 
+/// Interpolate two same-structured paths; `None` when the commands differ.
+fn morph_paths(a: &ShapePath, b: &ShapePath, f: f32) -> Option<ShapePath> {
+    if a.commands.len() != b.commands.len() {
+        return None;
+    }
+    let lerp = |x: Dp, y: Dp| Dp(x.0 + (y.0 - x.0) * f);
+    let lerp_point = |p: (Dp, Dp), q: (Dp, Dp)| (lerp(p.0, q.0), lerp(p.1, q.1));
+    let mut out = ShapePath::new();
+    for (from, to) in a.commands.iter().zip(b.commands.iter()) {
+        out = match (from, to) {
+            (PathCommand::MoveTo(x1, y1), PathCommand::MoveTo(x2, y2)) => {
+                out.move_to(lerp(*x1, *x2), lerp(*y1, *y2))
+            }
+            (PathCommand::LineTo(x1, y1), PathCommand::LineTo(x2, y2)) => {
+                out.line_to(lerp(*x1, *x2), lerp(*y1, *y2))
+            }
+            (
+                PathCommand::CubicTo { c1, c2, end },
+                PathCommand::CubicTo {
+                    c1: d1,
+                    c2: d2,
+                    end: d3,
+                },
+            ) => out.cubic_to(
+                lerp_point(*c1, *d1),
+                lerp_point(*c2, *d2),
+                lerp_point(*end, *d3),
+            ),
+            (PathCommand::Close, PathCommand::Close) => out.close(),
+            _ => return None,
+        };
+    }
+    Some(out)
+}
+
 /// A [`Shape`] resolved to px-space against a concrete layout [`Rect`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum ResolvedShape {
@@ -139,6 +230,50 @@ pub enum ResolvedShape {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn morphing_interpolates_corner_radii() {
+        let rect = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 40.0,
+            h: 20.0,
+        };
+        let mid = Shape::rounded(Dp(4.0)).resolve_morph(&Shape::rounded(Dp(8.0)), 0.5, rect);
+        assert_eq!(mid, ResolvedShape::Rect([Px(6.0); 4]));
+        // An ellipse is a rectangle with fully rounded corners.
+        let half = Shape::Circle.resolve_morph(&Shape::Rectangle, 0.5, rect);
+        assert_eq!(half, ResolvedShape::Rect([Px(5.0); 4]));
+        let same = Shape::Percent(40.0).resolve_morph(&Shape::Percent(40.0), 0.9, rect);
+        assert_eq!(same, Shape::Percent(40.0).resolve(rect));
+    }
+
+    #[test]
+    fn morphing_paths_interpolates_their_points() {
+        let from = Shape::path(
+            ShapePath::new()
+                .move_to(Dp(0.0), Dp(0.0))
+                .line_to(Dp(10.0), Dp(0.0))
+                .close(),
+        );
+        let to = Shape::path(
+            ShapePath::new()
+                .move_to(Dp(0.0), Dp(10.0))
+                .line_to(Dp(20.0), Dp(0.0))
+                .close(),
+        );
+        let ResolvedShape::Path { path, .. } = from.resolve_morph(&to, 0.5, Rect::default()) else {
+            panic!("paths morph");
+        };
+        assert_eq!(
+            path.commands,
+            vec![
+                PathCommand::MoveTo(Dp(0.0), Dp(5.0)),
+                PathCommand::LineTo(Dp(15.0), Dp(0.0)),
+                PathCommand::Close,
+            ]
+        );
+    }
 
     #[test]
     fn rounded_corners_stay_inside_the_bounds() {
