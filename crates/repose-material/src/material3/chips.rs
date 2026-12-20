@@ -202,7 +202,6 @@ enum ChipStyle {
 struct ChipAnim {
     prefix: &'static str,
     id: u64,
-    animate_size: bool,
     fade_in_spec: AnimationSpec,
     fade_out_spec: AnimationSpec,
     expand_spec: AnimationSpec,
@@ -315,9 +314,6 @@ fn chip_impl(
         }
     }
 
-    if anim.is_some_and(|animation| animation.animate_size) {
-        m = m.animate_content_size(th.motion.fast_spatial);
-    }
 
     m = apply_m3_clickable(m, &ch_source, label_color, is_enabled, on_click);
     m = if config.selectable {
@@ -535,7 +531,6 @@ pub fn FilterChip(
         Some(ChipAnim {
             prefix: "fc",
             id: *id,
-            animate_size: true,
             fade_in_spec: theme().motion.default_effects,
             fade_out_spec: theme().motion.default_effects,
             expand_spec: theme().motion.fast_spatial,
@@ -572,7 +567,6 @@ pub fn ElevatedFilterChip(
         Some(ChipAnim {
             prefix: "efc",
             id: *id,
-            animate_size: true,
             fade_in_spec: theme().motion.default_effects,
             fade_out_spec: theme().motion.default_effects,
             expand_spec: theme().motion.fast_spatial,
@@ -676,7 +670,6 @@ pub fn InputChip(
         Some(ChipAnim {
             prefix: "ic",
             id: *id,
-            animate_size: false,
             fade_in_spec: theme().motion.slow_effects,
             fade_out_spec: theme().motion.fast_effects,
             expand_spec: theme().motion.fast_spatial,
