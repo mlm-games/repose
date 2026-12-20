@@ -4,7 +4,11 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use repose_core::*;
-use repose_ui::{Box, Column, Row, Text, TextStyle, ViewExt, anim::animate_color, tint_content};
+use repose_ui::{
+    Box, Column, Row, Text, TextStyle, ViewExt, ZStack,
+    anim::{animate_color, animate_f32},
+    tint_content,
+};
 
 use crate::ripple::{RippleConfig, ripple};
 
@@ -533,6 +537,80 @@ pub fn WideNavigationRail(
     NavigationRail(selected_index, items, header, fab, config)
 }
 
+/// Wide navigation rail whose width can be dragged between the collapsed and
+/// expanded sizes (Compose's wide rail drag handle).
+///
+/// The width follows `state`, animates on change, and a strip on the trailing
+/// edge drags it: past a quarter of the range the state expands or collapses.
+pub fn WideNavigationRailDraggable(
+    selected_index: usize,
+    items: Vec<NavRailItem>,
+    header: Option<View>,
+    fab: Option<View>,
+    state: Rc<WideNavigationRailState>,
+    mut config: NavigationRailConfig,
+) -> View {
+    let id = remember(|| NAVRAIL_COUNTER.fetch_add(1, Ordering::Relaxed));
+    let collapsed = NavigationRailDefaults::COLLAPSED_WIDTH.0;
+    let expanded = NavigationRailDefaults::EXPANDED_MIN_WIDTH.0;
+    let animated = animate_f32(
+        format!("wide_rail_width_{id}"),
+        if state.is_expanded() {
+            expanded
+        } else {
+            collapsed
+        },
+        theme().motion.default_spatial,
+    );
+    let drag = remember_mutable_with_key(format!("wide_rail_drag_{id}"), || 0.0f32);
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+    let width = Dp((animated + *drag.get()).clamp(collapsed, expanded));
+    config.width = width;
+    let rail = WideNavigationRail(selected_index, items, header, fab, config);
+
+    let settle = {
+        let state = state.clone();
+        let drag = drag.clone();
+        move || {
+            let travelled = drag.with(|offset| *offset);
+            drag.set(0.0);
+            let range = expanded - collapsed;
+            if travelled.abs() > range * 0.25 {
+                if travelled > 0.0 {
+                    state.expand();
+                } else {
+                    state.collapse();
+                }
+            }
+            request_frame();
+        }
+    };
+    let on_drag = {
+        let drag = drag.clone();
+        move |delta: Vec2| {
+            let dx = if rtl { -delta.x } else { delta.x };
+            drag.update(|offset| *offset += dx);
+            request_frame();
+        }
+    };
+    ZStack(Modifier::new().fill_max_height()).child((
+        rail,
+        Box(Modifier::new()
+            .absolute()
+            .inset(None, Some(Dp::ZERO), Some(Dp::ZERO), Some(Dp::ZERO))
+            .width(Dp(12.0))
+            .align_items(AlignItems::CENTER)
+            .cursor(CursorIcon::EwResize)
+            .draggable_with_end(on_drag, settle))
+        .child(Box(Modifier::new()
+            .width(Dp(4.0))
+            .height(Dp(32.0))
+            .offset(Dp(-2.0), Dp(0.0))
+            .clip_rounded(Dp(2.0))
+            .background(theme().outline_variant))),
+    ))
+}
+
 /// Expanded/collapsed value of a wide navigation rail
 /// (Compose `WideNavigationRailValue`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -702,4 +780,85 @@ pub fn ModalWideNavigationRail(
             .then(config.modifier),
     )
     .child((scrim, panel))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use repose_ui_test::UiTest;
+
+    fn rail_width(ui: &UiTest) -> f32 {
+        ui.frame()
+            .scene
+            .nodes
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::Rect { rect, .. } => Some(rect.w),
+                _ => None,
+            })
+            .fold(0.0f32, f32::max)
+    }
+
+    #[test]
+    fn the_wide_rail_drags_between_widths() {
+        let state = Rc::new(WideNavigationRailState::new());
+        let read = state.clone();
+        let ui = UiTest::new((400, 800), move || {
+            let state = state.clone();
+            WideNavigationRailDraggable(
+                0,
+                vec![NavRailItem {
+                    icon: Box(Modifier::new().size(Dp(24.0), Dp(24.0))),
+                    label: None,
+                    label_view: None,
+                    always_show_label: false,
+                    disabled_icon_color: None,
+                    disabled_label_color: None,
+                    on_click: Rc::new(|| {}),
+                    badge: None,
+                    enabled: true,
+                    interaction_source: None,
+                }],
+                None,
+                None,
+                state,
+                NavigationRailConfig::default(),
+            )
+        });
+        ui.advance_frames(3);
+        let collapsed = rail_width(&ui);
+        assert!((collapsed - 80.0).abs() < 1.0, "collapsed {collapsed}");
+
+        let hit = ui
+            .frame()
+            .hit_regions
+            .iter()
+            .find(|hit| {
+                hit.on_pointer_down.is_some()
+                    && hit.on_pointer_move.is_some()
+                    && hit.on_pointer_up.is_some()
+            })
+            .expect("the drag handle is interactive")
+            .clone();
+        let down = hit.on_pointer_down.clone().unwrap();
+        let moved = hit.on_pointer_move.clone().unwrap();
+        let up = hit.on_pointer_up.clone().unwrap();
+        let event = |kind: PointerEventKind, x: f32| {
+            PointerEvent::new(
+                PointerId(0),
+                PointerKind::Mouse,
+                kind,
+                Vec2 { x, y: 400.0 },
+                1.0,
+                Modifiers::default(),
+            )
+        };
+        down(event(PointerEventKind::Down(PointerButton::Primary), 100.0));
+        moved(event(PointerEventKind::Move, 200.0));
+        up(event(PointerEventKind::Up(PointerButton::Primary), 200.0));
+        assert!(read.is_expanded(), "a rightward drag expands the rail");
+        ui.advance_frames(40);
+        let expanded = rail_width(&ui);
+        assert!((expanded - 220.0).abs() < 2.0, "expanded {expanded}");
+    }
 }
