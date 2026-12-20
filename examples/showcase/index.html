@@ -18,11 +18,14 @@
                 box.textContent += message + '\n';
             }
             window.addEventListener('error', function (event) {
-                show('Error: ' + (event.error && event.error.stack ? event.error.stack : event.message));
+                var error = event.error;
+                show('Error: ' + ((error && error.message) || event.message) +
+                    (error && error.stack ? '\n' + error.stack : ''));
             });
             window.addEventListener('unhandledrejection', function (event) {
                 var reason = event.reason;
-                show('Unhandled rejection: ' + (reason && reason.stack ? reason.stack : String(reason)));
+                show('Unhandled rejection: ' + ((reason && reason.message) || String(reason)) +
+                    (reason && reason.stack ? '\n' + reason.stack : ''));
             });
         })();
     </script>
