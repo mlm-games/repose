@@ -94,10 +94,21 @@ impl PullToRefreshState {
     }
 
     /// Read the current pull offset from the connected scroll state's overscroll.
+    ///
+    /// The rubber band is damped and saturates, so the undamped pull is
+    /// recovered from it (the same inverse the scroll core uses when it
+    /// accumulates). Reading the band directly capped the pull below the
+    /// refresh threshold, so a refresh could never trigger.
     pub fn pull_offset(&self) -> f32 {
         if let Some(sc) = self.scroll_state.borrow().as_ref() {
             let os = sc.overscroll_offset();
-            if os < 0.0 { -os } else { 0.0 }
+            if os < 0.0 {
+                let band = (-os).min(repose_core::scroll::SCROLL_OVERSROLL_BAND_MAX * 0.999);
+                let max = repose_core::scroll::SCROLL_OVERSROLL_BAND_MAX;
+                band * max / (max - band)
+            } else {
+                0.0
+            }
         } else {
             0.0
         }
@@ -336,6 +347,24 @@ mod tests {
     use super::*;
     use repose_ui::scroll::ScrollState;
     use repose_ui_test::UiTest;
+
+    #[test]
+    fn a_damped_band_still_reaches_the_refresh_threshold() {
+        let scroll = Rc::new(ScrollState::new());
+        let pull = Rc::new(PullToRefreshState::new());
+        pull.set_scroll_state(scroll.clone());
+        scroll.set_overscroll(-100.0);
+        assert!(
+            pull.distance_fraction() > 1.0,
+            "the recovered pull passes the threshold: {}",
+            pull.distance_fraction()
+        );
+        let refreshed = Rc::new(Cell::new(false));
+        let flag = refreshed.clone();
+        pull.on_release(move || flag.set(true));
+        assert!(refreshed.get(), "releasing past the threshold refreshes");
+        assert!(pull.is_refreshing());
+    }
 
     #[test]
     fn the_pull_indicator_reports_progress() {
