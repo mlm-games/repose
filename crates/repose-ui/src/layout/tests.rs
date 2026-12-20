@@ -1592,6 +1592,42 @@ fn annotated_text_keeps_hard_breaks_when_every_line_fits() {
 }
 
 #[test]
+#[ignore = "inline content children are not laid out inside a text node yet"]
+fn inline_content_paints_at_its_placeholder() {
+    use repose_core::text::{AnnotatedStringBuilder, Placeholder};
+    let mut builder = AnnotatedStringBuilder::new();
+    builder.push("before ");
+    builder.push_inline_content(
+        "X",
+        Placeholder {
+            width: Sp(40.0),
+            height: Sp(20.0),
+        },
+        crate::Box(Modifier::new().background(Color::WHITE)),
+    );
+    builder.push(" after");
+    let annotated = builder.build();
+    let root = Column(Modifier::new().width(Dp(300.0))).child(crate::AnnotatedText(annotated));
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (300, 100),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let rect = scene
+        .nodes
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::Rect { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .expect("the inline content is painted");
+    assert!(rect.w >= 39.0, "placeholder width: {rect:?}");
+    assert!(rect.h >= 19.0, "placeholder height: {rect:?}");
+}
+
+#[test]
 fn test_annotated_text_large_font_not_clipped() {
     use repose_core::SpanStyle;
     let big = SpanStyle::default().font_size(Sp(24.0));
