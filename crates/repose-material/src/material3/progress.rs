@@ -3289,6 +3289,29 @@ impl Default for WavyProgressIndicatorConfig {
     }
 }
 
+/// Material's emphasized-accelerate easing, cubic-bezier(0.3, 0.0, 0.8, 0.15).
+fn wavy_emphasized_accelerate(fraction: f32) -> f32 {
+    let x = fraction.clamp(0.0, 1.0);
+    let bezier = |p1: f32, p2: f32, t: f32| {
+        let inv = 1.0 - t;
+        3.0 * inv * inv * t * p1 + 3.0 * inv * t * t * p2 + t * t * t
+    };
+    let mut t = x;
+    for _ in 0..8 {
+        let error = bezier(0.3, 0.8, t) - x;
+        if error.abs() < 1e-4 {
+            break;
+        }
+        let inv = 1.0 - t;
+        let slope = 3.0 * inv * inv * 0.3 + 6.0 * inv * t * 0.5 + 3.0 * t * t * 0.2;
+        if slope.abs() < 1e-4 {
+            break;
+        }
+        t = (t - error / slope).clamp(0.0, 1.0);
+    }
+    bezier(0.0, 0.15, t)
+}
+
 pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorConfig) -> View {
     let instance_id = remember(unique_component_id);
     let identity = progress_identity(&config.modifier, "wavy", *instance_id);
@@ -3296,6 +3319,15 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
         &format!("{identity}:wavy-t"),
         0.0,
         indeterminate_spec(Duration::from_millis(1000)),
+        Some(1.0),
+        None,
+    ));
+    // The line choreography runs on its own 1750 ms cycle, independent of
+    // the wave phase (Compose keeps them separate too).
+    let cycle = Some(indeterminate_value(
+        &format!("{identity}:wavy-cycle"),
+        0.0,
+        indeterminate_spec(Duration::from_millis(1750)),
         Some(1.0),
         None,
     ));
@@ -3354,6 +3386,7 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
         })
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
             let t = driver.as_ref().map(|d| d.get()).unwrap_or(0.0);
+            let cycle_ms = cycle.as_ref().map(|d| d.get()).unwrap_or(0.0) * 1750.0;
             let density = repose_core::locals::effective_density_scale().max(1e-6);
             let stroke_px = config.stroke_width.to_px().0.min(rect.h.max(0.0)).max(0.5);
             let cy_dp = rect.h * 0.5 / density;
@@ -3403,17 +3436,21 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
                         if end <= 0.5 { vec![] } else { vec![(0.0, end)] }
                     }
                     None => {
-                        let seg_len = bar_w * 0.32;
-                        let travel = bar_w + seg_len;
-                        let first = (t * 1.6).fract() * travel - seg_len;
-                        let second = ((t * 1.6 + 0.5).fract()) * travel - seg_len;
-                        [first, second]
-                            .iter()
-                            .filter_map(|start| {
-                                let s = start.max(0.0);
-                                let e = (start + seg_len).min(bar_w);
-                                (e > s).then_some((s, e))
-                            })
+                        // Compose's two-line cycle: each line's head and tail
+                        // are keyframes with delays, eased emphasized-accelerate.
+                        let eased = |delay: f32, duration: f32| {
+                            wavy_emphasized_accelerate(
+                                ((cycle_ms - delay) / duration).clamp(0.0, 1.0),
+                            )
+                        };
+                        let head1 = eased(0.0, 1000.0);
+                        let tail1 = eased(250.0, 1000.0);
+                        let head2 = eased(650.0, 850.0);
+                        let tail2 = eased(900.0, 850.0);
+                        [(tail1, head1), (tail2, head2)]
+                            .into_iter()
+                            .filter(|(tail, head)| head > tail)
+                            .map(|(tail, head)| (tail * bar_w, head * bar_w))
                             .collect()
                     }
                 }
@@ -3449,7 +3486,7 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
                 if len_px <= 0.5 {
                     return;
                 }
-                let segments = ((len_px / wave * 12.0).ceil() as usize).clamp(16, 160);
+                let segments = ((len_px / wave * 32.0).ceil() as usize).clamp(32, 512);
                 let mut wave_path = ShapePath::new();
                 for i in 0..=segments {
                     let x_px = start_px + len_px * i as f32 / segments as f32;
