@@ -4,6 +4,28 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script>
+        // Surface boot failures instead of a blank page.
+        (function () {
+            function show(message) {
+                var box = document.getElementById('boot-error');
+                if (!box) {
+                    box = document.createElement('pre');
+                    box.id = 'boot-error';
+                    box.style.cssText = 'position:fixed;inset:0;margin:0;padding:12px;overflow:auto;z-index:9999;background:#1b1b1b;color:#ffb4ab;font:12px/1.4 monospace;white-space:pre-wrap';
+                    (document.body || document.documentElement).appendChild(box);
+                }
+                box.textContent += message + '\n';
+            }
+            window.addEventListener('error', function (event) {
+                show('Error: ' + (event.error && event.error.stack ? event.error.stack : event.message));
+            });
+            window.addEventListener('unhandledrejection', function (event) {
+                var reason = event.reason;
+                show('Unhandled rejection: ' + (reason && reason.stack ? reason.stack : String(reason)));
+            });
+        })();
+    </script>
     <link data-trunk rel="rust" data-target-name="showcase" />
     <title>Repose Showcase</title>
 </head>
