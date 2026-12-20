@@ -41,6 +41,8 @@ pub struct PullToRefreshState {
     scroll_state: RefCell<Option<Rc<repose_ui::scroll::ScrollState>>>,
     threshold: Cell<f32>,
     triggered: Cell<bool>,
+    /// Highest pull seen during the current gesture, in px.
+    peak: Cell<f32>,
     id: u64,
 }
 
@@ -57,6 +59,7 @@ impl PullToRefreshState {
             scroll_state: RefCell::new(None),
             threshold: Cell::new(PullToRefreshDefaults::THRESHOLD.to_px().0),
             triggered: Cell::new(false),
+            peak: Cell::new(0.0),
             id: unique_component_id(),
         }
     }
@@ -116,7 +119,8 @@ impl PullToRefreshState {
 
     /// Trigger a refresh if the gesture ended past the threshold.
     pub fn on_release(&self, on_refresh: impl Fn()) {
-        if !self.refreshing.get() && self.pull_offset() * 0.5 > self.threshold.get() {
+        let pulled = self.peak.replace(0.0).max(self.pull_offset());
+        if !self.refreshing.get() && pulled * 0.5 > self.threshold.get() {
             self.triggered.set(true);
             self.refreshing.set_neq(true);
             on_refresh();
@@ -126,8 +130,12 @@ impl PullToRefreshState {
 
 impl Drop for PullToRefreshState {
     fn drop(&mut self) {
-        repose_core::animation_driver::unregister(&format!("anim:f32:{}", self.key("fraction")));
-        repose_core::animation_driver::unregister(&format!("anim:f32:{}", self.key("alpha")));
+        // The driver's registry is thread local: a state dropped during or
+        // after runtime teardown must not panic the process.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            repose_core::animation_driver::unregister(&format!("anim:f32:{}", self.key("fraction")));
+            repose_core::animation_driver::unregister(&format!("anim:f32:{}", self.key("alpha")));
+        }));
     }
 }
 
@@ -156,6 +164,11 @@ pub fn PullToRefresh(
     }
     if state.triggered.get() && !refreshing && pull * 0.5 < threshold {
         state.triggered.set(false);
+    }
+    if pull > state.peak.get() {
+        // The overscroll is gone by the time the pointer lifts, so the
+        // gesture's peak is what the release threshold is judged on.
+        state.peak.set(pull);
     }
     let adjusted = pull * 0.5;
     let raw_frac = if refreshing {
@@ -421,6 +434,38 @@ mod tests {
                 .any(|node| matches!(node, SceneNode::Arc { .. })),
             "the classic arrow is replaced"
         );
+    }
+
+    #[test]
+    fn the_release_uses_the_pull_seen_during_the_gesture() {
+        use repose_core::runtime::ComposeGuard;
+        use repose_core::scope::Scope;
+        use repose_ui::scroll::remember_scroll_state;
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        let fired = Rc::new(Cell::new(false));
+        let (state, scroll) = scope.run(|| {
+            let state = remember(PullToRefreshState::new);
+            let scroll = remember_scroll_state("peak-test");
+            state.set_scroll_state(scroll.clone());
+            // The band is stretched while the finger drags.
+            scroll.set_overscroll(-90.0);
+            let fired_c = fired.clone();
+            let _ = PullToRefresh(
+                state.clone(),
+                Modifier::new(),
+                Rc::new(move || fired_c.set(true)),
+                Box(Modifier::new()),
+                PullToRefreshConfig::default(),
+            );
+            (state, scroll)
+        });
+        // It has snapped back by the time the finger lifts.
+        scroll.set_overscroll(0.0);
+        state.on_release(|| fired.set(true));
+        assert!(fired.get(), "the gesture's peak pull should refresh");
+        drop(guard);
+        scope.dispose();
     }
 
     #[test]
