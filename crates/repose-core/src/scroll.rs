@@ -1001,6 +1001,10 @@ impl ScrollState {
         self.viewport_height.get()
     }
 
+    pub fn content_height(&self) -> f32 {
+        self.content_height.get()
+    }
+
     pub fn set_viewport_height(&self, h: f32) {
         let h = h.max(0.0);
         if (self.viewport_height.get() - h).abs() > 0.5 {
