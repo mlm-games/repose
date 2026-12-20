@@ -2064,7 +2064,8 @@ impl LayoutEngine {
                     });
                 }
 
-                let has_annotations = annotations.as_ref().map(|a| !a.is_empty()).unwrap_or(false);
+                let has_annotations =
+                    annotations.as_ref().is_some_and(|a| !a.is_empty()) || !inline_spans.is_empty();
                 let line_y_offsets: Vec<f32> = if let Some(ref hs) = line_heights {
                     let mut offs = Vec::with_capacity(hs.len());
                     let mut acc = 0.0f32;
@@ -2194,7 +2195,7 @@ impl LayoutEngine {
                 }
 
                 if has_annotations {
-                    let annos = annotations.as_ref().unwrap();
+                    let annos = annotations.as_deref().unwrap_or(&[]);
                     for i in first_line..last_line {
                         let ln = &lines[i];
                         let line_start = line_ranges
@@ -2535,6 +2536,7 @@ impl LayoutEngine {
                                 let height = font_px(object.placeholder.height);
                                 let object_y = line_y + ((cur_line_h - height) * 0.5).max(0.0);
                                 if let Some(&child_id) = children.get(index) {
+                                    let child_location = self.layout_for_node(child_id).location;
                                     self.walk_paint(
                                         child_id,
                                         scene,
@@ -2543,7 +2545,7 @@ impl LayoutEngine {
                                         textfield_states,
                                         interactions,
                                         focused,
-                                        (x, object_y),
+                                        (x - child_location.x, object_y - child_location.y),
                                         alpha_accum,
                                         next_sem_parent,
                                         child_interaction_source,
@@ -3558,7 +3560,18 @@ impl LayoutEngine {
         }
         // Non-scroll children. Every kind walks its children the same way;
         // stacking and clipping are carried by the modifiers above.
-        for &child_id in &children {
+        // Inline content children were already painted at their placeholders.
+        let inline_children = match &kind {
+            ViewKind::Text {
+                inline_content: Some(spans),
+                ..
+            } => spans.len(),
+            _ => 0,
+        };
+        for (index, &child_id) in children.iter().enumerate() {
+            if index < inline_children {
+                continue;
+            }
             self.walk_paint(
                 child_id,
                 scene,

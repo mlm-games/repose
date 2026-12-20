@@ -1592,20 +1592,24 @@ fn annotated_text_keeps_hard_breaks_when_every_line_fits() {
 }
 
 #[test]
-#[ignore = "inline content children are not laid out inside a text node yet"]
-fn inline_content_paints_at_its_placeholder() {
+fn inline_content_is_measured_at_its_placeholder() {
     use repose_core::text::{AnnotatedStringBuilder, Placeholder};
     let mut builder = AnnotatedStringBuilder::new();
-    builder.push("before ");
+    builder.push("ab ");
     builder.push_inline_content(
         "X",
         Placeholder {
             width: Sp(40.0),
-            height: Sp(20.0),
+            height: Sp(28.0),
         },
-        crate::Box(Modifier::new().background(Color::WHITE)),
+        crate::Box(
+            Modifier::new()
+                .width(Dp(40.0))
+                .height(Dp(28.0))
+                .background(Color::WHITE),
+        ),
     );
-    builder.push(" after");
+    builder.push(" cd");
     let annotated = builder.build();
     let root = Column(Modifier::new().width(Dp(300.0))).child(crate::AnnotatedText(annotated));
     let (scene, _, _) = LayoutEngine::new().layout_frame(
@@ -1618,13 +1622,34 @@ fn inline_content_paints_at_its_placeholder() {
     let rect = scene
         .nodes
         .iter()
-        .find_map(|node| match node {
-            SceneNode::Rect { rect, .. } => Some(*rect),
+        .filter_map(|node| match node {
+            SceneNode::Rect { rect, .. } if rect.w >= 39.0 && rect.h >= 27.0 => Some(*rect),
             _ => None,
         })
-        .expect("the inline content is painted");
-    assert!(rect.w >= 39.0, "placeholder width: {rect:?}");
-    assert!(rect.h >= 19.0, "placeholder height: {rect:?}");
+        .next()
+        .expect("the inline content is painted at its placeholder size");
+    let texts: Vec<(&str, Rect)> = scene
+        .nodes
+        .iter()
+        .filter_map(|node| match node {
+            SceneNode::Text { rect, text, .. } => Some((text.as_ref(), *rect)),
+            _ => None,
+        })
+        .collect();
+    assert!(!texts.is_empty(), "the line is painted");
+    for (text, text_rect) in &texts {
+        assert!(
+            text_rect.h >= 27.0,
+            "placeholder height raises the line: {text:?} {text_rect:?}"
+        );
+    }
+    let tail = texts
+        .iter()
+        .find(|(_, text_rect)| text_rect.x >= rect.x + 39.0);
+    assert!(
+        tail.is_some(),
+        "the text after the placeholder is painted: texts={texts:?} placeholder={rect:?}"
+    );
 }
 
 #[test]

@@ -228,6 +228,41 @@ impl LayoutEngine {
         }
     }
 
+    fn taffy_children_for(
+        &self,
+        node_id: NodeId,
+        children: &[NodeId],
+        child_taffy_ids: &[taffy::NodeId],
+    ) -> Vec<taffy::NodeId> {
+        if self.inline_content_children(node_id).is_some() {
+            return Vec::new();
+        }
+        let mut ids = child_taffy_ids.to_vec();
+        for &child_id in children {
+            if let Some(inline) = self.inline_content_children(child_id) {
+                ids.extend(inline);
+            }
+        }
+        ids
+    }
+
+    fn inline_content_children(&self, node_id: NodeId) -> Option<Vec<taffy::NodeId>> {
+        let node = self.tree.get(node_id)?;
+        let ViewKind::Text { inline_content, .. } = &node.kind else {
+            return None;
+        };
+        let spans = inline_content.as_ref()?;
+        if spans.is_empty() || spans.len() != node.children.len() {
+            return None;
+        }
+        Some(
+            node.children
+                .iter()
+                .filter_map(|id| self.taffy_map.get(id).copied())
+                .collect(),
+        )
+    }
+
     pub(crate) fn update_taffy_node(
         &mut self,
         node_id: NodeId,
@@ -328,8 +363,9 @@ impl LayoutEngine {
             .iter()
             .map(|&child_id| self.update_taffy_node(child_id, font_px, updated_nodes))
             .collect();
+        let taffy_children = self.taffy_children_for(node_id, &children, &child_taffy_ids);
 
-        let t_id = if child_taffy_ids.is_empty() {
+        let t_id = if taffy_children.is_empty() {
             match self.taffy.new_leaf_with_context(style, ctx) {
                 Ok(id) => id,
                 Err(e) => {
@@ -340,7 +376,7 @@ impl LayoutEngine {
                 }
             }
         } else {
-            let t = match self.taffy.new_with_children(style, &child_taffy_ids) {
+            let t = match self.taffy.new_with_children(style, &taffy_children) {
                 Ok(id) => id,
                 Err(e) => {
                     log::error!("taffy new_with_children failed: {e:?}");
@@ -469,12 +505,13 @@ impl LayoutEngine {
             .iter()
             .map(|&child_id| self.update_taffy_node(child_id, font_px, updated_nodes))
             .collect();
+        let taffy_children = self.taffy_children_for(node_id, &children, &child_taffy_ids);
         let children_unchanged = self
             .taffy
             .children(taffy_id)
-            .is_ok_and(|cur| cur == child_taffy_ids);
+            .is_ok_and(|cur| cur == taffy_children);
         if !children_unchanged {
-            let _ = self.taffy.set_children(taffy_id, &child_taffy_ids);
+            let _ = self.taffy.set_children(taffy_id, &taffy_children);
         }
 
         self.make_children_absolute(is_zstack, is_box, zstack_auto, &child_taffy_ids);

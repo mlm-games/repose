@@ -1442,7 +1442,7 @@ impl LayoutEngine {
                         )
                         .content_width()
                     } else {
-                        let annos = annotations.as_ref().unwrap();
+                        let annos = annotations.as_deref().unwrap_or(&[]);
                         let mut width = 0.0f32;
                         let mut cursor = start_b;
                         // A centred stroke only overhangs the measured range where a stroked
@@ -1816,7 +1816,7 @@ impl LayoutEngine {
                 };
 
                 let (line_widths, line_heights): (Vec<f32>, Vec<f32>) = if has_annotations {
-                    let annos = annotations.as_ref().unwrap();
+                    let annos = annotations.as_deref().unwrap_or(&[]);
                     let mut widths = Vec::with_capacity(lines.len());
                     let mut heights = Vec::with_capacity(lines.len());
                     for (idx, _) in lines.iter().enumerate() {
@@ -1824,6 +1824,9 @@ impl LayoutEngine {
                         let w = annotated_width(s, e);
                         widths.push(w);
                         let mut max_h = regular_line_h;
+                        for span in inline_spans.iter().filter(|sp| sp.start < e && sp.end > s) {
+                            max_h = max_h.max(font_px(span.placeholder.height));
+                        }
                         for span in annos.iter().filter(|sp| sp.start < e && sp.end > s) {
                             let seg_font_sp = span.style.font_size.unwrap_or(*font_sp);
                             let seg_px = font_px(seg_font_sp);
