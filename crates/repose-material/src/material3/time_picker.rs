@@ -330,9 +330,16 @@ fn period_toggle(
         } else {
             MaterialString::TimePickerPM
         });
+        // Each half fills the pill across the short axis, exactly like the
+        // TextButtons Compose measures into the toggle.
         halves.push(
             Box(Modifier::new()
                 .flex_grow(1.0)
+                .then(if horizontal {
+                    Modifier::new().fill_max_height()
+                } else {
+                    Modifier::new().fill_max_width()
+                })
                 .background(if selected {
                     colors.period_selector_selected_container_color
                 } else {
@@ -362,45 +369,39 @@ fn period_toggle(
                     .single_line(),
             ),
         );
-        if seg_am {
-            halves.push(Box(Modifier::new().background(outline).size(
-                if horizontal { Dp(1.0) } else { Dp(52.0) },
-                if horizontal { Dp(height) } else { Dp(1.0) },
-            )));
-        }
     }
+    // The separator sits centered on the shared edge of the two halves,
+    // on top of them (Compose places its spacer at half - width / 2).
     if horizontal {
+        let width = TimePickerDefaults::PERIOD_SELECTOR_HORIZONTAL_WIDTH;
         Box(Modifier::new()
-            .size(
-                TimePickerDefaults::PERIOD_SELECTOR_HORIZONTAL_WIDTH,
-                Dp(height),
-            )
+            .size(width, Dp(height))
             .clip_rounded(radius)
             .border(Dp(1.0), outline, radius))
-        .child(
+        .child((
             Row(Modifier::new()
-                .size(
-                    TimePickerDefaults::PERIOD_SELECTOR_HORIZONTAL_WIDTH,
-                    Dp(height),
-                )
-                .align_items(AlignItems::CENTER))
+                .size(width, Dp(height)))
             .child(halves),
-        )
+            Box(Modifier::new()
+                .absolute()
+                .inset(Some(width * 0.5 - Dp(0.5)), Some(Dp::ZERO), None, None)
+                .size(Dp(1.0), Dp(height))
+                .background(outline)),
+        ))
     } else {
+        let width = TimePickerDefaults::PERIOD_SELECTOR_VERTICAL_WIDTH;
         Box(Modifier::new()
-            .size(
-                TimePickerDefaults::PERIOD_SELECTOR_VERTICAL_WIDTH,
-                Dp(height),
-            )
+            .size(width, Dp(height))
             .clip_rounded(radius)
             .border(Dp(1.0), outline, radius))
-        .child(
-            Column(Modifier::new().size(
-                TimePickerDefaults::PERIOD_SELECTOR_VERTICAL_WIDTH,
-                Dp(height),
-            ))
-            .child(halves),
-        )
+        .child((
+            Column(Modifier::new().size(width, Dp(height))).child(halves),
+            Box(Modifier::new()
+                .absolute()
+                .inset(Some(Dp::ZERO), Some(Dp(height * 0.5) - Dp(0.5)), None, None)
+                .size(width, Dp(1.0))
+                .background(outline)),
+        ))
     }
 }
 
@@ -869,7 +870,7 @@ pub fn TimePicker(
             .child((
                 Row(Modifier::new().align_items(AlignItems::CENTER)).child((
                     numbers,
-                    Box(Modifier::new().width(Dp(4.0))),
+                    Box(Modifier::new().width(Dp(12.0))),
                     period_toggle(&state, &colors, false, 80.0, period_shape),
                 )),
                 clock_face(state.clone(), dial_mode, dial_size_for_height(), &colors),
@@ -1618,7 +1619,7 @@ fn time_input(
                 .modifier(Modifier::new().offset(Dp::ZERO, Dp(-4.0))),
         ),
         minute_field,
-        Box(Modifier::new().width(Dp(4.0))),
+        Box(Modifier::new().width(Dp(12.0))),
         period_toggle(&state, &colors, false, 72.0, theme().shapes.small),
     ))
 }
