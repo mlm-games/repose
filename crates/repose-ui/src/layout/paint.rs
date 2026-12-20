@@ -2216,6 +2216,7 @@ impl LayoutEngine {
                             letter_spacing: Sp,
                             line_height: Sp,
                             background: Option<Color>,
+                            background_radius: Option<repose_core::Dp>,
                             alpha: f32,
                             text_direction: TextDirection,
                             font_synthesis: FontSynthesis,
@@ -2261,6 +2262,7 @@ impl LayoutEngine {
                                     letter_spacing: *letter_spacing,
                                     line_height: *line_height,
                                     background: None,
+                                    background_radius: None,
                                     alpha: 0.0,
                                     text_direction: text_direction(),
                                     font_synthesis: FontSynthesis::Unspecified,
@@ -2283,6 +2285,7 @@ impl LayoutEngine {
                             let span_ls = span.style.letter_spacing.unwrap_or(*letter_spacing);
                             let span_lh = span.style.line_height.unwrap_or(*line_height);
                             let span_bg = span.style.background;
+                            let span_bg_radius = span.style.background_radius;
                             let span_alpha = span.style.alpha;
                             let span_td = span.style.text_direction.unwrap_or(text_direction());
                             let span_fs = span
@@ -2314,6 +2317,7 @@ impl LayoutEngine {
                                 letter_spacing: span_ls,
                                 line_height: span_lh,
                                 background: span_bg,
+                                background_radius: span_bg_radius,
                                 alpha: span_alpha,
                                 text_direction: span_td,
                                 font_synthesis: span_fs,
@@ -2340,6 +2344,7 @@ impl LayoutEngine {
                                 letter_spacing: *letter_spacing,
                                 line_height: *line_height,
                                 background: None,
+                                background_radius: None,
                                 alpha: 0.0,
                                 text_direction: text_direction(),
                                 font_synthesis: FontSynthesis::Unspecified,
@@ -2412,10 +2417,16 @@ impl LayoutEngine {
                                     w: info.w,
                                     h: cur_line_h,
                                 };
+                                let radius = info
+                                    .background_radius
+                                    .map(|radius| {
+                                        Px(radius.to_px().0.min(cur_line_h * 0.5))
+                                    })
+                                    .unwrap_or(Px::ZERO);
                                 scene.nodes.push(SceneNode::Rect {
                                     rect: bg_rect,
                                     brush: Brush::Solid(mul_alpha_color(*bg, alpha_accum)),
-                                    radius: [Px::ZERO; 4],
+                                    radius: [radius; 4],
                                 });
                             }
                             scene.nodes.push(SceneNode::Text {

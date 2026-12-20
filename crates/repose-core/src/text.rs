@@ -1315,6 +1315,8 @@ pub struct SpanStyle {
     pub letter_spacing: Option<crate::units::Sp>,
     pub line_height: Option<crate::units::Sp>,
     pub background: Option<Color>,
+    /// Corner radius of the background highlight; `None` paints a sharp rect.
+    pub background_radius: Option<crate::Dp>,
     pub text_decoration: Option<crate::TextDecoration>,
     pub text_direction: Option<crate::TextDirection>,
     pub font_synthesis: Option<FontSynthesis>,
@@ -1340,6 +1342,7 @@ impl SpanStyle {
             letter_spacing: None,
             line_height: None,
             background: None,
+            background_radius: None,
             text_decoration: None,
             text_direction: None,
             font_synthesis: None,
@@ -1395,6 +1398,11 @@ impl SpanStyle {
 
     pub fn background(mut self, c: Color) -> Self {
         self.background = Some(c);
+        self
+    }
+
+    pub fn background_radius(mut self, radius: crate::Dp) -> Self {
+        self.background_radius = Some(radius);
         self
     }
 
