@@ -833,7 +833,8 @@ pub fn DatePicker(
     );
 
     let month_row: View = if is_input_mode {
-        Box(Modifier::new().fill_max_width().height(Dp(56.0)))
+        // Compose shows no month navigation in input mode.
+        Box(Modifier::new())
     } else {
         let arrows: View = if year_open {
             Box(Modifier::new())
@@ -868,13 +869,14 @@ pub fn DatePicker(
     let start_dow = (start_dow + 7 - l10n::date_data().first_day_of_week as u32) % 7;
 
     let content: View = if is_input_mode {
+        // The input field keeps the picker's width but not its height:
+        // Compose lets the dialog collapse around it (InputTextFieldPadding).
         Box(Modifier::new()
             .fill_max_width()
-            .height(Dp(336.0))
             .padding_values(PaddingValues {
                 left: Dp(12.0),
                 right: Dp(12.0),
-                top: Dp(24.0),
+                top: Dp(10.0),
                 bottom: Dp::ZERO,
             }))
         .child(DateInputWithRules(
