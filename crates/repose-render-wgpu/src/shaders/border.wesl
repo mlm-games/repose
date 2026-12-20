@@ -111,52 +111,54 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
     var dash_factor = 1.0;
     let period = in.dash.x + in.dash.y;
-    if (period > 0.0 && in.dash.x > 0.0) {
-        let p_screen = vec2(unrotated_px.x * scale_px.x, -unrotated_px.y * scale_px.y);
-        let hx = half_px.x;
-        let hy = half_px.y;
-        let rmax = min(hx, hy);
-        let r_tl = min(radii_clamped.x, rmax);
-        let r_tr = min(radii_clamped.y, rmax);
-        let r_br = min(radii_clamped.z, rmax);
-        let r_bl = min(radii_clamped.w, rmax);
-        let lt = 2.0 * hx - r_tl - r_tr;
-        let arc_tr = r_tr * 1.5707963;
-        let lr = 2.0 * hy - r_tr - r_br;
-        let arc_br = r_br * 1.5707963;
-        let lb = 2.0 * hx - r_br - r_bl;
-        let arc_bl = r_bl * 1.5707963;
-        let ll = 2.0 * hy - r_bl - r_tl;
-        var s = 0.0;
-        if (p_screen.x > hx - r_tr && p_screen.y < -hy + r_tr) {
-            let v = p_screen - vec2(hx - r_tr, -hy + r_tr);
-            s = lt + r_tr * atan2(v.x, -v.y);
-        } else if (p_screen.x > hx - r_br && p_screen.y > hy - r_br) {
-            let v = p_screen - vec2(hx - r_br, hy - r_br);
-            s = lt + arc_tr + lr + r_br * atan2(v.y, v.x);
-        } else if (p_screen.x < -hx + r_bl && p_screen.y > hy - r_bl) {
-            let v = p_screen - vec2(-hx + r_bl, hy - r_bl);
-            s = lt + arc_tr + lr + arc_br + lb + r_bl * atan2(-v.x, v.y);
-        } else if (p_screen.x < -hx + r_tl && p_screen.y < -hy + r_tl) {
-            let v = p_screen - vec2(-hx + r_tl, -hy + r_tl);
-            s = lt + arc_tr + lr + arc_br + lb + arc_bl + ll + r_tl * atan2(-v.y, -v.x);
+    let p_screen = vec2(unrotated_px.x * scale_px.x, -unrotated_px.y * scale_px.y);
+    let hx = half_px.x;
+    let hy = half_px.y;
+    let rmax = min(hx, hy);
+    let r_tl = min(radii_clamped.x, rmax);
+    let r_tr = min(radii_clamped.y, rmax);
+    let r_br = min(radii_clamped.z, rmax);
+    let r_bl = min(radii_clamped.w, rmax);
+    let lt = 2.0 * hx - r_tl - r_tr;
+    let arc_tr = r_tr * 1.5707963;
+    let lr = 2.0 * hy - r_tr - r_br;
+    let arc_br = r_br * 1.5707963;
+    let lb = 2.0 * hx - r_br - r_bl;
+    let arc_bl = r_bl * 1.5707963;
+    let ll = 2.0 * hy - r_bl - r_tl;
+    var s = 0.0;
+    if (p_screen.x > hx - r_tr && p_screen.y < -hy + r_tr) {
+        let v = p_screen - vec2(hx - r_tr, -hy + r_tr);
+        s = lt + r_tr * atan2(v.x, -v.y);
+    } else if (p_screen.x > hx - r_br && p_screen.y > hy - r_br) {
+        let v = p_screen - vec2(hx - r_br, hy - r_br);
+        s = lt + arc_tr + lr + r_br * atan2(v.y, v.x);
+    } else if (p_screen.x < -hx + r_bl && p_screen.y > hy - r_bl) {
+        let v = p_screen - vec2(-hx + r_bl, hy - r_bl);
+        s = lt + arc_tr + lr + arc_br + lb + r_bl * atan2(-v.x, v.y);
+    } else if (p_screen.x < -hx + r_tl && p_screen.y < -hy + r_tl) {
+        let v = p_screen - vec2(-hx + r_tl, -hy + r_tl);
+        s = lt + arc_tr + lr + arc_br + lb + arc_bl + ll + r_tl * atan2(-v.y, -v.x);
+    } else {
+        let d_top = abs(p_screen.y + hy);
+        let d_right = abs(p_screen.x - hx);
+        let d_bottom = abs(p_screen.y - hy);
+        let d_left = abs(p_screen.x + hx);
+        if (d_top <= d_right && d_top <= d_bottom && d_top <= d_left) {
+            s = p_screen.x + hx - r_tl;
+        } else if (d_right <= d_bottom && d_right <= d_left) {
+            s = lt + arc_tr + p_screen.y + hy - r_tr;
+        } else if (d_bottom <= d_left) {
+            s = lt + arc_tr + lr + arc_br + (hx - r_br) - p_screen.x;
         } else {
-            let d_top = abs(p_screen.y + hy);
-            let d_right = abs(p_screen.x - hx);
-            let d_bottom = abs(p_screen.y - hy);
-            let d_left = abs(p_screen.x + hx);
-            if (d_top <= d_right && d_top <= d_bottom && d_top <= d_left) {
-                s = p_screen.x + hx - r_tl;
-            } else if (d_right <= d_bottom && d_right <= d_left) {
-                s = lt + arc_tr + p_screen.y + hy - r_tr;
-            } else if (d_bottom <= d_left) {
-                s = lt + arc_tr + lr + arc_br + (hx - r_br) - p_screen.x;
-            } else {
-                s = lt + arc_tr + lr + arc_br + lb + arc_bl + (hy - r_bl) - p_screen.y;
-            }
+            s = lt + arc_tr + lr + arc_br + lb + arc_bl + (hy - r_bl) - p_screen.y;
         }
+    }
+    // The arc-length derivative must be taken in uniform control flow: WGSL
+    // forbids `fwidth` inside the dash branch (Android's validator enforces it).
+    let aa = clamp(fwidth(s), 0.5, 2.0);
+    if (period > 0.0 && in.dash.x > 0.0) {
         let d = s - period * floor(s / period);
-        let aa = clamp(fwidth(s), 0.5, 2.0);
         dash_factor = 1.0 - smoothstep(in.dash.x - aa, in.dash.x + aa, d);
     }
 
