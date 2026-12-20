@@ -265,7 +265,8 @@ pub(crate) fn force_content_color_on_view(view: &mut View, to: Color) {
     // Material icons are font glyphs (Text). Leave Image tints alone, and
     // never overwrite a color the caller chose explicitly.
     if !view.text_color_explicit
-        && let ViewKind::Text { color, .. } = &mut view.kind
+        && let ViewKind::Text {
+                inline_content: None, color, .. } = &mut view.kind
     {
         *color = to;
     }

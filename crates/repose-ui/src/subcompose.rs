@@ -172,6 +172,7 @@ mod tests {
         View {
             id: 0,
             kind: ViewKind::Text {
+                inline_content: None,
                 text: text.to_string(),
                 color: Color::WHITE,
                 font_size: 14.0.sp(),

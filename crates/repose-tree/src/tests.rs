@@ -12,6 +12,7 @@ mod tests {
         View::new(
             0,
             ViewKind::Text {
+                inline_content: None,
                 text: s.to_string(),
                 color: Color::WHITE,
                 font_size: 16.0.sp(),
@@ -255,7 +256,8 @@ mod tests {
                 );
                 assert_eq!(child.modifier.key, Some(*key), "step {step} child key");
                 match &child.kind {
-                    ViewKind::Text { text: actual, .. } => {
+                    ViewKind::Text {
+                inline_content: None, text: actual, .. } => {
                         assert_eq!(actual, text, "step {step} text for key {key}");
                     }
                     other => panic!("step {step} key {key} has non-text kind {other:?}"),

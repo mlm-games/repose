@@ -3200,6 +3200,7 @@ fn text_inherits_the_ambient_local_text_style() {
     let plain = crate::Text("x");
     let (family, weight) = match &plain.kind {
         ViewKind::Text {
+                inline_content: None,
             font_family,
             font_weight,
             ..
@@ -3220,6 +3221,7 @@ fn text_inherits_the_ambient_local_text_style() {
     });
     let (family, weight) = match &styled.kind {
         ViewKind::Text {
+                inline_content: None,
             font_family,
             font_weight,
             ..
@@ -3237,7 +3239,8 @@ fn text_inherits_the_ambient_local_text_style() {
         || crate::Text("x"),
     );
     let family = match &themed_only.kind {
-        ViewKind::Text { font_family, .. } => *font_family,
+        ViewKind::Text {
+                inline_content: None, font_family, .. } => *font_family,
         _ => panic!("expected text"),
     };
     assert_eq!(

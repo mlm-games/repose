@@ -727,7 +727,8 @@ pub fn tint_content(mut view: View, color: Color) -> View {
         let text_explicit = view.text_color_explicit;
         let tint_explicit = view.image_tint_explicit;
         match &mut view.kind {
-            ViewKind::Text { color: c, .. } if !text_explicit => *c = color,
+            ViewKind::Text {
+                inline_content: None, color: c, .. } if !text_explicit => *c = color,
             ViewKind::Image { tint, .. } if !tint_explicit => *tint = color,
             _ => {}
         }
@@ -748,6 +749,7 @@ pub fn apply_text_style(mut view: View, style: &repose_core::TextStyle) -> View 
         let style_explicit = view.text_style_explicit;
         let color_explicit = view.text_color_explicit;
         if let ViewKind::Text {
+                inline_content: None,
             color,
             font_size,
             font_family,
@@ -842,6 +844,7 @@ pub trait TextStyle {
 impl TextStyle for View {
     fn color(mut self, c: Color) -> View {
         if let ViewKind::Text {
+                inline_content: None,
             color: text_color, ..
         } = &mut self.kind
         {
@@ -853,6 +856,7 @@ impl TextStyle for View {
     fn size(mut self, size: impl Into<Sp>) -> View {
         let size = size.into();
         if let ViewKind::Text {
+                inline_content: None,
             font_size: text_size_sp,
             ..
         } = &mut self.kind
@@ -863,13 +867,15 @@ impl TextStyle for View {
         self
     }
     fn soft_wrap(mut self, wrap: bool) -> View {
-        if let ViewKind::Text { soft_wrap, .. } = &mut self.kind {
+        if let ViewKind::Text {
+                inline_content: None, soft_wrap, .. } = &mut self.kind {
             *soft_wrap = wrap;
         }
         self
     }
     fn min_lines(mut self, n: usize) -> View {
-        if let ViewKind::Text { min_lines, .. } = &mut self.kind {
+        if let ViewKind::Text {
+                inline_content: None, min_lines, .. } = &mut self.kind {
             *min_lines = n;
         }
         self
@@ -880,6 +886,7 @@ impl TextStyle for View {
     }
     fn max_lines(mut self, n: usize) -> View {
         if let ViewKind::Text {
+                inline_content: None,
             max_lines,
             soft_wrap,
             ..
@@ -892,6 +899,7 @@ impl TextStyle for View {
     }
     fn single_line(mut self) -> View {
         if let ViewKind::Text {
+                inline_content: None,
             soft_wrap,
             max_lines,
             ..
@@ -903,25 +911,29 @@ impl TextStyle for View {
         self
     }
     fn overflow_ellipsize(mut self) -> View {
-        if let ViewKind::Text { overflow, .. } = &mut self.kind {
+        if let ViewKind::Text {
+                inline_content: None, overflow, .. } = &mut self.kind {
             *overflow = TextOverflow::Ellipsis;
         }
         self
     }
     fn overflow_clip(mut self) -> View {
-        if let ViewKind::Text { overflow, .. } = &mut self.kind {
+        if let ViewKind::Text {
+                inline_content: None, overflow, .. } = &mut self.kind {
             *overflow = TextOverflow::Clip;
         }
         self
     }
     fn overflow_visible(mut self) -> View {
-        if let ViewKind::Text { overflow, .. } = &mut self.kind {
+        if let ViewKind::Text {
+                inline_content: None, overflow, .. } = &mut self.kind {
             *overflow = TextOverflow::Visible;
         }
         self
     }
     fn font_family(mut self, family: &'static str) -> View {
         if let ViewKind::Text {
+                inline_content: None,
             font_family: ff, ..
         } = &mut self.kind
         {
@@ -931,21 +943,24 @@ impl TextStyle for View {
         self
     }
     fn text_align(mut self, align: TextAlign) -> View {
-        if let ViewKind::Text { text_align, .. } = &mut self.kind {
+        if let ViewKind::Text {
+                inline_content: None, text_align, .. } = &mut self.kind {
             *text_align = align;
         }
         self.text_style_explicit = true;
         self
     }
     fn font_weight(mut self, weight: FontWeight) -> View {
-        if let ViewKind::Text { font_weight, .. } = &mut self.kind {
+        if let ViewKind::Text {
+                inline_content: None, font_weight, .. } = &mut self.kind {
             *font_weight = weight;
         }
         self.text_style_explicit = true;
         self
     }
     fn font_style(mut self, style: FontStyle) -> View {
-        if let ViewKind::Text { font_style, .. } = &mut self.kind {
+        if let ViewKind::Text {
+                inline_content: None, font_style, .. } = &mut self.kind {
             *font_style = style;
         }
         self.text_style_explicit = true;
@@ -953,6 +968,7 @@ impl TextStyle for View {
     }
     fn text_decoration(mut self, decoration: TextDecoration) -> View {
         if let ViewKind::Text {
+                inline_content: None,
             text_decoration, ..
         } = &mut self.kind
         {
@@ -962,14 +978,16 @@ impl TextStyle for View {
         self
     }
     fn letter_spacing(mut self, spacing: Sp) -> View {
-        if let ViewKind::Text { letter_spacing, .. } = &mut self.kind {
+        if let ViewKind::Text {
+                inline_content: None, letter_spacing, .. } = &mut self.kind {
             *letter_spacing = spacing;
         }
         self.text_style_explicit = true;
         self
     }
     fn line_height(mut self, height: Sp) -> View {
-        if let ViewKind::Text { line_height, .. } = &mut self.kind {
+        if let ViewKind::Text {
+                inline_content: None, line_height, .. } = &mut self.kind {
             *line_height = height;
         }
         self.text_style_explicit = true;
@@ -977,6 +995,7 @@ impl TextStyle for View {
     }
     fn url(mut self, url: impl Into<std::sync::Arc<str>>) -> View {
         if let ViewKind::Text {
+                inline_content: None,
             url: u,
             text_decoration,
             ..
@@ -992,6 +1011,7 @@ impl TextStyle for View {
     }
     fn font_variation_settings(mut self, settings: &str) -> View {
         if let ViewKind::Text {
+                inline_content: None,
             font_variation_settings,
             ..
         } = &mut self.kind
@@ -1002,21 +1022,24 @@ impl TextStyle for View {
         self
     }
     fn draw_style(mut self, style: DrawStyle) -> View {
-        if let ViewKind::Text { draw_style, .. } = &mut self.kind {
+        if let ViewKind::Text {
+                inline_content: None, draw_style, .. } = &mut self.kind {
             *draw_style = style;
         }
         self.text_style_explicit = true;
         self
     }
     fn fill_and_stroke(mut self, width: f32) -> View {
-        if let ViewKind::Text { draw_style, .. } = &mut self.kind {
+        if let ViewKind::Text {
+                inline_content: None, draw_style, .. } = &mut self.kind {
             *draw_style = DrawStyle::fill_and_stroke(width);
         }
         self.text_style_explicit = true;
         self
     }
     fn outlined(mut self, width: f32, color: Color) -> View {
-        if let ViewKind::Text { draw_style, .. } = &mut self.kind {
+        if let ViewKind::Text {
+                inline_content: None, draw_style, .. } = &mut self.kind {
             *draw_style = DrawStyle::fill_and_stroke_with_outline(width, color);
         }
         self.text_style_explicit = true;

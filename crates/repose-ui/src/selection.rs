@@ -38,6 +38,7 @@ impl SelectableTextExt for View {
     fn selectable(self, on_selection_change: impl Fn(Option<(usize, usize)>) + 'static) -> View {
         let (text, metrics) = match &self.kind {
             ViewKind::Text {
+                inline_content: None,
                 text,
                 font_size,
                 font_family,

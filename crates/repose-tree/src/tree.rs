@@ -1706,6 +1706,7 @@ mod tests {
         View::new(
             0,
             ViewKind::Text {
+                inline_content: None,
                 text: text.to_string(),
                 color: Color::WHITE,
                 font_size: 16.0.sp(),

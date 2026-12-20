@@ -1501,6 +1501,7 @@ mod tests {
         let v1 = View::new(
             0,
             ViewKind::Text {
+                inline_content: None,
                 text: "Hello".to_string(),
                 color: Color::WHITE,
                 font_size: 16.0.sp(),
@@ -1524,6 +1525,7 @@ mod tests {
         let v2 = View::new(
             0,
             ViewKind::Text {
+                inline_content: None,
                 text: "Hello".to_string(),
                 color: Color::WHITE,
                 font_size: 16.0.sp(),
@@ -1547,6 +1549,7 @@ mod tests {
         let v3 = View::new(
             0,
             ViewKind::Text {
+                inline_content: None,
                 text: "World".to_string(),
                 color: Color::WHITE,
                 font_size: 16.0.sp(),
@@ -1576,6 +1579,7 @@ mod tests {
         View::new(
             0,
             ViewKind::Text {
+                inline_content: None,
                 text: "link".to_string(),
                 color: Color::WHITE,
                 font_size: 16.0.sp(),
@@ -1613,10 +1617,12 @@ mod tests {
                 .baseline_shift(repose_core::BaselineShift::Superscript),
             url: None,
         };
-        if let ViewKind::Text { annotations, .. } = &mut a.kind {
+        if let ViewKind::Text {
+                inline_content: None, annotations, .. } = &mut a.kind {
             *annotations = Some(std::sync::Arc::from([span.clone()]));
         }
-        if let ViewKind::Text { annotations, .. } = &mut b.kind {
+        if let ViewKind::Text {
+                inline_content: None, annotations, .. } = &mut b.kind {
             *annotations = Some(std::sync::Arc::from([repose_core::TextSpan {
                 style: repose_core::SpanStyle::default()
                     .baseline_shift(repose_core::BaselineShift::Subscript),

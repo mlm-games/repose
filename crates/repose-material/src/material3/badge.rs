@@ -211,6 +211,7 @@ mod tests {
             },
         );
         let ViewKind::Text {
+                inline_content: None,
             color,
             font_size,
             font_weight,
