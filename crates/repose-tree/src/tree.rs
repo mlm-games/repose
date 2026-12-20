@@ -420,6 +420,7 @@ fn view_kind_equal(old: &ViewKind, new: &ViewKind) -> bool {
                 url: old_url,
                 font_variation_settings: old_font_variation_settings,
                 draw_style: old_draw_style,
+                inline_content: old_inline_content,
             },
             ViewKind::Text {
                 text: new_text,
@@ -440,6 +441,7 @@ fn view_kind_equal(old: &ViewKind, new: &ViewKind) -> bool {
                 url: new_url,
                 font_variation_settings: new_font_variation_settings,
                 draw_style: new_draw_style,
+                inline_content: new_inline_content,
             },
         ) => {
             old_text == new_text
@@ -460,6 +462,18 @@ fn view_kind_equal(old: &ViewKind, new: &ViewKind) -> bool {
                 && old_url == new_url
                 && old_font_variation_settings == new_font_variation_settings
                 && old_draw_style == new_draw_style
+                && {
+                    let old: &[repose_core::text::InlineTextSpan] =
+                        old_inline_content.as_deref().unwrap_or(&[]);
+                    let new: &[repose_core::text::InlineTextSpan] =
+                        new_inline_content.as_deref().unwrap_or(&[]);
+                    old.len() == new.len()
+                        && old.iter().zip(new.iter()).all(|(a, b)| {
+                            a.start == b.start
+                                && a.end == b.end
+                                && a.placeholder == b.placeholder
+                        })
+                }
         }
         (
             ViewKind::Image {

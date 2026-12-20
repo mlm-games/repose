@@ -1986,8 +1986,11 @@ impl LayoutEngine {
                 url,
                 font_variation_settings,
                 draw_style,
+                inline_content,
                 ..
             } => {
+                let inline_spans: &[repose_core::text::InlineTextSpan] =
+                    inline_content.as_deref().unwrap_or(&[]);
                 let tl = self
                     .node_to_scope
                     .get(&node_id)
@@ -2382,6 +2385,28 @@ impl LayoutEngine {
                             .last()
                             .copied()
                             .unwrap_or(0.0);
+                            for object in inline_spans {
+                                let is = object.start.max(info.start);
+                                let ie = object.end.min(info.end);
+                                if is < ie {
+                                    let object_w = measure_text(
+                                        &text[is..ie],
+                                        info.px,
+                                        TextMeasureConfig {
+                                            font_family: info.font_family,
+                                            font_weight: info.font_weight,
+                                            font_style: info.font_style,
+                                            letter_spacing: font_px(info.letter_spacing),
+                                            ..Default::default()
+                                        },
+                                    )
+                                    .positions
+                                    .last()
+                                    .copied()
+                                    .unwrap_or(0.0);
+                                    info.w += font_px(object.placeholder.width) - object_w;
+                                }
+                            }
                             total_w += info.w;
                         }
                         let align_x_offset: f32 = match text_align {
@@ -2394,15 +2419,36 @@ impl LayoutEngine {
                         let mut seg_x = content_rect.x + align_x_offset;
                         let line_y = content_rect.y + line_y_offsets[i];
                         let cur_line_h = line_h_for(i);
-                        for info in &segments {
-                            let seg_text = &text[info.start..info.end];
-                            if seg_text.is_empty() {
-                                continue;
+                        let emit_run = |scene: &mut Scene,
+                                        hits: &mut Vec<HitRegion>,
+                                        info: &SegInfo,
+                                        from: usize,
+                                        to: usize,
+                                        x: f32|
+                         -> f32 {
+                            if from >= to {
+                                return 0.0;
                             }
+                            let run_text = &text[from..to];
+                            let run_w = measure_text(
+                                run_text,
+                                info.px,
+                                TextMeasureConfig {
+                                    font_family: info.font_family,
+                                    font_weight: info.font_weight,
+                                    font_style: info.font_style,
+                                    letter_spacing: font_px(info.letter_spacing),
+                                    ..Default::default()
+                                },
+                            )
+                            .positions
+                            .last()
+                            .copied()
+                            .unwrap_or(0.0);
                             let seg_rect = repose_core::Rect {
-                                x: seg_x,
+                                x,
                                 y: line_y,
-                                w: info.w,
+                                w: run_w,
                                 h: cur_line_h,
                             };
                             let seg_color = if info.alpha > 0.0 {
@@ -2411,27 +2457,19 @@ impl LayoutEngine {
                                 info.color
                             };
                             if let Some(bg) = &info.background {
-                                let bg_rect = repose_core::Rect {
-                                    x: seg_x,
-                                    y: seg_rect.y,
-                                    w: info.w,
-                                    h: cur_line_h,
-                                };
                                 let radius = info
                                     .background_radius
-                                    .map(|radius| {
-                                        Px(radius.to_px().0.min(cur_line_h * 0.5))
-                                    })
+                                    .map(|radius| Px(radius.to_px().0.min(cur_line_h * 0.5)))
                                     .unwrap_or(Px::ZERO);
                                 scene.nodes.push(SceneNode::Rect {
-                                    rect: bg_rect,
+                                    rect: seg_rect,
                                     brush: Brush::Solid(mul_alpha_color(*bg, alpha_accum)),
                                     radius: [radius; 4],
                                 });
                             }
                             scene.nodes.push(SceneNode::Text {
                                 rect: seg_rect,
-                                text: Arc::<str>::from(seg_text.to_string().into_boxed_str()),
+                                text: Arc::<str>::from(run_text.to_string().into_boxed_str()),
                                 color: mul_alpha_color(seg_color, alpha_accum),
                                 size: Px(info.px),
                                 style: TextPaintStyle {
@@ -2451,7 +2489,9 @@ impl LayoutEngine {
                                     baseline_shift: info.baseline_shift,
                                     draw_style: info.draw_style.clone(),
                                     url: info.url.clone(),
-                                    font_variation_settings: info.font_variation_settings.clone(),
+                                    font_variation_settings: info
+                                        .font_variation_settings
+                                        .clone(),
                                 },
                             });
                             if let Some(url) = &info.url {
@@ -2473,7 +2513,55 @@ impl LayoutEngine {
                                 register_hit(&mut link_hit, &text_hit_context, None);
                                 hits.push(link_hit);
                             }
-                            seg_x += info.w;
+                            run_w
+                        };
+                        for info in &segments {
+                            if info.start >= info.end {
+                                continue;
+                            }
+                            let mut objects: Vec<usize> = (0..inline_spans.len())
+                                .filter(|&index| {
+                                    inline_spans[index].start < info.end
+                                        && inline_spans[index].end > info.start
+                                })
+                                .collect();
+                            objects.sort_by_key(|&index| inline_spans[index].start);
+                            let mut cursor = info.start;
+                            let mut x = seg_x;
+                            for index in objects {
+                                let object = &inline_spans[index];
+                                let object_start = object.start.max(info.start);
+                                let object_end = object.end.min(info.end);
+                                x += emit_run(scene, hits, info, cursor, object_start, x);
+                                let width = font_px(object.placeholder.width);
+                                let height = font_px(object.placeholder.height);
+                                let object_y = line_y + ((cur_line_h - height) * 0.5).max(0.0);
+                                if let Some(&child_id) = children.get(index) {
+                                    self.walk_paint(
+                                        child_id,
+                                        scene,
+                                        hits,
+                                        sems,
+                                        textfield_states,
+                                        interactions,
+                                        focused,
+                                        (x, object_y),
+                                        alpha_accum,
+                                        next_sem_parent,
+                                        child_interaction_source,
+                                        &node_hit_context,
+                                        font_px,
+                                        allow_cache,
+                                        deferred,
+                                        skip_defer,
+                                        defer_except,
+                                    );
+                                }
+                                x += width;
+                                cursor = object_end;
+                            }
+                            let _ = emit_run(scene, hits, info, cursor, info.end, x);
+                            seg_x = x;
                         }
                     }
                 } else {

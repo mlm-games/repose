@@ -281,6 +281,7 @@ pub(crate) enum NodeContext {
         line_height: Sp,
         font_variation_settings: Option<Arc<str>>,
         annotations: Option<Arc<[TextSpan]>>,
+        inline_content: Option<Arc<[repose_core::text::InlineTextSpan]>>,
         /// Delivered once per computed text layout.
         on_text_layout: Option<Rc<dyn Fn(&crate::text::TextLayoutResult)>>,
     },
@@ -327,6 +328,7 @@ pub(crate) fn context_layout_eq(a: &NodeContext, b: &NodeContext) -> bool {
                 line_height: lh1,
                 font_variation_settings: fvs1,
                 annotations: an1,
+                inline_content: ic1,
                 on_text_layout: _,
             },
             NodeContext::Text {
@@ -342,6 +344,7 @@ pub(crate) fn context_layout_eq(a: &NodeContext, b: &NodeContext) -> bool {
                 line_height: lh2,
                 font_variation_settings: fvs2,
                 annotations: an2,
+                inline_content: ic2,
                 on_text_layout: _,
             },
         ) => {
@@ -357,6 +360,16 @@ pub(crate) fn context_layout_eq(a: &NodeContext, b: &NodeContext) -> bool {
                 && lh1 == lh2
                 && fvs1 == fvs2
                 && an1 == an2
+                && {
+                    let a: &[repose_core::text::InlineTextSpan] =
+                        ic1.as_deref().unwrap_or(&[]);
+                    let b: &[repose_core::text::InlineTextSpan] =
+                        ic2.as_deref().unwrap_or(&[]);
+                    a.len() == b.len()
+                        && a.iter().zip(b.iter()).all(|(a, b)| {
+                            a.start == b.start && a.end == b.end && a.placeholder == b.placeholder
+                        })
+                }
         }
         (
             NodeContext::TextInput {

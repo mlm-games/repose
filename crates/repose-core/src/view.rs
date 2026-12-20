@@ -226,6 +226,8 @@ pub enum ViewKind {
         font_variation_settings: Option<Arc<str>>,
         /// Fill, outline, or both (faux-bold). Default `Fill`.
         draw_style: DrawStyle,
+        /// Boxes drawn inside the run, each replacing a byte range.
+        inline_content: Option<Arc<[crate::text::InlineTextSpan]>>,
     },
 
     Image {

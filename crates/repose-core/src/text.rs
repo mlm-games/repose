@@ -1430,13 +1430,45 @@ pub struct TextSpan {
     pub url: Option<Arc<str>>,
 }
 
+/// A fixed-size box inside a text run (Compose `Placeholder`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placeholder {
+    /// Width reserved in the line, in sp so it follows text scaling.
+    pub width: crate::units::Sp,
+    /// Height reserved in the line, in sp.
+    pub height: crate::units::Sp,
+}
+
+/// Content drawn inside a text run, replacing `start..end`.
+///
+/// The ranged text stays in the string (it is what accessibility and plain
+/// text see); only its rendering is replaced by `content`.
+#[derive(Debug, Clone)]
+pub struct InlineTextSpan {
+    /// Byte offset start in the text.
+    pub start: usize,
+    /// Byte offset end (exclusive).
+    pub end: usize,
+    pub placeholder: Placeholder,
+    pub content: crate::View,
+}
+
 /// Text with multiple styled spans.
 ///
 /// Analogous to Compose's `AnnotatedString`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct AnnotatedString {
     pub text: String,
     pub spans: Arc<[TextSpan]>,
+    pub inline_content: Arc<[InlineTextSpan]>,
+}
+
+impl PartialEq for AnnotatedString {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+            && self.spans == other.spans
+            && self.inline_content.len() == other.inline_content.len()
+    }
 }
 
 impl AnnotatedString {
@@ -1445,6 +1477,7 @@ impl AnnotatedString {
         Self {
             text,
             spans: spans.into(),
+            inline_content: Arc::from([]),
         }
     }
 
@@ -1458,6 +1491,7 @@ impl From<String> for AnnotatedString {
         Self {
             text,
             spans: Arc::from([]),
+            inline_content: Arc::from([]),
         }
     }
 }
@@ -1467,6 +1501,7 @@ impl From<&str> for AnnotatedString {
         Self {
             text: text.to_string(),
             spans: Arc::from([]),
+            inline_content: Arc::from([]),
         }
     }
 }
@@ -1476,6 +1511,7 @@ impl From<&str> for AnnotatedString {
 pub struct AnnotatedStringBuilder {
     text: String,
     spans: Vec<TextSpan>,
+    inline_content: Vec<InlineTextSpan>,
 }
 
 impl AnnotatedStringBuilder {
@@ -1578,7 +1614,32 @@ impl AnnotatedStringBuilder {
         AnnotatedString {
             text,
             spans: merged.into(),
+            inline_content: std::mem::take(&mut self.inline_content).into(),
         }
+    }
+
+    /// Reserve `width` x `height` for `content`, replacing `alternate_text`.
+    ///
+    /// The alternate text stays in the string so plain-text and accessibility
+    /// output keep it; the layout only draws `content` there.
+    pub fn push_inline_content(
+        &mut self,
+        alternate_text: &str,
+        placeholder: Placeholder,
+        content: crate::View,
+    ) -> &mut Self {
+        let start = self.text.len();
+        self.text.push_str(alternate_text);
+        let end = self.text.len();
+        if start < end {
+            self.inline_content.push(InlineTextSpan {
+                start,
+                end,
+                placeholder,
+                content,
+            });
+        }
+        self
     }
 }
 

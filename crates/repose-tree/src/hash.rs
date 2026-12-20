@@ -198,6 +198,7 @@ fn facet_hash_view_kind(kind: &ViewKind, hashers: &mut FacetHashers) {
             url,
             font_variation_settings,
             draw_style,
+            inline_content,
         } => {
             hashers.hash(FACET_LAYOUT_MEASUREMENT, |h| text.hash(h));
             hashers.hash(FACET_PAINT, |h| hash_color(color, h));
@@ -221,6 +222,17 @@ fn facet_hash_view_kind(kind: &ViewKind, hashers: &mut FacetHashers) {
             });
             hashers.hash(FACET_LAYOUT_MEASUREMENT_PAINT, |h| {
                 hash_draw_style(draw_style, h)
+            });
+            hashers.hash(FACET_LAYOUT_MEASUREMENT, |h| {
+                let inline: &[repose_core::text::InlineTextSpan] =
+                    inline_content.as_deref().unwrap_or(&[]);
+                inline.len().hash(h);
+                for span in inline {
+                    span.start.hash(h);
+                    span.end.hash(h);
+                    hash_sp(span.placeholder.width, h);
+                    hash_sp(span.placeholder.height, h);
+                }
             });
             if let Some(annotations) = annotations {
                 hashers.hash(FACET_LAYOUT_MEASUREMENT_PAINT, |h| {

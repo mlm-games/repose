@@ -1320,9 +1320,13 @@ impl LayoutEngine {
                 line_height,
                 font_variation_settings,
                 annotations,
+                inline_content,
                 on_text_layout,
             }) => {
-                let has_annotations = annotations.as_ref().is_some_and(|a| !a.is_empty());
+                let inline_spans: &[repose_core::text::InlineTextSpan] =
+                    inline_content.as_deref().unwrap_or(&[]);
+                let has_annotations = annotations.as_ref().is_some_and(|a| !a.is_empty())
+                    || !inline_spans.is_empty();
                 let size_px_val = font_px(*font_sp);
                 let wrap_candidate = known.width.filter(|w| *w > 0.5).or(match avail.width {
                     AvailableSpace::Definite(w) if w > 0.5 => Some(w),
@@ -1394,6 +1398,29 @@ impl LayoutEngine {
 
                 let width_memo =
                     std::cell::RefCell::new(FxHashMap::<(usize, usize), f32>::default());
+                let inline_delta = |start_b: usize, end_b: usize| -> f32 {
+                    let mut delta = 0.0f32;
+                    for span in inline_spans {
+                        let is = span.start.max(start_b);
+                        let ie = span.end.min(end_b);
+                        if is < ie {
+                            let object_w = measure_text(
+                                &text[is..ie],
+                                size_px_val,
+                                TextMeasureConfig {
+                                    font_family: *font_family,
+                                    font_weight: fw,
+                                    font_style: fs,
+                                    letter_spacing: letter_spacing_px,
+                                    ..Default::default()
+                                },
+                            )
+                            .content_width();
+                            delta += font_px(span.placeholder.width) - object_w;
+                        }
+                    }
+                    delta
+                };
                 let annotated_width = |start_b: usize, end_b: usize| -> f32 {
                     if let Some(w) = width_memo.borrow().get(&(start_b, end_b)) {
                         return *w;
@@ -1514,6 +1541,7 @@ impl LayoutEngine {
                         width += leading_expand.unwrap_or(0.0) + trailing_expand.unwrap_or(0.0);
                         width
                     };
+                    let w = w + inline_delta(start_b, end_b);
                     width_memo.borrow_mut().insert((start_b, end_b), w);
                     w
                 };

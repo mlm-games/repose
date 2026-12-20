@@ -375,6 +375,7 @@ pub fn Text(text: impl Into<String>) -> View {
             url: None,
             font_variation_settings: font_variation.clone(),
             draw_style: DrawStyle::Fill,
+            inline_content: None,
         },
     )
 }
@@ -388,6 +389,23 @@ pub fn AnnotatedText(annotated: AnnotatedString) -> View {
     } else {
         Some(annotated.spans.clone())
     };
+    let inline_content: Option<std::sync::Arc<[repose_core::text::InlineTextSpan]>> =
+        if annotated.inline_content.is_empty() {
+            None
+        } else {
+            Some(annotated.inline_content.clone())
+        };
+    let inline_views: Vec<View> = annotated
+        .inline_content
+        .iter()
+        .map(|span| {
+            Box(Modifier::new()
+                .absolute()
+                .width(span.placeholder.width.to_dp())
+                .height(span.placeholder.height.to_dp()))
+            .child(span.content.clone())
+        })
+        .collect();
     let (
         font_size,
         font_family,
@@ -418,8 +436,10 @@ pub fn AnnotatedText(annotated: AnnotatedString) -> View {
             url: None,
             font_variation_settings: font_variation.clone(),
             draw_style: DrawStyle::Fill,
+            inline_content,
         },
     )
+    .with_children(inline_views)
 }
 
 pub fn Spacer() -> View {
