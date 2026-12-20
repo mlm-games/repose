@@ -23,6 +23,8 @@ pub(super) struct NavigationIndicator {
     pub label_alpha: f32,
     pub offset: f32,
     pub gap: Dp,
+    /// Selection progress, 0 unselected .. 1 selected.
+    pub progress: f32,
 }
 
 pub(super) fn navigation_indicator(
@@ -48,6 +50,7 @@ pub(super) fn navigation_indicator(
         label_alpha: if show_label { 1.0 } else { alpha },
         offset,
         gap,
+        progress: size.clamp(0.0, 1.0),
     }
 }
 

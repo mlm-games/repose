@@ -190,8 +190,10 @@ pub fn NavigationRail(
         } else {
             Dp(24.0)
         };
-        let icon_h = if ih_px > 0.0 {
-            Px(ih_px).to_dp()
+        // An icon is square: the glyph box is as wide as it is tall, the
+        // extra line height is not part of the icon.
+        let icon_h = if ih_px > 0.0 && iw_px > 0.0 {
+            Px(ih_px.min(iw_px)).to_dp()
         } else {
             Dp(24.0)
         };
@@ -223,37 +225,50 @@ pub fn NavigationRail(
             .map(Rc::new)
             .unwrap_or_else(|| remember(MutableInteractionSource::new));
 
-        let mut item_m = Modifier::new()
-            .min_width(Dp(80.0))
-            .min_height(NavigationRailDefaults::ITEM_MIN_HEIGHT)
-            .propagate_min_constraints(true)
-            .padding_values(PaddingValues {
-                left: Dp::ZERO,
-                right: Dp::ZERO,
-                top: Dp(4.0),
-                bottom: Dp(4.0),
-            })
-            .align_items(AlignItems::CENTER)
-            .justify_content(JustifyContent::CENTER);
+        // Compose places the pieces explicitly (NavigationRailItemLayout):
+        // the item is one fixed cell, the pill hugs the icon, and the icon
+        // rises when a label is shown.
+        let item_w = config.width.max(NavigationRailDefaults::COLLAPSED_WIDTH);
+        let item_h = NavigationRailDefaults::ITEM_MIN_HEIGHT;
+        let progress = indicator.progress;
+        let label_h = Dp(16.0);
+        let content_h = icon_h
+            + if has_label {
+                Dp(4.0) + Dp(4.0) + label_h
+            } else {
+                Dp::ZERO
+            };
+        let content_pad = ((item_h - content_h) * 0.5).max(Dp(4.0));
+        let selected_icon_y = content_pad;
+        // Compose pins the icon when the label always shows.
+        let unselected_icon_y = if item.always_show_label {
+            selected_icon_y
+        } else {
+            (item_h - icon_h) * 0.5
+        };
+        let icon_y = if has_label {
+            selected_icon_y + (unselected_icon_y - selected_icon_y) * (1.0 - progress)
+        } else {
+            unselected_icon_y
+        };
+        let pill_y = icon_y - (ind_h - icon_h) * 0.5;
+        let label_y = icon_y + icon_h + Dp(8.0);
+
+        let mut item_m = Modifier::new().width(item_w).height(item_h);
         let mut sem = Semantics::new(Role::Tab).with_selected(selected);
         if let Some(label) = &item.label {
             sem = sem.with_label(label);
         }
         item_m = item_m.semantics(sem);
-
         item_m = apply_m3_clickable_without_indication(item_m, &nr_source, is_enabled, {
             let cb = cb.clone();
             move || cb()
         });
 
+        let pill_x = (item_w - indicator_w) * 0.5;
         let bg_m = Modifier::new()
             .absolute()
-            .inset(
-                Some((icon_w - indicator_w) / 2.0),
-                Some((icon_h - ind_h) / 2.0),
-                None,
-                None,
-            )
+            .inset(Some(pill_x), Some(pill_y), None, None)
             .width(indicator_w)
             .height(ind_h)
             .background(config.indicator_color)
@@ -262,13 +277,8 @@ pub fn NavigationRail(
 
         let pill_m = Modifier::new()
             .absolute()
-            .inset(
-                Some((icon_w - ind_w) / 2.0),
-                Some((icon_h - ind_h) / 2.0),
-                None,
-                None,
-            )
-            .width(ind_w)
+            .inset(Some(pill_x), Some(pill_y), None, None)
+            .width(indicator_w)
             .height(ind_h)
             .clip_rounded(ind_radius)
             .interaction_source(&nr_source)
@@ -276,7 +286,7 @@ pub fn NavigationRail(
                 color: Some(config.content_color),
                 bounded: true,
                 press_offset: Some(Vec2 {
-                    x: (Dp(80.0).to_px().0 - ind_w.to_px().0) / 2.0,
+                    x: (item_w.to_px().0 - ind_w.to_px().0) / 2.0,
                     y: 0.0,
                 }),
                 ..Default::default()
@@ -294,14 +304,16 @@ pub fn NavigationRail(
             ),
             None => icon_view,
         };
-        let icon_slot = Box(Modifier::new().on_size_changed({
-            let captured = icon_size.clone();
-            move |size| captured.set_neq((size.x, size.y))
-        }))
-        .child((Box(bg_m), icon_view, Box(pill_m)));
+        let icon_slot = Box(Modifier::new()
+            .absolute()
+            .inset(Some((item_w - icon_w) * 0.5), Some(icon_y), None, None)
+            .on_size_changed({
+                let captured = icon_size.clone();
+                move |size| captured.set_neq((size.x, size.y))
+            }))
+        .child(icon_view);
 
-        let mut content_children: Vec<View> =
-            vec![Column(Modifier::new().translate(0.0, indicator.offset)).child(icon_slot)];
+        let mut item_children: Vec<View> = vec![Box(bg_m), Box(pill_m), icon_slot];
         let label_content = match item.label_view.clone() {
             Some(view) => Some(with_content_color(fg_label, || view)),
             None => item.label.as_ref().map(|label| {
@@ -310,21 +322,25 @@ pub fn NavigationRail(
                     .size(th.typography.label_medium)
                     .line_height(Sp(16.0))
                     .single_line()
+                    .overflow_ellipsize()
             }),
         };
         if let Some(label) = label_content
             && (item.always_show_label || indicator.label_alpha > 0.0)
         {
-            content_children.push(Box(Modifier::new().height(indicator.gap)));
-            content_children.push(
-                label.modifier(
-                    Modifier::new()
-                        .translate(0.0, indicator.offset)
-                        .alpha(indicator.label_alpha),
+            item_children.push(
+                Box(Modifier::new()
+                    .absolute()
+                    .inset(Some(Dp::ZERO), Some(label_y), None, None)
+                    .width(item_w)
+                    .alpha(indicator.label_alpha))
+                .child(
+                    Row(Modifier::new().fill_max_width().justify_content(JustifyContent::CENTER))
+                        .child(label),
                 ),
             );
         }
-        item_views.push(Column(item_m).with_children(content_children));
+        item_views.push(Box(item_m).with_children(item_children));
     }
 
     let (left_inset, right_inset, top_inset, bottom_inset) = rail_insets(&config);
