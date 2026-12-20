@@ -972,6 +972,7 @@ pub fn DatePickerDialog(
     let mut picker_colors = config.colors.clone();
     picker_colors.container_color = Color::TRANSPARENT;
     let content = Box(Modifier::new()
+        .fill_max_width()
         .background(config.colors.container_color)
         .clip_rounded(
             config
