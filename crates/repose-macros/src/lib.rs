@@ -117,16 +117,24 @@ impl Parse for ViewMacro {
 #[proc_macro]
 #[allow(non_snake_case)]
 pub fn View(input: TokenStream) -> TokenStream {
-    // Try ViewMacro parser first (handles `Ident { ... }` and `Ident(m: v) { ... }`)
-    let cloned = input.clone();
-    match syn::parse::<ViewMacro>(cloned) {
-        Ok(m) => expand_view(m).into(),
-        Err(macro_err) => {
-            if let Ok(expr) = syn::parse::<Expr>(input) {
-                return quote!(#expr).into();
-            }
-            macro_err.to_compile_error().into()
-        }
+    expand_input(input.into()).into()
+}
+
+fn expand_input(input: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
+    // The ViewMacro parser accepts an empty macro for anything that is not
+    // `Ident { ... }` / `Ident(...) { ... }`, so only take that route when it
+    // actually parsed a layout, modifiers or children.
+    if let Ok(m) = syn::parse2::<ViewMacro>(input.clone())
+        && (m.layout.is_some() || !m.modifiers.is_empty() || !m.children.is_empty())
+    {
+        return expand_view(m);
+    }
+    match syn::parse2::<Expr>(input.clone()) {
+        Ok(expr) => quote!(#expr),
+        Err(_) => match syn::parse2::<ViewMacro>(input) {
+            Err(err) => err.to_compile_error(),
+            Ok(m) => expand_view(m),
+        },
     }
 }
 
@@ -188,5 +196,28 @@ fn expand_view(m: ViewMacro) -> proc_macro2::TokenStream {
         quote! {
             ::repose_ui::Column(#mod_tokens).child((#(#child_exprs,)*))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn single_expressions_pass_through() {
+        for source in ["my_view", "if cond { a } else { b }", "foo::bar()", "-1"] {
+            let input = source.parse().expect("tokens");
+            let output = super::expand_input(input).to_string();
+            assert!(
+                !output.contains("compile_error"),
+                "{source} should pass through: {output}"
+            );
+        }
+    }
+
+    #[test]
+    fn layouts_still_expand() {
+        let input = r#"Column { Text("a") }"#.parse().expect("tokens");
+        let output = super::expand_input(input).to_string();
+        assert!(output.contains("Column"), "{output}");
+        assert!(!output.contains("compile_error"), "{output}");
     }
 }
