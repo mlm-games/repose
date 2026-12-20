@@ -275,4 +275,31 @@ mod tests {
                 .collect();
         }
     }
+
+    #[test]
+    fn a_keyed_subcompose_does_not_adopt_an_unrelated_sibling() {
+        use std::sync::Arc;
+
+        let make = |key: u64| {
+            make_column().with_children(vec![
+                View::new(
+                    0,
+                    ViewKind::SubcomposeLayout {
+                        content: Arc::new(|_scope| Vec::new()),
+                    },
+                )
+                .modifier(Modifier::new().key(key)),
+                make_text("plain"),
+            ])
+        };
+        let mut tree = ViewTree::new();
+        let root = tree.update(&make(1));
+        let plain_before = tree.get(root).unwrap().children[1];
+        let root = tree.update(&make(2));
+        let plain_after = tree.get(root).unwrap().children[1];
+        assert_eq!(
+            plain_before, plain_after,
+            "a keyed subcompose with a new key must not take its sibling's node"
+        );
+    }
 }
