@@ -358,7 +358,9 @@ pub fn DropdownMenu(
     let current_config = remember_state_with_key(format!("ddm_cfg_{ddm_id}"), || config.clone());
     *current_config.borrow_mut() = config;
 
-    let trigger = Box(Modifier::new().on_globally_positioned({
+    // Full width: the trigger's own `fill_max_width` cannot resolve against
+    // an auto-width wrapper (it collapses to max-content).
+    let trigger = Box(Modifier::new().fill_max_width().on_globally_positioned({
         let tr = trigger_rect.clone();
         move |rect| {
             let rect = super::util::rect_px_to_dp(rect);
@@ -1690,6 +1692,50 @@ mod tests {
     use repose_ui::layout::LayoutEngine;
     use repose_ui::overlay::{OverlayHandle, with_ambient_overlay};
     use std::collections::HashMap;
+
+    #[test]
+    fn exposed_dropdown_trigger_fills_the_width() {
+        let overlay = OverlayHandle::new();
+        let state = Rc::new(MenuState::new());
+        let scope = Scope::new();
+        let guard = ComposeGuard::begin();
+        scope.run(|| {
+            let mut engine = LayoutEngine::new();
+            let view = with_ambient_overlay(overlay.clone(), || {
+                ExposedDropdownMenuBox(
+                    false,
+                    |_| {},
+                    Box(
+                        Modifier::new()
+                            .fill_max_width()
+                            .height(Dp(40.0))
+                            .background(Color::WHITE),
+                    ),
+                    state.clone(),
+                    Modifier::new().fill_max_width(),
+                    Modifier::new(),
+                    Vec::new(),
+                    DropdownMenuConfig::default(),
+                )
+            });
+            let root = overlay.host(Modifier::new().fill_max_size(), view);
+            let (scene, _, _) = engine.layout_frame(
+                &root,
+                (800, 600),
+                &HashMap::new(),
+                &repose_ui::Interactions::default(),
+                None,
+            );
+            let height = Dp(40.0).to_px().0;
+            let width = scene.nodes.iter().find_map(|node| match node {
+                SceneNode::Rect { rect, .. } if (rect.h - height).abs() < 0.5 => Some(rect.w),
+                _ => None,
+            });
+            assert_eq!(width, Some(800.0), "the anchor row must span the box");
+        });
+        drop(guard);
+        scope.dispose();
+    }
 
     #[test]
     fn exposed_dropdown_menu_opens_below_field() {
