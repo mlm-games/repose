@@ -3,11 +3,12 @@ use std::rc::Rc;
 use repose_core::{prelude::*, signal};
 use repose_material::material3::{
     AssistChip, Badge, BadgeConfig, BadgedBox, BadgedBoxConfig, ButtonConfig, Checkbox,
-    CheckboxConfig, ChipConfig, CircularProgressIndicator, DividerConfig, FilterChip,
-    HorizontalDivider, LinearProgressIndicator, LinearProgressIndicatorConfig, RadioButton,
-    RadioButtonConfig, RangeSlider, SearchBar, SearchBarConfig, SearchBarInputField,
-    SearchBarInputFieldConfig, SearchBarState, Slider, SliderConfig, Switch, SwitchConfig, Tab,
-    TabRow, TabRowConfig, TextButton, TooltipBox, TooltipConfig, TooltipState, VerticalDivider,
+    CheckboxConfig, ChipConfig, CircularProgressIndicator, DividerConfig,
+    ExpandedFullScreenSearchBar, ExpandedFullScreenSearchBarConfig, FilterChip, HorizontalDivider,
+    LinearProgressIndicator, LinearProgressIndicatorConfig, RadioButton, RadioButtonConfig,
+    RangeSlider, SearchBar, SearchBarConfig, SearchBarInputField, SearchBarInputFieldConfig,
+    SearchBarState, Slider, SliderConfig, Switch, SwitchConfig, Tab, TabRow, TabRowConfig,
+    TextButton, TooltipBox, TooltipConfig, TooltipState, VerticalDivider,
 };
 use repose_material::{Icon, material_symbols};
 use repose_ui::*;
@@ -214,6 +215,41 @@ pub fn screen() -> View {
                     Some(Icon(Symbols::search).size(Sp(20.0))),
                     None,
                     SearchBarConfig::default(),
+                ),
+                // The expanded overlay is a separate composable upstream
+                // (ExpandedFullScreenSearchBar), so the demo pairs it with the
+                // collapsed bar.
+                ExpandedFullScreenSearchBar(
+                    search_state.clone(),
+                    SearchBarInputField(
+                        "Search...".to_string(),
+                        search_state.query(),
+                        Rc::new({
+                            let s = search_state.clone();
+                            move |q| s.set_query(q)
+                        }),
+                        search_state.is_expanded(),
+                        SearchBarInputFieldConfig {
+                            on_search: Some(Rc::new({
+                                let s = search_state.clone();
+                                move |query| {
+                                    log::info!("Search submitted: {query}");
+                                    s.deactivate();
+                                }
+                            })),
+                            ..Default::default()
+                        },
+                    ),
+                    Modifier::new(),
+                    ExpandedFullScreenSearchBarConfig::default(),
+                    Column(Modifier::new().fill_max_width()).with_children(
+                        (0..6)
+                            .map(|i| {
+                                Box(Modifier::new().fill_max_width().padding(sp::MD))
+                                    .child(Text(format!("Suggestion {}", i + 1)))
+                            })
+                            .collect::<Vec<_>>(),
+                    ),
                 ),
                 Text(format!("Query: \"{}\"", search_state.query()))
                     .size(Sp(13.0))
