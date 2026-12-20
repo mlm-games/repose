@@ -10,7 +10,7 @@ struct VSOut {
     @location(5) grad: vec4<f32>,
     // Flat data packed into one vector: dash.xy, bits, stroke_px. Separate
     // varyings exceeded WebGL's packing limit on GL-backed browsers.
-    @location(7) @interpolate(flat) misc: vec4<u32>,
+    @location(7) @interpolate(flat) misc: vec4<f32>,
 };
 
 @vertex
@@ -47,11 +47,11 @@ fn vs_main(
     out.radii = radii;
     out.fwd_mat = fwd_mat;
     out.grad = grad;
-    out.misc = vec4<u32>(
-        bitcast<u32>(dash.x),
-        bitcast<u32>(dash.y),
-        bits,
-        bitcast<u32>(stroke_px),
+    out.misc = vec4<f32>(
+        dash.x,
+        dash.y,
+        bitcast<f32>(bits),
+        stroke_px,
     );
     return out;
 }
@@ -62,16 +62,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     // Same value `pos_ndc` carried before: rebuilt from the fragment
     // position so the varying interface fits WebGL's packing limit.
     // px_x = (ndc_x + 1) * half, px_y = (1 - ndc_y) * half.
-    // GL measures the fragment position from the bottom, WebGPU from the top.
-    let p_top_down = vec2(
+    let p_px = vec2(
         in.pos.x - (center_ndc.x + 1.0) * G.ndc_to_px.x,
         (1.0 - center_ndc.y) * G.ndc_to_px.y - in.pos.y,
     );
-    let p_bottom_up = vec2(
-        in.pos.x - (center_ndc.x + 1.0) * G.ndc_to_px.x,
-        in.pos.y - (center_ndc.y + 1.0) * G.ndc_to_px.y,
-    );
-    let p_px = select(p_top_down, p_bottom_up, G.frag.y > 0.5);
     let half_px = 0.5 * in.xywh.zw * G.ndc_to_px;
 
     let det = max(
@@ -83,8 +77,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         (-in.fwd_mat.z * p_px.x + in.fwd_mat.x * p_px.y) / det,
     );
 
-    let dash = vec2(bitcast<f32>(in.misc.x), bitcast<f32>(in.misc.y));
-    let stroke = max(bitcast<f32>(in.misc.w), 0.0);
+    let dash = in.misc.xy;
+    let stroke = max(in.misc.w, 0.0);
     let radii_clamped = max(in.radii, vec4<f32>(0.0));
 
     let d_outer = sdf_round_box_px(unrotated_px, half_px, radii_clamped);
@@ -121,7 +115,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         unrotated_px.x * scale_px.x,
         -unrotated_px.y * scale_px.y,
     ) + half_px;
-    let base = eval_brush_px(in.color0, in.color1, in.grad, in.misc.z, local_px);
+    let base = eval_brush_px(in.color0, in.color1, in.grad, bitcast<u32>(in.misc.z), local_px);
 
     var dash_factor = 1.0;
     let period = dash.x + dash.y;
