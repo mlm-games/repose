@@ -4589,7 +4589,6 @@ impl WgpuSurfaceBackend {
             .first()
             .ok_or_else(|| anyhow::anyhow!("surface exposes no alpha modes"))?;
 
-        let is_gl = adapter.get_info().backend == wgpu::Backend::Gl;
         let render_format = view_format.unwrap_or(format);
         let msaa_samples = pick_surface_msaa(&adapter, render_format, msaa_samples);
         let mut renderer = WgpuSceneRenderer::try_from_device_with_adapter(
@@ -4600,7 +4599,6 @@ impl WgpuSurfaceBackend {
             msaa_samples,
         )?
         .with_surface_format(format)?;
-        renderer.frag_y_up = is_gl;
         set_current_device(renderer.device.clone(), renderer.queue.clone(), format);
         let (fw, fh) = clamp_output_size(
             size.width,

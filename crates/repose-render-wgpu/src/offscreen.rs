@@ -90,14 +90,28 @@ impl OffscreenRenderer {
     /// (clamped to what the adapter supports via `pick_surface_msaa`).
     /// Dimensions clamp to ≥ 1. Errors when no GPU adapter is available.
     pub async fn new(width: u32, height: u32, msaa: u32) -> Result<Self> {
+        Self::new_with_backends(width, height, msaa, wgpu::Backends::all()).await
+    }
+
+    /// Like [`new`](Self::new), restricted to `backends`. Passing
+    /// [`wgpu::Backends::GL`] on a desktop exercises the same code path a
+    /// browser's WebGL2 context uses.
+    pub async fn new_with_backends(
+        width: u32,
+        height: u32,
+        msaa: u32,
+        backends: wgpu::Backends,
+    ) -> Result<Self> {
         let width = width.max(1);
         let height = height.max(1);
         let instance = if cfg!(target_arch = "wasm32") {
             let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
-            desc.backends = wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL;
+            desc.backends = backends & (wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL);
             wgpu::util::new_instance_with_webgpu_detection(desc).await
         } else {
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
+            let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+            desc.backends = backends;
+            wgpu::Instance::new(desc)
         };
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -120,7 +134,6 @@ impl OffscreenRenderer {
             .await?;
         let mut renderer =
             WgpuSceneRenderer::try_from_device_with_adapter(&adapter, device, queue, format, msaa)?;
-        renderer.frag_y_up = adapter.get_info().backend == wgpu::Backend::Gl;
         Self::from_renderer(renderer, width, height)
     }
 
