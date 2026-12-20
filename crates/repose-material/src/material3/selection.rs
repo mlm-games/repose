@@ -42,6 +42,10 @@ pub struct CheckboxConfig {
     pub styling_fix: bool,
     /// Checkmark stroke width; defaults to 2dp.
     pub checkmark_stroke: Option<Dp>,
+    /// Cap of the checkmark stroke (Compose `Stroke.cap`).
+    pub checkmark_cap: StrokeCap,
+    /// Join of the checkmark stroke (Compose `Stroke.join`).
+    pub checkmark_join: StrokeJoin,
     /// Box outline stroke width; defaults to the M3 value.
     pub outline_stroke: Option<Dp>,
     /// Fill behind an unchecked box's outline.
@@ -69,6 +73,9 @@ impl Default for CheckboxConfig {
             interaction_source: None,
             styling_fix: false,
             checkmark_stroke: None,
+            // Compose's default checkmark stroke: `Stroke(width, cap = Square)`.
+            checkmark_cap: StrokeCap::Square,
+            checkmark_join: StrokeJoin::Miter,
             outline_stroke: None,
             unchecked_box_fill: None,
         }
@@ -117,52 +124,160 @@ fn check_path_from_points(points: &[(f32, f32)]) -> ShapePath {
     path.close()
 }
 
-fn check_stroke_path(a: (f32, f32), b: (f32, f32), c: Option<(f32, f32)>, half: f32) -> ShapePath {
+fn check_miter(
+    b: (f32, f32),
+    u1: (f32, f32),
+    u2: (f32, f32),
+    n_a: (f32, f32),
+    n_b: (f32, f32),
+    half: f32,
+) -> (f32, f32) {
+    let denom = u1.0 * u2.1 - u1.1 * u2.0;
+    if denom.abs() < 1e-5 {
+        return (b.0 + n_b.0, b.1 + n_b.1);
+    }
+    let diff = (n_b.0 - n_a.0, n_b.1 - n_a.1);
+    let t = (diff.0 * u2.1 - diff.1 * u2.0) / denom;
+    let mut p = (b.0 + n_a.0 + t * u1.0, b.1 + n_a.1 + t * u1.1);
+    let max_miter = 2.0 * half;
+    let vx = p.0 - b.0;
+    let vy = p.1 - b.1;
+    let len = vx.hypot(vy);
+    if len > max_miter {
+        p = (b.0 + vx / len * max_miter, b.1 + vy / len * max_miter);
+    }
+    p
+}
+
+/// Append a circular arc as cubic segments.
+fn check_arc(
+    mut path: ShapePath,
+    center: (f32, f32),
+    start_angle: f32,
+    sweep: f32,
+    radius: f32,
+) -> ShapePath {
+    let segments = ((sweep.abs() / std::f32::consts::FRAC_PI_2).ceil() as usize).max(1);
+    let step = sweep / segments as f32;
+    let mut angle = start_angle;
+    for _ in 0..segments {
+        let next = angle + step;
+        let k = 4.0 / 3.0 * (step / 4.0).tan() * radius;
+        let p0 = (
+            center.0 + radius * angle.cos(),
+            center.1 + radius * angle.sin(),
+        );
+        let p1 = (
+            center.0 + radius * next.cos(),
+            center.1 + radius * next.sin(),
+        );
+        let t0 = (-angle.sin(), angle.cos());
+        let t1 = (-next.sin(), next.cos());
+        path = path.cubic_to(
+            (Dp(p0.0 + k * t0.0), Dp(p0.1 + k * t0.1)),
+            (Dp(p1.0 - k * t1.0), Dp(p1.1 - k * t1.1)),
+            (Dp(p1.0), Dp(p1.1)),
+        );
+        angle = next;
+    }
+    path
+}
+
+/// Half-turn from `from` toward `toward`, as the signed sweep a cap needs.
+fn check_half_turn(from: (f32, f32), toward: (f32, f32)) -> f32 {
+    let a0 = from.1.atan2(from.0);
+    let at = toward.1.atan2(toward.0);
+    let mut delta = at - a0;
+    while delta > std::f32::consts::PI {
+        delta -= std::f32::consts::TAU;
+    }
+    while delta < -std::f32::consts::PI {
+        delta += std::f32::consts::TAU;
+    }
+    if delta >= 0.0 {
+        std::f32::consts::PI
+    } else {
+        -std::f32::consts::PI
+    }
+}
+
+fn check_stroke_path(
+    a: (f32, f32),
+    b: (f32, f32),
+    c: Option<(f32, f32)>,
+    half: f32,
+    cap: StrokeCap,
+    join: StrokeJoin,
+) -> ShapePath {
     let u1 = check_unit(a, b);
     let n1 = (-u1.1 * half, u1.0 * half);
-    let Some(c) = c else {
-        let start = (a.0 - u1.0 * half, a.1 - u1.1 * half);
-        let end = (b.0 + u1.0 * half, b.1 + u1.1 * half);
-        let pts = [
-            (start.0 + n1.0, start.1 + n1.1),
-            (end.0 + n1.0, end.1 + n1.1),
-            (end.0 - n1.0, end.1 - n1.1),
-            (start.0 - n1.0, start.1 - n1.1),
-        ];
-        return check_path_from_points(&pts);
+    let reach = if cap == StrokeCap::Square { half } else { 0.0 };
+    let start_side = (a.0 - u1.0 * reach, a.1 - u1.1 * reach);
+    let start_cap = |path: ShapePath| match cap {
+        StrokeCap::Round => check_arc(
+            path,
+            a,
+            (-n1.1).atan2(-n1.0),
+            check_half_turn((-n1.0, -n1.1), (-u1.0, -u1.1)),
+            half,
+        ),
+        _ => path.line_to(Dp(start_side.0 + n1.0), Dp(start_side.1 + n1.1)),
     };
+
+    let Some(c) = c else {
+        let end_side = (b.0 + u1.0 * reach, b.1 + u1.1 * reach);
+        let mut path = ShapePath::new()
+            .move_to(Dp(start_side.0 + n1.0), Dp(start_side.1 + n1.1))
+            .line_to(Dp(end_side.0 + n1.0), Dp(end_side.1 + n1.1));
+        path = match cap {
+            StrokeCap::Round => check_arc(path, b, n1.1.atan2(n1.0), check_half_turn(n1, u1), half),
+            _ => path.line_to(Dp(end_side.0 - n1.0), Dp(end_side.1 - n1.1)),
+        };
+        path = path.line_to(Dp(start_side.0 - n1.0), Dp(start_side.1 - n1.1));
+        return start_cap(path).close();
+    };
+
     let u2 = check_unit(b, c);
     let n2 = (-u2.1 * half, u2.0 * half);
-    let miter = |n_a: (f32, f32), n_b: (f32, f32)| -> (f32, f32) {
-        let denom = u1.0 * u2.1 - u1.1 * u2.0;
-        if denom.abs() < 1e-5 {
-            return (b.0 + n_b.0, b.1 + n_b.1);
-        }
-        let diff = (n_b.0 - n_a.0, n_b.1 - n_a.1);
-        let t = (diff.0 * u2.1 - diff.1 * u2.0) / denom;
-        let mut p = (b.0 + n_a.0 + t * u1.0, b.1 + n_a.1 + t * u1.1);
-        let max_miter = 2.0 * half;
-        let vx = p.0 - b.0;
-        let vy = p.1 - b.1;
-        let len = vx.hypot(vy);
-        if len > max_miter {
-            p = (b.0 + vx / len * max_miter, b.1 + vy / len * max_miter);
-        }
-        p
+    let end_side = (c.0 + u2.0 * reach, c.1 + u2.1 * reach);
+    let cross = u1.0 * u2.1 - u1.1 * u2.0;
+    let (outer1, outer2, inner1, inner2) = if cross > 0.0 {
+        (n1, n2, (-n1.0, -n1.1), (-n2.0, -n2.1))
+    } else {
+        ((-n1.0, -n1.1), (-n2.0, -n2.1), n1, n2)
     };
-    let left = miter(n1, n2);
-    let right = miter((-n1.0, -n1.1), (-n2.0, -n2.1));
-    let start = (a.0 - u1.0 * half, a.1 - u1.1 * half);
-    let end = (c.0 + u2.0 * half, c.1 + u2.1 * half);
-    let pts = [
-        (start.0 + n1.0, start.1 + n1.1),
-        left,
-        (end.0 + n2.0, end.1 + n2.1),
-        (end.0 - n2.0, end.1 - n2.1),
-        right,
-        (start.0 - n1.0, start.1 - n1.1),
-    ];
-    check_path_from_points(&pts)
+
+    let mut path = ShapePath::new()
+        .move_to(Dp(start_side.0 + n1.0), Dp(start_side.1 + n1.1))
+        .line_to(Dp(b.0 + outer1.0), Dp(b.1 + outer1.1));
+    path = match join {
+        StrokeJoin::Round => {
+            let a0 = outer1.1.atan2(outer1.0);
+            let a1 = outer2.1.atan2(outer2.0);
+            let mut sweep = a1 - a0;
+            while sweep > std::f32::consts::PI {
+                sweep -= std::f32::consts::TAU;
+            }
+            while sweep < -std::f32::consts::PI {
+                sweep += std::f32::consts::TAU;
+            }
+            check_arc(path, b, a0, sweep, half)
+        }
+        StrokeJoin::Bevel => path.line_to(Dp(b.0 + outer2.0), Dp(b.1 + outer2.1)),
+        StrokeJoin::Miter => {
+            let m = check_miter(b, u1, u2, outer1, outer2, half);
+            path.line_to(Dp(m.0), Dp(m.1))
+        }
+    };
+    path = path.line_to(Dp(end_side.0 + n2.0), Dp(end_side.1 + n2.1));
+    path = match cap {
+        StrokeCap::Round => check_arc(path, c, n2.1.atan2(n2.0), check_half_turn(n2, u2), half),
+        _ => path.line_to(Dp(end_side.0 - n2.0), Dp(end_side.1 - n2.1)),
+    };
+    let inner = check_miter(b, u1, u2, inner1, inner2, half);
+    path = path.line_to(Dp(inner.0), Dp(inner.1));
+    path = path.line_to(Dp(start_side.0 - n1.0), Dp(start_side.1 - n1.1));
+    start_cap(path).close()
 }
 
 fn checkbox_check(
@@ -171,6 +286,8 @@ fn checkbox_check(
     color: Color,
     styling_fix: bool,
     stroke: Dp,
+    cap: StrokeCap,
+    join: StrokeJoin,
 ) -> View {
     let size = CheckboxDefaults::BOX_SIZE.0;
     let g = gravitation.clamp(0.0, 1.0);
@@ -195,11 +312,11 @@ fn checkbox_check(
     } else if drawn <= l1 {
         let t1 = drawn / l1.max(0.001);
         let mid = (p0.0 + (p1.0 - p0.0) * t1, p0.1 + (p1.1 - p0.1) * t1);
-        Some(check_stroke_path(p0, mid, None, half))
+        Some(check_stroke_path(p0, mid, None, half, cap, join))
     } else {
         let t2 = ((drawn - l1) / l2.max(0.001)).clamp(0.0, 1.0);
         let end = (p1.0 + (p2.0 - p1.0) * t2, p1.1 + (p2.1 - p1.1) * t2);
-        Some(check_stroke_path(p0, p1, Some(end), half))
+        Some(check_stroke_path(p0, p1, Some(end), half, cap, join))
     };
     match path {
         Some(path) => Box(Modifier::new()
@@ -371,6 +488,8 @@ fn checkbox(state: TriState, on_click: Option<Rc<dyn Fn()>>, config: CheckboxCon
         check_col,
         config.styling_fix,
         config.checkmark_stroke.unwrap_or(Dp(2.0)),
+        config.checkmark_cap,
+        config.checkmark_join,
     ));
     let visual =
         repose_ui::ZStack(box_mod.content_alignment(Alignment::Center)).with_children(children);
@@ -911,6 +1030,40 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
 mod tests {
     use super::*;
     use repose_ui_test::UiTest;
+
+    #[test]
+    fn checkmark_stroke_caps_and_joins() {
+        let a = (0.0, 0.0);
+        let b = (10.0, 10.0);
+        let c = (20.0, 0.0);
+        let commands = |cap, join| check_stroke_path(a, b, Some(c), 1.0, cap, join).commands;
+        let has_cubic = |cmds: &[PathCommand]| {
+            cmds.iter()
+                .any(|cmd| matches!(cmd, PathCommand::CubicTo { .. }))
+        };
+        assert!(
+            !has_cubic(&commands(StrokeCap::Butt, StrokeJoin::Miter)),
+            "the default is a straight polygon"
+        );
+        assert!(
+            has_cubic(&commands(StrokeCap::Round, StrokeJoin::Miter)),
+            "round caps use arcs"
+        );
+        assert!(
+            has_cubic(&commands(StrokeCap::Butt, StrokeJoin::Round)),
+            "round joins use arcs"
+        );
+        let first_x = |cmds: &[PathCommand]| match cmds.first() {
+            Some(PathCommand::MoveTo(x, _)) => x.0,
+            _ => panic!("starts with a move"),
+        };
+        let butt = commands(StrokeCap::Butt, StrokeJoin::Miter);
+        let square = commands(StrokeCap::Square, StrokeJoin::Miter);
+        assert!(
+            (first_x(&butt) - first_x(&square) - 1.0 / 2f32.sqrt()).abs() < 1e-3,
+            "a square cap extends along the stroke direction"
+        );
+    }
 
     #[test]
     fn the_styling_fix_uses_the_compact_checkbox() {
