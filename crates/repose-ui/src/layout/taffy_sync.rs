@@ -771,7 +771,9 @@ impl LayoutEngine {
                     s.flex_basis = Dimension::auto();
                 }
             }
-            if parent.modifier.propagate_min {
+            if parent.modifier.propagate_min
+                && !matches!(m.position_type, Some(PositionType::Absolute))
+            {
                 if definite_axis(&parent.modifier, false) && s.min_size.width.is_auto() {
                     s.min_size.width = percent(1.0_f32);
                 }
@@ -1517,6 +1519,7 @@ impl LayoutEngine {
                 line_height,
                 font_variation_settings,
                 annotations,
+                inline_content,
                 ..
             } => NodeContext::Text {
                 text: text.clone(),
@@ -1531,6 +1534,7 @@ impl LayoutEngine {
                 line_height: *line_height,
                 font_variation_settings: font_variation_settings.clone(),
                 annotations: annotations.clone(),
+                inline_content: inline_content.clone(),
                 on_text_layout: None,
             },
             ViewKind::OverlayHost => NodeContext::Container,

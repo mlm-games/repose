@@ -190,23 +190,15 @@ pub fn NavigationRail(
         } else {
             Dp(24.0)
         };
-        // An icon is square: the glyph box is as wide as it is tall, the
-        // extra line height is not part of the icon.
-        let icon_h = if ih_px > 0.0 && iw_px > 0.0 {
-            Px(ih_px.min(iw_px)).to_dp()
+        let icon_h = if ih_px > 0.0 {
+            Px(ih_px).to_dp()
         } else {
             Dp(24.0)
         };
-        let ind_w = if iw_px > 0.0 {
-            icon_w + Dp(32.0)
-        } else {
-            config.indicator_width
-        };
-        let ind_h = if ih_px > 0.0 {
-            icon_h + if has_label { Dp(8.0) } else { Dp(32.0) }
-        } else {
-            config.indicator_height
-        };
+        // The indicator is a token size (56x32), not a function of the
+        // measured icon: deriving it fed the measurement back into the layout.
+        let ind_w = config.indicator_width;
+        let ind_h = config.indicator_height;
         let indicator = super::nav_bar::navigation_indicator(
             &format!("nr_{id}_{i}"),
             selected,
@@ -225,50 +217,32 @@ pub fn NavigationRail(
             .map(Rc::new)
             .unwrap_or_else(|| remember(MutableInteractionSource::new));
 
-        // Compose places the pieces explicitly (NavigationRailItemLayout):
-        // the item is one fixed cell, the pill hugs the icon, and the icon
-        // rises when a label is shown.
-        let item_w = config.width.max(NavigationRailDefaults::COLLAPSED_WIDTH);
-        let item_h = NavigationRailDefaults::ITEM_MIN_HEIGHT;
-        let progress = indicator.progress;
-        let label_h = Dp(16.0);
-        let content_h = icon_h
-            + if has_label {
-                Dp(4.0) + Dp(4.0) + label_h
-            } else {
-                Dp::ZERO
-            };
-        let content_pad = ((item_h - content_h) * 0.5).max(Dp(4.0));
-        let selected_icon_y = content_pad;
-        // Compose pins the icon when the label always shows.
-        let unselected_icon_y = if item.always_show_label {
-            selected_icon_y
-        } else {
-            (item_h - icon_h) * 0.5
-        };
-        let icon_y = if has_label {
-            selected_icon_y + (unselected_icon_y - selected_icon_y) * (1.0 - progress)
-        } else {
-            unselected_icon_y
-        };
-        let pill_y = icon_y - (ind_h - icon_h) * 0.5;
-        let label_y = icon_y + icon_h + Dp(8.0);
-
-        let mut item_m = Modifier::new().width(item_w).height(item_h);
+        let mut item_m = Modifier::new()
+            .min_width(Dp(80.0))
+            .min_height(NavigationRailDefaults::ITEM_MIN_HEIGHT)
+            .padding_values(PaddingValues {
+                left: Dp::ZERO,
+                right: Dp::ZERO,
+                top: Dp(4.0),
+                bottom: Dp(4.0),
+            })
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::CENTER);
         let mut sem = Semantics::new(Role::Tab).with_selected(selected);
         if let Some(label) = &item.label {
             sem = sem.with_label(label);
         }
         item_m = item_m.semantics(sem);
+
         item_m = apply_m3_clickable_without_indication(item_m, &nr_source, is_enabled, {
             let cb = cb.clone();
             move || cb()
         });
 
-        let pill_x = (item_w - indicator_w) * 0.5;
+        let indicator_x = (Dp(80.0) - indicator_w) / 2.0;
         let bg_m = Modifier::new()
             .absolute()
-            .inset(Some(pill_x), Some(pill_y), None, None)
+            .inset(Some(indicator_x), Some(Dp(4.0)), None, None)
             .width(indicator_w)
             .height(ind_h)
             .background(config.indicator_color)
@@ -277,18 +251,14 @@ pub fn NavigationRail(
 
         let pill_m = Modifier::new()
             .absolute()
-            .inset(Some(pill_x), Some(pill_y), None, None)
-            .width(indicator_w)
+            .inset(Some(indicator_x), Some(Dp(4.0)), None, None)
+            .width(ind_w)
             .height(ind_h)
             .clip_rounded(ind_radius)
             .interaction_source(&nr_source)
             .indication(ripple(RippleConfig {
                 color: Some(config.content_color),
                 bounded: true,
-                press_offset: Some(Vec2 {
-                    x: (item_w.to_px().0 - ind_w.to_px().0) / 2.0,
-                    y: 0.0,
-                }),
                 ..Default::default()
             }));
 
@@ -305,15 +275,15 @@ pub fn NavigationRail(
             None => icon_view,
         };
         let icon_slot = Box(Modifier::new()
-            .absolute()
-            .inset(Some((item_w - icon_w) * 0.5), Some(icon_y), None, None)
+            .height(Dp(32.0))
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::CENTER)
             .on_size_changed({
                 let captured = icon_size.clone();
                 move |size| captured.set_neq((size.x, size.y))
             }))
         .child(icon_view);
 
-        let mut item_children: Vec<View> = vec![Box(bg_m), Box(pill_m), icon_slot];
         let label_content = match item.label_view.clone() {
             Some(view) => Some(with_content_color(fg_label, || view)),
             None => item.label.as_ref().map(|label| {
@@ -322,25 +292,20 @@ pub fn NavigationRail(
                     .size(th.typography.label_medium)
                     .line_height(Sp(16.0))
                     .single_line()
-                    .overflow_ellipsize()
             }),
         };
-        if let Some(label) = label_content
-            && (item.always_show_label || indicator.label_alpha > 0.0)
-        {
-            item_children.push(
+        let label_slot = match label_content {
+            Some(label) if item.always_show_label || indicator.label_alpha > 0.0 => {
                 Box(Modifier::new()
-                    .absolute()
-                    .inset(Some(Dp::ZERO), Some(label_y), None, None)
-                    .width(item_w)
-                    .alpha(indicator.label_alpha))
-                .child(
-                    Row(Modifier::new().fill_max_width().justify_content(JustifyContent::CENTER))
-                        .child(label),
-                ),
-            );
-        }
-        item_views.push(Box(item_m).with_children(item_children));
+                    .height(Sp(16.0).to_dp())
+                    .background(Color::from_rgb(0, 0, 255))
+                    .justify_content(JustifyContent::CENTER)
+                    .align_items(AlignItems::CENTER))
+                .child(label.modifier(Modifier::new().alpha(indicator.label_alpha)))
+            }
+            _ => Box(Modifier::new()),
+        };
+        item_views.push(Column(item_m).child((Box(bg_m), Box(pill_m), icon_slot, label_slot)));
     }
 
     let (left_inset, right_inset, top_inset, bottom_inset) = rail_insets(&config);
@@ -813,6 +778,63 @@ mod tests {
                 _ => None,
             })
             .fold(0.0f32, f32::max)
+    }
+
+    #[test]
+    fn rail_item_content_stays_inside_its_hit_rect() {
+        let ui = UiTest::new((300, 500), move || {
+            let item = |label: &str| NavRailItem {
+                icon: Box(Modifier::new().size(Dp(24.0), Dp(24.0))),
+                label: Some(label.into()),
+                label_view: None,
+                always_show_label: true,
+                disabled_icon_color: None,
+                disabled_label_color: None,
+                on_click: Rc::new(|| {}),
+                badge: None,
+                enabled: true,
+                interaction_source: None,
+            };
+            NavigationRail(
+                0,
+                vec![item("A"), item("B"), item("C")],
+                None,
+                None,
+                NavigationRailConfig::default(),
+            )
+        });
+        ui.advance_frames(3);
+        let frame = ui.frame();
+        for node in &frame.scene.nodes {
+            if let SceneNode::Rect { rect, brush, .. } = node
+                && rect.w > 8.0
+            {
+                println!("R {:?} {:?}", rect, brush);
+            }
+        }
+        let items: Vec<Rect> = frame
+            .hit_regions
+            .iter()
+            .filter(|hit| hit.rect.w > 30.0)
+            .map(|hit| hit.rect)
+            .collect();
+        assert_eq!(items.len(), 3, "three rail items");
+        for (index, label) in ["A", "B", "C"].iter().enumerate() {
+            let rect = frame
+                .scene
+                .nodes
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::Text { text, rect, .. } if text.as_ref() == *label => Some(*rect),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{label} painted"));
+            let item = items[index];
+            assert!(
+                rect.y >= item.y - 0.5 && rect.y + rect.h <= item.y + item.h + 0.5,
+                "label {label} at {rect:?} outside item {item:?}"
+            );
+        }
     }
 
     #[test]
