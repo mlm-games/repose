@@ -1090,7 +1090,12 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
         let size = window.inner_size();
         let reported_scale = window.scale_factor() as f32;
         let has_backend = self.backend.borrow().is_some();
-        let key = (size.width, size.height, has_backend, reported_scale.to_bits());
+        let key = (
+            size.width,
+            size.height,
+            has_backend,
+            reported_scale.to_bits(),
+        );
         if self.viewport_key == Some(key) {
             return;
         }
