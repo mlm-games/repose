@@ -1180,7 +1180,6 @@ pub fn run_desktop_app_with_config(
                                             .map(|i| i.role.clone())
                                             .unwrap_or_default(),
                                         label: info.as_ref().and_then(|i| i.label.clone()),
-                                        bounds: hit.rect,
                                     });
                             }
 
@@ -1369,7 +1368,7 @@ pub fn run_desktop_app_with_config(
                                 (inspector_active || drag_active).then(|| frame.scene.clone());
                             if let Some(scene) = &mut overlay {
                                 if let Some(inspector) = &mut self.inspector {
-                                    inspector.frame(scene);
+                                    inspector.frame(scene, &frame.hit_regions);
                                 }
                                 repose_core::dnd::overlay_drag_indicator(
                                     scene,
@@ -1521,7 +1520,7 @@ pub fn run_desktop_app_with_config(
                             compositions: repose_core::runtime::composition_count(),
                         });
                         if let Some(scene) = &mut overlay {
-                            inspector.frame(scene);
+                            inspector.frame(scene, &frame.hit_regions);
                         }
                     }
                     if let Some(scene) = &mut overlay {

@@ -31,7 +31,6 @@ pub struct SelectedWidget {
     pub id: u64,
     pub role: String,
     pub label: Option<String>,
-    pub bounds: Rect,
 }
 
 impl Default for Hud {
@@ -86,7 +85,7 @@ impl Hud {
         }
     }
 
-    pub fn overlay(&mut self, scene: &mut Scene) {
+    pub fn overlay(&mut self, scene: &mut Scene, hit_regions: &[repose_core::HitRegion]) {
         self.frame_count += 1;
         self.update_fps(Instant::now());
 
@@ -352,13 +351,18 @@ impl Hud {
         }
 
         if let Some(sel) = &self.selected_widget {
-            scene.nodes.push(SceneNode::Border {
-                rect: sel.bounds,
-                brush: Brush::Solid(Color::from_hex("#FFAA00")),
-                width: Px(2.0),
-                radius: [Px(2.0); 4],
-                dash: None,
-            });
+            // Resolve the bounds from the current frame so the highlight
+            // follows the widget; drop the selection when it is gone.
+            match hit_regions.iter().find(|hit| hit.id == sel.id) {
+                Some(hit) => scene.nodes.push(SceneNode::Border {
+                    rect: hit.rect,
+                    brush: Brush::Solid(Color::from_hex("#FFAA00")),
+                    width: Px(2.0),
+                    radius: [Px(2.0); 4],
+                    dash: None,
+                }),
+                None => self.selected_widget = None,
+            }
         }
     }
 
@@ -454,9 +458,66 @@ impl Inspector {
     pub fn new() -> Self {
         Self { hud: Hud::new() }
     }
-    pub fn frame(&mut self, scene: &mut Scene) {
+    pub fn frame(&mut self, scene: &mut Scene, hit_regions: &[repose_core::HitRegion]) {
         if self.hud.inspector_enabled {
-            self.hud.overlay(scene);
+            self.hud.overlay(scene, hit_regions);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hit(id: u64, rect: Rect) -> repose_core::HitRegion {
+        repose_core::HitRegion {
+            id,
+            rect,
+            ..Default::default()
+        }
+    }
+
+    fn selected_border(scene: &Scene) -> Option<Rect> {
+        scene.nodes.iter().find_map(|node| match node {
+            SceneNode::Border { rect, .. } => Some(*rect),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn the_selection_follows_the_current_bounds() {
+        let mut hud = Hud::new();
+        hud.select_widget(SelectedWidget {
+            id: 7,
+            role: "Button".into(),
+            label: None,
+        });
+        let first = Rect {
+            x: 10.0,
+            y: 20.0,
+            w: 30.0,
+            h: 40.0,
+        };
+        let mut scene = Scene::default();
+        hud.overlay(&mut scene, &[hit(7, first)]);
+        assert_eq!(selected_border(&scene), Some(first));
+
+        let moved = Rect {
+            x: 50.0,
+            y: 60.0,
+            w: 30.0,
+            h: 40.0,
+        };
+        let mut scene = Scene::default();
+        hud.overlay(&mut scene, &[hit(7, moved)]);
+        assert_eq!(
+            selected_border(&scene),
+            Some(moved),
+            "the highlight follows the widget"
+        );
+
+        let mut scene = Scene::default();
+        hud.overlay(&mut scene, &[]);
+        assert!(hud.selected_widget.is_none(), "a gone widget clears it");
     }
 }
