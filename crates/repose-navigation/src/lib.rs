@@ -80,13 +80,19 @@ impl SavedState {
         key: &'static str,
         init: impl FnOnce() -> T,
     ) -> Rc<RefCell<T>> {
-        if !self.active.get() || !self.current.get() {
+        if !self.active.get() {
             return Rc::new(RefCell::new(init()));
         }
         if let Some(b) = self.map.borrow().get(key)
             && let Some(rc) = b.downcast_ref::<Rc<RefCell<T>>>()
         {
+            // A covered entry still composed (a list pane, the screen under a
+            // dialog, a predictive-back preview) keeps what it saved.
             return rc.clone();
+        }
+        if !self.current.get() {
+            // But it may not create new slots that would outlive it.
+            return Rc::new(RefCell::new(init()));
         }
         let rc = Rc::new(RefCell::new(init()));
         self.map.borrow_mut().insert(key, Box::new(rc.clone()));
@@ -543,9 +549,6 @@ impl<K: NavKey> EntryScope<K> {
         slot: &'static str,
         init: impl FnOnce() -> T,
     ) -> Rc<RefCell<T>> {
-        if !self.is_current() {
-            return Rc::new(RefCell::new(init()));
-        }
         self.saved.remember(slot, init)
     }
     pub fn set_result<T: 'static>(&self, slot: &'static str, v: T) -> bool {
@@ -975,5 +978,31 @@ mod nav_state_tests {
             saved.take_result::<u32>("slot").is_none(),
             "replace must start with fresh SavedState"
         );
+    }
+}
+
+#[cfg(test)]
+mod saved_state_tests {
+    use super::*;
+
+    #[test]
+    fn a_covered_entry_keeps_its_saved_state() {
+        let saved = SavedState::default();
+        let slot = saved.remember::<u32>("slot", || 1);
+        *slot.borrow_mut() = 42;
+        saved.set_current(false);
+        assert_eq!(
+            *saved.remember::<u32>("slot", || 0).borrow(),
+            42,
+            "a composed but covered entry keeps its slot"
+        );
+        let fresh = saved.remember::<u32>("new-slot", || 7);
+        assert_eq!(*fresh.borrow(), 7);
+        assert!(
+            saved.map.borrow().get("new-slot").is_none(),
+            "a covered entry creates no new slots"
+        );
+        saved.set_current(true);
+        assert_eq!(*saved.remember::<u32>("new-slot", || 9).borrow(), 9);
     }
 }
