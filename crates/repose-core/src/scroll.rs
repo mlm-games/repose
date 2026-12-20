@@ -1777,52 +1777,6 @@ impl ScrollStateXY {
         (self.off_x.get(), self.off_y.get())
     }
 
-    fn os_scroll_axis(
-        off: &Signal<f32>,
-        os: &Signal<f32>,
-        overscroll_enabled: bool,
-        max_off: f32,
-        before: f32,
-        leftover: f32,
-        physics: &RefCell<ScrollPhysics>,
-    ) -> f32 {
-        if !overscroll_enabled || leftover.abs() < 0.001 {
-            return leftover;
-        }
-        let os_val = os.get();
-        // Recovering from an active rubber band: absorb the reverse delta first.
-        if os_val.abs() > 0.5 && os_val.signum() * leftover < 0.0 {
-            let reduction = leftover.abs().min(os_val.abs());
-            os.set(os_val - os_val.signum() * reduction);
-            let remainder = leftover - leftover.signum() * reduction;
-            if remainder.abs() > 0.5 {
-                let new_off = clamp_offset(before + remainder, max_off);
-                off.set(new_off);
-                let consumed = new_off - before;
-                physics.borrow_mut().record_nested_input(consumed);
-                return remainder - consumed;
-            }
-            return 0.0;
-        }
-
-        // At the edge, pushing further: stretch the rubber band.
-        let at_edge = (before <= 0.0 && leftover < 0.0) || (before >= max_off && leftover > 0.0);
-        if max_off > 5.0 && at_edge && leftover.abs() > 0.5 {
-            // Recover the undamped pull before adding, so the band follows the
-            // accumulated distance instead of damping each event separately.
-            let current_pull = {
-                let a = os_val.abs().min(SCROLL_OVERSROLL_BAND_MAX * 0.999);
-                a * SCROLL_OVERSROLL_BAND_MAX / (SCROLL_OVERSROLL_BAND_MAX - a)
-            } * os_val.signum();
-            os.set(rubber_band(
-                current_pull + leftover,
-                SCROLL_OVERSROLL_BAND_MAX,
-            ));
-            physics.borrow_mut().record_nested_input(0.0);
-            return 0.0;
-        }
-        leftover
-    }
     /// Apply a scroll delta from real user input; pre-empts any in-flight
     /// fling. See [`ScrollState::scroll_immediate`].
     pub fn scroll_immediate(&self, d: Vec2) -> Vec2 {
@@ -1910,7 +1864,7 @@ impl ScrollStateXY {
         let max_y = (self.c_h.get() - self.vp_h.get()).max(0.0);
         let (bx, by) = (self.off_x.get(), self.off_y.get());
 
-        let lx = Self::os_scroll_axis(
+        let lx = os_scroll_axis(
             &self.off_x,
             &self.os_x,
             self.overscroll_enabled.get(),
@@ -1919,7 +1873,7 @@ impl ScrollStateXY {
             d.x,
             &self.physics_x,
         );
-        let ly = Self::os_scroll_axis(
+        let ly = os_scroll_axis(
             &self.off_y,
             &self.os_y,
             self.overscroll_enabled.get(),
