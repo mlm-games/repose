@@ -283,13 +283,20 @@ mod tests {
     fn the_wheel_centers_the_selected_option() {
         let state = ScrollFieldState::new(10, 3);
         let mut engine = LayoutEngine::new();
-        let (scene, _, _) = engine.layout_frame(
-            &wheel_view(state.clone()),
-            (96, 120),
-            &HashMap::new(),
-            &Interactions::default(),
-            None,
-        );
+        // Pin the ambient text metrics: another test on this thread may have
+        // left a different density or text scale behind.
+        let (scene, _, _) =
+            repose_core::locals::with_density(repose_core::locals::Density { scale: 1.0 }, || {
+                repose_core::locals::with_text_scale(repose_core::TextScale(1.0), || {
+                    engine.layout_frame(
+                        &wheel_view(state.clone()),
+                        (96, 120),
+                        &HashMap::new(),
+                        &Interactions::default(),
+                        None,
+                    )
+                })
+            });
         let center = scene.nodes.iter().find_map(|node| match node {
             SceneNode::Text { text, rect, .. } if text.as_ref() == "3" => {
                 Some(rect.y + rect.h * 0.5)
