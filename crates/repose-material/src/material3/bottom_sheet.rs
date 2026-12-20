@@ -1568,4 +1568,3 @@ pub fn Scrim(on_click: impl Fn() + 'static, color: Color, modifier: Modifier) ->
     );
     Box(m.then(modifier))
 }
-

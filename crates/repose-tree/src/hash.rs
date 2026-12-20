@@ -1618,11 +1618,19 @@ mod tests {
             url: None,
         };
         if let ViewKind::Text {
-                inline_content: None, annotations, .. } = &mut a.kind {
+            inline_content: None,
+            annotations,
+            ..
+        } = &mut a.kind
+        {
             *annotations = Some(std::sync::Arc::from([span.clone()]));
         }
         if let ViewKind::Text {
-                inline_content: None, annotations, .. } = &mut b.kind {
+            inline_content: None,
+            annotations,
+            ..
+        } = &mut b.kind
+        {
             *annotations = Some(std::sync::Arc::from([repose_core::TextSpan {
                 style: repose_core::SpanStyle::default()
                     .baseline_shift(repose_core::BaselineShift::Subscript),

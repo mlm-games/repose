@@ -361,10 +361,8 @@ pub(crate) fn context_layout_eq(a: &NodeContext, b: &NodeContext) -> bool {
                 && fvs1 == fvs2
                 && an1 == an2
                 && {
-                    let a: &[repose_core::text::InlineTextSpan] =
-                        ic1.as_deref().unwrap_or(&[]);
-                    let b: &[repose_core::text::InlineTextSpan] =
-                        ic2.as_deref().unwrap_or(&[]);
+                    let a: &[repose_core::text::InlineTextSpan] = ic1.as_deref().unwrap_or(&[]);
+                    let b: &[repose_core::text::InlineTextSpan] = ic2.as_deref().unwrap_or(&[]);
                     a.len() == b.len()
                         && a.iter().zip(b.iter()).all(|(a, b)| {
                             a.start == b.start && a.end == b.end && a.placeholder == b.placeholder

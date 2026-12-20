@@ -160,7 +160,10 @@ impl Drop for PullToRefreshState {
         // The driver's registry is thread local: a state dropped during or
         // after runtime teardown must not panic the process.
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            repose_core::animation_driver::unregister(&format!("anim:f32:{}", self.key("fraction")));
+            repose_core::animation_driver::unregister(&format!(
+                "anim:f32:{}",
+                self.key("fraction")
+            ));
             repose_core::animation_driver::unregister(&format!("anim:f32:{}", self.key("alpha")));
         }));
     }

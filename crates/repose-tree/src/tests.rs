@@ -257,7 +257,10 @@ mod tests {
                 assert_eq!(child.modifier.key, Some(*key), "step {step} child key");
                 match &child.kind {
                     ViewKind::Text {
-                inline_content: None, text: actual, .. } => {
+                        inline_content: None,
+                        text: actual,
+                        ..
+                    } => {
                         assert_eq!(actual, text, "step {step} text for key {key}");
                     }
                     other => panic!("step {step} key {key} has non-text kind {other:?}"),

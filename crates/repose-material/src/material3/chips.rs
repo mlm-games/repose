@@ -314,7 +314,6 @@ fn chip_impl(
         }
     }
 
-
     m = apply_m3_clickable(m, &ch_source, label_color, is_enabled, on_click);
     m = if config.selectable {
         m.semantics(Semantics {

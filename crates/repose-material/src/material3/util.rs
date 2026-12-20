@@ -266,7 +266,10 @@ pub(crate) fn force_content_color_on_view(view: &mut View, to: Color) {
     // never overwrite a color the caller chose explicitly.
     if !view.text_color_explicit
         && let ViewKind::Text {
-                inline_content: None, color, .. } = &mut view.kind
+            inline_content: None,
+            color,
+            ..
+        } = &mut view.kind
     {
         *color = to;
     }

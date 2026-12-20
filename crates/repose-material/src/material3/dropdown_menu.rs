@@ -1705,12 +1705,10 @@ mod tests {
                 ExposedDropdownMenuBox(
                     false,
                     |_| {},
-                    Box(
-                        Modifier::new()
-                            .fill_max_width()
-                            .height(Dp(40.0))
-                            .background(Color::WHITE),
-                    ),
+                    Box(Modifier::new()
+                        .fill_max_width()
+                        .height(Dp(40.0))
+                        .background(Color::WHITE)),
                     state.clone(),
                     Modifier::new().fill_max_width(),
                     Modifier::new(),

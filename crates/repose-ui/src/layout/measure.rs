@@ -1325,8 +1325,8 @@ impl LayoutEngine {
             }) => {
                 let inline_spans: &[repose_core::text::InlineTextSpan] =
                     inline_content.as_deref().unwrap_or(&[]);
-                let has_annotations = annotations.as_ref().is_some_and(|a| !a.is_empty())
-                    || !inline_spans.is_empty();
+                let has_annotations =
+                    annotations.as_ref().is_some_and(|a| !a.is_empty()) || !inline_spans.is_empty();
                 let size_px_val = font_px(*font_sp);
                 let wrap_candidate = known.width.filter(|w| *w > 0.5).or(match avail.width {
                     AvailableSpace::Definite(w) if w > 0.5 => Some(w),

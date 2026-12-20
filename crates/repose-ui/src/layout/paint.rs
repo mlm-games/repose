@@ -2489,9 +2489,7 @@ impl LayoutEngine {
                                     baseline_shift: info.baseline_shift,
                                     draw_style: info.draw_style.clone(),
                                     url: info.url.clone(),
-                                    font_variation_settings: info
-                                        .font_variation_settings
-                                        .clone(),
+                                    font_variation_settings: info.font_variation_settings.clone(),
                                 },
                             });
                             if let Some(url) = &info.url {

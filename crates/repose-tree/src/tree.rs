@@ -469,9 +469,7 @@ fn view_kind_equal(old: &ViewKind, new: &ViewKind) -> bool {
                         new_inline_content.as_deref().unwrap_or(&[]);
                     old.len() == new.len()
                         && old.iter().zip(new.iter()).all(|(a, b)| {
-                            a.start == b.start
-                                && a.end == b.end
-                                && a.placeholder == b.placeholder
+                            a.start == b.start && a.end == b.end && a.placeholder == b.placeholder
                         })
                 }
         }
