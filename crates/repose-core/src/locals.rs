@@ -1825,6 +1825,85 @@ pub struct WindowInsets {
     pub corner_radius: f32,
 }
 
+/// Sides selected for [`WindowInsets::only`] (Compose `WindowInsetsSides`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowInsetsSides(u8);
+
+impl WindowInsetsSides {
+    pub const TOP: Self = Self(1);
+    pub const BOTTOM: Self = Self(2);
+    pub const LEFT: Self = Self(4);
+    pub const RIGHT: Self = Self(8);
+    pub const HORIZONTAL: Self = Self(4 | 8);
+    pub const VERTICAL: Self = Self(1 | 2);
+    pub const START: Self = Self::LEFT;
+    pub const END: Self = Self::RIGHT;
+    pub const ALL: Self = Self(1 | 2 | 4 | 8);
+
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
+impl std::ops::BitOr for WindowInsetsSides {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl WindowInsets {
+    /// Keep only the given sides (Compose `WindowInsets.only`).
+    pub fn only(self, sides: WindowInsetsSides) -> Self {
+        let pick = |keep: bool, value: f32| if keep { value } else { 0.0 };
+        Self {
+            top: pick(sides.contains(WindowInsetsSides::TOP), self.top),
+            bottom: pick(sides.contains(WindowInsetsSides::BOTTOM), self.bottom),
+            left: pick(sides.contains(WindowInsetsSides::LEFT), self.left),
+            right: pick(sides.contains(WindowInsetsSides::RIGHT), self.right),
+            ime_bottom: pick(sides.contains(WindowInsetsSides::BOTTOM), self.ime_bottom),
+            corner_radius: self.corner_radius,
+        }
+    }
+
+    /// Combine with `other`, taking the larger value per side
+    /// (Compose `WindowInsets.union`).
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            top: self.top.max(other.top),
+            bottom: self.bottom.max(other.bottom),
+            left: self.left.max(other.left),
+            right: self.right.max(other.right),
+            ime_bottom: self.ime_bottom.max(other.ime_bottom),
+            corner_radius: self.corner_radius.max(other.corner_radius),
+        }
+    }
+
+    /// Subtract `other`, saturating at zero (Compose `WindowInsets.exclude`).
+    pub fn exclude(self, other: Self) -> Self {
+        let sub = |a: f32, b: f32| (a - b).max(0.0);
+        Self {
+            top: sub(self.top, other.top),
+            bottom: sub(self.bottom, other.bottom),
+            left: sub(self.left, other.left),
+            right: sub(self.right, other.right),
+            ime_bottom: sub(self.ime_bottom, other.ime_bottom),
+            corner_radius: self.corner_radius,
+        }
+    }
+
+    /// Express the insets as padding (Compose `asPaddingValues`).
+    pub fn as_padding_values(self) -> crate::PaddingValues {
+        crate::PaddingValues {
+            left: crate::Dp(crate::units::Px(self.left).to_dp().0),
+            right: crate::Dp(crate::units::Px(self.right).to_dp().0),
+            top: crate::Dp(crate::units::Px(self.top).to_dp().0),
+            bottom: crate::Dp(crate::units::Px(self.bottom).to_dp().0),
+        }
+    }
+}
+
 /// Set the global default window insets (platform should call this when insets change).
 pub fn set_window_insets_default(insets: WindowInsets) {
     let changed = {
@@ -2240,6 +2319,40 @@ pub fn locals_stamp() -> u64 {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn window_inset_sides_select_and_combine() {
+        let insets = WindowInsets {
+            top: 10.0,
+            bottom: 20.0,
+            left: 30.0,
+            right: 40.0,
+            ime_bottom: 5.0,
+            corner_radius: 1.0,
+        };
+        let horizontal = insets.only(WindowInsetsSides::HORIZONTAL);
+        assert_eq!((horizontal.left, horizontal.right), (30.0, 40.0));
+        assert_eq!((horizontal.top, horizontal.bottom), (0.0, 0.0));
+        let vertical = insets.only(WindowInsetsSides::TOP | WindowInsetsSides::BOTTOM);
+        assert_eq!(
+            (vertical.top, vertical.bottom, vertical.ime_bottom),
+            (10.0, 20.0, 5.0)
+        );
+        let union = WindowInsets {
+            top: 15.0,
+            ..Default::default()
+        }
+        .union(insets);
+        assert_eq!(union.top, 15.0);
+        assert_eq!(union.right, 40.0);
+        let excluded = insets.exclude(WindowInsets {
+            top: 4.0,
+            left: 50.0,
+            ..Default::default()
+        });
+        assert_eq!((excluded.top, excluded.left), (6.0, 0.0));
+        assert_eq!(excluded.corner_radius, 1.0);
+    }
     use super::*;
 
     #[test]
