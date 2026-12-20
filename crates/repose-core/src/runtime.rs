@@ -1890,14 +1890,17 @@ impl Scheduler {
     /// the order within the frame.
     pub fn scope_occurrence(base: &str) -> String {
         let parent = crate::scope_cache::current_scope_key().unwrap_or_default();
+        let scoped = if parent.is_empty() {
+            base.to_string()
+        } else {
+            format!("{parent}\u{1f}{base}")
+        };
         SCOPE_OCCURRENCES.with(|occurrences| {
             let mut occurrences = occurrences.borrow_mut();
-            let counter = occurrences
-                .entry(format!("{parent}\u{1f}{base}"))
-                .or_insert(0);
+            let counter = occurrences.entry(scoped.clone()).or_insert(0);
             let occurrence = *counter;
             *counter += 1;
-            format!("{base}#{occurrence}")
+            format!("{scoped}#{occurrence}")
         })
     }
 

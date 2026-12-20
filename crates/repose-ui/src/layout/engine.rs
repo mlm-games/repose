@@ -198,33 +198,45 @@ impl LayoutEngine {
         }
 
         if has_tree_mutation {
-            let dirty: Vec<NodeId> = self.tree.dirty_nodes().iter().copied().collect();
-            for nid in dirty {
-                if self.text_cache.keys().any(|(id, _)| *id == nid) {
-                    if let Some(&tid) = self.taffy_map.get(&nid) {
-                        let _ = self.taffy.mark_dirty(tid);
+            let dirty: FxHashSet<NodeId> = self.tree.dirty_nodes().iter().copied().collect();
+            let taffy_map = &self.taffy_map;
+            let taffy = &mut self.taffy;
+            self.text_cache.retain(|&(id, _), _| {
+                if dirty.contains(&id) {
+                    if let Some(&tid) = taffy_map.get(&id) {
+                        let _ = taffy.mark_dirty(tid);
                     }
-                    self.text_cache.retain(|(id, _), _| *id != nid);
+                    false
+                } else {
+                    true
                 }
-                self.intrinsic_cache.remove(&nid);
-                self.wrap_keys.remove(&nid);
-                for st in self.scope_trees.values_mut() {
-                    if st.text_cache.keys().any(|(id, _)| *id == nid) {
-                        if let Some(&tid) = st.taffy_map.get(&nid) {
-                            let _ = st.taffy.mark_dirty(tid);
+            });
+            for st in self.scope_trees.values_mut() {
+                let st_taffy_map = &st.taffy_map;
+                let st_taffy = &mut st.taffy;
+                st.text_cache.retain(|&(id, _), _| {
+                    if dirty.contains(&id) {
+                        if let Some(&tid) = st_taffy_map.get(&id) {
+                            let _ = st_taffy.mark_dirty(tid);
                         }
-                        st.text_cache.retain(|(id, _), _| *id != nid);
+                        false
+                    } else {
+                        true
                     }
+                });
+                for &nid in &dirty {
                     st.intrinsic_cache.remove(&nid);
                     st.wrap_keys.remove(&nid);
-                }
-                if let Some(&tid) = self.taffy_map.get(&nid) {
-                    let _ = self.taffy.mark_dirty(tid);
-                }
-                for st in self.scope_trees.values_mut() {
                     if let Some(&tid) = st.taffy_map.get(&nid) {
                         let _ = st.taffy.mark_dirty(tid);
                     }
+                }
+            }
+            for &nid in &dirty {
+                self.intrinsic_cache.remove(&nid);
+                self.wrap_keys.remove(&nid);
+                if let Some(&tid) = self.taffy_map.get(&nid) {
+                    let _ = self.taffy.mark_dirty(tid);
                 }
                 self.paint_cache.remove(&nid);
             }

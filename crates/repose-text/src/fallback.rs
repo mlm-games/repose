@@ -659,15 +659,20 @@ pub mod wasm_fallback {
             }
 
             if failed {
-                let backoff = {
+                let retries = {
                     let mut state = global.borrow_mut();
-                    let pause = state.error_count.saturating_mul(5).min(60);
                     state.error_count = state.error_count.saturating_add(1);
-                    pause
+                    state.error_count
                 };
-                if backoff > 0 {
-                    gloo_timers_approx_delay(backoff.saturating_mul(1000)).await;
+                // Avoid looping forever on offline/blocked networks.
+                const MAX_CONSECUTIVE_FAILURES: u32 = 3;
+                if retries >= MAX_CONSECUTIVE_FAILURES {
+                    log::warn!("web fallback font fetch failed {retries} times; dropping batch");
+                    global.borrow_mut().error_count = 0;
+                    continue;
                 }
+                let backoff = retries.saturating_mul(5).min(60);
+                gloo_timers_approx_delay(backoff.saturating_mul(1000)).await;
                 global.borrow_mut().queued.push_back(batch);
                 continue;
             }

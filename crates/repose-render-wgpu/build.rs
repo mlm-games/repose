@@ -1,6 +1,6 @@
 use std::{env, fs, path::PathBuf};
 
-const ROOT_MODULES: &[&str] = &["rect", "border", "ellipse", "ellipse_border", "arc"];
+const ROOT_MODULES: &[&str] = &["rect", "border", "ellipse", "ellipse_border", "arc", "shadow"];
 
 fn main() {
     for entry in fs::read_dir("src/shaders").unwrap() {

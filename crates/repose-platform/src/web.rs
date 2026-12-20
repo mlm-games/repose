@@ -148,6 +148,9 @@ fn install_wake_lock_observer() {
             if WAKE_LOCK_WANTED.with(|w| w.get()) {
                 request_wake_lock();
             }
+            // Wake the event loop so timers/animations paused while hidden resume.
+            repose_core::request_frame();
+            crate::wake_event_loop();
         } else {
             WAKE_LOCK_SENTINEL.with(|s| *s.borrow_mut() = None);
         }
@@ -506,20 +509,6 @@ pub fn run_web_app(
     repose_text::ensure_web_fallback_initialized();
     install_system_theme_observer();
     install_wake_lock_observer();
-    schedule_prefetch(|| {
-        let mut codepoints: Vec<u32> = Vec::new();
-        for range in [
-            0x20..0x7F,
-            0xA0..0x250,
-            0x2010..0x2028,
-            0x2600..0x27C0,
-            0x1F300..0x1F600,
-            0x1F600..0x1F650,
-        ] {
-            codepoints.extend(range);
-        }
-        repose_text::fallback::wasm_fallback::submit_unresolved(codepoints);
-    });
     {
         static FONT_WAKE_LISTENER: std::sync::OnceLock<
             Arc<dyn repose_text::unresolved::UnresolvedListener>,
@@ -1037,6 +1026,12 @@ impl App {
              background:#141216;color:#e6e1e5;font:15px/1.65 system-ui,-apple-system,sans-serif;\
              text-align:center;",
         );
+        let detail = detail
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\'', "&#39;");
         let text = format!(
             r#"<div><strong style="font-size:18px">This browser cannot run this app</strong>
 <div style="margin-top:10px;color:#cac4d0">The app renders with WebGPU, and falls back to WebGL2.
@@ -1089,15 +1084,21 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
 
     fn sync_size_from_window(&mut self, window: &Window) {
         if self.insets_dirty.replace(false) {
-            self.update_web_window_insets(window);
+            self.ensure_fullscreen_size(window);
+            self.viewport_key = None;
         }
         let size = window.inner_size();
-        let scale = self.density(window);
-        let mut backend = self.backend.borrow_mut();
-        let key = (size.width, size.height, backend.is_some(), scale.to_bits());
+        let reported_scale = window.scale_factor() as f32;
+        let has_backend = self.backend.borrow().is_some();
+        let key = (size.width, size.height, has_backend, reported_scale.to_bits());
         if self.viewport_key == Some(key) {
             return;
         }
+        // Measure the canvas CSS box only when size, DPR, backend presence, or
+        // visual viewport insets changed — calling getBoundingClientRect every
+        // frame forces layout flushes on mobile browsers.
+        let scale = self.density(window);
+        let mut backend = self.backend.borrow_mut();
         self.viewport_key = Some(key);
         rc::sync_viewport(&mut self.rt, &mut *backend, size, scale);
         drop(backend);
@@ -1248,6 +1249,7 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
     }
 
     fn handle_size_change(&mut self, window: &Window) {
+        self.viewport_key = None;
         self.ensure_fullscreen_size(window);
         self.sync_size_from_window(window);
         let size = window.inner_size();
@@ -1557,12 +1559,13 @@ Settings &rsaquo; General &rsaquo; Configuration Editor, then set
         match result {
             Ok(()) => {
                 let scale = self.density(&window);
+                let reported_scale = window.scale_factor() as f32;
                 let mut backend_ref = self.backend.borrow_mut();
                 self.viewport_key = Some((
                     size.width,
                     size.height,
                     backend_ref.is_some(),
-                    scale.to_bits(),
+                    reported_scale.to_bits(),
                 ));
                 rc::sync_viewport(&mut self.rt, &mut backend_ref, size, scale);
                 true
@@ -2089,6 +2092,7 @@ impl ApplicationHandler<()> for App {
             }
 
             WindowEvent::ScaleFactorChanged { .. } => {
+                self.viewport_key = None;
                 self.ensure_fullscreen_size(&window);
                 self.sync_size_from_window(&window);
                 let size = window.inner_size();
@@ -2161,7 +2165,6 @@ impl ApplicationHandler<()> for App {
                     ),
                     other => other,
                 };
-                let scale = self.rt.scale;
                 if crate::runner_common::on_mouse_wheel(&mut self.rt, delta) {
                     self.request_redraw();
                 }
@@ -2407,6 +2410,13 @@ impl ApplicationHandler<()> for App {
                             );
                         }
                         let _ = take_present_request();
+                        let generation = repose_ui::last_layout_stats().scene_generation;
+                        let generation = if overlay.is_some() {
+                            generation.wrapping_add(backend.frame_index())
+                        } else {
+                            generation
+                        };
+                        backend.set_scene_generation(generation);
                         Some(backend.frame(
                             overlay.as_ref().unwrap_or(&frame.scene),
                             GlyphRasterConfig {
@@ -2427,7 +2437,6 @@ impl ApplicationHandler<()> for App {
 
                 self.rt.tick_overlays();
                 repose_core::animation_driver::tick();
-                self.ensure_fullscreen_size(&window);
                 self.sync_size_from_window(&window);
                 self.drain_render_commands();
 
@@ -2442,7 +2451,6 @@ impl ApplicationHandler<()> for App {
                 self.apply_frame_cursor_grab(&window, output.platform.cursor_grab);
                 self.sync_text_agent(&window, &output.platform);
 
-                let ime_allowed = output.platform.ime_allowed;
                 let frame = output.into_shared_frame();
                 self.rt.after_compose_shared(frame.clone(), scale);
                 let inspector_active = self
@@ -2467,7 +2475,7 @@ impl ApplicationHandler<()> for App {
                 let _ = take_present_request();
                 if let Some(backend) = self.backend.borrow_mut().as_mut() {
                     let generation = repose_ui::last_layout_stats().scene_generation;
-                    let generation = if overlay.is_some() || ime_allowed {
+                    let generation = if overlay.is_some() {
                         generation.wrapping_add(backend.frame_index())
                     } else {
                         generation
@@ -2507,6 +2515,14 @@ impl ApplicationHandler<()> for App {
         self.rt.process_deeplinks();
         self.rt.process_lifecycle();
         self.poll_visibility_lifecycle();
+        let hidden = web_sys::window()
+            .and_then(|w| w.document())
+            .is_some_and(|d| d.hidden())
+            || self.occluded;
+        if hidden {
+            el.set_control_flow(winit::event_loop::ControlFlow::Wait);
+            return;
+        }
         let gamepad_events = self.gamepads.poll();
         if !gamepad_events.is_empty() {
             for event in &gamepad_events {
@@ -2607,15 +2623,19 @@ impl ApplicationHandler<()> for App {
             return;
         }
         let compose_requested = repose_core::frame_clock::peek_frame_request();
-        let should_compose = compose_requested
-            || self.options.continuous_redraw
-            || repose_core::animation_driver::is_active();
+        let animating = repose_core::animation_driver::is_active();
+        let should_compose = compose_requested || self.options.continuous_redraw || animating;
         let wakeup_deadline = self
             .rt
             .next_wakeup_deadline()
             .filter(|deadline| *deadline > now);
         if should_compose {
             if self.frame_pacer.due(now) {
+                if animating && !compose_requested {
+                    // RedrawRequested only composes on a frame request; without
+                    // this, an active animation would spin on the present path.
+                    request_frame();
+                }
                 rc::request_redraw(&self.window);
             } else if let Some(deadline) = self
                 .frame_pacer

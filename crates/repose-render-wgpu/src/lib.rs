@@ -333,6 +333,7 @@ pub struct WgpuSceneRenderer {
     ellipses: InstancedPipe<EllipseInstance>,
     ellipse_borders: InstancedPipe<EllipseBorderInstance>,
     arcs: InstancedPipe<ArcInstance>,
+    shadows: InstancedPipe<ShadowInstance>,
     glyph_mask: InstancedPipe<GlyphInstance>,
     glyph_color: InstancedPipe<GlyphInstance>,
 
@@ -396,8 +397,6 @@ pub struct WgpuSceneRenderer {
     /// those ids; it only ever grows, so a freed slot's id is never reissued.
     blur_scratch_ids: HashMap<(u32, u32), u32>,
     blur_scratch_next: u32,
-    shadow_source_ids: HashMap<(u32, u32, u32, u32), u32>,
-    shadow_source_used: HashSet<u32>,
 
     /// Backdrop snapshots keyed by isolated-blend layer id. Filled during
     /// translation (texture allocated) and populated by a texture copy at
@@ -520,6 +519,7 @@ pub struct WgpuSurfaceBackend {
     pending_reconfigure: bool,
     pub renderer: WgpuSceneRenderer,
     device_lost: Arc<Mutex<Option<(wgpu::DeviceLostReason, String)>>>,
+    is_gl: bool,
 }
 
 impl std::ops::Deref for WgpuSurfaceBackend {
@@ -892,6 +892,7 @@ struct Pipelines {
     ellipses: wgpu::RenderPipeline,
     ellipse_borders: wgpu::RenderPipeline,
     arcs: wgpu::RenderPipeline,
+    shadows: wgpu::RenderPipeline,
     text_mask: wgpu::RenderPipeline,
     text_lcd: Option<wgpu::RenderPipeline>,
     text_color: wgpu::RenderPipeline,
@@ -1261,6 +1262,40 @@ impl Pipelines {
         ]);
 
         make_content_pipeline!(arcs, "arc", ArcInstance, &arc_attrs);
+
+        let shadow_attrs = vattrs(&[
+            (
+                0,
+                field_offset!(ShadowInstance, xywh),
+                wgpu::VertexFormat::Float32x4,
+            ),
+            (
+                1,
+                field_offset!(ShadowInstance, radii),
+                wgpu::VertexFormat::Float32x4,
+            ),
+            (
+                2,
+                field_offset!(ShadowInstance, color),
+                wgpu::VertexFormat::Float32x4,
+            ),
+            (
+                3,
+                field_offset!(ShadowInstance, fwd_mat),
+                wgpu::VertexFormat::Float32x4,
+            ),
+            (
+                4,
+                field_offset!(ShadowInstance, half_px),
+                wgpu::VertexFormat::Float32x2,
+            ),
+            (
+                5,
+                field_offset!(ShadowInstance, sigma_px),
+                wgpu::VertexFormat::Float32x2,
+            ),
+        ]);
+        make_content_pipeline!(shadows, "shadow", ShadowInstance, &shadow_attrs);
 
         // Text (mask)
         let text_mask_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -2062,6 +2097,7 @@ impl Pipelines {
             ellipses,
             ellipse_borders,
             arcs,
+            shadows,
             text_mask,
             text_lcd,
             text_color,
@@ -2330,6 +2366,10 @@ enum Cmd {
         cnt: u32,
     },
     Arc {
+        off: u64,
+        cnt: u32,
+    },
+    Shadow {
         off: u64,
         cnt: u32,
     },
@@ -2863,6 +2903,17 @@ struct BorderInstance {
     bits: u32,
     stroke: f32,
     dash: [f32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ShadowInstance {
+    xywh: [f32; 4],
+    radii: [f32; 4],
+    color: [f32; 4],
+    fwd_mat: [f32; 4],
+    half_px: [f32; 2],
+    sigma_px: [f32; 2],
 }
 
 #[repr(C)]
@@ -4093,6 +4144,14 @@ impl WgpuSceneRenderer {
                 | wgpu::BufferUsages::COPY_DST
                 | wgpu::BufferUsages::COPY_SRC,
         );
+        let ring_shadow = UploadRing::new(
+            &device,
+            "ring shadow",
+            1 << 18,
+            wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+        );
         let ring_glyph_mask = UploadRing::new(
             &device,
             "ring glyph mask",
@@ -4187,6 +4246,7 @@ impl WgpuSceneRenderer {
             ellipses: InstancedPipe::new(ring_ellipse),
             ellipse_borders: InstancedPipe::new(ring_ellipse_border),
             arcs: InstancedPipe::new(ring_arc),
+            shadows: InstancedPipe::new(ring_shadow),
             glyph_mask: InstancedPipe::new(ring_glyph_mask),
             glyph_color: InstancedPipe::new(ring_glyph_color),
 
@@ -4229,8 +4289,6 @@ impl WgpuSceneRenderer {
             flatten_layer_ids: Vec::new(),
             blur_scratch_ids: HashMap::new(),
             blur_scratch_next: 0,
-            shadow_source_ids: HashMap::new(),
-            shadow_source_used: HashSet::new(),
             blend_snapshots: std::collections::HashMap::new(),
             blend_snapshot_pool: HashMap::new(),
             blend_copies: Vec::new(),
@@ -4527,6 +4585,7 @@ impl WgpuSurfaceBackend {
             .first()
             .ok_or_else(|| anyhow::anyhow!("surface exposes no alpha modes"))?;
 
+        let is_gl = adapter.get_info().backend == wgpu::Backend::Gl;
         let render_format = view_format.unwrap_or(format);
         let msaa_samples = pick_surface_msaa(&adapter, render_format, msaa_samples);
         let mut renderer = WgpuSceneRenderer::try_from_device_with_adapter(
@@ -4586,6 +4645,7 @@ impl WgpuSurfaceBackend {
             pending_reconfigure: false,
             renderer,
             device_lost,
+            is_gl,
         })
     }
 
@@ -8531,7 +8591,7 @@ impl RenderBackend for WgpuSurfaceBackend {
 
         //NOTE: The WebGL HAL present path (fullscreen triangle / blit) does not
         // restore gl.colorMask. Hence this is needed to prevent frames from going transparent.
-        {
+        if self.is_gl {
             let _reset = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("webgl color_mask reset before present"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -9932,6 +9992,7 @@ impl WgpuSceneRenderer {
         self.ellipses.reset();
         self.ellipse_borders.reset();
         self.arcs.reset();
+        self.shadows.reset();
         self.glyph_mask.reset();
         self.glyph_color.reset();
         self.clip_ring.reset();
@@ -10021,6 +10082,7 @@ impl WgpuSceneRenderer {
             + self.ellipses.ring.head
             + self.ellipse_borders.ring.head
             + self.arcs.ring.head
+            + self.shadows.ring.head
             + self.glyph_mask.ring.head
             + self.glyph_color.ring.head
             + self.nv12.ring.head
@@ -10188,6 +10250,7 @@ impl WgpuSceneRenderer {
                 ellipses: Vec<EllipseInstance>,
                 e_borders: Vec<EllipseBorderInstance>,
                 arcs: Vec<ArcInstance>,
+                shadows: Vec<ShadowInstance>,
                 masks: Vec<GlyphInstance>,
                 colors: Vec<GlyphInstance>,
                 linear_text: bool,
@@ -10202,6 +10265,7 @@ impl WgpuSceneRenderer {
                         ellipses: vec![],
                         e_borders: vec![],
                         arcs: vec![],
+                        shadows: vec![],
                         masks: vec![],
                         colors: vec![],
                         linear_text: false,
@@ -10215,6 +10279,7 @@ impl WgpuSceneRenderer {
                         && self.ellipses.is_empty()
                         && self.e_borders.is_empty()
                         && self.arcs.is_empty()
+                        && self.shadows.is_empty()
                         && self.masks.is_empty()
                         && self.colors.is_empty()
                 }
@@ -10227,6 +10292,7 @@ impl WgpuSceneRenderer {
                         &mut InstancedPipe<EllipseInstance>,
                         &mut InstancedPipe<EllipseBorderInstance>,
                         &mut InstancedPipe<ArcInstance>,
+                        &mut InstancedPipe<ShadowInstance>,
                     ),
                     glyph_pipes: (
                         &mut InstancedPipe<GlyphInstance>,
@@ -10237,7 +10303,7 @@ impl WgpuSceneRenderer {
                     encoder: &mut wgpu::CommandEncoder,
                     cmds: &mut Vec<Cmd>,
                 ) {
-                    let (rects, borders, ellipses, e_borders, arcs) = pipes;
+                    let (rects, borders, ellipses, e_borders, arcs, shadows) = pipes;
                     let (masks, colors) = glyph_pipes;
 
                     macro_rules! flush_one {
@@ -10258,6 +10324,7 @@ impl WgpuSceneRenderer {
                     flush_one!(ellipses, ellipses, Ellipse);
                     flush_one!(e_borders, e_borders, EllipseBorder);
                     flush_one!(arcs, arcs, Arc);
+                    flush_one!(shadows, shadows, Shadow);
                     flush_one!(masks, masks, GlyphsMask, linear: self.linear_text, lcd: self.lcd_text);
                     flush_one!(colors, colors, GlyphsColor, linear: self.linear_text);
                 }
@@ -10358,6 +10425,7 @@ impl WgpuSceneRenderer {
                                 &mut self.ellipses,
                                 &mut self.ellipse_borders,
                                 &mut self.arcs,
+                                &mut self.shadows,
                             ),
                             (&mut self.glyph_mask, &mut self.glyph_color),
                             &self.device,
@@ -12500,140 +12568,63 @@ impl WgpuSceneRenderer {
                         color,
                     } => {
                         let elev = elevation.0.max(0.0);
-                        if elev <= 0.01 {
+                        if elev <= 0.01 || color.3 == 0 {
+                            continue;
+                        }
+                        if !rect.x.is_finite()
+                            || !rect.y.is_finite()
+                            || !rect.w.is_finite()
+                            || !rect.h.is_finite()
+                            || rect.w <= 0.0
+                            || rect.h <= 0.0
+                        {
                             continue;
                         }
                         let softness = 2.0 + 0.7 * elev;
                         let sigma_x = blur_sigma(softness * 1.25);
                         let sigma_y = blur_sigma(softness);
-                        let pad = (blur_pad(softness * 1.25), blur_pad(softness));
+                        let pad_x = blur_pad(softness * 1.25);
+                        let pad_y = blur_pad(softness);
                         let offset_y = blur_sigma(0.6 * elev);
+                        let shadow_rect = repose_core::Rect {
+                            x: rect.x,
+                            y: rect.y + offset_y,
+                            w: rect.w,
+                            h: rect.h,
+                        };
+                        let quad_rect = repose_core::Rect {
+                            x: shadow_rect.x - pad_x,
+                            y: shadow_rect.y - pad_y,
+                            w: shadow_rect.w + 2.0 * pad_x,
+                            h: shadow_rect.h + 2.0 * pad_y,
+                        };
                         let top_clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
-                        let target_size = current_target_size;
-                        let max_dimension = self.device.limits().max_texture_dimension_2d as f32;
-                        let layer_rect = repose_core::Rect {
-                            x: rect.x.round(),
-                            y: rect.y.round(),
-                            w: rect.w.round().max(1.0),
-                            h: rect.h.round().max(1.0),
-                        };
-                        if !layer_rect.w.is_finite()
-                            || !layer_rect.h.is_finite()
-                            || layer_rect.w > max_dimension
-                            || layer_rect.h > max_dimension
-                        {
+                        if !visible(affine_aabb(current_transform, &quad_rect), top_clip) {
                             continue;
                         }
-                        let parent_transform = *transform_stack.last().unwrap_or(&t_identity);
-                        let (sx, sy, sw, sh) = {
-                            let local = affine_aabb(
-                                &parent_transform,
-                                &repose_core::Rect {
-                                    x: layer_rect.x - pad.0,
-                                    y: layer_rect.y - pad.1 + offset_y,
-                                    w: layer_rect.w + 2.0 * pad.0,
-                                    h: layer_rect.h + 2.0 * pad.1,
-                                },
-                            );
-                            (local.x, local.y, local.w, local.h)
-                        };
-                        if !visible(
-                            repose_core::Rect {
-                                x: sx,
-                                y: sy,
-                                w: sw,
-                                h: sh,
-                            },
-                            top_clip,
-                        ) {
-                            continue;
-                        }
-                        let shadow_w = layer_rect.w;
-                        let shadow_h = layer_rect.h;
-                        let shadow_key = (
-                            shadow_w as u32,
-                            shadow_h as u32,
-                            pad.0.ceil() as u32,
-                            pad.1.ceil() as u32,
+                        flush_if_prim_changed!("shadow", &self.shadows);
+                        let (ndc, fwd_mat) = rect_to_instance_ndc(
+                            quad_rect,
+                            current_transform,
+                            current_target_size.0,
+                            current_target_size.1,
                         );
-                        let existing_source = self.shadow_source_ids.get(&shadow_key).copied();
-                        let source_id = match existing_source {
-                            Some(id) => id,
-                            None => {
-                                let id = BLUR_SCRATCH_ID_BASE.wrapping_add(self.blur_scratch_next);
-                                self.blur_scratch_next = self.blur_scratch_next.wrapping_add(1);
-                                self.shadow_source_ids.insert(shadow_key, id);
-                                id
-                            }
-                        };
-                        self.shadow_source_used.insert(source_id);
-                        if !self.get_or_create_layer(
-                            source_id,
-                            shadow_key.0,
-                            shadow_key.1,
-                            layer_rect,
-                            true,
-                        ) {
-                            continue;
-                        }
-                        let fill_pass_id = next_pass_id;
-                        next_pass_id += 1;
-                        passes.push(Pass {
-                            id: fill_pass_id,
-                            target: PassTarget::Layer(source_id),
-                            initial_scissor: (0, 0, shadow_key.0, shadow_key.1),
-                            active_scissor: Some((0, 0, shadow_key.0, shadow_key.1)),
-                            clear_color: Some([1.0, 1.0, 1.0, 1.0]),
-                            cmds: Vec::new(),
+                        let sx = current_transform.scale_x.abs();
+                        let sy = current_transform.scale_y.abs();
+                        let s_min = sx.min(sy);
+                        let max_r = 0.5 * shadow_rect.w.min(shadow_rect.h);
+                        let clamped_radii = radius.map(|r| r.0.clamp(0.0, max_r) * s_min);
+                        batch.shadows.push(ShadowInstance {
+                            xywh: ndc,
+                            radii: clamped_radii,
+                            color: color.to_linear(),
+                            fwd_mat,
+                            half_px: [shadow_rect.w * 0.5 * sx, shadow_rect.h * 0.5 * sy],
+                            sigma_px: [
+                                (sigma_x * sx).max(1e-4),
+                                (sigma_y * sy).max(1e-4),
+                            ],
                         });
-                        let shape = radius.map(|r| r.0.clamp(0.0, 0.5 * shadow_w.min(shadow_h)));
-                        let scratch_id = self.emit_separable_blur(
-                            source_id,
-                            BLUR_SLOT_SHADOW,
-                            [sigma_x, sigma_y],
-                            pad,
-                            (0.0, 0.0),
-                            1,
-                            true,
-                            shape,
-                            &mut passes,
-                            &mut current_pass,
-                            &mut next_pass_id,
-                            encoder,
-                        );
-                        let Some(scratch_id) = scratch_id else {
-                            continue;
-                        };
-                        flush_batch!();
-                        if let Some(off) = self.upload_blur_instance(
-                            &BlurInstance {
-                                xywh: {
-                                    let ndc = [
-                                        sx / target_size.0 * 2.0 - 1.0,
-                                        1.0 - sy / target_size.1 * 2.0,
-                                        sw / target_size.0 * 2.0,
-                                        -sh / target_size.1 * 2.0,
-                                    ];
-                                    [ndc[0] + ndc[2] * 0.5, ndc[1] + ndc[3] * 0.5, ndc[2], ndc[3]]
-                                },
-                                uv: [0.0, 0.0, 1.0, 1.0],
-                                color: color.to_linear(),
-                                sigma_px: [sigma_x, sigma_y],
-                                fwd_mat: parent_transform.linear(),
-                                axis: 1,
-                                edge_mode: 1,
-                                shape: [0.0; 4],
-                            },
-                            encoder,
-                        ) {
-                            current_pass.cmds.push(Cmd::CompositeShadow {
-                                off,
-                                cnt: 1,
-                                layer_id: scratch_id,
-                                spread_px: 0.0,
-                                inset: false,
-                            });
-                        }
                     }
                     SceneNode::CompositeShadow {
                         layer_id,
@@ -13948,6 +13939,10 @@ impl WgpuSceneRenderer {
                         draw_simple!(&pipes.arcs, self.arcs.ring, ArcInstance, off, n);
                     }
 
+                    Cmd::Shadow { off, cnt: n } => {
+                        draw_simple!(&pipes.shadows, self.shadows.ring, ShadowInstance, off, n);
+                    }
+
                     Cmd::CompositeLayer {
                         off,
                         cnt: n,
@@ -14276,16 +14271,11 @@ impl WgpuSceneRenderer {
 
         let transient_ids: HashSet<u32> = flatten_ids_used.iter().copied().collect();
         let producer_ids = std::mem::take(&mut self.producer_layer_ids);
-        let shadow_used = std::mem::take(&mut self.shadow_source_used);
-        self.shadow_source_ids
-            .retain(|_, id| shadow_used.contains(id));
-        let live_shadow: HashSet<u32> = self.shadow_source_ids.values().copied().collect();
         // A blur scratch stays bound while its source layer is live, so a stable
         // layer reuses its allocation instead of reallocating each frame. Once
         // the source is swept the scratch id is forgotten and goes with it.
-        self.blur_scratch_ids.retain(|&(source, _), _| {
-            producer_ids.contains(&source) || live_shadow.contains(&source)
-        });
+        self.blur_scratch_ids
+            .retain(|&(source, _), _| producer_ids.contains(&source));
         let live_scratch: HashSet<u32> = self.blur_scratch_ids.values().copied().collect();
         let stale_layers: Vec<u32> = self
             .layer_pool
@@ -14293,8 +14283,7 @@ impl WgpuSceneRenderer {
             .filter_map(|id| {
                 (!producer_ids.contains(id)
                     && !transient_ids.contains(id)
-                    && !live_scratch.contains(id)
-                    && !live_shadow.contains(id))
+                    && !live_scratch.contains(id))
                 .then_some(*id)
             })
             .collect();

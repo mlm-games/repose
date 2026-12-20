@@ -1153,3 +1153,61 @@ fn oversized_offscreen_sizes_are_rejected() {
         .expect("in-range resize still works");
     assert_eq!((off.width(), off.height()), (32, 32));
 }
+
+#[test]
+fn scene_shadow_renders_in_a_single_pass_with_soft_rounded_falloff() {
+    let Some(mut off) = try_offscreen(400, 400) else {
+        return;
+    };
+    let rect = Rect {
+        x: 150.0,
+        y: 150.0,
+        w: 100.0,
+        h: 100.0,
+    };
+    let scene = Scene {
+        clear_color: Color::from_rgba(0, 0, 0, 0),
+        nodes: vec![
+            SceneNode::Shadow {
+                rect,
+                radius: [Px(20.0), Px::ZERO, Px::ZERO, Px::ZERO],
+                elevation: Px(8.0),
+                color: Color::from_rgba(0, 0, 0, 255),
+            },
+            SceneNode::Shadow {
+                rect: Rect {
+                    x: 20.0,
+                    y: 20.0,
+                    w: 40.0,
+                    h: 40.0,
+                },
+                radius: [Px(8.0); 4],
+                elevation: Px(4.0),
+                color: Color::from_rgba(0, 0, 0, 128),
+            },
+        ],
+    };
+    let px = off.render_rgba(&scene, None).expect("render");
+    assert_eq!(
+        off.renderer().last_render_stats().passes,
+        1,
+        "analytic shadows must stay in the main render pass"
+    );
+    let inside = alpha_at(&px, 400, 200, 200);
+    let outside_near = alpha_at(&px, 400, 147, 200);
+    let outside_far = alpha_at(&px, 400, 100, 200);
+    assert!(inside > 0.95, "shadow interior alpha = {inside}");
+    assert!(
+        outside_near > 0.05 && outside_near < inside,
+        "shadow edge falloff alpha = {outside_near}"
+    );
+    assert!(outside_far < 0.02, "shadow far alpha = {outside_far}");
+    // Top-left corner is rounded while top-right stays square, so the shadow
+    // immediately outside top-right carries more mass than top-left.
+    let tl = alpha_at(&px, 400, 152, 156);
+    let tr = alpha_at(&px, 400, 248, 156);
+    assert!(
+        tr > tl + 0.05,
+        "rounded top-left ({tl}) should be lighter than square top-right ({tr})"
+    );
+}
