@@ -180,6 +180,18 @@ pub fn SegmentedButton(
                         .justify_content(JustifyContent::CENTER)
                         .padding_values(config.content_padding);
 
+                    // Compose overlaps neighbouring segments by exactly the
+                    // border width (`spacedBy(-space)`), so the shared edge is
+                    // one stroke, not two.
+                    let mut content_modifier = content_modifier;
+                    if i > 0 {
+                        if rtl {
+                            content_modifier.margin_right = Some(Dp(-1.0));
+                        } else {
+                            content_modifier.margin_left = Some(Dp(-1.0));
+                        }
+                    }
+
                     let content_modifier = apply_m3_clickable(
                         content_modifier,
                         &seg_source,
