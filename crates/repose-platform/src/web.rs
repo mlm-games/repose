@@ -2406,7 +2406,7 @@ impl ApplicationHandler<()> for App {
                             .then(|| frame.scene.clone());
                         if let Some(scene) = &mut overlay {
                             if let Some(inspector) = &mut self.inspector {
-                                inspector.frame(scene);
+                                inspector.frame(scene, &frame.hit_regions);
                             }
                             repose_core::dnd::overlay_drag_indicator(
                                 scene,
@@ -2469,7 +2469,7 @@ impl ApplicationHandler<()> for App {
                     .then(|| frame.scene.clone());
                 if let Some(scene) = &mut overlay {
                     if let Some(inspector) = &mut self.inspector {
-                        inspector.frame(scene);
+                        inspector.frame(scene, &frame.hit_regions);
                     }
                     repose_core::dnd::overlay_drag_indicator(
                         scene,

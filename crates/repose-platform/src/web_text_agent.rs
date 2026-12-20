@@ -18,6 +18,8 @@
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
+
+use crate::common::{commit_from, common_prefix_bytes, common_suffix_bytes, split_composition};
 use std::sync::Arc;
 
 use wasm_bindgen::JsCast;
@@ -390,6 +392,7 @@ impl TextAgent {
         state.selection = 0..0;
         state.composing = false;
         state.preedit_sent = false;
+        state.preedit_len = 0;
         state.served = None;
         state.special = KeydownSpecialCase::None;
         self.editor.set_value("");
@@ -413,6 +416,8 @@ struct InputState {
     /// A preedit has been reported, so the composition must be closed even if
     /// the IME commits nothing.
     preedit_sent: bool,
+    /// Length of the preedit last reported to the runtime.
+    preedit_len: usize,
     /// `inputType` already served by a chord from the keydown that preceded it.
     served: Option<&'static str>,
     special: KeydownSpecialCase,
@@ -449,32 +454,37 @@ impl InputState {
         let value = editor.value();
 
         if event.is_composing() {
-            let prefix = common_prefix_bytes(&value, &self.text);
             // Whatever follows the composing segment is the field's own tail,
             // untouched by the IME. It must stay out of the preedit or Repose
-            // underlines it as composing text and re-inserts it.
-            let suffix = common_suffix_bytes(&value, &self.text, prefix);
-            let preedit: String = value[prefix..value.len() - suffix].to_string();
-            let removed = self.text.len() - prefix - suffix;
-            if removed > 0 {
+            // underlines it as composing text and re-inserts it - so the mirror
+            // keeps the whole value, not just the prefix.
+            let split = split_composition(&value, &self.text, self.preedit_len);
+            if split.removed_before > 0 {
                 // The IME replaced the selection to begin composing, and
                 // `set_composition` inserts at the caret rather than replacing
                 // it, so the selection has to go first.
                 out.push(AgentEvent::DeleteSurrounding {
-                    before: removed,
+                    before: split.removed_before,
                     after: 0,
                 });
             }
-            let cursor = active_range(editor, &value, prefix, &preedit);
+            let cursor = active_range(editor, &value, split.prefix, &split.preedit);
+            self.preedit_len = split.preedit.len();
             out.push(AgentEvent::Ime(ImeEvent::Update {
-                text: preedit,
+                text: split.preedit,
                 cursor,
             }));
             self.preedit_sent = true;
-            self.text = value[..prefix].to_string();
+            self.text = value;
             return;
         }
         self.composing = false;
+        if self.preedit_sent {
+            // The commit is delivered by compositionend; this input already
+            // carries it in the textarea value.
+            self.text = value;
+            return;
+        }
 
         let served = self
             .served
@@ -522,12 +532,12 @@ impl InputState {
     fn handle_composition_end(&mut self, editor: &HtmlTextAreaElement, out: &mut Vec<AgentEvent>) {
         self.composing = false;
         let value = editor.value();
-        let prefix = common_prefix_bytes(&value, &self.text);
-        let commit = value[prefix..].to_string();
+        let commit = commit_from(&value, &self.text);
         // A commit is what tells the runtime the preedit is over, and an IME
         // can end without committing anything: without one the field would
         // refuse every edit until focus moved. Only after a preedit was
         // actually delivered, so that an untouched composition stays silent.
+        self.preedit_len = 0;
         if !commit.is_empty() || self.preedit_sent {
             out.push(AgentEvent::Ime(ImeEvent::Commit(commit)));
         }
@@ -927,30 +937,4 @@ fn char_boundary(text: &str, index: usize) -> usize {
     } else {
         text.floor_char_boundary(index)
     }
-}
-
-fn common_prefix_bytes(a: &str, b: &str) -> usize {
-    let mut len = 0usize;
-    let mut ac = a.chars();
-    let mut bc = b.chars();
-    loop {
-        match (ac.next(), bc.next()) {
-            (Some(x), Some(y)) if x == y => len += x.len_utf8(),
-            _ => return len,
-        }
-    }
-}
-
-/// Common trailing bytes, capped so it cannot overlap a common prefix of
-/// `prefix` bytes: what is left between them is what each side replaced.
-fn common_suffix_bytes(a: &str, b: &str, prefix: usize) -> usize {
-    let room = a.len().min(b.len()) - prefix;
-    let mut len = 0usize;
-    for (x, y) in a.chars().rev().zip(b.chars().rev()) {
-        if x != y || len + x.len_utf8() > room {
-            break;
-        }
-        len += x.len_utf8();
-    }
-    len
 }

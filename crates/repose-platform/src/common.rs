@@ -1,9 +1,92 @@
+pub(crate) fn common_prefix_bytes(a: &str, b: &str) -> usize {
+    let mut len = 0usize;
+    let mut ac = a.chars();
+    let mut bc = b.chars();
+    loop {
+        match (ac.next(), bc.next()) {
+            (Some(x), Some(y)) if x == y => len += x.len_utf8(),
+            _ => return len,
+        }
+    }
+}
+
+/// Common trailing bytes, capped so it cannot overlap a common prefix of
+/// `prefix` bytes: what is left between them is what each side replaced.
+pub(crate) fn common_suffix_bytes(a: &str, b: &str, prefix: usize) -> usize {
+    let room = a.len().min(b.len()) - prefix;
+    let mut len = 0usize;
+    for (x, y) in a.chars().rev().zip(b.chars().rev()) {
+        if x != y || len + x.len_utf8() > room {
+            break;
+        }
+        len += x.len_utf8();
+    }
+    len
+}
+
+/// One IME composition update: the preedit to show, where it starts in the
+/// editor value, and how much text the IME removed outside its previous
+/// preedit (that part needs an explicit deletion).
+pub(crate) struct CompositionSplit {
+    pub prefix: usize,
+    pub preedit: String,
+    pub removed_before: usize,
+}
+
+/// Diff an IME update against the mirrored editor value.
+///
+/// `mirror` is the whole value as of the last event (including the previous
+/// preedit), so the field's untouched tail stays a suffix instead of being
+/// swallowed into the preedit. `preedit_len` is the length of the preedit sent
+/// last time: the runtime replaces that range on the next update, so only
+/// removals beyond it need a delete event.
+pub(crate) fn split_composition(value: &str, mirror: &str, preedit_len: usize) -> CompositionSplit {
+    let prefix = common_prefix_bytes(value, mirror);
+    let suffix = common_suffix_bytes(value, mirror, prefix);
+    let end = value.len().saturating_sub(suffix).max(prefix);
+    let removed = mirror.len().saturating_sub(prefix + suffix);
+    CompositionSplit {
+        prefix,
+        preedit: value[prefix..end].to_string(),
+        removed_before: removed.saturating_sub(preedit_len),
+    }
+}
+
+/// The text an IME composition committed: what `value` has between the common
+/// prefix and the field's untouched tail.
+pub(crate) fn commit_from(value: &str, mirror: &str) -> String {
+    let prefix = common_prefix_bytes(value, mirror);
+    let suffix = common_suffix_bytes(value, mirror, prefix);
+    let end = value.len().saturating_sub(suffix).max(prefix);
+    value[prefix..end].to_string()
+}
+
 #[cfg(test)]
 mod ime_touch_tests {
     use super::*;
     use repose_core::runtime::SemNode;
     use repose_core::semantics::Role;
     use repose_core::{HitRegion, Rect};
+
+    #[test]
+    fn composition_updates_keep_the_tail_out_of_the_preedit() {
+        let split = split_composition("abcXYdef", "abcPQRdef", 3);
+        assert_eq!(split.prefix, 3);
+        assert_eq!(split.preedit, "XY");
+        assert_eq!(split.removed_before, 0, "the previous preedit is replaced");
+        let split = split_composition("abXY", "abcdef", 0);
+        assert_eq!(split.preedit, "XY");
+        assert_eq!(split.removed_before, 4, "the replaced selection is deleted");
+        let split = split_composition("abcXYef", "abcPQRdef", 3);
+        assert_eq!(split.preedit, "XY");
+        assert_eq!(split.removed_before, 1, "a removal outside the preedit");
+    }
+
+    #[test]
+    fn a_commit_keeps_the_tail_out() {
+        assert_eq!(commit_from("abcXYdef", "abcPQRdef"), "XY");
+        assert_eq!(commit_from("abXY", "abcdef"), "XY");
+    }
 
     #[test]
     fn force_only_on_text_input() {
