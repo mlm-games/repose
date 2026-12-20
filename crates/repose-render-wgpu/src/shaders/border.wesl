@@ -8,10 +8,9 @@ struct VSOut {
     @location(3) radii: vec4<f32>,
     @location(4) fwd_mat: vec4<f32>,
     @location(5) grad: vec4<f32>,
-    @location(6) pos_ndc: vec2<f32>,
-    @location(7) @interpolate(flat) stroke_px: f32,
-    @location(8) @interpolate(flat) bits: u32,
-    @location(9) @interpolate(flat) dash: vec2<f32>,
+    // Flat data packed into one vector: dash.xy, bits, stroke_px. Separate
+    // varyings exceeded WebGL's packing limit on GL-backed browsers.
+    @location(7) @interpolate(flat) misc: vec4<u32>,
 };
 
 @vertex
@@ -48,17 +47,25 @@ fn vs_main(
     out.radii = radii;
     out.fwd_mat = fwd_mat;
     out.grad = grad;
-    out.pos_ndc = pos_ndc;
-    out.bits = bits;
-    out.stroke_px = stroke_px;
-    out.dash = dash;
+    out.misc = vec4<u32>(
+        bitcast<u32>(dash.x),
+        bitcast<u32>(dash.y),
+        bits,
+        bitcast<u32>(stroke_px),
+    );
     return out;
 }
 
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let center_ndc = in.xywh.xy;
-    let p_px = (in.pos_ndc - center_ndc) * G.ndc_to_px;
+    // Same value `pos_ndc` carried before: rebuilt from the fragment
+    // position so the varying interface fits WebGL's packing limit.
+    // px_x = (ndc_x + 1) * half, px_y = (1 - ndc_y) * half.
+    let p_px = vec2(
+        in.pos.x - (center_ndc.x + 1.0) * G.ndc_to_px.x,
+        (1.0 - center_ndc.y) * G.ndc_to_px.y - in.pos.y,
+    );
     let half_px = 0.5 * in.xywh.zw * G.ndc_to_px;
 
     let det = max(
@@ -70,7 +77,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         (-in.fwd_mat.z * p_px.x + in.fwd_mat.x * p_px.y) / det,
     );
 
-    let stroke = max(in.stroke_px, 0.0);
+    let dash = vec2(bitcast<f32>(in.misc.x), bitcast<f32>(in.misc.y));
+    let stroke = max(bitcast<f32>(in.misc.w), 0.0);
     let radii_clamped = max(in.radii, vec4<f32>(0.0));
 
     let d_outer = sdf_round_box_px(unrotated_px, half_px, radii_clamped);
@@ -107,17 +115,17 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         unrotated_px.x * scale_px.x,
         -unrotated_px.y * scale_px.y,
     ) + half_px;
-    let base = eval_brush_px(in.color0, in.color1, in.grad, in.bits, local_px);
+    let base = eval_brush_px(in.color0, in.color1, in.grad, in.misc.z, local_px);
 
     var dash_factor = 1.0;
-    let period = in.dash.x + in.dash.y;
+    let period = dash.x + dash.y;
     let p_screen = vec2(unrotated_px.x * scale_px.x, -unrotated_px.y * scale_px.y);
     // Take the derivative in uniform control flow: WGSL forbids `fwidth` inside
     // the dash branch (Android's validator enforces it). Estimating from
     // `p_screen` avoids paying the perimeter `atan2` math on solid borders.
     let fw_p = fwidth(p_screen);
     let aa = clamp(max(fw_p.x, fw_p.y), 0.5, 2.0);
-    if (period > 0.0 && in.dash.x > 0.0) {
+    if (period > 0.0 && dash.x > 0.0) {
         let hx = half_px.x;
         let hy = half_px.y;
         let rmax = min(hx, hy);
@@ -161,7 +169,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             }
         }
         let d = s - period * floor(s / period);
-        dash_factor = 1.0 - smoothstep(in.dash.x - aa, in.dash.x + aa, d);
+        dash_factor = 1.0 - smoothstep(dash.x - aa, dash.x + aa, d);
     }
 
     let a = base.a * ring * dash_factor;
