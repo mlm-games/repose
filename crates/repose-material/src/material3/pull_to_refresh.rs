@@ -342,6 +342,23 @@ pub fn PullToRefresh(
     .child((content, indicator))
 }
 
+impl PullToRefreshDefaults {
+    /// Morphing loading-indicator variant of the pull indicator
+    /// (Compose 1.5 `PullToRefreshDefaults.LoadingIndicator`). Pass it as
+    /// [`PullToRefreshConfig::indicator`] to replace the classic arrow.
+    pub fn loading_indicator(state: Rc<PullToRefreshState>) -> View {
+        let progress = state.distance_fraction().clamp(0.0, 1.0);
+        Box(Modifier::new().size(Dp(16.0), Dp(16.0))).child(LoadingIndicator(
+            Some(progress),
+            LoadingIndicatorConfig {
+                diameter: Dp(16.0),
+                color: theme().on_surface_variant,
+                ..Default::default()
+            },
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,6 +381,46 @@ mod tests {
         pull.on_release(move || flag.set(true));
         assert!(refreshed.get(), "releasing past the threshold refreshes");
         assert!(pull.is_refreshing());
+    }
+
+    #[test]
+    fn the_indicator_can_be_the_morphing_loading_indicator() {
+        use repose_ui::scroll::ScrollState;
+        use repose_ui_test::UiTest;
+
+        let scroll = Rc::new(ScrollState::new());
+        let pull = Rc::new(PullToRefreshState::new());
+        pull.set_scroll_state(scroll.clone());
+        let indicator_state = pull.clone();
+        let ui = UiTest::new((300, 400), move || {
+            PullToRefresh(
+                pull.clone(),
+                Modifier::new().fill_max_size(),
+                Rc::new(|| {}),
+                Column(Modifier::new()).child(Box(Modifier::new().size(Dp(50.0), Dp(50.0)))),
+                PullToRefreshConfig {
+                    indicator: Some(PullToRefreshDefaults::loading_indicator(
+                        indicator_state.clone(),
+                    )),
+                    ..Default::default()
+                },
+            )
+        });
+        scroll.set_overscroll(-120.0);
+        ui.advance_frames(3);
+        let nodes = &ui.frame().scene.nodes;
+        assert!(
+            nodes
+                .iter()
+                .any(|node| matches!(node, SceneNode::ShapeRect { .. })),
+            "the morphing indicator paints its polygon"
+        );
+        assert!(
+            !nodes
+                .iter()
+                .any(|node| matches!(node, SceneNode::Arc { .. })),
+            "the classic arrow is replaced"
+        );
     }
 
     #[test]
