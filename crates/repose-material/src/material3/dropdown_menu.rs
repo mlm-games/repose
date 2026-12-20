@@ -442,14 +442,21 @@ pub fn DropdownMenu(
                     let alpha = *anim_alpha.borrow().get();
 
                     let explicit_anchor = state.anchor.get();
-                    let rect = explicit_anchor
+                    // The trigger rect arrives from the paint pass, so on the
+                    // first frame a menu is open it may not be measured yet.
+                    // Falling back to a default rect drew the card at the
+                    // window origin for that frame; wait for the measurement.
+                    let Some(rect) = explicit_anchor
                         .map(|pos| Rect {
                             x: pos.x,
                             y: pos.y,
                             w: 1.0,
                             h: 1.0,
                         })
-                        .unwrap_or_else(|| (*trigger_rect.borrow()).unwrap_or_default());
+                        .or_else(|| *trigger_rect.borrow())
+                    else {
+                        return Box(Modifier::new());
+                    };
                     let win_w = get_window_container_width();
                     let win_h = get_window_container_height();
                     let horizontal_margin = DropdownMenuDefaults::HORIZONTAL_MARGIN.0;
