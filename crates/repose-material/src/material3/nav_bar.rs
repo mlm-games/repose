@@ -386,6 +386,22 @@ pub struct NavItem {
     pub always_show_label: bool,
 }
 
+impl NavItem {
+    /// Construct with every optional slot empty, so a new field here does not
+    /// break hosts that build items in a struct literal.
+    pub fn new(icon: View, label: impl Into<String>, on_click: impl Fn() + 'static) -> Self {
+        Self {
+            icon,
+            label: label.into(),
+            label_view: None,
+            on_click: Rc::new(on_click),
+            enabled: true,
+            interaction_source: None,
+            always_show_label: false,
+        }
+    }
+}
+
 pub fn ShortNavigationBar(
     selected_index: usize,
     items: Vec<NavItem>,
