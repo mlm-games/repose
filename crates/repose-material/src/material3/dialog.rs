@@ -43,6 +43,13 @@ impl Drop for DialogState {
         if let Some(disposer) = self.focus_disposer.borrow_mut().take() {
             disposer.run();
         }
+        // A shown dialog latched the window's secure flag; dropping it must
+        // not leave the whole app marked secure.
+        if self.was_visible.replace(false) {
+            repose_core::set_secure_flag_policy(
+                self.previous_secure.replace(SecureFlagPolicy::Inherit),
+            );
+        }
     }
 }
 
@@ -1238,6 +1245,22 @@ pub fn TimePickerDialog(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn dropping_a_shown_dialog_restores_the_secure_policy() {
+        let original = repose_core::secure_flag_policy();
+        let state = DialogState::new();
+        state.show();
+        state.was_visible.set(true);
+        state.previous_secure.set(original);
+        repose_core::set_secure_flag_policy(SecureFlagPolicy::SecureOn);
+        drop(state);
+        assert_eq!(
+            repose_core::secure_flag_policy(),
+            original,
+            "the secure flag is restored"
+        );
+    }
 
     #[test]
     fn vibrant_time_picker_dialog_uses_the_vibrant_defaults() {
