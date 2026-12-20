@@ -3,7 +3,7 @@ use std::rc::Rc;
 use repose_core::prelude::*;
 use repose_material::material3::dialog::{DatePickerDialog, DialogState, TimePickerDialog};
 use repose_material::material3::{
-    BottomSheet, BottomSheetConfig, Button, ButtonConfig, ButtonGroup, ButtonGroupScope,
+    BottomSheetConfig, Button, ButtonConfig, ButtonGroup, ButtonGroupScope,
     DatePickerDialogConfig, DatePickerState, DropdownMenu, DropdownMenuConfig, DropdownMenuEntry,
     DropdownMenuItem, DropdownMenuSubmenu, HorizontalMultiBrowseCarousel, MenuState,
     ModalBottomSheet, MultiBrowseCarouselConfig, NavRailItem, NavigationRail, NavigationRailConfig,
@@ -57,7 +57,6 @@ pub fn screen() -> View {
 
     // BottomSheet state
     let sheet_state = remember(|| SheetState::new(Dp(200.0)));
-    let old_sheet_state = remember(|| signal(false));
 
     let browse_state = remember_horizontal_scroll_state("m3_multibrowse");
 
@@ -206,38 +205,10 @@ pub fn screen() -> View {
                     MultiBrowseCarouselConfig {
                         modifier: Modifier::new().fill_max_width().height(Dp(160.0)),
                         preferred_item_width: Dp(174.0),
+                        // Round the visible windows, like Compose's maskClip.
+                        item_shape_radius: Dp(16.0),
                         ..Default::default()
                     },
-                ),
-            )),
-        ),
-        Section(
-            "Simple Bottom Sheet (animated)",
-            Column(Modifier::new().padding(sp::MD).gap(sp::SM)).child((
-                Button(
-                    Modifier::new().fill_max_width(),
-                    {
-                        let s = old_sheet_state.clone();
-                        move || s.set(!s.get())
-                    },
-                    ButtonConfig::default(),
-                    {
-                        let s = old_sheet_state.clone();
-                        move || Text(if s.get() { "Hide Sheet" } else { "Show Sheet" })
-                    },
-                ),
-                BottomSheet(
-                    old_sheet_state.get(),
-                    {
-                        let s = old_sheet_state.clone();
-                        move || s.set(false)
-                    },
-                    Modifier::new()
-                        .fill_max_width()
-                        .background(th.surface_container_low)
-                        .padding(sp::XL),
-                    Text("This is a simple animated bottom sheet."),
-                    BottomSheetConfig::default(),
                 ),
             )),
         ),
