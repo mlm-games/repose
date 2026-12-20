@@ -118,8 +118,9 @@ impl OffscreenRenderer {
                 trace: wgpu::Trace::Off,
             })
             .await?;
-        let renderer =
+        let mut renderer =
             WgpuSceneRenderer::try_from_device_with_adapter(&adapter, device, queue, format, msaa)?;
+        renderer.frag_y_up = adapter.get_info().backend == wgpu::Backend::Gl;
         Self::from_renderer(renderer, width, height)
     }
 

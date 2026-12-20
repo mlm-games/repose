@@ -1,6 +1,8 @@
 struct Globals {
     ndc_to_px: vec2<f32>,
-    _pad: vec2<f32>,
+    // x unused; y is 1.0 when the fragment position origin is bottom-left
+    // (the GL backend), 0.0 when it is top-left (WebGPU/Vulkan).
+    frag: vec2<f32>,
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;

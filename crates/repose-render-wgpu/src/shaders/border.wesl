@@ -62,10 +62,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     // Same value `pos_ndc` carried before: rebuilt from the fragment
     // position so the varying interface fits WebGL's packing limit.
     // px_x = (ndc_x + 1) * half, px_y = (1 - ndc_y) * half.
-    let p_px = vec2(
+    // GL measures the fragment position from the bottom, WebGPU from the top.
+    let p_top_down = vec2(
         in.pos.x - (center_ndc.x + 1.0) * G.ndc_to_px.x,
         (1.0 - center_ndc.y) * G.ndc_to_px.y - in.pos.y,
     );
+    let p_bottom_up = vec2(
+        in.pos.x - (center_ndc.x + 1.0) * G.ndc_to_px.x,
+        in.pos.y - (center_ndc.y + 1.0) * G.ndc_to_px.y,
+    );
+    let p_px = select(p_top_down, p_bottom_up, G.frag.y > 0.5);
     let half_px = 0.5 * in.xywh.zw * G.ndc_to_px;
 
     let det = max(

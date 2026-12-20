@@ -246,13 +246,13 @@ impl<I: bytemuck::Pod> InstancedPipe<I> {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Globals {
     ndc_to_px: [f32; 2],
-    _pad: [f32; 2],
+    frag: [f32; 2],
 }
 
-fn make_globals(target_w: f32, target_h: f32) -> Globals {
+fn make_globals(target_w: f32, target_h: f32, frag_y_up: bool) -> Globals {
     Globals {
         ndc_to_px: [target_w * 0.5, target_h * 0.5],
-        _pad: [0.0, 0.0],
+        frag: [0.0, if frag_y_up { 1.0 } else { 0.0 }],
     }
 }
 
@@ -319,6 +319,9 @@ pub struct WgpuSceneRenderer {
     pub output_height: u32,
     /// Pixels per point (DPI scale) for `ScreenDescriptor` / `PaintCallbackInfo`.
     pub pixels_per_point: f32,
+    /// Whether `@builtin(position)` in a fragment shader counts from the
+    /// bottom-left (GL backend) instead of the top-left.
+    frag_y_up: bool,
 
     // Render pipelines. Two sets: one for the MSAA surface pass, one for
     // graphics-layer render-to-texture passes (sample_count = 1).
@@ -4235,6 +4238,7 @@ impl WgpuSceneRenderer {
             output_width: 0,
             output_height: 0,
             pixels_per_point: 1.0,
+            frag_y_up: false,
 
             surface_pipes,
             working_space_pipes,
@@ -4596,6 +4600,7 @@ impl WgpuSurfaceBackend {
             msaa_samples,
         )?
         .with_surface_format(format)?;
+        renderer.frag_y_up = is_gl;
         set_current_device(renderer.device.clone(), renderer.queue.clone(), format);
         let (fw, fh) = clamp_output_size(
             size.width,
@@ -13360,7 +13365,7 @@ impl WgpuSceneRenderer {
             self.queue.write_buffer(
                 &self.globals_staging,
                 (i as u64) * globals_bytes,
-                bytemuck::bytes_of(&make_globals(target_w, target_h)),
+                bytemuck::bytes_of(&make_globals(target_w, target_h, self.frag_y_up)),
             );
         }
 
