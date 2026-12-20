@@ -1688,7 +1688,13 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
                     } else {
                         self.spec.effective_duration()
                     };
-                    let surplus = elapsed.saturating_sub(boundary);
+                    // A spring has no fixed duration: carrying its surplus
+                    // would finish every later iteration at once.
+                    let surplus = if self.spec.spring.is_some() {
+                        Duration::ZERO
+                    } else {
+                        elapsed.saturating_sub(boundary)
+                    };
                     self.iteration += 1;
                     self.start_time = None;
                     self.last_update = None;
@@ -1742,8 +1748,10 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
         }
         let epoch = self.start_time.expect("initialized above");
         let Some(elapsed) = scaled_elapsed(now().saturating_duration_since(epoch)) else {
+            // Animations are disabled: settle instead of spinning forever.
             self.current = self.iteration_end_value(0, &repeat);
-            return true;
+            self.start_time = None;
+            return false;
         };
         if elapsed < self.spec.delay {
             return true;
@@ -1795,12 +1803,13 @@ impl<T: Interpolate + Clone> AnimatedValue<T> {
         }
         let reversed = self.reverse ^ (repeat.reverse && iteration % 2 == 1);
         let frac = (local.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0);
-        let eased = self.spec.easing.interpolate(frac);
+        // Compose reverses the play time and then evaluates the spec, so an
+        // asymmetric easing is applied to the reversed leg.
+        let play_fraction = if reversed { 1.0 - frac } else { frac };
         if let Some(kf) = &self.keyframes {
-            self.current = kf.evaluate(if reversed { 1.0 - eased } else { eased });
-        } else if reversed {
-            self.current = self.target.interpolate(&self.start, eased);
+            self.current = kf.evaluate(play_fraction);
         } else {
+            let eased = self.spec.easing.interpolate(play_fraction);
             self.current = self.start.interpolate(&self.target, eased);
         }
         true
@@ -2121,6 +2130,56 @@ mod tests {
         for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
             assert!(s.evaluate(t).is_finite(), "t={t}");
         }
+    }
+
+    #[test]
+    fn a_repeat_terminates_when_animations_are_disabled() {
+        with_motion_duration_scale(0.0, || {
+            let mut anim = AnimatedValue::new(
+                0.0f32,
+                AnimationSpec {
+                    repeat: Some(RepeatableSpec {
+                        iterations: Some(3),
+                        ..Default::default()
+                    }),
+                    ..AnimationSpec::tween(Duration::from_millis(100), Easing::Linear)
+                },
+            );
+            anim.set_target(1.0);
+            assert!(!anim.update(), "a disabled repeat settles at once");
+        });
+    }
+
+    #[test]
+    fn a_reversed_repeat_eases_the_reversed_leg() {
+        let mut clock = TestClock { t: Instant::now() };
+        set_clock(Box::new(clock.clone()));
+        let easing = Easing::EaseIn;
+        let mut anim = AnimatedValue::new(
+            0.0f32,
+            AnimationSpec {
+                easing,
+                repeat: Some(RepeatableSpec {
+                    iterations: Some(2),
+                    reverse: true,
+                    ..Default::default()
+                }),
+                ..AnimationSpec::tween(Duration::from_millis(100), easing)
+            },
+        );
+        anim.set_target(1.0);
+        anim.update();
+        clock.t += Duration::from_millis(125);
+        set_clock(Box::new(clock.clone()));
+        anim.update();
+        // Second (reversed) iteration, a quarter in: the play time is 0.75.
+        let expected = easing.interpolate(0.75);
+        assert!(
+            (*anim.get() - expected).abs() < 1e-4,
+            "reversed leg {} should be {expected}",
+            *anim.get()
+        );
+        set_clock(Box::new(TestClock { t: Instant::now() }));
     }
 
     #[test]
