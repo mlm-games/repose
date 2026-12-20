@@ -176,6 +176,13 @@ impl ReposeRuntime {
             && let Some(long) = &hit.on_long_click
         {
             long();
+            if press.double {
+                // Same as the timer path: a held second press cancels the
+                // first tap instead of leaving a stray click behind.
+                self.taps
+                    .pending
+                    .retain(|tap| tap.id != hit.id || tap.touch != touch.is_some());
+            }
         } else {
             if press.focus_on_click && hit.focusable {
                 if self.sched.focused != Some(hit.id) {
