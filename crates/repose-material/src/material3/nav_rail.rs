@@ -274,10 +274,18 @@ pub fn NavigationRail(
             ),
             None => icon_view,
         };
+        // With a dynamic label the icon rises as the label fades in
+        // (Compose's NavigationRailItemLayout), instead of jumping.
+        let icon_rise = if has_label && !item.always_show_label {
+            (Dp(8.0) * (1.0 - indicator.progress)).to_px().0
+        } else {
+            0.0
+        };
         let icon_slot = Box(Modifier::new()
             .height(Dp(32.0))
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::CENTER)
+            .translate(0.0, icon_rise)
             .on_size_changed({
                 let captured = icon_size.clone();
                 move |size| captured.set_neq((size.x, size.y))
@@ -295,15 +303,14 @@ pub fn NavigationRail(
             }),
         };
         let label_slot = match label_content {
-            Some(label) if item.always_show_label || indicator.label_alpha > 0.0 => {
-                Box(Modifier::new()
-                    .height(Sp(16.0).to_dp())
-                    .background(Color::from_rgb(0, 0, 255))
-                    .justify_content(JustifyContent::CENTER)
-                    .align_items(AlignItems::CENTER))
-                .child(label.modifier(Modifier::new().alpha(indicator.label_alpha)))
-            }
-            _ => Box(Modifier::new()),
+            // The label stays in the layout while it fades: adding it only
+            // once visible made the icon jump on every selection change.
+            Some(label) => Box(Modifier::new()
+                .height(Sp(16.0).to_dp())
+                .justify_content(JustifyContent::CENTER)
+                .align_items(AlignItems::CENTER))
+            .child(label.modifier(Modifier::new().alpha(indicator.label_alpha))),
+            None => Box(Modifier::new()),
         };
         item_views.push(Column(item_m).child((Box(bg_m), Box(pill_m), icon_slot, label_slot)));
     }
