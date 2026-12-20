@@ -43,6 +43,8 @@ pub struct PullToRefreshState {
     triggered: Cell<bool>,
     /// Highest pull seen during the current gesture, in px.
     peak: Cell<f32>,
+    /// Consecutive frames the pull has shrunk since its peak.
+    decaying: Cell<u32>,
     id: u64,
 }
 
@@ -60,6 +62,7 @@ impl PullToRefreshState {
             threshold: Cell::new(PullToRefreshDefaults::THRESHOLD.to_px().0),
             triggered: Cell::new(false),
             peak: Cell::new(0.0),
+            decaying: Cell::new(0),
             id: unique_component_id(),
         }
     }
@@ -80,8 +83,13 @@ impl PullToRefreshState {
 
     pub fn set_refreshing(&self, v: bool) {
         self.refreshing.set_neq(v);
-        if !v && let Some(sc) = self.scroll_state.borrow().as_ref() {
-            sc.set_overscroll(0.0);
+        if !v {
+            self.peak.set(0.0);
+            self.decaying.set(0);
+            self.triggered.set(false);
+            if let Some(sc) = self.scroll_state.borrow().as_ref() {
+                sc.set_overscroll(0.0);
+            }
         }
     }
 
@@ -120,11 +128,30 @@ impl PullToRefreshState {
     /// Trigger a refresh if the gesture ended past the threshold.
     pub fn on_release(&self, on_refresh: impl Fn()) {
         let pulled = self.peak.replace(0.0).max(self.pull_offset());
+        self.decaying.set(0);
         if !self.refreshing.get() && pulled * 0.5 > self.threshold.get() {
             self.triggered.set(true);
             self.refreshing.set_neq(true);
             on_refresh();
         }
+    }
+
+    /// Track the pull during the gesture and report when it has been let go.
+    ///
+    /// A wheel has no pointer up, and the overscroll has already snapped back
+    /// when a touch lifts, so the release is read from the pull shrinking
+    /// after it passed the threshold.
+    fn released_past_threshold(&self, pull: f32, threshold: f32) -> bool {
+        if pull > self.peak.get() {
+            self.peak.set(pull);
+            self.decaying.set(0);
+        } else if pull < self.peak.get() - 0.5 {
+            self.decaying.set(self.decaying.get() + 1);
+        }
+        !self.refreshing.get()
+            && !self.triggered.get()
+            && self.peak.get() * 0.5 > threshold
+            && self.decaying.get() >= 3
     }
 }
 
@@ -165,10 +192,13 @@ pub fn PullToRefresh(
     if state.triggered.get() && !refreshing && pull * 0.5 < threshold {
         state.triggered.set(false);
     }
-    if pull > state.peak.get() {
-        // The overscroll is gone by the time the pointer lifts, so the
-        // gesture's peak is what the release threshold is judged on.
-        state.peak.set(pull);
+    // The overscroll is gone by the time the pointer lifts, so the
+    // gesture's peak is what the release threshold is judged on.
+    if state.released_past_threshold(pull, threshold) {
+        state.triggered.set(true);
+        state.refreshing.set_neq(true);
+        let refresh = on_refresh.clone();
+        side_effect(move || refresh());
     }
     let adjusted = pull * 0.5;
     let raw_frac = if refreshing {

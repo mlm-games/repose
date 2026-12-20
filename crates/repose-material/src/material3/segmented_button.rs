@@ -89,7 +89,6 @@ pub fn SegmentedButton(
     let _id = remember(|| SEGBUTTON_COUNTER.fetch_add(1, Ordering::Relaxed));
     let shape_r = config.shape_radius;
     let multi_select = config.multi_select;
-    let segment_enabled: Vec<bool> = segments.iter().map(|s| s.enabled).collect();
 
     // corner order: [TL, TR, BR, BL]; mirrored in RTL so the rounded ends
     // stay on the group's outer edges (Compose shapes start/end, not left/right).
@@ -276,7 +275,7 @@ pub fn SegmentedButton(
                         let v = Dp(label_offset_dp.abs()).to_px().0 * label_offset_dp.signum();
                         if rtl { -v } else { v }
                     };
-                    Row(Modifier::new().flex_grow(1.0).fill_max_height()).child((
+                    Row(Modifier::new().flex_grow(1.0).fill_max_height()).child(
                         Row(content_modifier).child((
                             icon_view,
                             Box(Modifier::new().width(Dp(8.0))),
@@ -287,19 +286,7 @@ pub fn SegmentedButton(
                                     .single_line(),
                             ),
                         )),
-                        if i < count - 1 {
-                            Box(Modifier::new().width(Dp(1.0)).fill_max_height().background(
-                                if is_enabled && segment_enabled.get(i + 1).copied().unwrap_or(true)
-                                {
-                                    config.border_color
-                                } else {
-                                    th.outline.with_alpha_f32(0.12)
-                                },
-                            ))
-                        } else {
-                            Box(Modifier::new())
-                        },
-                    ))
+                    )
                 })
                 .collect::<Vec<_>>(),
         ),
