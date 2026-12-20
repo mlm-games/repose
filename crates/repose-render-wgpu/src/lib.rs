@@ -12620,10 +12620,7 @@ impl WgpuSceneRenderer {
                             color: color.to_linear(),
                             fwd_mat,
                             half_px: [shadow_rect.w * 0.5 * sx, shadow_rect.h * 0.5 * sy],
-                            sigma_px: [
-                                (sigma_x * sx).max(1e-4),
-                                (sigma_y * sy).max(1e-4),
-                            ],
+                            sigma_px: [(sigma_x * sx).max(1e-4), (sigma_y * sy).max(1e-4)],
                         });
                     }
                     SceneNode::CompositeShadow {
