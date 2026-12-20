@@ -1992,15 +1992,19 @@ pub fn get_window_container_height() -> f32 {
 ///
 /// Thresholds (in dp) match the Material 3 adaptive spec:
 ///
-/// - [`WidthClass::Compact`]  : width < 600 dp
-/// - [`WidthClass::Medium`]   : 600 dp <= width < 840 dp
-/// - [`WidthClass::Expanded`] : width >= 840 dp
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+/// - [`WidthClass::Compact`]    : width < 600 dp
+/// - [`WidthClass::Medium`]     : 600 dp <= width < 840 dp
+/// - [`WidthClass::Expanded`]   : 840 dp <= width < 1200 dp
+/// - [`WidthClass::Large`]      : 1200 dp <= width < 1600 dp
+/// - [`WidthClass::ExtraLarge`] : width >= 1600 dp
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
 pub enum WidthClass {
     #[default]
     Compact,
     Medium,
     Expanded,
+    Large,
+    ExtraLarge,
 }
 
 /// Coarse height category for a window, computed from its current size.
@@ -2081,12 +2085,12 @@ pub enum Posture {
 impl WindowSizeClass {
     /// `true` when there is enough horizontal space for multi-pane layouts.
     pub fn is_expanded_width(&self) -> bool {
-        matches!(self.width, WidthClass::Expanded)
+        self.width >= WidthClass::Expanded
     }
     /// `true` when there is enough horizontal space for a two-pane layout
     /// (list + detail). Per M3 this is Medium or wider.
     pub fn is_at_least_medium_width(&self) -> bool {
-        matches!(self.width, WidthClass::Medium | WidthClass::Expanded)
+        self.width >= WidthClass::Medium
     }
 }
 
@@ -2105,8 +2109,12 @@ pub fn calculate_window_size_class(
         WidthClass::Compact
     } else if width_dp < 840.0 {
         WidthClass::Medium
-    } else {
+    } else if width_dp < 1200.0 {
         WidthClass::Expanded
+    } else if width_dp < 1600.0 {
+        WidthClass::Large
+    } else {
+        WidthClass::ExtraLarge
     };
     let height = if height_dp < 480.0 {
         HeightClass::Compact
@@ -2379,8 +2387,24 @@ mod tests {
             WidthClass::Expanded
         );
         assert_eq!(
-            calculate_window_size_class(2000, 100, 1.0).width,
+            calculate_window_size_class(1199, 100, 1.0).width,
             WidthClass::Expanded
+        );
+        assert_eq!(
+            calculate_window_size_class(1200, 100, 1.0).width,
+            WidthClass::Large
+        );
+        assert_eq!(
+            calculate_window_size_class(1599, 100, 1.0).width,
+            WidthClass::Large
+        );
+        assert_eq!(
+            calculate_window_size_class(1600, 100, 1.0).width,
+            WidthClass::ExtraLarge
+        );
+        assert_eq!(
+            calculate_window_size_class(2000, 100, 1.0).width,
+            WidthClass::ExtraLarge
         );
     }
 
@@ -2415,6 +2439,19 @@ mod tests {
         assert_eq!(c.width, WidthClass::Compact);
         let c = calculate_window_size_class(1200, 100, 2.0);
         assert_eq!(c.width, WidthClass::Medium);
+        let c = calculate_window_size_class(1700, 100, 2.0);
+        assert_eq!(c.width, WidthClass::Expanded);
+        let c = calculate_window_size_class(2500, 100, 2.0);
+        assert_eq!(c.width, WidthClass::Large);
+        let c = calculate_window_size_class(3300, 100, 2.0);
+        assert_eq!(c.width, WidthClass::ExtraLarge);
+        let c = WindowSizeClass {
+            width: WidthClass::ExtraLarge,
+            height: HeightClass::Compact,
+            ..Default::default()
+        };
+        assert!(c.is_expanded_width(), "wider classes are still expanded");
+        assert!(c.is_at_least_medium_width());
     }
 
     #[test]
