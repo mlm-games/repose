@@ -97,12 +97,16 @@ impl Shape {
     pub fn resolve(&self, rect: Rect) -> ResolvedShape {
         match self {
             Shape::Rectangle => ResolvedShape::Rect([Px::ZERO; 4]),
-            Shape::Rounded { radii } => ResolvedShape::Rect([
-                radii[0].to_px(),
-                radii[1].to_px(),
-                radii[2].to_px(),
-                radii[3].to_px(),
-            ]),
+            Shape::Rounded { radii } => {
+                // Like Compose's CornerBasedShape, keep the corners inside the
+                // bounds: a radius past half the smaller side inverts the SDF.
+                let limit = (rect.w.min(rect.h) * 0.5).max(0.0);
+                let mut out = [Px::ZERO; 4];
+                for (slot, radius) in out.iter_mut().zip(radii) {
+                    *slot = Px(radius.to_px().0.max(0.0).min(limit));
+                }
+                ResolvedShape::Rect(out)
+            }
             Shape::Percent(percent) => {
                 let half_min = (rect.w.min(rect.h) * 0.5).max(0.0);
                 let radius = Px(half_min * (percent.clamp(0.0, 100.0) / 100.0));
@@ -130,4 +134,26 @@ pub enum ResolvedShape {
         path: Arc<ShapePath>,
         offset: (Px, Px),
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounded_corners_stay_inside_the_bounds() {
+        let rect = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 100.0,
+            h: 40.0,
+        };
+        let shape = Shape::rounded(Dp(28.0));
+        let ResolvedShape::Rect(radii) = shape.resolve(rect) else {
+            panic!("rounded resolves to radii");
+        };
+        assert_eq!(radii, [Px(20.0); 4], "capped at half the shorter side");
+        let small = Shape::rounded(Dp(12.0)).resolve(rect);
+        assert_eq!(small, ResolvedShape::Rect([Px(12.0); 4]));
+    }
 }
