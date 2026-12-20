@@ -379,9 +379,7 @@ fn period_toggle(
             .clip_rounded(radius)
             .border(Dp(1.0), outline, radius))
         .child((
-            Row(Modifier::new()
-                .size(width, Dp(height)))
-            .child(halves),
+            Row(Modifier::new().size(width, Dp(height))).child(halves),
             Box(Modifier::new()
                 .absolute()
                 .inset(Some(width * 0.5 - Dp(0.5)), Some(Dp::ZERO), None, None)
