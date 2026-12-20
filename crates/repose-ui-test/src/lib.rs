@@ -9,7 +9,7 @@ use repose_core::animation_driver;
 use repose_core::input::{Key, KeyEvent, KeyEventType, Modifiers, PointerButton};
 use repose_core::runtime::{Frame, Scheduler, SemNode};
 use repose_core::semantics::Role;
-use repose_core::{Rect, Vec2, View};
+use repose_core::{Modifier, Rect, Vec2, View};
 use repose_ui::{hit_region_transformed_origin, hit_test_frame_path};
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
@@ -618,7 +618,15 @@ impl UiTest {
         let size = inner.size;
         let hover_id = inner.runtime.hover_id;
         let hover_ancestors = inner.runtime.hover_ancestors.clone();
-        let mut root = |_: &mut Scheduler| (content)();
+        // Compose through the ambient overlay like the real runtime does, so
+        // dialogs, sheets and snackbars land in the frame.
+        let overlay = inner.runtime.overlay.clone();
+        let mut root = |_: &mut Scheduler| {
+            repose_ui::overlay::with_ambient_overlay(overlay.clone(), || {
+                let content = (content)();
+                overlay.host(Modifier::new().fill_max_size(), content)
+            })
+        };
         let frame = Rc::new(compose_frame_inner_with_ancestors(
             &mut inner.runtime.sched,
             &mut root,
