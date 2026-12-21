@@ -239,21 +239,36 @@ pub fn NavigationRail(
             move || cb()
         });
 
+        // With a dynamic label the icon rises as the label fades in
+        // (Compose's NavigationRailItemLayout), instead of jumping. The
+        // indicator and ripple share that offset so all three stay concentric.
+        let icon_rise = if has_label && !item.always_show_label {
+            (Dp(8.0) * (1.0 - indicator.progress)).to_px().0
+        } else {
+            0.0
+        };
+        // The ripple/focus container keeps the token size and a fixed
+        // centered spot, like Compose's `indicatorRipplePlaceable`: only the
+        // background indicator animates its width, and deriving this box's x
+        // from that width made the ripple slide in from the side.
         let indicator_x = (Dp(80.0) - indicator_w) / 2.0;
+        let ripple_x = (Dp(80.0) - ind_w) / 2.0;
         let bg_m = Modifier::new()
             .absolute()
             .inset(Some(indicator_x), Some(Dp(4.0)), None, None)
             .width(indicator_w)
             .height(ind_h)
+            .translate(0.0, icon_rise)
             .background(config.indicator_color)
             .alpha(indicator.alpha * config.indicator_opacity)
             .clip_rounded(bg_radius);
 
         let pill_m = Modifier::new()
             .absolute()
-            .inset(Some(indicator_x), Some(Dp(4.0)), None, None)
+            .inset(Some(ripple_x), Some(Dp(4.0)), None, None)
             .width(ind_w)
             .height(ind_h)
+            .translate(0.0, icon_rise)
             .clip_rounded(ind_radius)
             .interaction_source(&nr_source)
             .indication(ripple(RippleConfig {
@@ -273,13 +288,6 @@ pub fn NavigationRail(
                 },
             ),
             None => icon_view,
-        };
-        // With a dynamic label the icon rises as the label fades in
-        // (Compose's NavigationRailItemLayout), instead of jumping.
-        let icon_rise = if has_label && !item.always_show_label {
-            (Dp(8.0) * (1.0 - indicator.progress)).to_px().0
-        } else {
-            0.0
         };
         let icon_slot = Box(Modifier::new()
             .height(Dp(32.0))
