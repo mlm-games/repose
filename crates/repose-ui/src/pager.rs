@@ -519,10 +519,19 @@ fn pager_pages(
         PagerPageSize::Fill => available,
         PagerPageSize::Fixed(size) => Dp(size.0.clamp(0.0, available.0)),
     };
-    state.set_page_extent(page_extent.to_px().0);
-    state.reverse.set(config.reverse_layout);
+    let stride = (page_extent.0 + config.page_spacing.0).max(0.0);
+    state.set_page_extent(Dp(stride).to_px().0);
+    let reverse = if horizontal {
+        ScrollAxis::Horizontal.is_reversed(config.reverse_layout)
+    } else {
+        config.reverse_layout
+    };
+    state.reverse.set(reverse);
+    let start_padding = if reverse { end_padding } else { start_padding };
     let cross_extent = Dp((cross.0 - cross_padding.0.0 - cross_padding.1.0).max(0.0));
-    let stride = page_extent.0 + config.page_spacing.0;
+    if stride == 0.0 {
+        return crate::Box(Modifier::new().fill_max_size());
+    }
 
     let position = state.position();
     let count = state.page_count();
@@ -538,7 +547,7 @@ fn pager_pages(
     let end = (center + beyond).max(last_visible).min(count as isize - 1);
     let mut pages = Vec::new();
     for index in start..=end {
-        let offset = if config.reverse_layout {
+        let offset = if reverse {
             Dp(extent.0 - start_padding.0 - page_extent.0 - (index as f32 - position) * stride)
         } else {
             Dp(start_padding.0 + (index as f32 - position) * stride)
@@ -598,6 +607,9 @@ fn pager_handlers(
     let on_move = move |event: PointerEvent| {
         let (primary, cross) = move_primary(&event);
         move_state.drag(primary, cross);
+        if move_state.drag.borrow().along_axis == Some(true) {
+            event.consume();
+        }
     };
 
     let up_state = state.clone();
@@ -644,11 +656,18 @@ fn pager_view(
     let content_state = state.clone();
     let content_config = config.clone();
     let request = state.inner.borrow().requested.get();
-    box_with_constraints_with_key(
-        (position.to_bits(), count, request),
-        modifier,
+    let pages = box_with_constraints_with_key(
+        (
+            position.to_bits(),
+            count,
+            request,
+            config.reverse_layout,
+            locals::text_direction() == TextDirection::Rtl,
+        ),
+        Modifier::new().fill_max_size(),
         move |scope| pager_pages(&content_state, &builder, &content_config, scope, horizontal),
-    )
+    );
+    crate::Box(modifier.clip_to_bounds()).child(pages)
 }
 
 /// A horizontally swipable pager with drag-following pages and snapping.

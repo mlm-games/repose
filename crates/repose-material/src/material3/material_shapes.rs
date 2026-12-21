@@ -38,24 +38,24 @@ impl CornerRounding {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Cubic {
-    p0: (f32, f32),
-    c0: (f32, f32),
-    c1: (f32, f32),
-    p1: (f32, f32),
+pub struct Cubic {
+    pub p0: (f32, f32),
+    pub c0: (f32, f32),
+    pub c1: (f32, f32),
+    pub p1: (f32, f32),
 }
 
 impl Cubic {
-    fn straight_line(p0: (f32, f32), p1: (f32, f32)) -> Self {
+    pub(super) fn straight_line(p0: (f32, f32), p1: (f32, f32)) -> Self {
         Self {
             p0,
-            c0: p0,
-            c1: p1,
+            c0: lerp(p0, p1, 1.0 / 3.0),
+            c1: lerp(p0, p1, 2.0 / 3.0),
             p1,
         }
     }
 
-    fn reverse(self) -> Self {
+    pub(super) fn reverse(self) -> Self {
         Self {
             p0: self.p1,
             c0: self.c1,
@@ -64,7 +64,7 @@ impl Cubic {
         }
     }
 
-    fn circular_arc(center: (f32, f32), p0: (f32, f32), p1: (f32, f32)) -> Self {
+    pub(super) fn circular_arc(center: (f32, f32), p0: (f32, f32), p1: (f32, f32)) -> Self {
         let p0d = normalize((p0.0 - center.0, p0.1 - center.1)).unwrap_or((1.0, 0.0));
         let p1d = normalize((p1.0 - center.0, p1.1 - center.1)).unwrap_or((1.0, 0.0));
         let rotated_p0 = rotate90(p0d);
@@ -498,23 +498,74 @@ impl RoundedPolygon {
 
     /// The outline as a Repose path in Dp-local coordinates.
     pub fn to_shape_path(&self) -> ShapePath {
-        let mut path = ShapePath::new();
-        for (i, c) in self.cubics().iter().enumerate() {
-            if i == 0 {
-                path = path.move_to(Dp(c.p0.0), Dp(c.p0.1));
-            }
-            path = path.cubic_to(
-                (Dp(c.c0.0), Dp(c.c0.1)),
-                (Dp(c.c1.0), Dp(c.c1.1)),
-                (Dp(c.p1.0), Dp(c.p1.1)),
-            );
-        }
-        path.close()
+        cubic_path(self.cubics())
     }
 
     /// The outline as a Repose [`Shape`].
     pub fn to_shape(&self) -> Shape {
         Shape::path(self.to_shape_path())
+    }
+
+    pub(super) fn convex(&self, i: usize) -> bool {
+        let n = self.vertices.len();
+        let a = self.vertices[(i + n - 1) % n];
+        let b = self.vertices[i];
+        let c = self.vertices[(i + 1) % n];
+        (b.0 - a.0) * (c.1 - b.1) > (b.1 - a.1) * (c.0 - b.0)
+    }
+}
+
+fn cubic_path(cubics: Vec<Cubic>) -> ShapePath {
+    let Some(first) = cubics.first() else {
+        return ShapePath::new();
+    };
+    let mut path = ShapePath::new().move_to(Dp(first.p0.0), Dp(first.p0.1));
+    for c in cubics {
+        path = path.cubic_to(
+            (Dp(c.c0.0), Dp(c.c0.1)),
+            (Dp(c.c1.0), Dp(c.c1.1)),
+            (Dp(c.p1.0), Dp(c.p1.1)),
+        );
+    }
+    path.close()
+}
+
+#[derive(Clone, Debug)]
+pub struct Morph {
+    pairs: Vec<(Cubic, Cubic)>,
+}
+
+impl Morph {
+    pub fn new(start: &RoundedPolygon, end: &RoundedPolygon) -> Self {
+        Self {
+            pairs: super::progress::match_polygons(start, end),
+        }
+    }
+
+    pub fn as_cubics(&self, progress: f32) -> Vec<Cubic> {
+        let mut out: Vec<_> = self
+            .pairs
+            .iter()
+            .map(|(a, b)| Cubic {
+                p0: lerp(a.p0, b.p0, progress),
+                c0: lerp(a.c0, b.c0, progress),
+                c1: lerp(a.c1, b.c1, progress),
+                p1: lerp(a.p1, b.p1, progress),
+            })
+            .collect();
+        if let Some((first, rest)) = out.split_first_mut() {
+            let start = first.p0;
+            rest.last_mut().unwrap_or(first).p1 = start;
+        }
+        out
+    }
+
+    pub fn to_shape_path(&self, progress: f32) -> ShapePath {
+        cubic_path(self.as_cubics(progress))
+    }
+
+    pub fn to_shape(&self, progress: f32) -> Shape {
+        Shape::path(self.to_shape_path(progress))
     }
 }
 
@@ -1097,6 +1148,24 @@ mod tests {
             ("Cookie7Sided", MaterialShapes::Cookie7Sided()),
             ("Puffy", MaterialShapes::Puffy()),
         ]
+    }
+
+    #[test]
+    fn morph_matches_unequal_outlines_and_keeps_the_seam_closed() {
+        let start = MaterialShapes::Circle();
+        for (name, end) in all_shapes() {
+            let morph = Morph::new(&start, &end);
+            let a = morph.as_cubics(0.0);
+            let b = morph.as_cubics(1.0);
+            let mid = morph.as_cubics(0.5);
+            assert!(!mid.is_empty(), "{name}");
+            assert_eq!(mid[0].p0, mid.last().unwrap().p1);
+            for (i, c) in mid.iter().enumerate() {
+                assert_eq!(c.c1, lerp(a[i].c1, b[i].c1, 0.5));
+                let next = mid[(i + 1) % mid.len()].p0;
+                assert!(dist(c.p1.0 - next.0, c.p1.1 - next.1) < 0.001, "{name}");
+            }
+        }
     }
 
     #[test]

@@ -42,6 +42,22 @@ pub enum ScrollAxis {
     Both,
 }
 
+impl ScrollAxis {
+    pub fn is_reversed(self, reverse_layout: bool) -> bool {
+        reverse_layout
+            ^ (self == Self::Horizontal
+                && crate::locals::text_direction() == crate::TextDirection::Rtl)
+    }
+
+    pub fn sign(self, reverse_layout: bool) -> f32 {
+        if self.is_reversed(reverse_layout) {
+            -1.0
+        } else {
+            1.0
+        }
+    }
+}
+
 // Holds all callbacks that the layout engine needs from a scroll state.
 // Stored in `Modifier.scroll`.
 
@@ -1321,6 +1337,7 @@ impl HorizontalScrollState {
     /// container's own parent connection.
     pub fn connection(&self) -> NestedScrollConnection {
         let this = Rc::new(self.clone());
+        let sign = ScrollAxis::Horizontal.sign(self.reversed.get());
         let pc = Rc::clone(&this.parent_connection);
         let fling_target = Rc::clone(&this);
         NestedScrollConnection::new()
@@ -1329,7 +1346,7 @@ impl HorizontalScrollState {
                     if available.x.abs() < 0.001 && available.y.abs() < 0.001 {
                         return Vec2::ZERO;
                     }
-                    let leftover_x = this.scroll_nested(available.x);
+                    let leftover_x = this.scroll_nested(available.x * sign) * sign;
                     let own_consumed = available.x - leftover_x;
                     let after = run_post_scroll(
                         &pc,
@@ -1352,15 +1369,9 @@ impl HorizontalScrollState {
             .on_post_fling(
                 move |_consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
                     if available.x.abs() > 0.0 || available.y.abs() > 0.0 {
-                        // Reversed containers fling the other way too.
-                        let sign = if fling_target.reversed.get() {
-                            -1.0
-                        } else {
-                            1.0
-                        };
                         fling_target.fling(Vec2 {
                             x: available.x * sign,
-                            y: available.y * sign,
+                            y: 0.0,
                         });
                     }
                     available
@@ -1521,7 +1532,7 @@ impl HorizontalScrollState {
             } else {
                 if let Some(velocity) = clamped_velocity {
                     self.dispatch_post_fling(Vec2 {
-                        x: velocity,
+                        x: velocity * ScrollAxis::Horizontal.sign(self.reversed.get()),
                         y: 0.0,
                     });
                 }
@@ -1536,13 +1547,13 @@ impl HorizontalScrollState {
 
     pub fn to_binding(&self) -> ScrollBinding {
         let this = Rc::new(self.clone());
+        let sign = ScrollAxis::Horizontal.sign(self.reversed.get());
         let pc = Rc::clone(&this.parent_connection);
         let c_on_scroll_with_source = {
             let state = Rc::clone(&pc);
             let this = Rc::clone(&this);
             Rc::new(move |d: Vec2, source: ScrollSource| -> Vec2 {
                 let available = run_pre_scroll(&state, d);
-                let sign = if this.reversed.get() { -1.0 } else { 1.0 };
                 let leftover_x = this.apply_delta_with_source(available.x * sign, source) * sign;
                 let result = Vec2 {
                     x: leftover_x,
@@ -1694,11 +1705,21 @@ impl ScrollStateXY {
         *self.parent_connection.borrow_mut() = Some(conn);
     }
 
+    fn direction(&self) -> impl Fn(Vec2) -> Vec2 + Copy + use<> {
+        let sx = ScrollAxis::Horizontal.sign(self.reversed_x.get());
+        let sy = ScrollAxis::Vertical.sign(self.reversed_y.get());
+        move |v| Vec2 {
+            x: v.x * sx,
+            y: v.y * sy,
+        }
+    }
+
     /// A `NestedScrollConnection` that consumes leftover scroll by scrolling
     /// THIS container, then chains anything still unabsorbed up to this
     /// container's own parent connection.
     pub fn connection(&self) -> NestedScrollConnection {
         let this = Rc::new(self.clone());
+        let direction = self.direction();
         let pc = Rc::clone(&this.parent_connection);
         let fling_target = Rc::clone(&this);
         NestedScrollConnection::new()
@@ -1707,7 +1728,7 @@ impl ScrollStateXY {
                     if available.x.abs() < 0.001 && available.y.abs() < 0.001 {
                         return Vec2::ZERO;
                     }
-                    let leftover = this.scroll_nested(available);
+                    let leftover = direction(this.scroll_nested(direction(available)));
                     let own_consumed = available - leftover;
                     let after2 = run_post_scroll(
                         &pc,
@@ -1724,21 +1745,7 @@ impl ScrollStateXY {
             .on_post_fling(
                 move |_consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
                     if available.x.abs() > 0.0 || available.y.abs() > 0.0 {
-                        // Reversed axes fling the other way too.
-                        fling_target.fling(Vec2 {
-                            x: available.x
-                                * if fling_target.reversed_x.get() {
-                                    -1.0
-                                } else {
-                                    1.0
-                                },
-                            y: available.y
-                                * if fling_target.reversed_y.get() {
-                                    -1.0
-                                } else {
-                                    1.0
-                                },
-                        });
+                        fling_target.fling(direction(available));
                     }
                     available
                 },
@@ -1927,10 +1934,10 @@ impl ScrollStateXY {
             request_frame();
         }
         if clamped_x.is_some() || clamped_y.is_some() {
-            self.dispatch_post_fling(Vec2 {
+            self.dispatch_post_fling(self.direction()(Vec2 {
                 x: clamped_x.unwrap_or(0.0),
                 y: clamped_y.unwrap_or(0.0),
-            });
+            }));
         }
         running
     }
@@ -1941,40 +1948,20 @@ impl ScrollStateXY {
 
     pub fn to_binding(&self) -> ScrollBinding {
         let this = Rc::new(self.clone());
+        let direction = self.direction();
         let pc = Rc::clone(&this.parent_connection);
         let c_on_scroll_with_source = {
             let state = Rc::clone(&pc);
             let this = Rc::clone(&this);
             Rc::new(move |d: Vec2, source: ScrollSource| -> Vec2 {
                 let available = run_pre_scroll(&state, d);
-                // Reversed axes see the delta mirrored, and report the
-                // leftover back in the caller's direction.
-                let sign = Vec2 {
-                    x: if this.reversed_x.get() { -1.0 } else { 1.0 },
-                    y: if this.reversed_y.get() { -1.0 } else { 1.0 },
-                };
-                let mirrored = Vec2 {
-                    x: available.x * sign.x,
-                    y: available.y * sign.y,
-                };
-                let applied = this.apply_delta_with_source(mirrored, source);
-                let result = Vec2 {
-                    x: applied.x * sign.x,
-                    y: applied.y * sign.y,
-                };
+                let result = direction(this.apply_delta_with_source(direction(available), source));
                 // Post-scroll reports only what this node consumed.
                 let consumed = available - result;
                 let after_parent =
                     run_post_scroll(&state, consumed, result, NestedScrollSource::UserInput);
                 // The rubber band lives in offset space.
-                let band = this.apply_overscroll(Vec2 {
-                    x: after_parent.x * sign.x,
-                    y: after_parent.y * sign.y,
-                });
-                Vec2 {
-                    x: band.x * sign.x,
-                    y: band.y * sign.y,
-                }
+                direction(this.apply_overscroll(direction(after_parent)))
             })
         } as Rc<dyn Fn(Vec2, ScrollSource) -> Vec2>;
         let c_on_scroll = {

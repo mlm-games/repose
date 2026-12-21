@@ -3310,7 +3310,8 @@ impl LayoutEngine {
 
                     let scroll_hit_context = node_hit_context.with_clip(vp, ClipOp::Intersect);
                     let cull_viewport = node_hit_context.project_rect(vp);
-                    let scrolled_offset = (child_offset_px.0 - off, child_offset_px.1);
+                    let x = Self::scroll_x(off, cw, vp.w, b.reversed);
+                    let scrolled_offset = (child_offset_px.0 - x, child_offset_px.1);
 
                     for &child_id in &children {
                         let l = self.layout_for_node(child_id);
@@ -3440,7 +3441,8 @@ impl LayoutEngine {
                     });
                     let scroll_hit_context = node_hit_context.with_clip(vp, ClipOp::Intersect);
                     let cull_viewport = node_hit_context.project_rect(vp);
-                    let scrolled_offset = (child_offset_px.0 - ox, child_offset_px.1 - oy);
+                    let x = Self::scroll_x(ox, cw, vp.w, b.reversed_x);
+                    let scrolled_offset = (child_offset_px.0 - x, child_offset_px.1 - oy);
                     for &child_id in &children {
                         let l = self.layout_for_node(child_id);
                         let child_rect = repose_core::Rect {

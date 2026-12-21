@@ -277,6 +277,16 @@ fn is_back_event(event: &KeyEvent) -> bool {
     event.key == Key::Escape || matches!(action, Some(repose_core::shortcuts::Action::Back))
 }
 
+fn search_back_handler(state: Rc<SearchBarState>) -> repose_ui::overlay::BackHandler {
+    Rc::new(move || {
+        let expanded = state.is_expanded();
+        if expanded {
+            state.collapse();
+        }
+        expanded
+    })
+}
+
 fn lerp(start: f32, stop: f32, fraction: f32) -> f32 {
     start + (stop - start) * fraction
 }
@@ -1514,6 +1524,9 @@ fn expanded_full_screen_search_bar(
                 let current_config = current_config.clone();
                 let input_fr = input_fr.clone();
                 let focus_requested = focus_requested.clone();
+                let guard = Rc::downgrade(&overlay_guard);
+                let first_touch_y = Cell::new(None);
+                let last_back = Cell::new(back::BackGesture::default());
                 move || {
                     let modifier = current_modifier.borrow().clone();
                     let mut input_field = current_input.borrow().clone();
@@ -1566,8 +1579,32 @@ fn expanded_full_screen_search_bar(
                         } else {
                             SearchBarDefaults::VERTICAL_PADDING.0
                         };
-                    let animated_offset_y = lerp(collapsed_top, 0.0, alpha);
-                    let animated_top_pad = lerp(0.0, top_pad, alpha);
+                    if state.is_expanded() {
+                        last_back.set(super::util::predictive_back(&guard));
+                    }
+                    let gesture = last_back.get();
+                    let back = gesture.progress;
+                    let touch_y = Px(gesture.touch_y).to_dp().0;
+                    if !gesture.active && back == 0.0 {
+                        first_touch_y.set(None);
+                    } else if first_touch_y.get().is_none() {
+                        first_touch_y.set(Some(touch_y));
+                    }
+                    let end_w = (win_w * 0.9).max(collapsed_w).min(win_w);
+                    let end_h = (win_h * 0.9).max(collapsed_h).min(win_h);
+                    let width = lerp(win_w, end_w, back);
+                    let height = lerp(win_h, end_h, back);
+                    let end_x = match gesture.edge {
+                        back::SwipeEdge::Left => win_w - 8.0 - end_w,
+                        back::SwipeEdge::Right => 8.0,
+                    };
+                    let offset_x =
+                        end_x.max(collapsed_left + cw - end_w).min(collapsed_left) * back;
+                    let delta = (touch_y - first_touch_y.get().unwrap_or(touch_y)) / win_h.max(1.0);
+                    let travel = ((win_h - end_h) * 0.5 - 8.0).clamp(0.0, 24.0);
+                    let offset_y = (top_pad + delta * travel).min(collapsed_top) * back;
+                    let animated_offset_y = lerp(collapsed_top, offset_y, alpha);
+                    let animated_top_pad = lerp(0.0, top_pad, alpha.min(1.0 - back));
                     let bottom_pad = if contained {
                         SearchBarDefaults::VERTICAL_PADDING.0
                     } else {
@@ -1575,13 +1612,13 @@ fn expanded_full_screen_search_bar(
                     };
 
                     let (surf_x, surf_y, surf_w, surf_h) = if contained {
-                        (0.0, 0.0, win_w, win_h)
+                        (offset_x, offset_y, width, height)
                     } else {
                         (
-                            lerp(collapsed_left, 0.0, alpha),
+                            lerp(collapsed_left, offset_x, alpha),
                             animated_offset_y,
-                            lerp(collapsed_w, win_w, alpha),
-                            lerp(collapsed_h, win_h, alpha),
+                            lerp(collapsed_w, width, alpha).min(win_w),
+                            lerp(collapsed_h, height, alpha).min(win_h),
                         )
                     };
 
@@ -1590,17 +1627,18 @@ fn expanded_full_screen_search_bar(
                     } else {
                         config.colors.container_color
                     };
+                    let radius = config.collapsed_shape_radius * (1.0 - alpha).max(back);
                     let mut surface_m = Modifier::new()
                         .absolute()
                         .inset(Some(Dp(surf_x)), Some(Dp(surf_y)), None, None)
                         .size(Dp(surf_w), Dp(surf_h))
                         .background(surface_bg)
-                        .clip_rounded(Dp(config.collapsed_shape_radius.0 * (1.0 - alpha)));
+                        .clip_rounded(radius);
                     surface_m =
                         apply_tonal_elevation(surface_m, config.tonal_elevation, surface_bg);
                     let surface = Box(surface_m
                         .shadow(config.shadow_elevation, config.shadow_elevation * 0.5)
-                        .shadow_rounded(Dp(config.collapsed_shape_radius.0 * (1.0 - alpha)))
+                        .shadow_rounded(radius)
                         .alpha(if contained { alpha } else { 1.0 }));
 
                     let input_pads = if contained { 16.0 } else { 0.0 };
@@ -1717,7 +1755,12 @@ fn expanded_full_screen_search_bar(
                 }
             });
 
-            *overlay_guard.borrow_mut() = Some(overlay.show_guard(builder, 850.0, false));
+            *overlay_guard.borrow_mut() = Some(overlay.show_guard_with_back(
+                builder,
+                850.0,
+                false,
+                search_back_handler(state.clone()),
+            ));
         }
     } else {
         *overlay_guard.borrow_mut() = None;
@@ -2028,7 +2071,12 @@ fn expanded_docked_search_bar(
                 }
             });
 
-            *overlay_guard.borrow_mut() = Some(overlay.show_guard(builder, 850.0, false));
+            *overlay_guard.borrow_mut() = Some(overlay.show_guard_with_back(
+                builder,
+                850.0,
+                false,
+                search_back_handler(state.clone()),
+            ));
         }
     } else {
         *overlay_guard.borrow_mut() = None;

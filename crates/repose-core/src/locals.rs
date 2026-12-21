@@ -1459,6 +1459,13 @@ pub fn with_window_insets<R>(insets: WindowInsets, f: impl FnOnce() -> R) -> R {
     })
 }
 
+/// Run `f` with `insets` marked as consumed: anything composed inside sees the
+/// ambient window insets minus the consumed ones (Compose
+/// `Modifier.consumeWindowInsets`). Applies no padding itself.
+pub fn consume_window_insets<R>(insets: WindowInsets, f: impl FnOnce() -> R) -> R {
+    with_window_insets(window_insets().exclude(insets), f)
+}
+
 /// Compose `LocalTextSelectionColors`: handle and highlight colors for text
 /// selection.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2360,6 +2367,34 @@ mod tests {
         });
         assert_eq!((excluded.top, excluded.left), (6.0, 0.0));
         assert_eq!(excluded.corner_radius, 1.0);
+    }
+
+    #[test]
+    fn consumed_window_insets_hide_those_sides_from_descendants() {
+        let ambient = WindowInsets {
+            top: 24.0,
+            bottom: 30.0,
+            left: 4.0,
+            right: 8.0,
+            ime_bottom: 300.0,
+            corner_radius: 2.0,
+        };
+        with_window_insets(ambient, || {
+            let seen = consume_window_insets(
+                WindowInsets {
+                    top: 10.0,
+                    bottom: 12.0,
+                    ..Default::default()
+                },
+                window_insets,
+            );
+            assert_eq!(seen.top, 14.0);
+            assert_eq!(seen.bottom, 18.0);
+            assert_eq!((seen.left, seen.right), (4.0, 8.0));
+            assert_eq!(seen.ime_bottom, 300.0);
+            assert_eq!(seen.corner_radius, 2.0);
+            assert_eq!(window_insets(), ambient);
+        });
     }
     use super::*;
 

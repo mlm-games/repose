@@ -302,6 +302,24 @@ impl OverlayGuard {
         self.id
     }
 
+    pub fn back_gesture(&self) -> repose_core::back::BackGesture {
+        let inner = self.handle.inner.borrow();
+        let top = inner
+            .entries
+            .iter()
+            .filter(|entry| inner.back_handlers.contains_key(&entry.id))
+            .max_by(|a, b| {
+                a.z_index
+                    .partial_cmp(&b.z_index)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+        if top.is_some_and(|entry| Some(entry.id) == self.id) {
+            repose_core::back::gesture()
+        } else {
+            Default::default()
+        }
+    }
+
     /// Dismiss now instead of at drop. Consuming the guard makes a
     /// double-dismiss impossible.
     pub fn dismiss(mut self) {

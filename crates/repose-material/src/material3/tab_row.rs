@@ -487,11 +487,6 @@ pub fn ScrollableTabRow(
     });
     if vp > 0.0 && selected_index < cells.len() && cells.iter().all(|v| *v > 0.0) {
         let center = edge_px + left + width * 0.5;
-        let center = if locals::text_direction() == locals::TextDirection::Rtl {
-            total - center
-        } else {
-            center
-        };
         let target = (center - vp / 2.0).clamp(0.0, (total - vp).max(0.0));
         centering
             .borrow_mut()

@@ -64,7 +64,10 @@ pub(crate) fn push_scrollbar(p: ScrollbarParams<'_>) {
     // only the horizontal thumb position mirrors in RTL, never the vertical
     // one. `reversed` (Compose `reverseLayout`) mirrors the mapping itself.
     let rtl = locals::text_direction() == locals::TextDirection::Rtl;
-    let mirror = reversed ^ (matches!(axis, ScrollbarAxis::H) && rtl);
+    let mirror = match axis {
+        ScrollbarAxis::H => repose_core::ScrollAxis::Horizontal.is_reversed(reversed),
+        ScrollbarAxis::V => reversed,
+    };
 
     let thick = style.thickness.to_px().0.max(0.5);
     let main_inset = style.track_inset.to_px().0.max(0.0);

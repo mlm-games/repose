@@ -527,17 +527,15 @@ impl LayoutEngine {
                             rel_y -= get();
                         }
                     }
-                    Some(ScrollBinding::Horizontal(b)) if !b.reversed => {
+                    Some(ScrollBinding::Horizontal(b)) => {
                         if let Some(get) = &b.get_offset_main {
-                            rel_x -= get();
+                            rel_x -= self.focus_scroll_x(nid, get(), b.reversed);
                         }
                     }
                     Some(ScrollBinding::Both(b)) => {
                         if let Some(get) = &b.get_offset_xy {
                             let (ox, oy) = get();
-                            if !b.reversed_x {
-                                rel_x -= ox;
-                            }
+                            rel_x -= self.focus_scroll_x(nid, ox, b.reversed_x);
                             if !b.reversed_y {
                                 rel_y -= oy;
                             }
@@ -576,13 +574,10 @@ impl LayoutEngine {
                     }
                 }
                 ScrollBinding::Horizontal(b) => {
-                    if b.reversed {
-                        continue;
-                    }
                     let (Some(get), Some(set)) = (b.get_offset_main, b.set_offset_main) else {
                         continue;
                     };
-                    let off = get();
+                    let off = self.focus_scroll_x(chain[depth], get(), b.reversed);
                     let vw = b
                         .get_viewport_main
                         .as_ref()
@@ -599,7 +594,7 @@ impl LayoutEngine {
                         off
                     };
                     if new_off != off {
-                        set(new_off);
+                        set(self.focus_scroll_x(chain[depth], new_off, b.reversed));
                         adjusted = true;
                     }
                 }
@@ -637,8 +632,8 @@ impl LayoutEngine {
                             changed = true;
                         }
                     }
-                    if !b.reversed_x {
-                        let off = ox;
+                    {
+                        let off = self.focus_scroll_x(chain[depth], ox, b.reversed_x);
                         let left = rel_x;
                         let right = rel_x + input_w;
                         let new_off = if left < off + margin {
@@ -649,7 +644,7 @@ impl LayoutEngine {
                             off
                         };
                         if new_off != off {
-                            ox = new_off;
+                            ox = self.focus_scroll_x(chain[depth], new_off, b.reversed_x);
                             changed = true;
                         }
                     }
@@ -861,6 +856,24 @@ impl LayoutEngine {
             prev_observed_rects: FxHashMap::default(),
             focus_group_stack: Vec::new(),
         }
+    }
+
+    pub(crate) fn scroll_x(offset: f32, content: f32, viewport: f32, reverse_layout: bool) -> f32 {
+        if ScrollAxis::Horizontal.is_reversed(reverse_layout) {
+            (content - viewport).max(0.0) - offset
+        } else {
+            offset
+        }
+    }
+
+    fn focus_scroll_x(&self, node_id: NodeId, offset: f32, reverse_layout: bool) -> f32 {
+        let layout = self.layout_for_node(node_id);
+        Self::scroll_x(
+            offset,
+            layout.scrollable_overflow_rect.right(),
+            layout.size.width,
+            reverse_layout,
+        )
     }
 
     pub(crate) fn layout_for_node(&self, node_id: NodeId) -> taffy::prelude::Layout {

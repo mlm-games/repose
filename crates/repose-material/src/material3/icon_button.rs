@@ -57,6 +57,30 @@ impl IconButtonColors {
 }
 
 #[derive(Clone, Debug)]
+pub struct IconButtonShapes {
+    pub shape: Shape,
+    pub pressed_shape: Shape,
+    pub checked_shape: Option<Shape>,
+}
+
+impl IconButtonDefaults {
+    pub fn shapes() -> IconButtonShapes {
+        IconButtonShapes {
+            shape: Shape::Percent(100.0),
+            pressed_shape: Shape::rounded(theme().shapes.small),
+            checked_shape: None,
+        }
+    }
+
+    pub fn toggleable_shapes() -> IconButtonShapes {
+        IconButtonShapes {
+            checked_shape: Some(Shape::rounded(theme().shapes.medium)),
+            ..Self::shapes()
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct IconButtonConfig {
     pub modifier: Modifier,
     pub enabled: bool,
@@ -64,6 +88,7 @@ pub struct IconButtonConfig {
     pub container_size: Option<DpSize>,
     pub interaction_source: Option<MutableInteractionSource>,
     pub shape_radius: Option<Dp>,
+    pub shapes: Option<IconButtonShapes>,
 }
 
 impl Default for IconButtonConfig {
@@ -80,6 +105,7 @@ impl Default for IconButtonConfig {
             container_size: None,
             interaction_source: None,
             shape_radius: None,
+            shapes: None,
         }
     }
 }
@@ -95,6 +121,16 @@ pub enum IconButtonWidthOption {
 }
 
 impl IconButtonConfig {
+    fn for_toggle(mut self, checked: bool) -> Self {
+        if checked
+            && let Some(shapes) = &mut self.shapes
+            && let Some(shape) = shapes.checked_shape.take()
+        {
+            shapes.shape = shape;
+        }
+        self
+    }
+
     fn sized(
         height: f32,
         icon: f32,
@@ -268,7 +304,17 @@ fn icon_button_render(
 ) -> View {
     let is_enabled = config.enabled;
     let content_color = colors.content(is_enabled);
-    let radius = config.shape_radius.unwrap_or(sz.height * 0.5);
+    let source: Rc<MutableInteractionSource> = config
+        .interaction_source
+        .clone()
+        .map(Rc::new)
+        .unwrap_or_else(|| match config.modifier.key {
+            Some(key) => remember_with_key(
+                format!("m3_icon_btn_src:{key}"),
+                MutableInteractionSource::new,
+            ),
+            None => remember_auto("interaction", MutableInteractionSource::new),
+        });
     let local = locals::minimum_interactive_component_size().0;
     let touch_w = local.width.max(sz.width);
     let touch_h = local.height.max(sz.height);
@@ -281,30 +327,61 @@ fn icon_button_render(
 
     let mut inner = Modifier::new()
         .size(sz.width, sz.height)
-        .clip_rounded(radius)
         .overflow(Overflow::Visible)
         .state_colors(state_colors)
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER);
 
-    if let Some(bg_color) = bg {
-        inner = inner.background(bg_color);
+    let shape = if let Some(shapes) = &config.shapes {
+        let target = if is_enabled && source.source().collect_is_pressed() {
+            &shapes.pressed_shape
+        } else {
+            &shapes.shape
+        };
+        if matches!(shapes.shape, Shape::Path(_)) || matches!(shapes.pressed_shape, Shape::Path(_))
+        {
+            target.clone()
+        } else {
+            let half = sz.width.min(sz.height) * 0.5;
+            let radii = match target {
+                Shape::Rectangle => [Dp::ZERO; 4],
+                Shape::Rounded { radii } => radii.map(|r| r.min(half)),
+                Shape::Percent(p) => [half * (p.clamp(0.0, 100.0) / 100.0); 4],
+                Shape::Circle => [half; 4],
+                Shape::Path(_) => unreachable!(),
+            };
+            let id = remember(unique_component_id);
+            let spec = theme().motion.default_effects;
+            Shape::Rounded {
+                radii: std::array::from_fn(|i| {
+                    Dp(repose_ui::anim::animate_f32(
+                        format!("icon_button:{id}:{i}"),
+                        radii[i].0,
+                        spec,
+                    ))
+                }),
+            }
+        }
+    } else {
+        Shape::rounded(config.shape_radius.unwrap_or(sz.height * 0.5))
+    };
+    if let Shape::Rounded { radii } = shape {
+        inner = inner.clip_rounded_radii(radii);
+        if let Some(bg_color) = bg {
+            inner = inner.background(bg_color);
+        }
+        if let Some((w, c)) = bdr {
+            inner = inner.border_radii(w, c, radii);
+        }
+    } else {
+        inner = inner.clip(shape.clone());
+        if let Some(bg_color) = bg {
+            inner = inner.background_shape_color(bg_color, shape.clone());
+        }
+        if let Some((w, c)) = bdr {
+            inner = inner.border_with_shape(w, c.into(), shape);
+        }
     }
-    if let Some((w, c)) = bdr {
-        inner = inner.border(w, c, radius);
-    }
-
-    let source: Rc<MutableInteractionSource> = config
-        .interaction_source
-        .clone()
-        .map(Rc::new)
-        .unwrap_or_else(|| match config.modifier.key {
-            Some(key) => remember_with_key(
-                format!("m3_icon_btn_src:{key}"),
-                MutableInteractionSource::new,
-            ),
-            None => remember_auto("interaction", MutableInteractionSource::new),
-        });
 
     let (bounded, r) = if ripple_bounded {
         (true, None)
@@ -477,8 +554,15 @@ fn toggle_colors(
 /// Replace the button semantics already attached by the icon button render,
 /// so role, checked state and the activation action stay on one node.
 fn replace_semantics(view: &mut View, semantics: &Semantics) -> bool {
-    if view.modifier.semantics.is_some() {
-        view.modifier.semantics = Some(semantics.clone());
+    if let Some(existing) = &mut view.modifier.semantics
+        && existing.role == Role::Button
+    {
+        existing.role = semantics.role;
+        existing.enabled = semantics.enabled;
+        existing.checked = semantics.checked;
+        if semantics.label.is_some() {
+            existing.label = semantics.label.clone();
+        }
         return true;
     }
     for child in &mut view.children {
@@ -513,7 +597,7 @@ pub fn IconToggleButton(
     label: Option<String>,
     config: IconButtonConfig,
 ) -> View {
-    let mut config = config;
+    let mut config = config.for_toggle(checked);
     let colors = toggle_colors(&config, IconToggleButtonColors::standard());
     let (_, content) = colors.resolve(config.enabled, checked);
     config.colors = IconButtonColors {
@@ -538,7 +622,7 @@ pub fn FilledIconToggleButton(
     label: Option<String>,
     config: IconButtonConfig,
 ) -> View {
-    let mut config = config;
+    let mut config = config.for_toggle(checked);
     let colors = toggle_colors(&config, IconToggleButtonColors::filled());
     let (container, content) = colors.resolve(config.enabled, checked);
     config.colors = IconButtonColors {
@@ -563,7 +647,7 @@ pub fn FilledTonalIconToggleButton(
     label: Option<String>,
     config: IconButtonConfig,
 ) -> View {
-    let mut config = config;
+    let mut config = config.for_toggle(checked);
     let colors = toggle_colors(&config, IconToggleButtonColors::filled_tonal());
     let (container, content) = colors.resolve(config.enabled, checked);
     config.colors = IconButtonColors {
@@ -588,7 +672,7 @@ pub fn OutlinedIconToggleButton(
     label: Option<String>,
     config: IconButtonConfig,
 ) -> View {
-    let mut config = config;
+    let mut config = config.for_toggle(checked);
     let colors = toggle_colors(&config, IconToggleButtonColors::outlined());
     let (container, content) = colors.resolve(config.enabled, checked);
     config.colors = IconButtonColors {
@@ -635,6 +719,46 @@ pub fn OutlinedIconToggleButton(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expressive_icon_button_animates_pressed_before_checked() {
+        let ui = repose_ui_test::UiTest::new((80, 80), move || {
+            FilledIconToggleButton(
+                true,
+                |_| {},
+                Box(Modifier::new()),
+                None,
+                IconButtonConfig {
+                    shapes: Some(IconButtonDefaults::toggleable_shapes()),
+                    modifier: Modifier::new().test_tag("button"),
+                    ..Default::default()
+                },
+            )
+        });
+        let radius = || {
+            ui.frame()
+                .scene
+                .nodes
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::Rect { radius, rect, .. } if rect.w == 40.0 => Some(radius[0].0),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(radius(), 12.0);
+        ui.on_node_with_tag("button").perform_touch_input(|touch| {
+            touch.down_center();
+            touch.pump();
+            ui.advance_frames(2);
+            assert!(radius() < 12.0 && radius() > 8.0);
+            ui.advance_until_settled();
+            assert_eq!(radius(), 8.0);
+            touch.up();
+        });
+        ui.advance_until_settled();
+        assert_eq!(radius(), 12.0);
+    }
 
     #[test]
     fn size_presets_match_the_tokens() {

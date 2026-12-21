@@ -377,7 +377,11 @@ fn compose_primary_transition<K: NavKey>(
 ) -> View {
     let dir = stack.last_dir();
     let gesture_pop = dir == TransitionDir::Pop && stack.gesture_pop();
-    let gesture = repose_core::back::gesture();
+    let gesture = if repose_ui::overlay::ambient_overlay().is_some_and(|o| o.has_back_handler()) {
+        Default::default()
+    } else {
+        repose_core::back::gesture()
+    };
     if gesture.progress > 0.0 {
         let current = compose_scene(stack, scene, make_view);
         return with_back_gesture(stack, &gesture, current, make_view);

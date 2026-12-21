@@ -72,6 +72,65 @@ fn pages_are_laid_out_around_the_position() {
 }
 
 #[test]
+fn rtl_pager_drags_and_flings_from_the_correct_edge() {
+    locals::with_text_direction(TextDirection::Rtl, || {
+        for reverse_layout in [false, true] {
+            let state = Rc::new(PagerState::new(4));
+            let current = state.clone();
+            let ui = UiTest::new((300, 200), move || {
+                HorizontalPager(
+                    "rtl",
+                    current.clone(),
+                    |i| {
+                        RBox(Modifier::new().fill_max_size().background(Color::from_rgb(
+                            i as u8 * 10 + 1,
+                            0,
+                            0,
+                        )))
+                    },
+                    PagerConfig {
+                        modifier: Modifier::new().fill_max_size().test_tag("pager"),
+                        reverse_layout,
+                        page_spacing: Dp(12.0),
+                        ..Default::default()
+                    },
+                )
+            });
+            let sign = if reverse_layout { -1.0 } else { 1.0 };
+            ui.on_node_with_tag("pager").perform_touch_input(|t| {
+                t.down_center();
+                t.move_by(Vec2 {
+                    x: sign * 78.0,
+                    y: 0.0,
+                });
+                t.pump();
+                assert_eq!(state.position(), 0.25);
+                assert_eq!(page_rect(t.test(), 0).x, sign * 78.0);
+                assert_eq!(page_rect(t.test(), 1).x, -sign * 234.0);
+                t.up();
+            });
+            ui.advance_until_idle();
+            assert_eq!(
+                state.current_page(),
+                1,
+                "reverse={reverse_layout}, position={}, target={}",
+                state.position(),
+                state.target_page()
+            );
+            ui.swipe_at(
+                Vec2 { x: 150.0, y: 70.0 },
+                Vec2 {
+                    x: 150.0 - sign * 125.0,
+                    y: 70.0,
+                },
+            );
+            ui.advance_until_idle();
+            assert_eq!(state.current_page(), 0);
+        }
+    });
+}
+
+#[test]
 fn drag_moves_pages_with_the_finger() {
     let state = Rc::new(PagerState::new(3));
     let ui = ui_with_pager(&state);

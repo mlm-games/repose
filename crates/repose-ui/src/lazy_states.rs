@@ -524,7 +524,7 @@ pub(crate) struct LazyScrollCore {
     /// The key that was first visible on the last composition, plus the
     /// distance from that item's start to the viewport start. Mirrors Compose's
     /// `LazyListScrollPosition.lastKnownFirstItemKey`.
-    anchor: Cell<Option<(u64, f32)>>,
+    anchor: Rc<Cell<Option<(u64, f32)>>>,
     /// Velocity handed over by a child through post-fling dispatch, integrated
     /// by this container until it stops or clamps at a boundary.
     pending_fling: Rc<Cell<f32>>,
@@ -533,7 +533,7 @@ pub(crate) struct LazyScrollCore {
     last_axis_velocity: Cell<f32>,
     /// Guards against dispatching the same clamped fling more than once.
     fling_dispatched: Rc<Cell<bool>>,
-    scroll_axis: Rc<Cell<ScrollAxis>>,
+    scroll_axis: Rc<Cell<(ScrollAxis, f32)>>,
 }
 
 fn axis_main(axis: ScrollAxis, v: Vec2) -> f32 {
@@ -582,16 +582,103 @@ impl LazyScrollCore {
             scroll_in_progress: signal(false),
             last_input: Cell::new(None),
             item_count: Cell::new(0),
-            anchor: Cell::new(None),
+            anchor: Rc::new(Cell::new(None)),
             pending_fling: Rc::new(Cell::new(0.0)),
             last_axis_velocity: Cell::new(0.0),
             fling_dispatched: Rc::new(Cell::new(false)),
-            scroll_axis: Rc::new(Cell::new(ScrollAxis::Vertical)),
+            scroll_axis: Rc::new(Cell::new((ScrollAxis::Vertical, 1.0))),
         }
     }
 
-    pub(crate) fn set_scroll_axis(&self, axis: ScrollAxis) {
-        self.scroll_axis.set(axis);
+    pub(crate) fn set_scroll_axis(&self, axis: ScrollAxis, reverse_layout: bool) {
+        self.scroll_axis.set((axis, axis.sign(reverse_layout)));
+    }
+
+    pub(crate) fn horizontal_binding(
+        self: &Rc<Self>,
+        reverse_layout: bool,
+        user_scroll_enabled: bool,
+        show_scrollbar: bool,
+    ) -> ScrollAxisBinding {
+        self.set_scroll_axis(ScrollAxis::Horizontal, reverse_layout);
+        let (_, sign) = self.scroll_axis.get();
+        let mut binding = ScrollAxisBinding {
+            reversed: reverse_layout,
+            show_scrollbar,
+            set_viewport_main: Some({
+                let axis = self.axis.clone();
+                Rc::new(move |w| axis.set_viewport(w))
+            }),
+            get_viewport_main: Some({
+                let axis = self.axis.clone();
+                Rc::new(move || axis.viewport.get())
+            }),
+            set_content_main: Some({
+                let axis = self.axis.clone();
+                Rc::new(move |w| {
+                    if (axis.content.get() - w).abs() > 0.5 {
+                        axis.content.set(w);
+                        request_frame();
+                    }
+                    axis.set_offset(axis.offset.get(), w);
+                })
+            }),
+            get_offset_main: Some({
+                let axis = self.axis.clone();
+                Rc::new(move || axis.paint_offset())
+            }),
+            set_offset_main: Some({
+                let st = self.clone();
+                Rc::new(move |x| {
+                    st.clear_anchor();
+                    st.set_offset(x, st.axis.content.get());
+                })
+            }),
+            set_nested_scroll_parent: Some({
+                let st = self.clone();
+                Rc::new(move |conn| st.set_nested_scroll_parent(conn))
+            }),
+            tick: Some({
+                let st = self.clone();
+                Rc::new(move || {
+                    st.tick(st.axis.content.get());
+                })
+            }),
+            ..Default::default()
+        };
+        if user_scroll_enabled {
+            let st = self.clone();
+            let scroll = Rc::new(move |delta: Vec2, source: input::ScrollSource| {
+                let d = run_pre_scroll(&st.parent_connection, delta);
+                let width = st.axis.content.get();
+                if d.x != 0.0 {
+                    st.anim.borrow_mut().take();
+                    st.pending_fling.set(0.0);
+                }
+                let remaining = Vec2 {
+                    x: st.scroll_immediate(d.x * sign, width) * sign,
+                    y: d.y,
+                };
+                if source == input::ScrollSource::Wheel {
+                    st.cancel_fling();
+                }
+                let after = run_post_scroll(
+                    &st.parent_connection,
+                    d - remaining,
+                    remaining,
+                    NestedScrollSource::UserInput,
+                );
+                Vec2 {
+                    x: st.apply_overscroll(after.x * sign, width) * sign,
+                    y: after.y,
+                }
+            });
+            binding.on_scroll_with_source = Some(scroll.clone());
+            binding.on_scroll = Some(Rc::new(move |delta| {
+                scroll(delta, input::ScrollSource::Touch)
+            }));
+        }
+        binding
     }
 
     pub(crate) fn pad(&self) -> f32 {
@@ -706,16 +793,22 @@ impl LazyScrollCore {
         let fling_guard = Rc::clone(&self.fling_dispatched);
         let scroll_axis = Rc::clone(&self.scroll_axis);
         let post_axis = Rc::clone(&scroll_axis);
+        let anchor = Rc::clone(&self.anchor);
         NestedScrollConnection::new()
             .on_post_scroll(
                 move |consumed: Vec2, available: Vec2, source: NestedScrollSource| -> Vec2 {
-                    let axis_kind = post_axis.get();
+                    let (axis_kind, sign) = post_axis.get();
                     let available_main = axis_main(axis_kind, available);
                     if available_main.abs() < 0.001 {
                         return Vec2::ZERO;
                     }
-                    let leftover = axis.scroll_nested(available_main, axis.content.get(), &physics);
+                    let leftover =
+                        axis.scroll_nested(available_main * sign, axis.content.get(), &physics)
+                            * sign;
                     let own_consumed = available_main - leftover;
+                    if own_consumed != 0.0 {
+                        anchor.set(None);
+                    }
                     let consumed_main = axis_main(axis_kind, consumed) + own_consumed;
                     let after = repose_core::scroll::run_post_scroll(
                         &parent,
@@ -728,10 +821,10 @@ impl LazyScrollCore {
             )
             .on_post_fling(
                 move |_consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
-                    let axis_kind = scroll_axis.get();
+                    let (axis_kind, sign) = scroll_axis.get();
                     let velocity = axis_main(axis_kind, available);
                     if velocity.abs() >= 50.0 {
-                        fling_target.set(velocity.clamp(-8000.0, 8000.0));
+                        fling_target.set(velocity.clamp(-8000.0, 8000.0) * sign);
                         fling_guard.set(false);
                         request_frame();
                         return with_axis_main(axis_kind, Vec2::ZERO, velocity);
@@ -879,9 +972,10 @@ impl LazyScrollCore {
         }
         if let Some(ref parent) = *self.parent_connection.borrow() {
             self.fling_dispatched.set(true);
+            let (axis, sign) = self.scroll_axis.get();
             parent.dispatch_post_fling(
                 Vec2::ZERO,
-                with_axis_main(self.scroll_axis.get(), Vec2::ZERO, velocity),
+                with_axis_main(axis, Vec2::ZERO, velocity * sign),
                 NestedScrollSource::SideEffect,
             );
         }
@@ -1205,7 +1299,7 @@ impl LazyColumnState {
 /// `ScrollableState` and the orientation is supplied at measure time rather
 /// than stored in the state.
 pub struct LazyGridState {
-    pub(crate) core: LazyScrollCore,
+    pub(crate) core: Rc<LazyScrollCore>,
 }
 
 impl Default for LazyGridState {
@@ -1217,7 +1311,7 @@ impl Default for LazyGridState {
 impl LazyGridState {
     pub fn new() -> Self {
         Self {
-            core: LazyScrollCore::new(),
+            core: Rc::new(LazyScrollCore::new()),
         }
     }
 
@@ -1281,7 +1375,7 @@ impl LazyGridState {
 }
 
 pub struct LazyRowState {
-    pub(crate) core: LazyScrollCore,
+    pub(crate) core: Rc<LazyScrollCore>,
 }
 
 impl Default for LazyRowState {
@@ -1292,8 +1386,8 @@ impl Default for LazyRowState {
 
 impl LazyRowState {
     pub fn new() -> Self {
-        let core = LazyScrollCore::new();
-        core.set_scroll_axis(ScrollAxis::Horizontal);
+        let core = Rc::new(LazyScrollCore::new());
+        core.set_scroll_axis(ScrollAxis::Horizontal, false);
         Self { core }
     }
 
@@ -1400,8 +1494,10 @@ impl LazyRowState {
         self.core.pending_fling.set(0.0);
         if let Some(left) = self.offset_for_index(index) {
             self.core.clear_anchor();
-            self.core
-                .set_offset(left + extra_offset_px, self.core.axis.content.get());
+            self.core.set_offset(
+                left - self.core.pad() + extra_offset_px,
+                self.core.axis.content.get(),
+            );
         }
     }
 
@@ -1423,7 +1519,7 @@ impl LazyRowState {
         self.core.pending_fling.set(0.0);
         if let Some(left) = self.offset_for_index(index) {
             self.core.animate_offset_to_with_velocity(
-                left + extra_offset_px,
+                left - self.core.pad() + extra_offset_px,
                 self.core.axis.content.get(),
                 velocity,
             );
@@ -1532,7 +1628,7 @@ impl Default for LazyHorizontalStaggeredGridConfig {
 }
 
 pub struct LazyHorizontalStaggeredGridState {
-    pub(crate) core: LazyScrollCore,
+    pub(crate) core: Rc<LazyScrollCore>,
 }
 
 impl Default for LazyHorizontalStaggeredGridState {
@@ -1544,7 +1640,7 @@ impl Default for LazyHorizontalStaggeredGridState {
 impl LazyHorizontalStaggeredGridState {
     pub fn new() -> Self {
         Self {
-            core: LazyScrollCore::new(),
+            core: Rc::new(LazyScrollCore::new()),
         }
     }
 

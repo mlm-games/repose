@@ -684,6 +684,9 @@ pub fn ModalBottomSheet(
                 let partial_offset_px = partial_offset_px.clone();
                 let viewport_height_dp = viewport_height_dp.clone();
                 let sheet_height = sheet_height.clone();
+                let sheet_width = Rc::new(Cell::new(0.0f32));
+                let guard = Rc::downgrade(&overlay_guard);
+                let back_progress = Cell::new(0.0);
                 let current_modifier = current_modifier.clone();
                 let current_content = current_content.clone();
                 let current_config = current_config.clone();
@@ -704,7 +707,7 @@ pub fn ModalBottomSheet(
                     let off = modal_sheet_offset(*anim.borrow().get(), anim_distance_px.get());
                     let sheet_distance = anim_distance_px.get();
                     let overflow = if off < 0.0 { -off } else { 0.0 };
-                    let scale_y = if overflow > 0.0 && sheet_distance > 1.0 {
+                    let stretch = if overflow > 0.0 && sheet_distance > 1.0 {
                         (sheet_distance - 1.0 + overflow) / (sheet_distance - 1.0)
                     } else {
                         1.0
@@ -734,6 +737,7 @@ pub fn ModalBottomSheet(
                         ])
                         .on_size_changed({
                             let sheet_height = sheet_height.clone();
+                            let sheet_width = sheet_width.clone();
                             let anim = anim.clone();
                             let anim_distance_px = anim_distance_px.clone();
                             let state = state.clone();
@@ -744,6 +748,7 @@ pub fn ModalBottomSheet(
                             let viewport_height_dp = viewport_height_dp.clone();
 
                             move |size| {
+                                sheet_width.set(Px(size.x).to_dp().0);
                                 if size.y.is_finite() && size.y > 0.0 {
                                     let height = Px(size.y).to_dp().0.max(0.0);
                                     if (sheet_height.get() - height).abs() > f32::EPSILON {
@@ -1115,8 +1120,28 @@ pub fn ModalBottomSheet(
                             });
                     }
 
-                    if scale_y != 1.0 {
-                        sheet_mod = sheet_mod.scale2(1.0, scale_y).transform_origin(0.5, 0.0);
+                    if state.is_visible() {
+                        back_progress.set(if config.should_dismiss_on_back_press {
+                            super::util::predictive_back(&guard).progress
+                        } else {
+                            0.0
+                        });
+                    }
+                    let progress = back_progress.get();
+                    let (width, height) = (sheet_width.get(), sheet_height.get());
+                    let mut content_scale_y = 1.0 / stretch;
+                    if progress > 0.0 && width > 0.0 && height > 0.0 {
+                        let sx = 1.0 - progress * width.min(48.0) / width;
+                        let sy = 1.0 - progress * height.min(24.0) / height;
+                        let top = (viewport_height_dp.get() - height).max(0.0) + Px(off).to_dp().0;
+                        sheet_mod = sheet_mod
+                            .scale2(sx, sy * stretch)
+                            .transform_origin(0.5, 1.0 + top / height);
+                        if sy > 0.0 {
+                            content_scale_y *= sx / sy;
+                        }
+                    } else if stretch != 1.0 {
+                        sheet_mod = sheet_mod.scale2(1.0, stretch).transform_origin(0.5, 0.0);
                     }
                     let mut content_column_mod =
                         Modifier::new()
@@ -1125,9 +1150,9 @@ pub fn ModalBottomSheet(
                                 bottom: sheet_bottom_inset_dp(&config),
                                 ..Default::default()
                             });
-                    if scale_y != 1.0 {
+                    if content_scale_y != 1.0 {
                         content_column_mod = content_column_mod
-                            .scale2(1.0, 1.0 / scale_y)
+                            .scale2(1.0, content_scale_y)
                             .transform_origin(0.5, 0.0);
                     }
                     let sheet_body = Box(sheet_mod).child(Column(content_column_mod).child((
@@ -1199,11 +1224,14 @@ pub fn ModalBottomSheet(
             });
 
             let back_state = state.clone();
-            let dismiss_on_back = config.should_dismiss_on_back_press;
+            let back_config = current_config.clone();
             let back_handler: Rc<dyn Fn() -> bool> = Rc::new(move || {
+                let dismiss_on_back =
+                    back_config.borrow().should_dismiss_on_back_press && back_state.is_visible();
                 if dismiss_on_back {
                     if back_state.anchor.get() == SheetAnchor::Expanded
                         && back_state.partial_expansion
+                        && partial_offset_px.get() > 0.0
                     {
                         back_state.try_set_anchor(SheetAnchor::Partial);
                     } else {

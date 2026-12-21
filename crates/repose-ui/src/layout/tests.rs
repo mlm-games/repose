@@ -4570,3 +4570,52 @@ fn sibling_subcompose_slots_with_the_same_id_keep_distinct_view_ids() {
         "slot ids are namespaced by their parent"
     );
 }
+
+#[test]
+fn consumed_window_insets_reduce_descendant_inset_padding() {
+    use repose_core::locals::{WindowInsets, consume_window_insets, with_window_insets};
+
+    let view = with_window_insets(
+        WindowInsets {
+            top: 24.0,
+            bottom: 30.0,
+            ..Default::default()
+        },
+        || {
+            consume_window_insets(
+                WindowInsets {
+                    top: 10.0,
+                    ..Default::default()
+                },
+                || {
+                    Column(Modifier::new().system_bars_padding()).child(RBox(
+                        Modifier::new()
+                            .size(Dp(20.0), Dp(20.0))
+                            .background(Color::BLACK),
+                    ))
+                },
+            )
+        },
+    );
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &view,
+        (100, 100),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let inner = scene
+        .nodes
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::Rect {
+                rect,
+                brush: Brush::Solid(color),
+                ..
+            } if *color == Color::BLACK => Some(*rect),
+            _ => None,
+        })
+        .expect("inner child rect");
+    assert_eq!((inner.x, inner.y), (0.0, 14.0));
+    assert_eq!((inner.w, inner.h), (20.0, 20.0));
+}

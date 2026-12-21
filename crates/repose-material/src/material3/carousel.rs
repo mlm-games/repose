@@ -45,7 +45,7 @@ fn snap_target_index(
 fn average_velocity(first: &Rc<Cell<Option<(f32, Instant)>>>, fallback: f32, position: f32) -> f32 {
     match first.get() {
         Some((first_position, first_time)) => {
-            let dt = Instant::now()
+            let dt = repose_core::animation::now()
                 .saturating_duration_since(first_time)
                 .as_secs_f32();
             if dt > 0.001 {
@@ -63,7 +63,7 @@ fn track_velocity(
     velocity: &Rc<Cell<f32>>,
     position: f32,
 ) {
-    let now = Instant::now();
+    let now = repose_core::animation::now();
     if let Some((last_position, last_time)) = last.get() {
         let dt = now.saturating_duration_since(last_time).as_secs_f32();
         if dt > 0.001 {
@@ -141,12 +141,12 @@ where
     T: Clone + 'static,
     F: Fn(T, usize) -> View + 'static,
 {
-    let padded_modifier = config.modifier.padding_values(PaddingValues {
+    let content_padding = PaddingValues {
         left: Dp(peek_amount),
         right: Dp(peek_amount),
         top: Dp(0.0),
         bottom: Dp(0.0),
-    });
+    };
 
     let count = items.len();
     let item_w_px = Dp(item_width).to_px().0;
@@ -166,8 +166,9 @@ where
         let vel = drag_vel.clone();
         let first = drag_first.clone();
         move |e: PointerEvent| {
-            last.set(Some((e.position.x, Instant::now())));
-            first.set(Some((e.position.x, Instant::now())));
+            let start = (e.position.x, repose_core::animation::now());
+            last.set(Some(start));
+            first.set(Some(start));
             vel.set(0.0);
         }
     };
@@ -177,6 +178,7 @@ where
         move |e: PointerEvent| track_velocity(&last, &vel, e.position.x)
     };
     let snap_key = format!("carousel_snap_{}", *instance_id);
+    let direction = ScrollAxis::Horizontal.sign(false);
     let on_up = move |e: PointerEvent| {
         track_velocity(&drag_last, &drag_vel, e.position.x);
         if count == 0 || item_w_px <= 0.0 {
@@ -184,7 +186,8 @@ where
         }
         let current = snap_state.offset();
         let boundaries: Vec<f32> = (0..count).map(|i| i as f32 * item_w_px).collect();
-        let offset_velocity = -average_velocity(&drag_first, drag_vel.get(), e.position.x);
+        let offset_velocity =
+            -direction * average_velocity(&drag_first, drag_vel.get(), e.position.x);
         let target = snap_target_index(current, &boundaries, offset_velocity, Dp(125.0).to_px().0);
         let st = snap_state.clone();
         let key = snap_key.clone();
@@ -203,12 +206,14 @@ where
         item_builder,
         LazyRowConfig {
             state: state.clone(),
-            modifier: padded_modifier,
+            modifier: Modifier::new().fill_max_size(),
+            content_padding,
             ..Default::default()
         },
     )
     .semantics(Semantics::new(Role::Carousel).with_collection(1, count));
-    Box(Modifier::new()
+    Box(config
+        .modifier
         .on_pointer_down(on_down)
         .on_pointer_move(on_move)
         .on_pointer_up(on_up))
@@ -269,8 +274,9 @@ where
         let vel = drag_vel.clone();
         let first = drag_first.clone();
         move |e: PointerEvent| {
-            last.set(Some((e.position.y, Instant::now())));
-            first.set(Some((e.position.y, Instant::now())));
+            let start = (e.position.y, repose_core::animation::now());
+            last.set(Some(start));
+            first.set(Some(start));
             vel.set(0.0);
         }
     };
@@ -1307,6 +1313,7 @@ where
     let instance_id = remember(unique_component_id);
     let viewport_w = remember_mutable_with_key(format!("mcarousel_vw_{}", *instance_id), || 0.0f32);
     let spacing_dp = config.item_spacing.0;
+    let direction = ScrollAxis::Horizontal.sign(false);
     let preferred_dp = config.preferred_item_width.0;
     let available_dp = (Px(*viewport_w.get()).to_dp().0
         - config.content_padding.left.0
@@ -1382,8 +1389,9 @@ where
         let anim = snap_anim.clone();
         move |e: PointerEvent| {
             *anim.borrow_mut() = None;
-            last.set(Some((e.position.x, Instant::now())));
-            first.set(Some((e.position.x, Instant::now())));
+            let start = (e.position.x, repose_core::animation::now());
+            last.set(Some(start));
+            first.set(Some(start));
             vel.set(0.0);
         }
     };
@@ -1396,9 +1404,11 @@ where
         let state = state.clone();
         let snap_anim = snap_anim.clone();
         let id = *instance_id;
-        let boundaries: Vec<f32> = (0..count)
-            .map(|i| i as f32 * Dp(unit_dp).to_px().0)
+        let mut boundaries: Vec<f32> = (0..count)
+            .map(|i| Dp(i as f32 * unit_dp).to_px().0)
+            .take_while(|&x| x < Dp(max_scroll_dp).to_px().0)
             .collect();
+        boundaries.push(Dp(max_scroll_dp).to_px().0);
         let snap_spec = config.fling_behavior.snap_spec.clone();
         move |e: PointerEvent| {
             track_velocity(&drag_last, &drag_vel, e.position.x);
@@ -1406,7 +1416,8 @@ where
                 return;
             }
             let current = state.get();
-            let offset_velocity = -average_velocity(&drag_first, drag_vel.get(), e.position.x);
+            let offset_velocity =
+                -direction * average_velocity(&drag_first, drag_vel.get(), e.position.x);
             let target = snap_target_index(
                 current,
                 &boundaries,
@@ -1442,7 +1453,12 @@ where
         .into_iter()
         .enumerate()
         .map(|(i, item)| {
-            let unadjusted_left = config.content_padding.left.0 + i as f32 * unit_dp;
+            let start = if direction < 0.0 {
+                config.content_padding.right
+            } else {
+                config.content_padding.left
+            };
+            let unadjusted_left = start.0 + i as f32 * unit_dp;
             // The keylines live in unpadded content space, so the center must
             // not include content padding (only the placement does).
             let unadjusted_center = i as f32 * unit_dp + large_dp / 2.0 - scroll_offset;
@@ -1481,9 +1497,15 @@ where
             let mask_right = large_dp / 2.0 + mask_size / 2.0;
             let distance = (i as i32 - current_page as i32).abs() as f32;
             let mut item_modifier = Modifier::new()
+                .absolute()
+                .offset_left(if direction < 0.0 {
+                    Dp(total_dp - large_dp - unadjusted_left - translation)
+                } else {
+                    Dp(unadjusted_left + translation)
+                })
+                .offset_top(Dp::ZERO)
                 .width(Dp(large_dp))
                 .fill_max_height()
-                .offset(Dp(unadjusted_left + translation), Dp::ZERO)
                 .z_index(1.0 / (1.0 + distance));
             if keylines.is_some() {
                 let shape_radius = config.item_shape_radius;
@@ -1506,8 +1528,10 @@ where
                     )
                 };
             }
-            let mut item_content =
-                Box(Modifier::new().translate(parallax_offset, 0.0)).child(item_builder(item, i));
+            let mut item_content = Box(Modifier::new()
+                .fill_max_size()
+                .translate(direction * Dp(parallax_offset).to_px().0, 0.0))
+            .child(item_builder(item, i));
             if let Some(shape) = config.item_mask_shape.clone() {
                 item_content = Box(Modifier::new()
                     .absolute()
@@ -1522,12 +1546,26 @@ where
     let content = repose_ui::Box(Modifier::new().width(Dp(total_dp)).fill_max_height())
         .with_children(children);
     let user_scroll_enabled = config.user_scroll_enabled;
-    let viewport_modifier = config.modifier;
-    let scroller =
-        repose_ui::scroll::HorizontalScrollArea(viewport_modifier, state.clone(), content);
-    let mut root = Modifier::new().fill_max_width().on_size_changed({
+    let mut scroller = repose_ui::scroll::HorizontalScrollArea(
+        Modifier::new().fill_max_size(),
+        state.clone(),
+        content,
+    );
+    if !user_scroll_enabled {
+        if let Some(ScrollBinding::Horizontal(binding)) = &mut scroller.modifier.scroll {
+            binding.on_scroll = None;
+            binding.on_scroll_with_source = None;
+        }
+        scroller.modifier.nested_scroll_connection = None;
+    }
+    let mut root = config.modifier;
+    let on_size = root.on_size_changed.take();
+    root = root.on_size_changed({
         let viewport_w = viewport_w.clone();
         move |size| {
+            if let Some(callback) = &on_size {
+                callback(size);
+            }
             if size.x.is_finite() {
                 viewport_w.set_neq(size.x);
             }

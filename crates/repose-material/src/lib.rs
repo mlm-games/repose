@@ -44,6 +44,10 @@ macro_rules! material_symbols_filled {
 /// Icons are laid out in `dp`, not `sp`: Compose's `Icon` uses a 24.dp box, so
 /// the glyph must not grow with the user's font scale. Screen readers get the
 /// composable's own description, never the private-use glyph codepoint.
+///
+/// The built-in set is deliberately glyph-based: Material Symbols ship with
+/// this crate as a font, so there is no per-path `ImageVector` data. Use
+/// [`ImageIcon`] for painter-backed vector content.
 #[allow(non_snake_case)]
 pub fn Icon(symbol: Symbol) -> View {
     let scale = repose_core::locals::text_scale().0.max(0.01);

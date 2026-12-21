@@ -1121,7 +1121,15 @@ impl LayoutEngine {
             s.align_items = AlignItems::STRETCH;
         }
         if s.display != Display::Grid {
-            s.justify_content = JustifyContent::FLEX_START;
+            s.justify_content = match &m.scroll {
+                Some(ScrollBinding::Horizontal(binding)) if binding.reversed => {
+                    HorizontalAlignment::End.to_justify_content()
+                }
+                Some(ScrollBinding::Horizontal(_)) => {
+                    HorizontalAlignment::Start.to_justify_content()
+                }
+                _ => JustifyContent::FLEX_START,
+            };
         }
 
         let exact_main_size = match parent_main_vertical {

@@ -755,7 +755,13 @@ impl UiTest {
     /// Deterministic swipe between two window-space points in ten steps.
     pub fn swipe_at(&self, from: Vec2, to: Vec2) {
         let pointer = self.next_pointer();
-        self.touch_press(pointer, from);
+        let mut gesture = repose_app::TouchGestureState::default();
+        let scale = self.scale();
+        {
+            let mut inner = self.inner.borrow_mut();
+            gesture.touch_started(&mut inner.runtime, pointer, (from.x, from.y));
+            inner.pressed = inner.runtime.pressed_ids.clone();
+        }
         for i in 1..=10u32 {
             self.clock.advance(EVENT_INTERVAL);
             let t = i as f32 / 10.0;
@@ -763,10 +769,19 @@ impl UiTest {
                 x: from.x + (to.x - from.x) * t,
                 y: from.y + (to.y - from.y) * t,
             };
-            self.touch_move(pointer, p);
+            gesture.touch_moved(
+                &mut self.inner.borrow_mut().runtime,
+                pointer,
+                (p.x, p.y),
+                scale,
+            );
             self.pump_now();
         }
-        self.touch_release(pointer, to);
+        {
+            let mut inner = self.inner.borrow_mut();
+            gesture.touch_ended(&mut inner.runtime, pointer, (to.x, to.y), false);
+            inner.pressed = inner.runtime.pressed_ids.clone();
+        }
         self.pump_now();
     }
 }

@@ -273,3 +273,223 @@ fn reverse_lazy_row_scrolls_toward_older_items_on_drag_left() {
     );
     assert_eq!(scrolled_visible_row(&states[2], true, 45.0), vec![0, 1]);
 }
+
+#[test]
+fn lazy_row_paints_the_visible_window_and_scrolls_from_start_in_rtl() {
+    for direction in [TextDirection::Ltr, TextDirection::Rtl] {
+        for reverse_layout in [false, true] {
+            locals::with_text_direction(direction, || {
+                let state = Rc::new(LazyRowState::new());
+                state.set_overscroll_enabled(false);
+                let mut engine = LayoutEngine::new();
+                let mut frame = || {
+                    let view = LazyRow(
+                        (0..100u8).collect(),
+                        30.0,
+                        |n, _| {
+                            RBox(
+                                Modifier::new()
+                                    .fill_max_size()
+                                    .background(Color::from_rgb(n, 0, 0)),
+                            )
+                        },
+                        LazyRowConfig {
+                            state: state.clone(),
+                            reverse_layout,
+                            spacing: Dp(4.0),
+                            modifier: Modifier::new().fill_max_size(),
+                            ..Default::default()
+                        },
+                    );
+                    let (scene, hits, _) = engine.layout_frame(
+                        &view,
+                        (98, 40),
+                        &HashMap::new(),
+                        &Interactions::default(),
+                        None,
+                    );
+                    let mut items: Vec<_> = scene
+                        .nodes
+                        .iter()
+                        .filter_map(|n| match n {
+                            SceneNode::Rect {
+                                rect,
+                                brush: Brush::Solid(color),
+                                ..
+                            } if rect.x >= 0.0 && rect.x < 98.0 => Some((rect.x as i32, color.0)),
+                            _ => None,
+                        })
+                        .collect();
+                    items.sort();
+                    let scroll = hits.into_iter().find_map(|h| h.on_scroll).unwrap();
+                    (items, scroll)
+                };
+                let from_right = (direction == TextDirection::Rtl) != reverse_layout;
+                let expected = |first| {
+                    if from_right {
+                        vec![(0, first + 2), (34, first + 1), (68, first)]
+                    } else {
+                        vec![(0, first), (34, first + 1), (68, first + 2)]
+                    }
+                };
+                frame();
+                let (items, scroll) = frame();
+                assert_eq!(
+                    items,
+                    expected(0),
+                    "{direction:?}, reverse={reverse_layout}"
+                );
+                let step = if from_right { -34.0 } else { 34.0 };
+                scroll(Vec2 { x: step, y: 0.0 });
+                assert_eq!(frame().0, expected(1));
+                scroll(Vec2 { x: -step, y: 0.0 });
+                assert_eq!(frame().0, expected(0));
+                state.scroll_to_item(64, 0.0);
+                assert_eq!(frame().0, expected(64));
+            });
+        }
+    }
+}
+
+#[test]
+fn rtl_horizontal_grids_keep_the_same_lanes_after_a_long_scroll() {
+    use repose_ui::lazy::LazyHorizontalStaggeredGrid;
+    use repose_ui::lazy_states::LazyHorizontalStaggeredGridConfig;
+    use repose_ui::{LazyGridConfig, LazyHorizontalGrid};
+    locals::with_text_direction(TextDirection::Rtl, || {
+        for reverse_layout in [false, true] {
+            for staggered in [false, true] {
+                let modifier = Modifier::new().fill_max_size().column_gap(Dp(4.0));
+                let grid = LazyGridConfig {
+                    modifier: modifier.clone(),
+                    reverse_layout,
+                    ..Default::default()
+                };
+                let masonry = LazyHorizontalStaggeredGridConfig {
+                    modifier,
+                    reverse_layout,
+                    ..Default::default()
+                };
+                let mut engine = LayoutEngine::new();
+                let mut frame = || {
+                    let items = (0..101u8).collect();
+                    let item = |n, _| {
+                        RBox(
+                            Modifier::new()
+                                .fill_max_size()
+                                .background(Color::from_rgb(n, 0, 0)),
+                        )
+                    };
+                    let view = if staggered {
+                        LazyHorizontalStaggeredGrid(2, items, |_| 30.0, item, masonry.clone())
+                    } else {
+                        LazyHorizontalGrid(2, items, 30.0, item, grid.clone())
+                    };
+                    let (scene, hits, _) = engine.layout_frame(
+                        &view,
+                        (98, 60),
+                        &HashMap::new(),
+                        &Interactions::default(),
+                        None,
+                    );
+                    let mut visible: Vec<_> = scene
+                        .nodes
+                        .iter()
+                        .filter_map(|n| match n {
+                            SceneNode::Rect {
+                                rect,
+                                brush: Brush::Solid(color),
+                                ..
+                            } if rect.x >= 0.0 && rect.x < 98.0 => {
+                                Some((color.0, rect.x as i32, rect.y as i32))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    visible.sort();
+                    (visible, hits.into_iter().find_map(|h| h.on_scroll).unwrap())
+                };
+                let expected = |start| {
+                    (0..6)
+                        .map(|i| {
+                            let x = i / 2 * 34;
+                            (
+                                start + i as u8,
+                                if reverse_layout { x } else { 68 - x },
+                                i % 2 * 30,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                };
+                frame();
+                let (visible, scroll) = frame();
+                assert_eq!(
+                    visible,
+                    expected(0),
+                    "staggered={staggered} reverse={reverse_layout}"
+                );
+                scroll(Vec2 {
+                    x: if reverse_layout { 1020.0 } else { -1020.0 },
+                    y: 0.0,
+                });
+                assert_eq!(
+                    frame().0,
+                    expected(60),
+                    "staggered={staggered} reverse={reverse_layout}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn horizontal_scrolling_mirrors_in_rtl() {
+    use repose_ui::scroll::{HorizontalScrollArea, ScrollAreaXY};
+    locals::with_text_direction(TextDirection::Rtl, || {
+        for both in [false, true] {
+            let content = RBox(
+                Modifier::new()
+                    .size(Dp(300.0), Dp(150.0))
+                    .background(Color::WHITE),
+            );
+            let view = if both {
+                ScrollAreaXY(
+                    Modifier::new().fill_max_size(),
+                    Rc::new(ScrollStateXY::new()),
+                    content,
+                )
+            } else {
+                HorizontalScrollArea(
+                    Modifier::new().fill_max_size(),
+                    Rc::new(HorizontalScrollState::new()),
+                    content,
+                )
+            };
+            let mut engine = LayoutEngine::new();
+            let mut frame = || {
+                let (scene, hits, _) = engine.layout_frame(
+                    &view,
+                    (100, 80),
+                    &HashMap::new(),
+                    &Interactions::default(),
+                    None,
+                );
+                let origin = scene
+                    .nodes
+                    .iter()
+                    .find_map(|n| match n {
+                        SceneNode::Rect { rect, .. } if rect.w == 300.0 => Some((rect.x, rect.y)),
+                        _ => None,
+                    })
+                    .unwrap();
+                (origin, hits.into_iter().find_map(|h| h.on_scroll).unwrap())
+            };
+            let (origin, scroll) = frame();
+            assert_eq!(origin, (-200.0, 0.0));
+            scroll(Vec2 { x: -30.0, y: 10.0 });
+            assert_eq!(frame().0, (-170.0, if both { -10.0 } else { 0.0 }));
+            scroll(Vec2 { x: 30.0, y: -10.0 });
+            assert_eq!(frame().0, origin);
+        }
+    });
+}

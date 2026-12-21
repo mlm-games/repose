@@ -7,6 +7,18 @@ use repose_ui::{Box, ViewExt};
 
 use crate::ripple::{RippleConfig, ripple};
 
+pub(crate) fn predictive_back(
+    guard: &std::rc::Weak<std::cell::RefCell<Option<repose_ui::overlay::OverlayGuard>>>,
+) -> back::BackGesture {
+    let mut gesture = guard
+        .upgrade()
+        .and_then(|slot| slot.borrow().as_ref().map(|guard| guard.back_gesture()))
+        .unwrap_or_default();
+    gesture.progress = animation::Easing::Custom(animation::CubicBezier::new(0.1, 0.1, 0.0, 1.0))
+        .interpolate(gesture.progress);
+    gesture
+}
+
 pub(crate) fn rect_px_to_dp(rect: Rect) -> Rect {
     Rect {
         x: Px(rect.x).to_dp().0,

@@ -358,11 +358,14 @@ pub fn DropdownMenu(
     let current_config = remember_state_with_key(format!("ddm_cfg_{ddm_id}"), || config.clone());
     *current_config.borrow_mut() = config;
 
-    // Full width: the trigger's own `fill_max_width` cannot resolve against
-    // an auto-width wrapper (it collapses to max-content).
-    let trigger = Box(Modifier::new().fill_max_width().on_globally_positioned({
+    let mut trigger = trigger;
+    let positioned = trigger.modifier.on_globally_positioned.take();
+    trigger.modifier = trigger.modifier.on_globally_positioned({
         let tr = trigger_rect.clone();
         move |rect| {
+            if let Some(callback) = &positioned {
+                callback(rect);
+            }
             let rect = super::util::rect_px_to_dp(rect);
             let changed = tr.borrow().as_ref() != Some(&rect);
             if changed {
@@ -370,8 +373,7 @@ pub fn DropdownMenu(
                 request_frame();
             }
         }
-    }))
-    .child(trigger);
+    });
 
     let anim = remember_state_with_key(format!("ddm_anim_{ddm_id}"), || {
         AnimatedValue::new(0.0, theme().motion.fast_spatial)

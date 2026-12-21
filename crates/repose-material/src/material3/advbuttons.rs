@@ -135,9 +135,12 @@ fn split_button_impl(
         config.height,
         config.enabled && source.source().collect_is_pressed(),
     );
-    let pad = config
+    let mut pad = config
         .content_padding
         .unwrap_or_else(|| part.padding(config.height));
+    if locals::text_direction() == locals::TextDirection::Rtl {
+        std::mem::swap(&mut pad.left, &mut pad.right);
+    }
     let mut m = Modifier::new()
         .height(config.height)
         .min_width(SplitButtonDefaults::LEADING_BUTTON_MIN_WIDTH)
@@ -744,6 +747,66 @@ mod tests {
             .collect();
         rects.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
         rects.into_iter().map(|r| r.w).collect()
+    }
+
+    #[test]
+    fn split_button_dropdown_keeps_its_gap_in_rtl() {
+        use crate::material3::{DropdownMenu, DropdownMenuConfig, MenuState};
+        let parts = |direction| {
+            locals::with_text_direction(direction, || {
+                let ui = UiTest::new((300, 80), || {
+                    SplitButtonLayout(
+                        SplitButtonLeadingButton(
+                            Modifier::new(),
+                            || {},
+                            ButtonConfig::default(),
+                            || {
+                                Box(Modifier::new()
+                                    .size(Dp(32.0), Dp(16.0))
+                                    .background(Color::WHITE))
+                            },
+                        ),
+                        DropdownMenu(
+                            remember(MenuState::new),
+                            Modifier::new(),
+                            SplitButtonTrailingButton(
+                                Modifier::new(),
+                                || {},
+                                ButtonConfig::default(),
+                                || Box(Modifier::new().size(Dp(18.0), Dp(18.0))),
+                            ),
+                            Vec::new(),
+                            DropdownMenuConfig::default(),
+                        ),
+                        SplitButtonConfig::default(),
+                    )
+                });
+                let rects: Vec<_> = ui
+                    .frame()
+                    .scene
+                    .nodes
+                    .iter()
+                    .filter_map(|node| match node {
+                        SceneNode::Rect { rect, radius, .. }
+                            if rect.h == 40.0 || rect.h == 16.0 =>
+                        {
+                            Some((*rect, *radius))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(rects.len(), 3);
+                rects
+            })
+        };
+        let ltr = parts(TextDirection::Ltr);
+        let rtl = parts(TextDirection::Rtl);
+        assert_eq!(ltr[2].0.x - ltr[0].0.x - ltr[0].0.w, 2.0);
+        assert_eq!(rtl[0].0.x - rtl[2].0.x - rtl[2].0.w, 2.0);
+        for ((left, r), (right, mirrored)) in ltr.iter().zip(&rtl) {
+            assert_eq!(left.x + right.x + right.w, 300.0);
+            assert_eq!(*mirrored, [r[1], r[0], r[3], r[2]]);
+        }
     }
 
     #[test]

@@ -465,31 +465,9 @@ fn pt_rotate(a: Pt, cos: f32, sin: f32) -> Pt {
     (a.0 * cos - a.1 * sin, a.0 * sin + a.1 * cos)
 }
 
-#[derive(Clone, Copy)]
-struct CubicBez {
-    p0: Pt,
-    c0: Pt,
-    c1: Pt,
-    p1: Pt,
-}
+use super::material_shapes::Cubic as CubicBez;
 
 impl CubicBez {
-    fn straight(a: Pt, b: Pt) -> Self {
-        Self {
-            p0: a,
-            c0: pt_lerp(a, b, 1.0 / 3.0),
-            c1: pt_lerp(a, b, 2.0 / 3.0),
-            p1: b,
-        }
-    }
-    fn reversed(self) -> Self {
-        Self {
-            p0: self.p1,
-            c0: self.c1,
-            c1: self.c0,
-            p1: self.p0,
-        }
-    }
     fn point(&self, t: f32) -> Pt {
         let u = 1.0 - t;
         let w0 = u * u * u;
@@ -500,28 +478,6 @@ impl CubicBez {
             self.p0.0 * w0 + self.c0.0 * w1 + self.c1.0 * w2 + self.p1.0 * w3,
             self.p0.1 * w0 + self.c0.1 * w1 + self.c1.1 * w2 + self.p1.1 * w3,
         )
-    }
-    fn circular_arc(center: Pt, p0: Pt, p1: Pt) -> Self {
-        let d0 = pt_sub(p0, center);
-        let d1 = pt_sub(p1, center);
-        let u0 = pt_unit(d0);
-        let u1 = pt_unit(d1);
-        let r0 = pt_rot90(u0);
-        let r1 = pt_rot90(u1);
-        let clockwise = pt_dot(r0, d1) >= 0.0;
-        let cosa = pt_dot(u0, u1).clamp(-1.0, 1.0);
-        if cosa > 0.999 {
-            return Self::straight(p0, p1);
-        }
-        let k = pt_len(d0) * 4.0 / 3.0 * ((2.0 * (1.0 - cosa)).sqrt() - (1.0 - cosa * cosa).sqrt())
-            / (1.0 - cosa)
-            * if clockwise { 1.0 } else { -1.0 };
-        Self {
-            p0,
-            c0: pt_add(p0, pt_scale(r0, k)),
-            c1: pt_sub(p1, pt_scale(r1, k)),
-            p1,
-        }
     }
     fn transformed(&self, f: impl Fn(Pt) -> Pt) -> Self {
         Self {
@@ -609,7 +565,7 @@ fn rounded_corner_cubics(
     let (l1, l2) = (pt_len(d1v), pt_len(d2v));
     let allowed = allowed0.min(allowed1);
     if l1 <= 0.0 || l2 <= 0.0 || expected_round < 1e-4 || allowed < 1e-4 || radius < 1e-4 {
-        return vec![CubicBez::straight(v, v)];
+        return vec![CubicBez::straight_line(v, v)];
     }
     let d1 = pt_scale(d1v, 1.0 / l1);
     let d2 = pt_scale(d2v, 1.0 / l2);
@@ -649,7 +605,7 @@ fn rounded_corner_cubics(
         center,
         actual_r,
     )
-    .reversed();
+    .reverse();
     let arc = CubicBez::circular_arc(center, f0.p1, f2.p0);
     vec![f0, arc, f2]
 }
@@ -739,7 +695,7 @@ fn star_loop(waves: usize, inner_radius: f32, rect: Rect, stroke_px: f32) -> Sta
             .map(|c| c.p0)
             .unwrap_or(verts[(i + 1) % n]);
         cubics.extend(corners[i].iter().copied());
-        cubics.push(CubicBez::straight(last, first_next));
+        cubics.push(CubicBez::straight_line(last, first_next));
     }
     let (mut min_x, mut min_y, mut max_x, mut max_y) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for c in &cubics {
@@ -2582,7 +2538,9 @@ fn loading_features_from_vertices(
         let last = corners[i].last().map(|c| c.p1).unwrap_or(v);
         let first_next = corners[(i + 1) % n].first().map(|c| c.p0).unwrap_or(next);
         features.push(LoadingFeature::Corner(corners[i].clone(), convex));
-        features.push(LoadingFeature::Edge(CubicBez::straight(last, first_next)));
+        features.push(LoadingFeature::Edge(CubicBez::straight_line(
+            last, first_next,
+        )));
     }
     features
 }
@@ -2987,6 +2945,31 @@ impl LoadingDoubleMapper {
 fn loading_morph_match(start: LoadingShape, end: LoadingShape) -> Vec<(CubicBez, CubicBez)> {
     let m1 = loading_measure(&loading_exact_features(start));
     let m2 = loading_measure(&loading_exact_features(end));
+    match_outlines(m1, m2)
+}
+
+pub(super) fn match_polygons(
+    start: &RoundedPolygon,
+    end: &RoundedPolygon,
+) -> Vec<(CubicBez, CubicBez)> {
+    let measure = |polygon: &RoundedPolygon| {
+        let mut features = Vec::new();
+        for (i, group) in polygon.cubics().chunks_exact(4).enumerate() {
+            features.push(LoadingFeature::Corner(
+                group[..3].to_vec(),
+                polygon.convex(i),
+            ));
+            features.push(LoadingFeature::Edge(group[3]));
+        }
+        loading_measure(&features)
+    };
+    match_outlines(measure(start), measure(end))
+}
+
+fn match_outlines(m1: LoadingMeasured, m2: LoadingMeasured) -> Vec<(CubicBez, CubicBez)> {
+    if m1.cubics.is_empty() || m2.cubics.is_empty() {
+        return Vec::new();
+    }
     let mapper = LoadingDoubleMapper::new(loading_feature_mapper(&m1.features, &m2.features));
     let cut = mapper.map(0.0);
     let bs1 = m1;
