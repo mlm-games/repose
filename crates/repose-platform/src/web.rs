@@ -506,6 +506,7 @@ pub fn run_web_app(
 ) -> Result<(), JsValue> {
     std::panic::set_hook(Box::new(console_error_panic_hook::hook));
     let _ = console_log::init_with_level(log::Level::Info);
+    crate::haptics::install();
     repose_text::ensure_web_fallback_initialized();
     install_system_theme_observer();
     install_wake_lock_observer();

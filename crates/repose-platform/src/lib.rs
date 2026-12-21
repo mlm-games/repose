@@ -19,6 +19,7 @@ mod web_text_agent;
 
 mod common;
 pub mod gamepad;
+pub mod haptics;
 pub mod render;
 pub mod runner_common;
 pub mod sensor;
@@ -346,6 +347,7 @@ pub fn run_desktop_app_with_config(
     root: impl FnMut(&mut Scheduler, &RenderContext) -> View + 'static,
     config: AppConfig,
 ) -> anyhow::Result<()> {
+    haptics::install();
     install_default_logger();
     use winit::application::ApplicationHandler;
     use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};

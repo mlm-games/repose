@@ -117,6 +117,7 @@ pub mod focus;
 pub mod frame_clock;
 pub mod geometry;
 pub mod gesture;
+pub mod haptics;
 pub mod hct;
 pub mod image_intrinsic;
 pub mod indication;

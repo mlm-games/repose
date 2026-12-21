@@ -358,6 +358,7 @@ pub fn run_android_app_with_options(
     // `rlobkit_app_events::android_log::init` from `android_main` before
     // this runner starts. The runner stays logger-agnostic so apps keep
     // one shared tracing backend with no `log`-global races.
+    crate::haptics::install();
     repose_core::animation::set_clock(Box::new(repose_core::animation::SystemClock));
     repose_core::back::set_gesture(false, 0.0);
     rlobkit_app_events::back::set_handled(false);

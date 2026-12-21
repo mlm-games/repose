@@ -13,6 +13,7 @@ pub use crate::frame_clock::{
 };
 pub use crate::geometry::Transform;
 pub use crate::geometry::{Rect, Size, Vec2};
+pub use crate::haptics::{HapticFeedbackType, perform as perform_haptic_feedback};
 pub use crate::indication::*;
 pub use crate::input::*;
 pub use crate::locals::{
