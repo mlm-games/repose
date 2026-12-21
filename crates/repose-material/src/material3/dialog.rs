@@ -804,17 +804,17 @@ fn dialog_impl(
                         .align_items(AlignItems::SAFE_CENTER)
                         .hit_passthrough())
                     .child((dialog, focus_probe));
-                    ZStack(Modifier::new().fill_max_size().absolute()).child((
-                        scrim,
-                        measure,
-                        dialog_container,
-                    ))
+                    ZStack(Modifier::new()
+                        .fill_max_size()
+                        .absolute()
+                        .enabled(state.is_visible()))
+                    .child((scrim, measure, dialog_container))
                 }
             });
 
             let back_state = state.clone();
             let back_props = props.clone();
-            let back_handler: Rc<dyn Fn() -> bool> = Rc::new(move || {
+            let back_handler = Rc::new(move || {
                 let (dismiss, callback) = {
                     let props = back_props.borrow();
                     (
@@ -822,17 +822,15 @@ fn dialog_impl(
                         props.on_dismiss_request.clone(),
                     )
                 };
-                if dismiss {
+                if dismiss && back_state.is_visible() {
                     if let Some(callback) = callback {
                         callback();
                     } else {
                         back_state.dismiss();
                     }
                 }
-                dismiss
             });
-            *overlay_guard.borrow_mut() =
-                Some(overlay.show_guard_with_back(builder, 1000.0, false, back_handler));
+            *overlay_guard.borrow_mut() = Some(overlay.show_modal(builder, back_handler));
         }
     } else {
         *overlay_guard.borrow_mut() = None;

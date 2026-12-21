@@ -70,6 +70,8 @@ impl Default for OverlayHandle {
 }
 
 impl OverlayHandle {
+    pub const MODAL_Z_INDEX: f32 = 1000.0;
+
     pub fn new() -> Self {
         Self {
             inner: Rc::new(RefCell::new(OverlayState {
@@ -153,6 +155,22 @@ impl OverlayHandle {
         OverlayGuard::show_with_back(self, builder, z_index, pass_through, back_handler)
     }
 
+    pub fn show_modal(&self, build: Rc<dyn Fn() -> View>, back: Rc<dyn Fn()>) -> OverlayGuard {
+        self.show_guard_with_back(
+            Rc::new(move || {
+                let mut view = build();
+                view.modifier.modal_overlay = true;
+                view
+            }),
+            Self::MODAL_Z_INDEX,
+            false,
+            Rc::new(move || {
+                back();
+                true
+            }),
+        )
+    }
+
     pub fn handle_back(&self) -> bool {
         let handlers = {
             let inner = self.inner.borrow();
@@ -200,25 +218,30 @@ impl OverlayHandle {
     }
 
     pub fn dismiss(&self, id: u64) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        let before = inner.entries.len();
-        inner.entries.retain(|entry| entry.id != id);
-        let removed = inner.entries.len() != before;
-        inner.back_handlers.remove(&id);
-        if removed {
-            request_frame();
-        }
-        removed
+        let removed = {
+            let mut inner = self.inner.borrow_mut();
+            let Some(index) = inner.entries.iter().position(|entry| entry.id == id) else {
+                return false;
+            };
+            (inner.entries.remove(index), inner.back_handlers.remove(&id))
+        };
+        drop(removed);
+        request_frame();
+        true
     }
 
     pub fn clear(&self) {
-        let mut inner = self.inner.borrow_mut();
-        let had_entries = !inner.entries.is_empty();
-        inner.entries.clear();
-        inner.back_handlers.clear();
-        if had_entries {
+        let (entries, handlers) = {
+            let mut inner = self.inner.borrow_mut();
+            (
+                std::mem::take(&mut inner.entries),
+                std::mem::take(&mut inner.back_handlers),
+            )
+        };
+        if !entries.is_empty() {
             request_frame();
         }
+        drop(handlers);
     }
 
     /// Hoist `content` plus this handle's entries under one root.
@@ -238,12 +261,14 @@ impl OverlayHandle {
         });
 
         for entry in overlays {
-            let view = (entry.builder)();
+            let key = format!("overlay:{}", entry.id);
+            let view = repose_core::runtime::keyed(key, || (entry.builder)());
             let mut modifier = view
                 .modifier
                 .clone()
                 .z_index(entry.z_index)
                 .render_z_index(entry.z_index + 1000.0);
+            modifier.key.get_or_insert(u64::MAX - entry.id);
             if entry.pass_through {
                 modifier = modifier.hit_passthrough();
             }

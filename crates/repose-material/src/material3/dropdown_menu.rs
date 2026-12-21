@@ -606,7 +606,7 @@ pub fn DropdownMenu(
 
                     ZStack(Modifier::new().fill_max_size().absolute()).child((scrim, menu))
                 }),
-                901.0,
+                repose_ui::overlay::OverlayHandle::MODAL_Z_INDEX,
                 false,
                 Rc::new(move || {
                     back_state.dismiss();
@@ -1263,7 +1263,7 @@ fn render_dropdown_submenu(
                     }));
                 ZStack(Modifier::new().fill_max_size().absolute()).child((scrim, popup))
             }),
-            902.0,
+            repose_ui::overlay::OverlayHandle::MODAL_Z_INDEX,
             true,
             Rc::new(move || {
                 let was_open = back_parent.open_child.borrow().as_ref() == Some(&back_text);

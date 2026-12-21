@@ -516,6 +516,7 @@ fn facet_hash_modifier(modifier: &Modifier, hashers: &mut FacetHashers) {
     hash_opt_f32_value!(FACET_PAINT, modifier.render_z_index);
     hashers.hash(FACET_PAINT, |h| {
         modifier.input_blocker.hash(h);
+        modifier.modal_overlay.hash(h);
         modifier.click.hash(h);
         modifier.disabled.hash(h);
         modifier.focusable.hash(h);

@@ -61,6 +61,7 @@ pub(crate) struct DeferredPaint {
 struct PaintedDeferred {
     z: f32,
     order: usize,
+    modal: bool,
     scene: Scene,
     hits: Vec<HitRegion>,
     sems: Vec<SemNode>,
@@ -247,6 +248,9 @@ impl LayoutEngine {
                     .then_with(|| b.order.cmp(&a.order))
             });
             let item = pending.pop().expect("deferred queue is non-empty");
+            let modifier = &self.tree.get(item.node_id).unwrap().modifier;
+            let modal = modifier.modal_overlay;
+            let closing = modal && modifier.disabled;
             self.focus_group_stack = item.focus_group_stack.clone();
             let mut nested = Vec::new();
             let mut local_scene = Scene {
@@ -271,15 +275,20 @@ impl LayoutEngine {
                 font_px,
                 true,
                 &mut nested,
-                false,
+                modal,
                 Some(item.node_id),
             );
+            if closing {
+                local_hits.clear();
+                local_sems.clear();
+            }
             for h in &mut local_hits {
                 h.z_index += item.z;
             }
             painted.push(PaintedDeferred {
                 z: item.z,
                 order: item.order,
+                modal,
                 scene: local_scene,
                 hits: local_hits,
                 sems: local_sems,
@@ -305,6 +314,14 @@ impl LayoutEngine {
         let mut before_sems = Vec::new();
         let mut after_sems = Vec::new();
         for item in painted {
+            if item.modal {
+                hits.clear();
+                sems.clear();
+                before_hits.clear();
+                before_sems.clear();
+                after_hits.clear();
+                after_sems.clear();
+            }
             if item.z < 0.0 {
                 before_nodes.extend(item.scene.nodes);
                 before_hits.extend(item.hits);

@@ -1242,13 +1242,17 @@ pub fn ModalBottomSheet(
                     );
                     let scrim = Box(scrim_m);
 
-                    ZStack(Modifier::new().fill_max_size().absolute()).child((scrim, sheet))
+                    ZStack(Modifier::new()
+                        .fill_max_size()
+                        .absolute()
+                        .enabled(state.is_visible()))
+                    .child((scrim, sheet))
                 }
             });
 
             let back_state = state.clone();
             let back_config = current_config.clone();
-            let back_handler: Rc<dyn Fn() -> bool> = Rc::new(move || {
+            let back_handler = Rc::new(move || {
                 let dismiss_on_back =
                     back_config.borrow().should_dismiss_on_back_press && back_state.is_visible();
                 if dismiss_on_back {
@@ -1261,10 +1265,8 @@ pub fn ModalBottomSheet(
                         back_state.dismiss();
                     }
                 }
-                dismiss_on_back
             });
-            *overlay_guard.borrow_mut() =
-                Some(overlay.show_guard_with_back(builder, 800.0, false, back_handler));
+            *overlay_guard.borrow_mut() = Some(overlay.show_modal(builder, back_handler));
         }
     } else {
         *overlay_guard.borrow_mut() = None;

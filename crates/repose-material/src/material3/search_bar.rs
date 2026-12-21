@@ -277,13 +277,11 @@ fn is_back_event(event: &KeyEvent) -> bool {
     event.key == Key::Escape || matches!(action, Some(repose_core::shortcuts::Action::Back))
 }
 
-fn search_back_handler(state: Rc<SearchBarState>) -> repose_ui::overlay::BackHandler {
+fn search_back_handler(state: Rc<SearchBarState>) -> Rc<dyn Fn()> {
     Rc::new(move || {
-        let expanded = state.is_expanded();
-        if expanded {
+        if state.is_expanded() {
             state.collapse();
         }
-        expanded
     })
 }
 
@@ -1747,20 +1745,16 @@ fn expanded_full_screen_search_bar(
                             }))
                     };
 
-                    ZStack(Modifier::new().fill_max_size().absolute()).child((
-                        scrim,
-                        full,
-                        focus_probe,
-                    ))
+                    ZStack(Modifier::new()
+                        .fill_max_size()
+                        .absolute()
+                        .enabled(state.is_expanded()))
+                    .child((scrim, full, focus_probe))
                 }
             });
 
-            *overlay_guard.borrow_mut() = Some(overlay.show_guard_with_back(
-                builder,
-                850.0,
-                false,
-                search_back_handler(state.clone()),
-            ));
+            *overlay_guard.borrow_mut() =
+                Some(overlay.show_modal(builder, search_back_handler(state.clone())));
         }
     } else {
         *overlay_guard.borrow_mut() = None;
@@ -2063,20 +2057,16 @@ fn expanded_docked_search_bar(
                             }))
                     };
 
-                    ZStack(Modifier::new().fill_max_size().absolute()).child((
-                        scrim,
-                        positioned,
-                        focus_probe,
-                    ))
+                    ZStack(Modifier::new()
+                        .fill_max_size()
+                        .absolute()
+                        .enabled(state.is_expanded()))
+                    .child((scrim, positioned, focus_probe))
                 }
             });
 
-            *overlay_guard.borrow_mut() = Some(overlay.show_guard_with_back(
-                builder,
-                850.0,
-                false,
-                search_back_handler(state.clone()),
-            ));
+            *overlay_guard.borrow_mut() =
+                Some(overlay.show_modal(builder, search_back_handler(state.clone())));
         }
     } else {
         *overlay_guard.borrow_mut() = None;

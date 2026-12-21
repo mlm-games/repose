@@ -156,7 +156,7 @@ macro_rules! impl_option_fields {
                     on_dismiss,
                 );
                         merge_flags!(self, other;
-                    hit_passthrough, input_blocker, repaint_boundary, click, disabled,
+                    hit_passthrough, input_blocker, modal_overlay, repaint_boundary, click, disabled,
                     propagate_min, focus_group, match_parent_size, gone,
                 );
 
@@ -1023,6 +1023,7 @@ pub struct Modifier {
     pub hit_passthrough: bool,
     /// If true, this view blocks pointer/touch input for hits below it.
     pub input_blocker: bool,
+    pub modal_overlay: bool,
     pub repaint_boundary: bool,
     pub click: bool,
     /// When true, the component ignores pointer events and appears disabled.
@@ -1377,6 +1378,7 @@ impl std::fmt::Debug for Modifier {
         flag!(
             hit_passthrough,
             input_blocker,
+            modal_overlay,
             repaint_boundary,
             click,
             disabled,
