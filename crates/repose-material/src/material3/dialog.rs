@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::cell::{Cell, RefCell};
 
 use repose_core::*;
-use repose_ui::overlay::{OverlayGuard, ambient_overlay};
+use repose_ui::overlay::{FocusReturn, OverlayGuard, ambient_overlay};
 use repose_ui::{Box, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack};
 use web_time::Duration;
 
@@ -22,32 +22,13 @@ pub struct DialogState {
     visible: Signal<bool>,
     id: u64,
     scrim_color: RefCell<Option<Color>>,
-    opener_focus: Rc<RefCell<Option<FocusRequester>>>,
-    focus_disposer: RefCell<Option<Dispose>>,
-    secure_policy: std::cell::Cell<SecureFlagPolicy>,
-    /// Policy from before this dialog was shown, restored when it hides.
-    previous_secure: std::cell::Cell<SecureFlagPolicy>,
-    was_visible: std::cell::Cell<bool>,
+    opener_focus: RefCell<Option<FocusRequester>>,
+    secure_policy: Cell<SecureFlagPolicy>,
 }
 
 impl Default for DialogState {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl Drop for DialogState {
-    fn drop(&mut self) {
-        if let Some(disposer) = self.focus_disposer.borrow_mut().take() {
-            disposer.run();
-        }
-        // A shown dialog latched the window's secure flag; dropping it must
-        // not leave the whole app marked secure.
-        if self.was_visible.replace(false) {
-            repose_core::set_secure_flag_policy(
-                self.previous_secure.replace(SecureFlagPolicy::Inherit),
-            );
-        }
     }
 }
 
@@ -57,11 +38,8 @@ impl DialogState {
             visible: signal(false),
             id: unique_component_id(),
             scrim_color: RefCell::new(None),
-            opener_focus: Rc::new(RefCell::new(None)),
-            focus_disposer: RefCell::new(None),
-            secure_policy: std::cell::Cell::new(SecureFlagPolicy::Inherit),
-            previous_secure: std::cell::Cell::new(SecureFlagPolicy::Inherit),
-            was_visible: std::cell::Cell::new(false),
+            opener_focus: RefCell::new(None),
+            secure_policy: Cell::new(SecureFlagPolicy::Inherit),
         }
     }
 
@@ -94,15 +72,6 @@ impl DialogState {
     pub fn show_from(&self, opener: FocusRequester) {
         self.set_opener_focus(opener);
         self.show();
-    }
-
-    pub(crate) fn restore_opener_focus(&self) -> bool {
-        let Some(requester) = self.opener_focus.borrow_mut().take() else {
-            return false;
-        };
-        FocusManager::new(Vec::new(), None).clear_focus(false);
-        requester.request_focus();
-        true
     }
 
     pub(crate) fn set_scrim_color(&self, color: Option<Color>) {
@@ -225,11 +194,7 @@ fn clamp_dialog_modifier(mut m: Modifier, platform_max_w: Dp, platform_max_h: Dp
     m
 }
 
-fn attach_focus_requester(
-    view: &mut View,
-    requester: &FocusRequester,
-    accepted: Option<&Rc<Cell<bool>>>,
-) -> bool {
+pub(super) fn attach_focus_requester(view: &mut View, requester: &mut FocusRequester) -> bool {
     let modifier = &view.modifier;
     let enabled = !modifier.disabled
         && modifier
@@ -247,22 +212,16 @@ fn attach_focus_requester(
             || modifier.click
             || modifier.focusable == Some(true));
     if candidate {
-        let previous_callback = view.modifier.on_focus_changed.take();
-        let accepted = accepted.cloned();
-        view.modifier.on_focus_changed = Some(Rc::new(move |focused| {
-            if focused && let Some(accepted) = &accepted {
-                accepted.set(false);
-            }
-            if let Some(callback) = &previous_callback {
-                callback(focused);
-            }
-        }));
-        view.modifier.focus_requester = Some(requester.clone());
+        if let Some(existing) = &view.modifier.focus_requester {
+            *requester = existing.clone();
+        } else {
+            view.modifier.focus_requester = Some(requester.clone());
+        }
         return true;
     }
     view.children
         .iter_mut()
-        .any(|child| attach_focus_requester(child, requester, accepted))
+        .any(|child| attach_focus_requester(child, requester))
 }
 
 fn dialog_preview_key(
@@ -277,7 +236,7 @@ fn dialog_preview_key(
     let is_back =
         event.key == Key::Escape || matches!(action, Some(repose_core::shortcuts::Action::Back));
     if is_back {
-        if event.event_type == KeyEventType::Down && !event.is_repeat {
+        if event.event_type == KeyEventType::Down && !event.is_repeat && state.is_visible() {
             let (dismiss, callback) = {
                 let p = props.borrow();
                 (p.dismiss_on_back_press, p.on_dismiss_request.clone())
@@ -292,27 +251,7 @@ fn dialog_preview_key(
         }
         return true;
     }
-    if event.event_type != KeyEventType::Down || event.is_repeat {
-        return false;
-    }
-    match action {
-        Some(
-            repose_core::shortcuts::Action::Copy
-            | repose_core::shortcuts::Action::Cut
-            | repose_core::shortcuts::Action::Paste
-            | repose_core::shortcuts::Action::SelectAll
-            | repose_core::shortcuts::Action::Undo
-            | repose_core::shortcuts::Action::Redo
-            | repose_core::shortcuts::Action::FocusNext
-            | repose_core::shortcuts::Action::FocusPrevious
-            | repose_core::shortcuts::Action::FocusLeft
-            | repose_core::shortcuts::Action::FocusRight
-            | repose_core::shortcuts::Action::FocusUp
-            | repose_core::shortcuts::Action::FocusDown,
-        ) => false,
-        Some(_) => false,
-        None => false,
-    }
+    false
 }
 
 fn build_dialog(
@@ -322,8 +261,7 @@ fn build_dialog(
     props: Rc<RefCell<DialogProperties>>,
     platform: (Dp, Dp, PaddingValues),
     scroll_state: Rc<repose_core::scroll::ScrollState>,
-    focus_requester: &FocusRequester,
-    focus_pending: Rc<Cell<bool>>,
+    focus_requester: &mut FocusRequester,
     th: Theme,
     paint_surface: bool,
 ) -> View {
@@ -334,17 +272,11 @@ fn build_dialog(
         Modifier::new()
     };
     let mut content = content;
-    if !attach_focus_requester(&mut content, focus_requester, Some(&focus_pending)) {
-        let pending = focus_pending.clone();
+    if !attach_focus_requester(&mut content, focus_requester) {
         content = Box(child_width
             .clone()
             .focusable(true)
-            .focus_requester(focus_requester.clone())
-            .on_focus_changed(move |focused| {
-                if focused {
-                    pending.set(false);
-                }
-            }))
+            .focus_requester(focus_requester.clone()))
         .child(content);
     }
 
@@ -469,64 +401,9 @@ fn dialog_impl(
         state.secure_policy.set(properties.secure_policy);
         *props.borrow_mut() = properties;
     }
-    if visible {
-        if !state.was_visible.get() {
-            state.previous_secure.set(repose_core::secure_flag_policy());
-            state.was_visible.set(true);
-        }
-        repose_core::set_secure_flag_policy(state.secure_policy());
-    } else if state.was_visible.replace(false) {
-        let previous = state.previous_secure.replace(SecureFlagPolicy::Inherit);
-        repose_core::set_secure_flag_policy(previous);
-    }
-
     let scroll_state: Rc<repose_core::scroll::ScrollState> =
         remember_with_key(state.key("scroll"), repose_core::scroll::ScrollState::new);
-    let focus_requester = remember_with_key(state.key("focus"), FocusRequester::new);
-    let focus_pending: Rc<Cell<bool>> =
-        remember_with_key(state.key("focus_pending"), || Cell::new(true));
-    let focus_requested: Rc<Cell<bool>> =
-        remember_with_key(state.key("focus_requested"), || Cell::new(false));
-    let was_visible: Rc<Cell<bool>> =
-        remember_with_key(state.key("was_visible"), || Cell::new(false));
-    if visible_now && !was_visible.get() {
-        focus_pending.set(true);
-        focus_requested.set(false);
-        *focus_requester.target.borrow_mut() = None;
-    } else if !visible && was_visible.get() {
-        let owned_focus = !focus_pending.get();
-        focus_pending.set(true);
-        focus_requested.set(false);
-        *focus_requester.target.borrow_mut() = None;
-        if owned_focus && !state.restore_opener_focus() {
-            FocusManager::new(Vec::new(), None).clear_focus(false);
-        }
-    }
-    was_visible.set(visible);
-    if visible_now || state.focus_disposer.borrow().is_some() {
-        let focus_requester = focus_requester.clone();
-        let focus_pending = focus_pending.clone();
-        let opener_focus = state.opener_focus.clone();
-        let focus_cleanup = move || {
-            on_unmount(move || {
-                *focus_requester.target.borrow_mut() = None;
-                if !focus_pending.get() {
-                    FocusManager::new(Vec::new(), None).clear_focus(false);
-                    if let Some(requester) = opener_focus.borrow_mut().take() {
-                        requester.request_focus();
-                    }
-                }
-                request_frame();
-            })
-        };
-        let disposer = if current_scope().is_some() {
-            effect_once_with_key(state.key("focus_lifecycle"), focus_cleanup)
-        } else {
-            focus_cleanup()
-        };
-        *state.focus_disposer.borrow_mut() = Some(disposer);
-    }
-
+    let mut focus_requester = (*remember_with_key(state.key("focus"), FocusRequester::new)).clone();
     let appearance = remember_with_key(state.key("appearance"), || Cell::new(0.0));
     appearance.set(progress);
     if visible_now {
@@ -538,8 +415,7 @@ fn dialog_impl(
             props.clone(),
             platform,
             scroll_state,
-            &focus_requester,
-            focus_pending.clone(),
+            &mut focus_requester,
             theme(),
             paint_surface,
         );
@@ -554,9 +430,6 @@ fn dialog_impl(
                 let state = state.clone();
                 let props = props.clone();
                 let current = current.clone();
-                let focus_requester = focus_requester.clone();
-                let focus_pending = focus_pending.clone();
-                let focus_requested = focus_requested.clone();
                 move || {
                     let Some((mut dialog, padding)) = current.borrow().clone() else {
                         return Box(Modifier::new());
@@ -573,24 +446,6 @@ fn dialog_impl(
                             .graphics_layer(layer_alpha * alpha);
                     }
 
-                    let focus_probe = {
-                        let state = state.clone();
-                        let requester = focus_requester.clone();
-                        let pending = focus_pending.clone();
-                        let requested = focus_requested.clone();
-                        Box(Modifier::new()
-                            .size(Dp::ZERO, Dp::ZERO)
-                            .hit_passthrough()
-                            .on_globally_positioned(move |_| {
-                                if state.is_visible()
-                                    && pending.get()
-                                    && !requested.get()
-                                    && requester.try_request_focus()
-                                {
-                                    requested.set(true);
-                                }
-                            }))
-                    };
                     let scrim_color = (*state.scrim_color.borrow())
                         .unwrap_or_else(AlertDialogDefaults::scrim_color);
                     let scrim = Box(Modifier::new()
@@ -635,7 +490,7 @@ fn dialog_impl(
                             .absolute()
                             .enabled(state.is_visible()),
                     )
-                    .child((scrim, dialog_container, focus_probe))
+                    .child((scrim, dialog_container))
                 }
             });
 
@@ -659,8 +514,19 @@ fn dialog_impl(
             });
             *overlay_guard.borrow_mut() = Some(overlay.show_modal(builder, back_handler));
         }
+        if visible_now && let Some(guard) = overlay_guard.borrow().as_ref() {
+            let on_close = state
+                .opener_focus
+                .borrow()
+                .clone()
+                .map_or(FocusReturn::Previous, FocusReturn::Request);
+            guard.set_focus_targets(focus_requester, on_close);
+            guard.set_secure_policy(state.secure_policy());
+        }
     } else {
-        *overlay_guard.borrow_mut() = None;
+        if overlay_guard.borrow_mut().take().is_some() {
+            state.opener_focus.borrow_mut().take();
+        }
         current.borrow_mut().take();
         *props.borrow_mut() = DialogProperties::default();
     }
@@ -1077,12 +943,14 @@ mod tests {
     #[test]
     fn dropping_a_shown_dialog_restores_the_secure_policy() {
         let original = repose_core::secure_flag_policy();
-        let state = DialogState::new();
-        state.show();
-        state.was_visible.set(true);
-        state.previous_secure.set(original);
-        repose_core::set_secure_flag_policy(SecureFlagPolicy::SecureOn);
-        drop(state);
+        let overlay = OverlayHandle::new();
+        let guard = overlay.show_modal(Rc::new(|| Text("Secure")), Rc::new(|| {}));
+        guard.set_secure_policy(SecureFlagPolicy::SecureOn);
+        assert_eq!(
+            repose_core::secure_flag_policy(),
+            SecureFlagPolicy::SecureOn
+        );
+        drop(guard);
         assert_eq!(
             repose_core::secure_flag_policy(),
             original,
@@ -1324,7 +1192,7 @@ mod tests {
             });
         });
 
-        assert!(state.focus_disposer.borrow().is_none());
+        assert!(state.opener_focus.borrow().is_none());
         scope.dispose();
         drop(state);
         assert!(repose_core::runtime::drain_focus_requests().is_empty());
@@ -1347,8 +1215,7 @@ mod tests {
                 Rc::new(RefCell::new(DialogProperties::default())),
                 (Dp(560.0), Dp(600.0), PaddingValues::default()),
                 Rc::new(repose_core::scroll::ScrollState::new()),
-                &FocusRequester::new(),
-                Rc::new(Cell::new(false)),
+                &mut FocusRequester::new(),
                 theme(),
                 true,
             );

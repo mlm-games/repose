@@ -337,6 +337,15 @@ pub fn focus_capture() -> Option<u64> {
     FOCUS_CAPTURED.with(|c| *c.borrow())
 }
 
+pub fn reconcile_focus_capture(chain: &[u64]) {
+    FOCUS_CAPTURED.with(|capture| {
+        let mut capture = capture.borrow_mut();
+        if capture.is_some_and(|id| !chain.contains(&id)) {
+            *capture = None;
+        }
+    });
+}
+
 /// Record the focusable ids in declaration/layout order for the frame being
 /// painted. Called by the layout engine before hit regions are reordered for
 /// hit testing.
@@ -534,9 +543,12 @@ impl FocusManager {
 
     /// Clears focus entirely on the next frame.
     /// Corresponds to Compose's `FocusManager.clearFocus()`.
-    /// The `force` parameter is accepted for API compatibility. In repose
-    /// focus is always cleared immediately (no keep-focus mechanism).
-    pub fn clear_focus(&self, _force: bool) {
+    pub fn clear_focus(&self, force: bool) {
+        if force {
+            FOCUS_CAPTURED.with(|c| *c.borrow_mut() = None);
+        } else if focus_capture().is_some() {
+            return;
+        }
         FOCUS_REQUESTS.with(|r| r.borrow_mut().push_back(CLEAR_FOCUS_MARKER));
     }
 

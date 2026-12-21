@@ -140,18 +140,14 @@ fn splash_set_keep_on_screen(keep: bool) {
 fn secure_flag_apply() {
     use std::sync::atomic::AtomicU8;
     static APPLIED: AtomicU8 = AtomicU8::new(u8::MAX);
-    let desired = match repose_core::secure_flag_policy() {
-        // Back to the window's own setting once no dialog overrides it.
-        repose_core::SecureFlagPolicy::Inherit => 0u8,
-        repose_core::SecureFlagPolicy::SecureOn => 1u8,
-        repose_core::SecureFlagPolicy::SecureOff => 2u8,
-    };
-    if APPLIED.swap(desired, Ordering::Relaxed) == desired {
+    let secure = rlobkit_app_events::system_bars::screen_security()
+        || repose_core::secure_flag_policy() == repose_core::SecureFlagPolicy::SecureOn;
+    let desired = u8::from(secure);
+    if APPLIED.load(Ordering::Relaxed) == desired {
         return;
     }
     use jni::objects::JValue;
     use jni::{jni_sig, jni_str};
-    let secure = desired == 1;
     let result = jni_min_helper::jni_with_env(|env| {
         env.call_static_method(
             jni_str!("rust/rlobkit/RlobKitMainActivity"),
@@ -164,6 +160,8 @@ fn secure_flag_apply() {
     });
     if let Err(e) = result {
         log::debug!("repose_platform::android: secure flag={secure} skipped: {e}");
+    } else {
+        APPLIED.store(desired, Ordering::Relaxed);
     }
 }
 

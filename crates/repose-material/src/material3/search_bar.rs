@@ -10,7 +10,7 @@ use repose_core::text::ImeAction;
 use repose_core::*;
 use repose_ui::{
     BasicTextField, Box, Column, Row, Spacer, Text, TextFieldState, TextStyle, ViewExt, ZStack,
-    overlay::OverlayGuard, overlay::ambient_overlay,
+    overlay::{FocusReturn, OverlayGuard, ambient_overlay},
 };
 
 use super::app_bar::WindowInsets;
@@ -532,8 +532,7 @@ pub struct SearchBarState {
     anim_target: Cell<f32>,
     content_target: Cell<f32>,
     motion: Cell<(SearchMotion, MotionScheme)>,
-    overlay_focus: Rc<RefCell<Option<(u64, FocusRequester)>>>,
-    restore_focus: Rc<RefCell<Option<FocusRequester>>>,
+    restore_focus: RefCell<Option<FocusRequester>>,
 }
 
 impl Default for SearchBarState {
@@ -546,10 +545,6 @@ impl Drop for SearchBarState {
     fn drop(&mut self) {
         repose_core::animation_driver::unregister(&self.anim_key);
         repose_core::animation_driver::unregister(&self.content_key);
-        if let Some((_, requester)) = self.overlay_focus.borrow_mut().take() {
-            *requester.target.borrow_mut() = None;
-            request_frame();
-        }
     }
 }
 
@@ -578,8 +573,7 @@ impl SearchBarState {
             anim_target: Cell::new(0.0),
             content_target: Cell::new(0.0),
             motion: Cell::new((SearchMotion::Standard, theme().motion)),
-            overlay_focus: Rc::new(RefCell::new(None)),
-            restore_focus: Rc::new(RefCell::new(None)),
+            restore_focus: RefCell::new(None),
         }
     }
 
@@ -678,33 +672,10 @@ impl SearchBarState {
         );
     }
 
-    fn close_focus(&self) {
-        if let Some((_, requester)) = self.overlay_focus.borrow_mut().take() {
-            requester.free_focus();
-            *requester.target.borrow_mut() = None;
-        }
-        FocusManager::new(Vec::new(), None).clear_focus(false);
-        if let Some(requester) = self.restore_focus.borrow_mut().take() {
-            requester.request_focus();
-        }
-    }
-
-    pub(crate) fn overlay_closed(&self, owner: u64) {
-        let owns_overlay = self
-            .overlay_focus
-            .borrow()
-            .as_ref()
-            .is_some_and(|(current, _)| *current == owner);
-        if owns_overlay {
-            self.close_focus();
-        }
-    }
-
     pub fn collapse(&self) {
         self.expanded.set_neq(false);
         self.active.set_neq(false);
         self.transition(false);
-        self.close_focus();
     }
 
     pub fn is_active(&self) -> bool {
@@ -750,16 +721,6 @@ impl SearchBarState {
         self.anim_signal.set_neq(fraction);
         self.anim_target.set(fraction);
         request_frame();
-    }
-
-    pub(crate) fn set_overlay_focus(&self, owner: u64, requester: FocusRequester) {
-        if let Some((previous_owner, previous)) =
-            self.overlay_focus.borrow_mut().replace((owner, requester))
-            && previous_owner != owner
-        {
-            previous.free_focus();
-            *previous.target.borrow_mut() = None;
-        }
     }
 
     pub fn set_restore_focus(&self, requester: FocusRequester) {
@@ -1374,30 +1335,65 @@ fn animate_search_value(key: String, initial: f32, target: f32, spec: AnimationS
     output.get()
 }
 
-fn attach_focus_requester(view: &mut View, requester: &FocusRequester) -> bool {
-    let modifier = &view.modifier;
-    let enabled = !modifier.disabled
-        && modifier
-            .text_input
-            .as_ref()
-            .map(|input| input.enabled)
-            .unwrap_or(true);
-    let focusable = modifier
-        .focusable
-        .unwrap_or(modifier.click || modifier.on_action.is_some() || modifier.text_input.is_some());
-    let candidate = enabled
-        && focusable
-        && (modifier.text_input.is_some()
-            || modifier.on_action.is_some()
-            || modifier.click
-            || modifier.focusable == Some(true));
-    if candidate {
-        view.modifier.focus_requester = Some(requester.clone());
-        return true;
+#[derive(Clone)]
+struct SearchPanel<T> {
+    modifier: Modifier,
+    inp: View,
+    config: T,
+    content: View,
+    focus: FocusRequester,
+}
+
+fn search_panel<T: Clone + 'static>(
+    key: &str,
+    state: &SearchBarState,
+    modifier: Modifier,
+    mut inp: View,
+    config: T,
+    content: View,
+) -> Option<Rc<RefCell<Option<SearchPanel<T>>>>> {
+    let panel = remember_state_with_key(format!("{key}:panel"), || None);
+    let progress = state.progress();
+    let _ = state.content_progress();
+    if state.is_expanded() {
+        let mut focus = (*remember_with_key(format!("{key}:input"), FocusRequester::new)).clone();
+        if !super::dialog::attach_focus_requester(&mut inp, &mut focus) {
+            inp = Box(Modifier::new()
+                .focusable(true)
+                .focus_requester(focus.clone()))
+            .child(inp);
+        }
+        *panel.borrow_mut() = Some(SearchPanel {
+            modifier,
+            inp,
+            config,
+            content,
+            focus,
+        });
+    } else if progress == 0.0 && !state.is_animating() {
+        panel.borrow_mut().take();
     }
-    view.children
-        .iter_mut()
-        .any(|child| attach_focus_requester(child, requester))
+    let visible = panel.borrow().is_some();
+    visible.then_some(panel)
+}
+
+fn search_focus<T>(
+    state: &SearchBarState,
+    guard: Option<&OverlayGuard>,
+    panel: &Option<SearchPanel<T>>,
+) {
+    if let (Some(guard), Some(panel)) = (guard, panel) {
+        let on_close = if focus_expands() {
+            FocusReturn::Clear
+        } else {
+            state
+                .restore_focus
+                .borrow()
+                .clone()
+                .map_or(FocusReturn::Previous, FocusReturn::Request)
+        };
+        guard.set_focus_targets(panel.focus.clone(), on_close);
+    }
 }
 
 /// Set the window container width (in dp) used for dropdown constraints.
@@ -1473,85 +1469,31 @@ fn expanded_full_screen_search_bar(
     let overlay_guard = remember_with_key(format!("efs_oguard_{efs_id}"), || {
         RefCell::new(None::<OverlayGuard>)
     });
-    let current_content =
-        remember_state_with_key(format!("efs_cc_{efs_id}"), || Box(Modifier::new()));
-    *current_content.borrow_mut() = content;
-
-    let current_modifier = remember_state_with_key(format!("efs_mod_{efs_id}"), Modifier::new);
-    *current_modifier.borrow_mut() = modifier;
-    let current_input =
-        remember_state_with_key(format!("efs_input_{efs_id}"), || input_field.clone());
-    *current_input.borrow_mut() = input_field;
-    let current_config = remember_state_with_key(format!("efs_cfg_{efs_id}"), || config.clone());
-    *current_config.borrow_mut() = config;
-
-    let progress = state.progress();
-    let _content_alpha = state.content_progress();
-
-    let expanded = state.is_expanded();
-    let visible = expanded || progress > 0.01;
-    let input_fr = remember_with_key(format!("{efs_id}:input"), FocusRequester::new);
-    let focus_requested =
-        remember_with_key(format!("{efs_id}:focus-requested"), || Cell::new(false));
-    if current_scope().is_some() {
-        let cleanup_state = state.clone();
-        let cleanup_owner = *overlay_instance;
-        effect_once_with_key(format!("{efs_id}:unmount"), move || {
-            on_unmount(move || cleanup_state.overlay_closed(cleanup_owner))
-        });
-    }
-    if !expanded {
-        state.overlay_closed(*overlay_instance);
-    }
-    if visible && expanded {
-        state.set_overlay_focus(*overlay_instance, (*input_fr).clone());
-    } else {
-        focus_requested.set(false);
-        *input_fr.target.borrow_mut() = None;
-    }
-
-    if visible {
+    if let Some(panel) = search_panel(&efs_id, &state, modifier, input_field, config, content) {
         if overlay_guard.borrow().is_none()
             && let Some(overlay) = overlay.clone()
         {
             let builder: Rc<dyn Fn() -> View> = Rc::new({
                 let state = state.clone();
-                let current_modifier = current_modifier.clone();
-                let current_input = current_input.clone();
-                let current_content = current_content.clone();
-                let current_config = current_config.clone();
-                let input_fr = input_fr.clone();
-                let focus_requested = focus_requested.clone();
+                let panel = panel.clone();
                 let guard = Rc::downgrade(&overlay_guard);
                 let first_touch_y = Cell::new(None);
                 let last_back = Cell::new(back::BackGesture::default());
                 move || {
-                    let modifier = current_modifier.borrow().clone();
-                    let mut input_field = current_input.borrow().clone();
-                    let config = current_config.borrow().clone();
+                    let Some(SearchPanel {
+                        modifier,
+                        inp,
+                        config,
+                        content,
+                        ..
+                    }) = panel.borrow().clone()
+                    else {
+                        return Box(Modifier::new());
+                    };
                     let progress = state.progress();
                     let content_alpha = state.content_progress();
                     let alpha = progress.clamp(0.0, 1.0);
                     let c_alpha = content_alpha.clamp(0.0, 1.0);
-                    let content = current_content.borrow().clone();
-
-                    let attached = attach_focus_requester(&mut input_field, &input_fr);
-                    let inp = if attached {
-                        input_field
-                    } else {
-                        Box(Modifier::new()
-                            .focusable(true)
-                            .focus_requester((*input_fr).clone()))
-                        .child(input_field)
-                    };
-                    if state.is_expanded() && !focus_requested.get() {
-                        if input_fr.target.borrow().is_some() {
-                            input_fr.request_focus();
-                            focus_requested.set(true);
-                        } else {
-                            request_frame();
-                        }
-                    }
 
                     // Absolute morph geometry per upstream FullScreenSearchBarLayout.
                     let (cx, cy, cw, ch) = state.collapsed_layout_rect.get();
@@ -1727,37 +1669,20 @@ fn expanded_full_screen_search_bar(
                             let s = state.clone();
                             move || s.collapse()
                         }));
-                    let focus_probe = {
-                        let state = state.clone();
-                        let input_fr = input_fr.clone();
-                        let focus_requested = focus_requested.clone();
-                        Box(Modifier::new()
-                            .size(Dp(0.0), Dp(0.0))
-                            .hit_passthrough()
-                            .on_globally_positioned(move |_| {
-                                if state.is_expanded()
-                                    && !focus_requested.get()
-                                    && input_fr.target.borrow().is_some()
-                                {
-                                    input_fr.request_focus();
-                                    focus_requested.set(true);
-                                }
-                            }))
-                    };
-
                     ZStack(
                         Modifier::new()
                             .fill_max_size()
                             .absolute()
                             .enabled(state.is_expanded()),
                     )
-                    .child((scrim, full, focus_probe))
+                    .child((scrim, full))
                 }
             });
 
             *overlay_guard.borrow_mut() =
                 Some(overlay.show_modal(builder, search_back_handler(state.clone())));
         }
+        search_focus(&state, overlay_guard.borrow().as_ref(), &panel.borrow());
     } else {
         *overlay_guard.borrow_mut() = None;
     }
@@ -1824,82 +1749,29 @@ fn expanded_docked_search_bar(
     let overlay_guard = remember_with_key(format!("eds_oguard_{eds_id}"), || {
         RefCell::new(None::<OverlayGuard>)
     });
-    let current_content =
-        remember_state_with_key(format!("eds_cc_{eds_id}"), || Box(Modifier::new()));
-    *current_content.borrow_mut() = content;
-
-    let current_modifier = remember_state_with_key(format!("eds_mod_{eds_id}"), Modifier::new);
-    *current_modifier.borrow_mut() = modifier;
-    let current_input =
-        remember_state_with_key(format!("eds_input_{eds_id}"), || input_field.clone());
-    *current_input.borrow_mut() = input_field;
-    let current_config = remember_state_with_key(format!("eds_cfg_{eds_id}"), || config.clone());
-    *current_config.borrow_mut() = config;
-
-    let progress = state.progress();
-    let _content_alpha = state.content_progress();
-    let expanded = state.is_expanded();
-    let visible = expanded || progress > 0.01;
-    let input_fr = remember_with_key(format!("{eds_id}:input"), FocusRequester::new);
-    let focus_requested =
-        remember_with_key(format!("{eds_id}:focus-requested"), || Cell::new(false));
-    if current_scope().is_some() {
-        let cleanup_state = state.clone();
-        let cleanup_owner = *overlay_instance;
-        effect_once_with_key(format!("{eds_id}:unmount"), move || {
-            on_unmount(move || cleanup_state.overlay_closed(cleanup_owner))
-        });
-    }
-    if !expanded {
-        state.overlay_closed(*overlay_instance);
-    }
-    if visible && expanded {
-        state.set_overlay_focus(*overlay_instance, (*input_fr).clone());
-    } else {
-        focus_requested.set(false);
-        *input_fr.target.borrow_mut() = None;
-    }
-
-    if visible {
+    if let Some(panel) = search_panel(&eds_id, &state, modifier, input_field, config, content) {
         if overlay_guard.borrow().is_none()
             && let Some(overlay) = overlay.clone()
         {
             let builder: Rc<dyn Fn() -> View> = Rc::new({
                 let state = state.clone();
-                let current_modifier = current_modifier.clone();
-                let current_input = current_input.clone();
-                let current_content = current_content.clone();
-                let current_config = current_config.clone();
-                let input_fr = input_fr.clone();
-                let focus_requested = focus_requested.clone();
+                let panel = panel.clone();
                 move || {
-                    let modifier = current_modifier.borrow().clone();
-                    let mut input_field = current_input.borrow().clone();
-                    let config = current_config.borrow().clone();
+                    let Some(SearchPanel {
+                        modifier,
+                        inp,
+                        config,
+                        content,
+                        ..
+                    }) = panel.borrow().clone()
+                    else {
+                        return Box(Modifier::new());
+                    };
                     let progress = state.progress();
                     let content_alpha = state.content_progress();
                     let alpha = progress.clamp(0.0, 1.0);
                     let c_alpha = content_alpha.clamp(0.0, 1.0);
-                    let content = current_content.borrow().clone();
                     let (_cx, _cy, _cw, _ch) = state.collapsed_layout_rect.get();
-
-                    let attached = attach_focus_requester(&mut input_field, &input_fr);
-                    let inp = if attached {
-                        input_field
-                    } else {
-                        Box(Modifier::new()
-                            .focusable(true)
-                            .focus_requester((*input_fr).clone()))
-                        .child(input_field)
-                    };
-                    if state.is_expanded() && !focus_requested.get() {
-                        if input_fr.target.borrow().is_some() {
-                            input_fr.request_focus();
-                            focus_requested.set(true);
-                        } else {
-                            request_frame();
-                        }
-                    }
 
                     let max_h = get_window_container_height()
                         * if with_gap {
@@ -2041,37 +1913,20 @@ fn expanded_docked_search_bar(
                             move || s.collapse()
                         }));
 
-                    let focus_probe = {
-                        let state = state.clone();
-                        let input_fr = input_fr.clone();
-                        let focus_requested = focus_requested.clone();
-                        Box(Modifier::new()
-                            .size(Dp(0.0), Dp(0.0))
-                            .hit_passthrough()
-                            .on_globally_positioned(move |_| {
-                                if state.is_expanded()
-                                    && !focus_requested.get()
-                                    && input_fr.target.borrow().is_some()
-                                {
-                                    input_fr.request_focus();
-                                    focus_requested.set(true);
-                                }
-                            }))
-                    };
-
                     ZStack(
                         Modifier::new()
                             .fill_max_size()
                             .absolute()
                             .enabled(state.is_expanded()),
                     )
-                    .child((scrim, positioned, focus_probe))
+                    .child((scrim, positioned))
                 }
             });
 
             *overlay_guard.borrow_mut() =
                 Some(overlay.show_modal(builder, search_back_handler(state.clone())));
         }
+        search_focus(&state, overlay_guard.borrow().as_ref(), &panel.borrow());
     } else {
         *overlay_guard.borrow_mut() = None;
     }

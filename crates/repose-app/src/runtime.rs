@@ -464,6 +464,8 @@ impl ReposeRuntime {
         let rc = render_ctx.clone();
         let overlay = self.overlay.clone();
         let mut compose_once = |this: &mut Self| {
+            let previous_modal = this.overlay.active_modal();
+            let previous_focus = this.sched.focused;
             let overlay = overlay.clone();
             let ambient = this.overlay.clone();
             let mut inner = |s: &mut Scheduler| {
@@ -484,7 +486,15 @@ impl ReposeRuntime {
                     &this.textfield_states,
                 )
             })) {
-                Ok(frame) => frame,
+                Ok(frame) => {
+                    this.overlay.reconcile_focus(
+                        previous_modal,
+                        previous_focus,
+                        &mut this.sched.focused,
+                        &frame.focus_chain,
+                    );
+                    frame
+                }
                 Err(_) => {
                     log::error!("compose panicked; presenting last good frame");
                     this.frame_cache
@@ -1303,6 +1313,8 @@ impl ReposeRuntime {
 
         let path = if continuing_capture {
             self.hit_path.clone().unwrap_or_default()
+        } else if touch.is_some() {
+            repose_ui::hit_test_touch_path(f, pos)
         } else {
             repose_ui::hit_test_frame_path(f, pos)
         };
@@ -1660,7 +1672,25 @@ impl ReposeRuntime {
             })
             && index > 0
         {
-            let cancelled = targets.drain(..index).collect::<Vec<_>>();
+            let mut cancelled = Vec::new();
+            let mut remaining = index;
+            targets.retain(|target| {
+                if remaining == 0 {
+                    return true;
+                }
+                remaining -= 1;
+                let hit = target.hit();
+                if hit.on_pointer_down.is_none()
+                    && hit.on_pointer_move.is_none()
+                    && hit.on_pointer_cancel.is_none()
+                    && hit.on_click.is_none()
+                    && hit.on_pointer_up.is_some()
+                {
+                    return true;
+                }
+                cancelled.push(target.clone());
+                false
+            });
             self.touch_paths
                 .insert(tid, targets.iter().map(|target| target.id()).collect());
             self.touch_presses.remove(&tid);
@@ -3526,6 +3556,7 @@ where
         },
     );
 
+    repose_core::runtime::reconcile_focus_capture(&frame.focus_chain);
     for requested_id in repose_core::runtime::drain_focus_requests() {
         if requested_id == repose_core::runtime::CLEAR_FOCUS_MARKER {
             sched.focused = None;
@@ -3535,9 +3566,7 @@ where
     }
 
     let remaps = repose_core::runtime::take_focus_target_remaps();
-    if repose_core::runtime::focus_capture().is_some() {
-        sched.focused = repose_core::runtime::focus_capture();
-    } else if let Some(fid) = sched.focused
+    if let Some(fid) = sched.focused
         && !frame.focus_chain.contains(&fid)
     {
         // A keyed subtree (e.g. a Dialog's measure/probe regenerated when the

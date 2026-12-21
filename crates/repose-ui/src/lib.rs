@@ -93,6 +93,7 @@ pub use hit_testing::{
     hit_region_local_rect, hit_region_pointer_coordinates, hit_region_to_local,
     hit_region_transformed_origin, hit_region_world_rect, hit_test_disabled_clickable_above,
     hit_test_enabled_frame, hit_test_frame, hit_test_frame_path, hit_test_frame_regions,
+    hit_test_touch_path,
 };
 pub mod layout;
 pub use layout::IntrinsicSizeMode;

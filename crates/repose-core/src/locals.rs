@@ -2042,6 +2042,37 @@ pub enum SecureFlagPolicy {
 }
 
 static SECURE_FLAG_POLICY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static SECURE_LAYERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static UNSECURED_LAYERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[derive(Default)]
+pub struct SecureLayer(Cell<SecureFlagPolicy>);
+
+impl SecureLayer {
+    pub fn set(&self, policy: SecureFlagPolicy) {
+        let old = self.0.replace(policy);
+        if old == policy {
+            return;
+        }
+        let counter = |policy| match policy {
+            SecureFlagPolicy::SecureOn => Some(&SECURE_LAYERS),
+            SecureFlagPolicy::SecureOff => Some(&UNSECURED_LAYERS),
+            SecureFlagPolicy::Inherit => None,
+        };
+        if let Some(count) = counter(policy) {
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(count) = counter(old) {
+            count.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for SecureLayer {
+    fn drop(&mut self) {
+        self.set(SecureFlagPolicy::Inherit);
+    }
+}
 
 /// Publish the secure-flag policy for the platform window backend.
 pub fn set_secure_flag_policy(policy: SecureFlagPolicy) {
@@ -2057,10 +2088,14 @@ pub fn set_secure_flag_policy(policy: SecureFlagPolicy) {
 
 /// The secure-flag policy last published by the UI.
 pub fn secure_flag_policy() -> SecureFlagPolicy {
-    match SECURE_FLAG_POLICY.load(std::sync::atomic::Ordering::Relaxed) {
-        1 => SecureFlagPolicy::SecureOn,
-        2 => SecureFlagPolicy::SecureOff,
-        _ => SecureFlagPolicy::Inherit,
+    use std::sync::atomic::Ordering::Relaxed;
+    let base = SECURE_FLAG_POLICY.load(Relaxed);
+    if base == 1 || SECURE_LAYERS.load(Relaxed) > 0 {
+        SecureFlagPolicy::SecureOn
+    } else if base == 2 || UNSECURED_LAYERS.load(Relaxed) > 0 {
+        SecureFlagPolicy::SecureOff
+    } else {
+        SecureFlagPolicy::Inherit
     }
 }
 

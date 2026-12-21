@@ -342,6 +342,30 @@ pub fn hit_test_frame_path(frame: &Frame, position: Vec2) -> Vec<u64> {
     hit_test_path(frame, position, false)
 }
 
+pub fn hit_test_touch_path(frame: &Frame, position: Vec2) -> Vec<u64> {
+    let mut path = hit_test_frame_path(frame, position);
+    if let [id] = path.as_slice()
+        && let Some(hit) = frame.hit_regions.iter().find(|hit| hit.id == *id)
+        && hit.parent.is_none()
+        && hit.on_scroll.is_none()
+        && hit.on_scroll_with_source.is_none()
+        && metadata_for(hit).is_none()
+        && let Some(parent) = frame_hit_order(frame, position, false)
+            .into_iter()
+            .map(|index| &frame.hit_regions[index])
+            .find(|area| {
+                (area.on_scroll.is_some() || area.on_scroll_with_source.is_some())
+                    && area.rect.x <= hit.rect.x
+                    && area.rect.y <= hit.rect.y
+                    && area.rect.x + area.rect.w >= hit.rect.x + hit.rect.w
+                    && area.rect.y + area.rect.h >= hit.rect.y + hit.rect.h
+            })
+    {
+        path.push(parent.id);
+    }
+    path
+}
+
 pub fn hit_test_frame_regions(frame: &Frame, position: Vec2) -> Vec<u64> {
     frame_hit_order(frame, position, false)
         .into_iter()

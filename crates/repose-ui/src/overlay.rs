@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
-use repose_core::{Modifier, View, ViewKind, request_frame};
+use repose_core::{FocusRequester, Modifier, View, ViewKind, request_frame};
 use web_time::{Duration, Instant};
 
 // Registry of live snackbar controllers, held weakly so a dropped
@@ -53,6 +53,23 @@ struct OverlayState {
     next_id: u64,
     entries: Vec<OverlayEntry>,
     back_handlers: HashMap<u64, BackHandler>,
+    active_modal: Option<u64>,
+    saved_focus: HashMap<Option<u64>, u64>,
+    modal_focus: HashMap<u64, ModalFocus>,
+    restoring: Option<FocusReturn>,
+    secure_layers: HashMap<u64, repose_core::locals::SecureLayer>,
+}
+
+struct ModalFocus {
+    initial: FocusRequester,
+    on_close: FocusReturn,
+    pending: bool,
+}
+
+pub enum FocusReturn {
+    Previous,
+    Request(FocusRequester),
+    Clear,
 }
 
 #[derive(Clone)]
@@ -78,6 +95,11 @@ impl OverlayHandle {
                 next_id: 1,
                 entries: Vec::new(),
                 back_handlers: HashMap::new(),
+                active_modal: None,
+                saved_focus: HashMap::new(),
+                modal_focus: HashMap::new(),
+                restoring: None,
+                secure_layers: HashMap::new(),
             })),
         }
     }
@@ -210,6 +232,56 @@ impl OverlayHandle {
         !self.inner.borrow().back_handlers.is_empty()
     }
 
+    pub fn active_modal(&self) -> Option<u64> {
+        self.inner.borrow().active_modal
+    }
+
+    pub fn reconcile_focus(
+        &self,
+        previous_modal: Option<u64>,
+        previous_focus: Option<u64>,
+        focused: &mut Option<u64>,
+        chain: &[u64],
+    ) {
+        let mut inner = self.inner.borrow_mut();
+        let current = inner.active_modal;
+        if previous_modal != current
+            && let Some(id) = previous_focus
+            && previous_modal
+                .is_none_or(|layer| inner.entries.iter().any(|entry| entry.id == layer))
+        {
+            inner.saved_focus.insert(previous_modal, id);
+        }
+        let before = *focused;
+        if previous_modal != current {
+            let saved = inner.saved_focus.remove(&current);
+            if focused.is_none() {
+                *focused = match inner.restoring.take() {
+                    Some(FocusReturn::Clear) => None,
+                    Some(FocusReturn::Request(fr)) => fr
+                        .target
+                        .borrow()
+                        .filter(|id| chain.contains(id))
+                        .or_else(|| saved.filter(|id| chain.contains(id))),
+                    _ => saved.filter(|id| chain.contains(id)),
+                };
+            } else {
+                inner.restoring = None;
+            }
+        }
+        if let Some(id) = current
+            && let Some(focus) = inner.modal_focus.get_mut(&id)
+            && focus.pending
+        {
+            let initial = *focus.initial.target.borrow();
+            *focused = focused.or_else(|| initial.filter(|id| chain.contains(id)));
+            focus.pending = focused.is_none();
+        }
+        if before != *focused {
+            request_frame();
+        }
+    }
+
     /// Number of live entries. Reads state directly rather than going through
     /// [`Self::host`], which rebuilds every entry and so cannot be used to
     /// observe what is registered.
@@ -223,6 +295,12 @@ impl OverlayHandle {
             let Some(index) = inner.entries.iter().position(|entry| entry.id == id) else {
                 return false;
             };
+            inner.saved_focus.remove(&Some(id));
+            inner.secure_layers.remove(&id);
+            let focus = inner.modal_focus.remove(&id);
+            if inner.active_modal == Some(id) {
+                inner.restoring = focus.map(|f| f.on_close);
+            }
             (inner.entries.remove(index), inner.back_handlers.remove(&id))
         };
         drop(removed);
@@ -233,6 +311,10 @@ impl OverlayHandle {
     pub fn clear(&self) {
         let (entries, handlers) = {
             let mut inner = self.inner.borrow_mut();
+            inner.saved_focus.retain(|id, _| id.is_none());
+            inner.modal_focus.clear();
+            inner.secure_layers.clear();
+            inner.restoring = None;
             (
                 std::mem::take(&mut inner.entries),
                 std::mem::take(&mut inner.back_handlers),
@@ -260,9 +342,27 @@ impl OverlayHandle {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
+        let mut active_modal = None;
         for entry in overlays {
+            if !self
+                .inner
+                .borrow()
+                .entries
+                .iter()
+                .any(|live| live.id == entry.id)
+            {
+                continue;
+            }
             let key = format!("overlay:{}", entry.id);
             let view = repose_core::runtime::keyed(key, || (entry.builder)());
+            if view.modifier.modal_overlay {
+                active_modal = Some(entry.id);
+                if view.modifier.disabled
+                    && let Some(focus) = self.inner.borrow_mut().modal_focus.get_mut(&entry.id)
+                {
+                    focus.pending = true;
+                }
+            }
             let mut modifier = view
                 .modifier
                 .clone()
@@ -274,6 +374,7 @@ impl OverlayHandle {
             }
             root.children.push(view.modifier(modifier));
         }
+        self.inner.borrow_mut().active_modal = active_modal;
         root
     }
 }
@@ -325,6 +426,35 @@ impl OverlayGuard {
     /// Entry id, or `None` after [`dismiss`](Self::dismiss).
     pub fn id(&self) -> Option<u64> {
         self.id
+    }
+
+    pub fn set_focus_targets(&self, initial: FocusRequester, on_close: FocusReturn) {
+        let Some(id) = self.id else { return };
+        let mut inner = self.handle.inner.borrow_mut();
+        if let Some(focus) = inner.modal_focus.get_mut(&id) {
+            focus.initial = initial;
+            focus.on_close = on_close;
+        } else {
+            inner.modal_focus.insert(
+                id,
+                ModalFocus {
+                    initial,
+                    on_close,
+                    pending: true,
+                },
+            );
+        }
+    }
+
+    pub fn set_secure_policy(&self, policy: repose_core::SecureFlagPolicy) {
+        if let Some(id) = self.id {
+            let mut inner = self.handle.inner.borrow_mut();
+            if policy == repose_core::SecureFlagPolicy::Inherit {
+                inner.secure_layers.remove(&id);
+            } else if inner.entries.iter().any(|entry| entry.id == id) {
+                inner.secure_layers.entry(id).or_default().set(policy);
+            }
+        }
     }
 
     pub fn back_gesture(&self) -> repose_core::back::BackGesture {
