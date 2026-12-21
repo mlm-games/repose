@@ -524,11 +524,52 @@ impl ButtonGroupScope {
 /// [`ButtonGroupScope::custom_item`]. When the row runs out of width, the
 /// trailing items collapse into an overflow button that opens them as a menu
 /// (Compose's `ButtonGroup` overflow behaviour).
-pub fn ButtonGroup(
-    modifier: Modifier,
-    gap: Dp,
-    content: impl FnOnce(&mut ButtonGroupScope),
-) -> View {
+/// Configuration for [`ButtonGroup`].
+#[derive(Clone)]
+pub struct ButtonGroupConfig {
+    pub modifier: Modifier,
+    pub gap: Dp,
+    /// Percentage of an interacted child's width it expands by while pressed,
+    /// compressing its neighbours (Compose `expandedRatio`).
+    pub expanded_ratio: f32,
+    /// Cross-axis alignment of the items (Compose `verticalAlignment`).
+    pub align_items: AlignItems,
+    /// Custom overflow indicator receiving the menu state
+    /// (Compose `overflowIndicator`). Defaults to a "more" icon button.
+    pub overflow_indicator: Option<Rc<dyn Fn(&mut ButtonGroupMenuState) -> View>>,
+}
+
+impl Default for ButtonGroupConfig {
+    fn default() -> Self {
+        Self {
+            modifier: Modifier::new(),
+            gap: Dp::ZERO,
+            // Compose `ButtonGroupDefaults.ExpandedRatio`.
+            expanded_ratio: 0.15,
+            // Compose `verticalAlignment` defaults to Top.
+            align_items: AlignItems::START,
+            overflow_indicator: None,
+        }
+    }
+}
+
+/// Per-item width factors for [`ButtonGroup`]: the interacted item grows by
+/// `ratio` while the others share the loss, like Compose's measure policy.
+fn button_group_weights(count: usize, active: Option<usize>, ratio: f32) -> Vec<f32> {
+    let ratio = ratio.clamp(0.0, 1.0);
+    (0..count)
+        .map(|i| match active {
+            Some(j) if i == j => 1.0 + ratio,
+            Some(_) => 1.0 - ratio / (count.max(2) - 1) as f32,
+            None => 1.0,
+        })
+        .map(|weight| weight.max(0.1))
+        .collect()
+}
+
+pub fn ButtonGroup(config: ButtonGroupConfig, content: impl FnOnce(&mut ButtonGroupScope)) -> View {
+    let modifier = config.modifier.clone();
+    let gap = config.gap;
     let mut scope = ButtonGroupScope::new();
     content(&mut scope);
     let menu_state: Rc<super::MenuState> = remember(super::MenuState::new);
@@ -554,14 +595,46 @@ pub fn ButtonGroup(
         })
         .collect();
 
-    let overflow_trigger = super::IconButton(
-        crate::Icon(crate::Symbol::new("more_horiz", '\u{E5D3}')),
-        {
-            let menu = menu_state.clone();
-            move || menu.open()
-        },
-        super::IconButtonConfig::default(),
-    );
+    // The interacted item grows by `expanded_ratio` while its neighbours
+    // compress, like Compose's `ButtonGroupMeasurePolicy`.
+    let group_id = remember(unique_component_id);
+    let pressed = remember(|| signal(None::<usize>));
+    let active = pressed.get();
+    let weights = button_group_weights(count, active, config.expanded_ratio);
+    let item_views: Vec<View> = item_views
+        .into_iter()
+        .enumerate()
+        .map(|(i, view)| {
+            let weight = animate_f32(
+                format!("bg_weight_{group_id}_{i}"),
+                weights[i],
+                theme().motion.fast_spatial,
+            );
+            let down = pressed.clone();
+            let up = pressed.clone();
+            let cancel = pressed.clone();
+            Box(Modifier::new()
+                .width(Px(item_widths[i].max(1.0)).to_dp() * weight)
+                .flex_shrink(0.0)
+                .on_pointer_down(move |_| down.set(Some(i)))
+                .on_pointer_up(move |_| up.set(None))
+                .on_pointer_cancel(move |_| cancel.set(None)))
+            .child(view)
+        })
+        .collect();
+
+    let custom_indicator = config.overflow_indicator.clone();
+    let overflow_trigger = match custom_indicator {
+        Some(build) => build(&mut bg_state),
+        None => super::IconButton(
+            crate::Icon(crate::Symbol::new("more_horiz", '\u{E5D3}')),
+            {
+                let menu = menu_state.clone();
+                move || menu.open()
+            },
+            super::IconButtonConfig::default(),
+        ),
+    };
     let overflow_width = {
         let mut engine = repose_ui::layout::LayoutEngine::new();
         engine
@@ -626,7 +699,7 @@ pub fn ButtonGroup(
         None
     };
 
-    let mut row_modifier = modifier.gap(gap).align_items(AlignItems::CENTER);
+    let mut row_modifier = modifier.gap(gap).align_items(config.align_items);
     row_modifier.layout_content = Some(Rc::new(move |viewport, _measure| {
         let visible = count_visible(viewport.x);
         let has_menu_for_hidden = count > visible
@@ -651,4 +724,42 @@ pub fn ButtonGroup(
         children
     }));
     Row(row_modifier)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use repose_ui_test::UiTest;
+
+    fn button_widths(ui: &UiTest) -> Vec<f32> {
+        let mut rects: Vec<Rect> = ui
+            .frame()
+            .scene
+            .nodes
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::Rect { rect, .. } if rect.h > 20.0 && rect.w > 20.0 => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        rects.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
+        rects.into_iter().map(|r| r.w).collect()
+    }
+
+    #[test]
+    fn group_weights_match_the_expanded_ratio() {
+        assert_eq!(button_group_weights(3, None, 0.15), vec![1.0, 1.0, 1.0]);
+        let pressed = button_group_weights(2, Some(0), 0.15);
+        assert!((pressed[0] - 1.15).abs() < 1e-6, "{pressed:?}");
+        assert!((pressed[1] - 0.85).abs() < 1e-6, "{pressed:?}");
+        let pressed = button_group_weights(3, Some(1), 0.15);
+        assert!((pressed[1] - 1.15).abs() < 1e-6, "{pressed:?}");
+        for neighbour in [pressed[0], pressed[2]] {
+            assert!((neighbour - 0.925).abs() < 1e-6, "{pressed:?}");
+        }
+        assert!(
+            button_group_weights(4, Some(2), 1.0)[0] >= 0.1,
+            "weights never collapse"
+        );
+    }
 }
