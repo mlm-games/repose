@@ -1592,6 +1592,44 @@ fn annotated_text_keeps_hard_breaks_when_every_line_fits() {
 }
 
 #[test]
+fn badge_icon_is_centered_inside_an_end_aligned_overlay() {
+    let root = Column(Modifier::new().width(Dp(200.0))).child(
+        RBox(Modifier::new().size(Dp(128.0), Dp(128.0))).child((
+            RBox(Modifier::new().size(Dp(128.0), Dp(128.0)).background(Color::BLACK)),
+            RBox(Modifier::new()
+                .fill_max_size()
+                .align_items(AlignItems::END)
+                .justify_content(JustifyContent::FLEX_END))
+            .child(RBox(Modifier::new()
+                .size(Dp(40.0), Dp(40.0))
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER))
+            .child(Text("X").size(Sp(24.0)))),
+        )),
+    );
+    let (scene, _, _) = LayoutEngine::new().layout_frame(
+        &root,
+        (300, 300),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+    let text = scene
+        .nodes
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::Text { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .expect("the badge icon is painted");
+    let center = (text.x + text.w / 2.0, text.y + text.h / 2.0);
+    assert!(
+        (center.0 - (128.0 - 20.0)).abs() < 1.0,
+        "the badge icon is horizontally centered: {text:?} center {center:?}"
+    );
+}
+
+#[test]
 fn inline_content_is_measured_at_its_placeholder() {
     use repose_core::text::{AnnotatedStringBuilder, Placeholder};
     let mut builder = AnnotatedStringBuilder::new();
