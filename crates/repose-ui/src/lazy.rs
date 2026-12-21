@@ -118,13 +118,25 @@ struct ExitingItem<T> {
     version: u64,
     top_px: f32,
     height_px: f32,
+    anim: Rc<RefCell<AnimatedValue<f32>>>,
 }
 
 struct AnimState<T> {
     prev_keys: std::collections::HashSet<u64>,
     item_cache: HashMap<u64, (T, usize, f32, f32)>,
     exiting: Vec<ExitingItem<T>>,
+    enter_anims: HashMap<u64, Rc<RefCell<AnimatedValue<f32>>>>,
     next_exit_version: u64,
+}
+
+/// Drive one item alpha animation from the global driver: the value lives in
+/// the list's own state, so shifting composition slots cannot reset it.
+fn drive_alpha(key: String, anim: Rc<RefCell<AnimatedValue<f32>>>) {
+    animation_driver::unregister(&key);
+    animation_driver::register(
+        key,
+        Rc::new(RefCell::new(move || anim.borrow_mut().update())),
+    );
 }
 
 fn lazy_column<T, F, K, H>(
@@ -369,6 +381,7 @@ where
                 prev_keys: std::collections::HashSet::new(),
                 item_cache: HashMap::new(),
                 exiting: Vec::new(),
+                enter_anims: HashMap::new(),
                 next_exit_version: 1,
             })
         })
@@ -392,6 +405,9 @@ where
                     .filter(|key| !animation.prev_keys.contains(key))
                     .copied(),
             );
+            animation
+                .enter_anims
+                .retain(|key, _| current_key_set.contains(key));
             let previous_keys: Vec<u64> = animation
                 .prev_keys
                 .iter()
@@ -406,6 +422,13 @@ where
                 };
                 let version = animation.next_exit_version;
                 animation.next_exit_version = animation.next_exit_version.wrapping_add(1);
+                let anim = Rc::new(RefCell::new(AnimatedValue::new(1.0, spec)));
+                anim.borrow_mut().set_target(0.0);
+                drive_alpha(
+                    format!("_lz_x:{animation_id}:{key}:v{version}"),
+                    anim.clone(),
+                );
+                request_frame();
                 animation.exiting.push(ExitingItem {
                     key,
                     item,
@@ -413,6 +436,7 @@ where
                     version,
                     top_px,
                     height_px,
+                    anim,
                 });
             }
         }
@@ -422,12 +446,7 @@ where
             if current_key_set.contains(&exit.key) {
                 continue;
             }
-            let alpha = animate_f32_from(
-                format!("_lz_x:{animation_id}:{}:v{}", exit.key, exit.version),
-                1.0,
-                0.0,
-                spec,
-            );
+            let alpha = *exit.anim.borrow().get();
             if alpha <= 0.005 {
                 continue;
             }
@@ -523,12 +542,30 @@ where
             _ => 0.0,
         };
         let is_entering = entering.contains(&key);
-        let alpha = if is_entering {
-            animation_spec.map_or(1.0, |spec| {
-                animate_f32_from(format!("_lz_n:{animation_id}:{key}"), 0.0, 1.0, spec)
-            })
-        } else {
-            1.0
+        let alpha = match (animation_slot.as_ref(), animation_spec) {
+            (Some(slot), Some(spec)) if is_entering => {
+                let anim = {
+                    let mut st = slot.borrow_mut();
+                    st.enter_anims
+                        .entry(key)
+                        .or_insert_with(|| {
+                            let anim = Rc::new(RefCell::new(AnimatedValue::new(0.0, spec)));
+                            anim.borrow_mut().set_target(1.0);
+                            drive_alpha(format!("_lz_n:{animation_id}:{key}"), anim.clone());
+                            request_frame();
+                            anim
+                        })
+                        .clone()
+                };
+                *anim.borrow().get()
+            }
+            (Some(slot), Some(_)) => slot
+                .borrow()
+                .enter_anims
+                .get(&key)
+                .map(|anim| *anim.borrow().get())
+                .unwrap_or(1.0),
+            _ => 1.0,
         };
         let variation = is_entering.then_some(alpha.to_bits() as u64).unwrap_or(0)
             ^ (placement_offset_px.to_bits() as u64);
@@ -661,17 +698,10 @@ where
             ..Default::default()
         });
     }
+    combined_children.extend(exit_views);
     let content = crate::View::new(0, ViewKind::Column)
         .modifier(content_modifier)
         .with_children(combined_children);
-    let content = if exit_views.is_empty() {
-        content
-    } else {
-        crate::View::new(0, ViewKind::ZStack)
-            .modifier(Modifier::new().fill_max_width())
-            .child(content)
-            .with_children(exit_views)
-    };
 
     // Reverse layout flips input deltas once into axis space. Pinned by
     // tests/reverse_scroll_direction.rs; do not change by intuition.
