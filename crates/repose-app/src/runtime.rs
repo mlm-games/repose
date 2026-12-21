@@ -839,6 +839,14 @@ impl ReposeRuntime {
                 if matches!(kind, PointerEventKind::Move) {
                     move_consumed = true;
                 }
+                if matches!(kind, PointerEventKind::Up(PointerButton::Primary)) {
+                    self.dispatch_pointer_to_targets(
+                        PointerEventKind::Cancel,
+                        pos,
+                        &targets[index + 1..],
+                        touch,
+                    );
+                }
                 if !matches!(kind, PointerEventKind::Cancel) {
                     break;
                 }
@@ -1645,6 +1653,23 @@ impl ReposeRuntime {
         let Some(capture_id) = self.touch_presses.get(&tid).map(|s| s.capture_id) else {
             return;
         };
+        if let Some(targets) = self.touch_targets.get_mut(&tid)
+            && let Some(index) = targets.iter().position(|target| {
+                let hit = target.hit();
+                hit.on_scroll.is_some() || hit.on_scroll_with_source.is_some()
+            })
+            && index > 0
+        {
+            let cancelled = targets.drain(..index).collect::<Vec<_>>();
+            self.touch_paths
+                .insert(tid, targets.iter().map(|target| target.id()).collect());
+            self.touch_presses.remove(&tid);
+            self.rebuild_pressed_ids();
+            self.end_textfield_drag(capture_id);
+            self.cancel_dnd_capture(Some(tid), capture_id);
+            let pos = self.touch_positions.get(&tid).copied().unwrap_or_default();
+            self.dispatch_pointer_to_targets(PointerEventKind::Cancel, pos, &cancelled, Some(tid));
+        }
         let Some(frame) = &self.frame_cache else {
             return;
         };
@@ -3261,9 +3286,31 @@ impl ReposeRuntime {
         self.handle_key_event(event, composed_text)
     }
 
-    /// Process a scroll event at an explicit position, honoring a caller-owned
-    /// scroll capture id (touch gestures initialize the capture themselves).
-    /// Returns `(consumed, updated_capture_id)`.
+    pub(crate) fn handle_touch_scroll(&self, tid: u64, delta: Vec2) -> bool {
+        let Some(targets) = self.touch_targets.get(&tid) else {
+            return false;
+        };
+        let mut remaining = delta;
+        for target in targets {
+            let hit = target.hit();
+            if !hit.disabled
+                && let Some(leftover) =
+                    run_scroll_handler(hit, remaining, repose_core::input::ScrollSource::Touch)
+            {
+                remaining = leftover;
+                if remaining.x.abs() <= 0.001 && remaining.y.abs() <= 0.001 {
+                    break;
+                }
+            }
+        }
+        let consumed =
+            (delta.x - remaining.x).abs() > 0.001 || (delta.y - remaining.y).abs() > 0.001;
+        if consumed {
+            request_frame();
+        }
+        consumed
+    }
+
     pub fn handle_scroll_at(
         &mut self,
         pos: Vec2,
@@ -3273,8 +3320,6 @@ impl ReposeRuntime {
         let Some(f) = &self.frame_cache else {
             return (false, scroll_capture);
         };
-        // Only the one-finger drag path calls this; the wheel goes through
-        // `handle_scroll`. Two-finger pan/pinch never becomes a scroll at all.
         let (consumed, cap) = dispatch_scroll(
             f,
             pos,

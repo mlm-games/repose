@@ -497,53 +497,58 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
         best.unwrap_or_else(|| (off, self.settled.borrow().clone()))
     }
 
-    fn directional_anchor(&self, off: f32, search_upwards: bool) -> (f32, T) {
-        let anchors = self.anchors.borrow();
-        let mut best: Option<(f32, T)> = None;
-        let mut best_distance = f32::INFINITY;
-        for (anchor_off, value) in anchors.iter() {
-            let delta = if search_upwards {
-                anchor_off - off
-            } else {
-                off - anchor_off
-            };
-            let distance = if delta < 0.0 { f32::INFINITY } else { delta };
-            if distance <= best_distance {
-                best_distance = distance;
-                best = Some((*anchor_off, value.clone()));
-            }
-        }
-        best.unwrap_or_else(|| self.nearest_anchor(off))
-    }
-
     fn compute_target(&self, off: f32, vel: f32) -> (f32, T) {
         let config = self.config.borrow();
-        if vel == 0.0 {
-            return self.nearest_anchor(off);
-        }
-        let moving_forward = vel > 0.0;
-        if vel.abs() >= config.velocity_threshold.abs() {
-            return self.directional_anchor(off, moving_forward);
-        }
-        let left = self.directional_anchor(off, false);
-        let right = self.directional_anchor(off, true);
-        let distance = (right.0 - left.0).abs();
-        let relative_threshold = match &config.positional_threshold_px {
-            Some(f) => f(distance).abs(),
-            None => distance * config.positional_threshold,
-        };
-        let closest_from_start = if moving_forward {
-            left.clone()
-        } else {
-            right.clone()
-        };
-        let relative_position = (closest_from_start.0 - off).abs();
-        if relative_position >= relative_threshold {
-            if moving_forward { right } else { left }
-        } else {
-            closest_from_start
-        }
+        anchored_drag_target(
+            &self.anchors.borrow(),
+            off,
+            vel,
+            config.velocity_threshold,
+            |distance| match &config.positional_threshold_px {
+                Some(f) => f(distance),
+                None => distance * config.positional_threshold,
+            },
+        )
+        .cloned()
+        .unwrap_or_else(|| (off, self.settled.borrow().clone()))
     }
+}
+
+pub fn anchored_drag_target<T>(
+    anchors: &[(f32, T)],
+    offset: f32,
+    velocity: f32,
+    velocity_threshold: f32,
+    positional_threshold: impl FnOnce(f32) -> f32,
+) -> Option<&(f32, T)> {
+    let nearest = |direction: Option<bool>| {
+        anchors
+            .iter()
+            .rev()
+            .filter(|(position, _)| match direction {
+                Some(true) => *position >= offset,
+                Some(false) => *position <= offset,
+                None => true,
+            })
+            .min_by(|a, b| (a.0 - offset).abs().total_cmp(&(b.0 - offset).abs()))
+    };
+    if velocity == 0.0 || !velocity.is_finite() {
+        return nearest(None);
+    }
+    let forward = velocity > 0.0;
+    let Some(end) = nearest(Some(forward)) else {
+        return nearest(None);
+    };
+    if velocity.abs() >= velocity_threshold.abs() {
+        return Some(end);
+    }
+    let start = nearest(Some(!forward)).unwrap_or(end);
+    let threshold = positional_threshold((end.0 - start.0).abs()).abs();
+    Some(if (offset - start.0).abs() >= threshold {
+        end
+    } else {
+        start
+    })
 }
 
 pub struct DraggableConfig {

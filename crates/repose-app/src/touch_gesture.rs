@@ -34,7 +34,6 @@ pub struct TouchGestureState {
     prev_touch_px: Option<(f32, f32)>,
     touch_start: Option<(web_time::Instant, (f32, f32))>,
     touch_scrolled: bool,
-    scroll_capture_id: Option<u64>,
     gesture_state: Option<GestureState>,
     past_touch_slop: bool,
     gesture_kind: Option<GestureKind>,
@@ -61,7 +60,6 @@ impl Default for TouchGestureState {
             prev_touch_px: None,
             touch_start: None,
             touch_scrolled: false,
-            scroll_capture_id: None,
             gesture_state: None,
             past_touch_slop: false,
             gesture_kind: None,
@@ -167,7 +165,6 @@ impl TouchGestureState {
             self.primary_touch_id = Some(tid);
             self.touch_start = Some((web_time::Instant::now(), pos_px));
             self.touch_scrolled = false;
-            self.scroll_capture_id = None;
             self.prev_touch_px = Some(pos_px);
             self.pending_primary = Some((pos, tid));
             return press.focused;
@@ -307,15 +304,13 @@ impl TouchGestureState {
                 if !self.touch_scrolled {
                     cancel_flings();
                 }
-                let (consumed, cap) = rt.handle_scroll_at(
-                    pos,
+                let consumed = rt.handle_touch_scroll(
+                    tid,
                     Vec2 {
                         x: -dx_px,
                         y: -dy_px,
                     },
-                    self.scroll_capture_id,
                 );
-                self.scroll_capture_id = cap;
                 if consumed {
                     if !self.touch_scrolled {
                         rt.cancel_touch_press(tid);
@@ -387,13 +382,11 @@ impl TouchGestureState {
             self.pending_primary = None;
             self.prev_touch_px = Some(remaining_pos);
             self.touch_scrolled = false;
-            self.scroll_capture_id = None;
         } else if is_primary {
             set_touch_gesture_active(false);
             self.primary_touch_id = None;
             self.pending_primary = None;
             self.touch_start = None;
-            self.scroll_capture_id = None;
             self.prev_touch_px = None;
         }
         self.update_gesture(!resumed);

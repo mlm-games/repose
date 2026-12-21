@@ -1745,10 +1745,12 @@ fn expanded_full_screen_search_bar(
                             }))
                     };
 
-                    ZStack(Modifier::new()
-                        .fill_max_size()
-                        .absolute()
-                        .enabled(state.is_expanded()))
+                    ZStack(
+                        Modifier::new()
+                            .fill_max_size()
+                            .absolute()
+                            .enabled(state.is_expanded()),
+                    )
                     .child((scrim, full, focus_probe))
                 }
             });
@@ -2057,10 +2059,12 @@ fn expanded_docked_search_bar(
                             }))
                     };
 
-                    ZStack(Modifier::new()
-                        .fill_max_size()
-                        .absolute()
-                        .enabled(state.is_expanded()))
+                    ZStack(
+                        Modifier::new()
+                            .fill_max_size()
+                            .absolute()
+                            .enabled(state.is_expanded()),
+                    )
                     .child((scrim, positioned, focus_probe))
                 }
             });

@@ -620,17 +620,21 @@ fn dialog_impl(
                                 }
                             }
                         }));
-                    let dialog_container = Column(Modifier::new()
-                        .fill_max_size()
-                        .padding_values(padding)
-                        .justify_content(JustifyContent::SAFE_CENTER)
-                        .align_items(AlignItems::SAFE_CENTER)
-                        .hit_passthrough())
+                    let dialog_container = Column(
+                        Modifier::new()
+                            .fill_max_size()
+                            .padding_values(padding)
+                            .justify_content(JustifyContent::SAFE_CENTER)
+                            .align_items(AlignItems::SAFE_CENTER)
+                            .hit_passthrough(),
+                    )
                     .child(dialog);
-                    ZStack(Modifier::new()
-                        .fill_max_size()
-                        .absolute()
-                        .enabled(state.is_visible()))
+                    ZStack(
+                        Modifier::new()
+                            .fill_max_size()
+                            .absolute()
+                            .enabled(state.is_visible()),
+                    )
                     .child((scrim, dialog_container, focus_probe))
                 }
             });
