@@ -589,6 +589,8 @@ pub fn ModalBottomSheet(
         format!("mbs_dh_src_{mbs_id}"),
         MutableInteractionSource::new,
     );
+    let dh_tooltip: Rc<TooltipState> =
+        remember_with_key(format!("mbs_dh_tip_{mbs_id}"), TooltipState::new);
 
     let anim = remember_state_with_key(format!("mbs_anim_{mbs_id}"), || {
         AnimatedValue::new(
@@ -701,6 +703,7 @@ pub fn ModalBottomSheet(
                 let scrim_progress = scrim_progress.clone();
 
                 let dh_source = dh_source.clone();
+                let dh_tooltip = dh_tooltip.clone();
                 move || {
                     let modifier = current_modifier.borrow().clone();
                     let config = current_config.borrow().clone();
@@ -1163,19 +1166,33 @@ pub fn ModalBottomSheet(
                             Row(Modifier::new()
                                 .fill_max_width()
                                 .justify_content(JustifyContent::CENTER))
-                            .child(Box(Modifier::new()
-                                .margin_vertical(Dp(22.0))
-                                .width(config.drag_handle_width)
-                                .height(config.drag_handle_height)
-                                .background(config.drag_handle_color)
-                                .clip_rounded(Dp(2.0))
-                                .interaction_source(&dh_source)
-                                .clickable()
-                                .on_click(move || match state.anchor.get() {
-                                    SheetAnchor::Expanded => state.dismiss(),
-                                    SheetAnchor::Partial => state.expand(),
-                                    SheetAnchor::Hidden => state.show(),
-                                })))
+                            .child(TooltipBox(
+                                l10n::get(MaterialString::BottomSheetDragHandleDescription),
+                                dh_tooltip.clone(),
+                                super::util::apply_m3_clickable(
+                                    Modifier::new(),
+                                    &dh_source,
+                                    config.drag_handle_color,
+                                    true,
+                                    move || match state.anchor.get() {
+                                        SheetAnchor::Expanded => state.dismiss(),
+                                        SheetAnchor::Partial => state.expand(),
+                                        SheetAnchor::Hidden => state.show(),
+                                    },
+                                )
+                                .semantics(
+                                    Semantics::new(Role::Button).with_label(l10n::get(
+                                        MaterialString::BottomSheetDragHandleDescription,
+                                    )),
+                                ),
+                                Box(Modifier::new()
+                                    .margin_vertical(Dp(22.0))
+                                    .width(config.drag_handle_width)
+                                    .height(config.drag_handle_height)
+                                    .background(config.drag_handle_color)
+                                    .clip_rounded(Dp(2.0))),
+                                TooltipConfig::default(),
+                            ))
                         } else {
                             Box(Modifier::new())
                         },
