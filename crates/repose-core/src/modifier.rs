@@ -123,6 +123,7 @@ macro_rules! impl_option_fields {
                     on_scroll, on_scroll_with_source,
                     scrollbar_style,
                     nested_scroll_connection,
+                    nested_scroll_chain,
                     scroll,
                     on_pointer_down, on_pointer_move, on_pointer_up,
                     on_pointer_cancel,
@@ -1058,6 +1059,15 @@ pub struct Modifier {
     ///
     /// Mirrors Compose's `Modifier.nestedScroll(NestedScrollConnection)`.
     pub nested_scroll_connection: Option<crate::nested_scroll::NestedScrollConnection>,
+    /// Wraps the nested scroll connection discovered beyond this node, so an
+    /// intermediate layer can consume deltas and still hand the rest outward.
+    pub nested_scroll_chain: Option<
+        Rc<
+            dyn Fn(
+                crate::nested_scroll::NestedScrollConnection,
+            ) -> crate::nested_scroll::NestedScrollConnection,
+        >,
+    >,
     pub on_pointer_down: Option<Rc<dyn Fn(PointerEvent)>>,
     pub on_pointer_move: Option<Rc<dyn Fn(PointerEvent)>>,
     pub on_pointer_up: Option<Rc<dyn Fn(PointerEvent)>>,
@@ -1326,6 +1336,7 @@ impl std::fmt::Debug for Modifier {
             on_scroll,
             scroll,
             nested_scroll_connection,
+            nested_scroll_chain,
             on_pointer_down,
             on_pointer_move,
             on_pointer_up,
@@ -2217,6 +2228,21 @@ impl Modifier {
     /// patterns like collapsing toolbars and pull-to-refresh.
     pub fn nested_scroll(mut self, conn: crate::nested_scroll::NestedScrollConnection) -> Self {
         self.nested_scroll_connection = Some(conn);
+        self
+    }
+    /// Wrap the nested scroll connection that lies beyond this node: the chain
+    /// receives the ancestor connection and returns the one descendants
+    /// dispatch to. Lets an intermediate layer consume some deltas while still
+    /// forwarding the rest outward, which a plain connection cannot do because
+    /// it has no handle on its parent.
+    pub fn nested_scroll_chain(
+        mut self,
+        chain: impl Fn(
+            crate::nested_scroll::NestedScrollConnection,
+        ) -> crate::nested_scroll::NestedScrollConnection
+        + 'static,
+    ) -> Self {
+        self.nested_scroll_chain = Some(Rc::new(chain));
         self
     }
     pub fn on_pointer_down(mut self, f: impl Fn(PointerEvent) + 'static) -> Self {

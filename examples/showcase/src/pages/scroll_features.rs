@@ -146,10 +146,16 @@ fn pull_to_refresh_demo() -> View {
         "PullToRefresh - pull down to refresh",
         Column(Modifier::new().padding(sp::MD).gap(sp::XS)).child((
             Hint(format!("Refreshed {} times", count.get())),
-            ScrollArea(
+            Box(Modifier::new()
+                .fill_max_width()
+                .height(Dp(250.0))
+                .nested_scroll_chain({
+                    let p = ptr.clone();
+                    move |parent| p.nested_scroll_connection(parent)
+                }))
+            .child(ScrollArea(
                 Modifier::new()
-                    .height(Dp(250.0))
-                    .fill_max_width()
+                    .fill_max_size()
                     .border(Dp(1.0), theme().outline, Dp(12.0))
                     .clip_rounded(Dp(12.0)),
                 scroll_state,
@@ -169,7 +175,7 @@ fn pull_to_refresh_demo() -> View {
                         .child(items),
                     PullToRefreshConfig::default(),
                 ),
-            ),
+            )),
         )),
     )
 }

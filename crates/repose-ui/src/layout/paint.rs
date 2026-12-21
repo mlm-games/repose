@@ -873,16 +873,32 @@ impl LayoutEngine {
         &self,
         node_id: NodeId,
     ) -> Option<NestedScrollConnection> {
+        let apply = |chains: Vec<Rc<dyn Fn(NestedScrollConnection) -> NestedScrollConnection>>,
+                     mut conn: NestedScrollConnection| {
+            for chain in chains.into_iter().rev() {
+                conn = chain(conn);
+            }
+            conn
+        };
+        let mut chains = Vec::new();
         let mut current = node_id;
-        loop {
-            let node = self.tree.get(current)?;
-            node.parent?;
-            let parent_id = node.parent?;
-            let parent = self.tree.get(parent_id)?;
-            if let Some(ref conn) = parent.modifier.nested_scroll_connection {
-                return Some(conn.clone());
+        while let Some(node) = self.tree.get(current) {
+            let Some(parent_id) = node.parent else { break };
+            let Some(parent) = self.tree.get(parent_id) else {
+                break;
+            };
+            if let Some(chain) = &parent.modifier.nested_scroll_chain {
+                chains.push(chain.clone());
+            }
+            if let Some(conn) = &parent.modifier.nested_scroll_connection {
+                return Some(apply(chains, conn.clone()));
             }
             current = parent_id;
+        }
+        if chains.is_empty() {
+            None
+        } else {
+            Some(apply(chains, NestedScrollConnection::new()))
         }
     }
 

@@ -77,6 +77,60 @@ impl PullToRefreshState {
         *self.scroll_state.borrow_mut() = Some(state);
     }
 
+    /// Nested-scroll layer that keeps a pull from escaping to ancestor
+    /// scrollers while forwarding every other delta to `parent`.
+    ///
+    /// Install it with [`Modifier::nested_scroll_chain`] on (or above) the
+    /// scroll container whose state is connected to this pull:
+    /// `Box(Modifier::new().nested_scroll_chain(move |p| state.nested_scroll_connection(p)))`.
+    pub fn nested_scroll_connection(
+        &self,
+        parent: NestedScrollConnection,
+    ) -> NestedScrollConnection {
+        let scroll = self.scroll_state.borrow().clone();
+        let refreshing = self.refreshing.clone();
+        let pre_scroll = scroll.clone();
+        let pre_parent = parent.clone();
+        let post_parent = parent.clone();
+        let pre_fling_parent = parent.clone();
+        NestedScrollConnection::new()
+            .on_pre_scroll(move |available: Vec2, source| {
+                let Some(sc) = pre_scroll.as_ref() else {
+                    return pre_parent.dispatch_pre_scroll(available, source);
+                };
+                let band = sc.overscroll_offset();
+                if available.y > 0.0 && band < 0.0 {
+                    let retract = available.y.min(-band);
+                    sc.set_overscroll(band + retract);
+                    Vec2 { x: 0.0, y: retract }
+                } else {
+                    pre_parent.dispatch_pre_scroll(available, source)
+                }
+            })
+            .on_post_scroll(move |consumed: Vec2, available: Vec2, source| {
+                let Some(sc) = scroll.as_ref() else {
+                    return post_parent.dispatch_post_scroll(consumed, available, source);
+                };
+                // Claim the pull so it neither scrolls the list nor escapes to
+                // an ancestor; the band itself is what the indicator reads.
+                if available.y < 0.0 && sc.get() <= 0.0 && !refreshing.get() {
+                    let leftover = sc.apply_overscroll(available.y);
+                    Vec2 {
+                        x: 0.0,
+                        y: available.y - leftover,
+                    }
+                } else {
+                    post_parent.dispatch_post_scroll(consumed, available, source)
+                }
+            })
+            .on_pre_fling(move |available: Vec2, source| {
+                pre_fling_parent.dispatch_pre_fling(available, source)
+            })
+            .on_post_fling(move |consumed: Vec2, available: Vec2, source| {
+                parent.dispatch_post_fling(consumed, available, source)
+            })
+    }
+
     pub fn is_refreshing(&self) -> bool {
         self.refreshing.get()
     }
