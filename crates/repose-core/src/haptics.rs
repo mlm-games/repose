@@ -15,20 +15,34 @@ pub enum HapticFeedbackType {
     GestureThreshold,
 }
 
-type Handler = Box<dyn Fn(HapticFeedbackType) + Send + Sync>;
+type Handler = std::sync::Arc<dyn Fn(HapticFeedbackType) + Send + Sync>;
 
 static HANDLER: Mutex<Option<Handler>> = Mutex::new(None);
 
 /// Install the platform's tactile feedback. Called once by the platform
 /// runner; without it [`perform`] is a no-op.
 pub fn set_handler(handler: impl Fn(HapticFeedbackType) + Send + Sync + 'static) {
-    *HANDLER.lock().unwrap_or_else(|error| error.into_inner()) = Some(Box::new(handler));
+    *HANDLER.lock().unwrap_or_else(|error| error.into_inner()) = Some(std::sync::Arc::new(handler));
+}
+
+/// Install a handler only when the app has not set one already.
+pub fn try_set_handler(handler: impl Fn(HapticFeedbackType) + Send + Sync + 'static) -> bool {
+    let mut slot = HANDLER.lock().unwrap_or_else(|error| error.into_inner());
+    if slot.is_some() {
+        return false;
+    }
+    *slot = Some(std::sync::Arc::new(handler));
+    true
 }
 
 /// Perform a tactile feedback if the platform provides it.
 pub fn perform(kind: HapticFeedbackType) {
-    let handler = HANDLER.lock().unwrap_or_else(|error| error.into_inner());
-    if let Some(handler) = handler.as_ref() {
+    // Clone the handler out: it runs without the lock so it may re-enter.
+    let handler = HANDLER
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    if let Some(handler) = handler {
         handler(kind);
     }
 }

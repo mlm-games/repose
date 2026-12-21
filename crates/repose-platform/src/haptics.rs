@@ -1,9 +1,9 @@
-use repose_core::haptics::{HapticFeedbackType, set_handler};
+use repose_core::haptics::HapticFeedbackType;
 
 /// Install the platform's tactile feedback into the ambient handler. Called
 /// by each runner before the UI loop starts.
 pub fn install() {
-    set_handler(perform);
+    let _ = repose_core::haptics::try_set_handler(perform);
 }
 
 fn perform(kind: HapticFeedbackType) {
