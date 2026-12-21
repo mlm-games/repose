@@ -2982,10 +2982,19 @@ pub(crate) fn paint_text_field(
     } else {
         (rect.h - line_h) / 2.0
     };
+    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
     let hint_align_factor = if text_input.value.is_empty() && !is_focused {
         match ts.text_align {
             repose_core::TextAlign::Center => 0.5,
-            repose_core::TextAlign::End | repose_core::TextAlign::Right => 1.0,
+            repose_core::TextAlign::Right => 1.0,
+            repose_core::TextAlign::End => {
+                if rtl {
+                    0.0
+                } else {
+                    1.0
+                }
+            }
+            repose_core::TextAlign::Start | repose_core::TextAlign::Unspecified if rtl => 1.0,
             _ if text_input.center_hint_when_empty => 0.5,
             _ => 0.0,
         }
@@ -3004,12 +3013,25 @@ pub(crate) fn paint_text_field(
         0.0
     };
     let align_offset_for = |text_w: f32, avail_w: f32| -> f32 {
+        let leftover = (avail_w - text_w).max(0.0);
         match ts.text_align {
-            repose_core::TextAlign::Center => ((avail_w - text_w) * 0.5).max(0.0),
-            repose_core::TextAlign::End | repose_core::TextAlign::Right => {
-                (avail_w - text_w).max(0.0)
+            repose_core::TextAlign::Center => leftover * 0.5,
+            repose_core::TextAlign::Right => leftover,
+            repose_core::TextAlign::Left | repose_core::TextAlign::Justify => 0.0,
+            repose_core::TextAlign::End => {
+                if rtl {
+                    0.0
+                } else {
+                    leftover
+                }
             }
-            _ => 0.0,
+            repose_core::TextAlign::Start | repose_core::TextAlign::Unspecified => {
+                if rtl {
+                    leftover
+                } else {
+                    0.0
+                }
+            }
         }
     };
 

@@ -1275,21 +1275,9 @@ fn outlined_field_decoration(
         Row(Modifier::new()
             .fill_max_width()
             .justify_content(match alignment {
-                LabelAlignment::Start => {
-                    if is_rtl {
-                        JustifyContent::FLEX_END
-                    } else {
-                        JustifyContent::FLEX_START
-                    }
-                }
+                LabelAlignment::Start => JustifyContent::FLEX_START,
                 LabelAlignment::Center => JustifyContent::CENTER,
-                LabelAlignment::End => {
-                    if is_rtl {
-                        JustifyContent::FLEX_START
-                    } else {
-                        JustifyContent::FLEX_END
-                    }
-                }
+                LabelAlignment::End => JustifyContent::FLEX_END,
             }))
         .child(match label_view.clone() {
             Some(view) => view,
@@ -1366,7 +1354,7 @@ fn outlined_field_decoration(
                             }
                             LabelAlignment::End => {
                                 if rtl {
-                                    (start_x - pad, start_x - pad + label_w)
+                                    (end_x - pad, end_x - pad + label_w)
                                 } else {
                                     (field_w - end_x + pad - label_w, field_w - end_x + pad)
                                 }

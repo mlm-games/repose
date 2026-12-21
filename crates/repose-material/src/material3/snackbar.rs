@@ -158,6 +158,7 @@ pub fn Snackbar(
     let content = if config.action_on_new_line && action.is_some() {
         Column(
             Modifier::new()
+                .fill_max_width()
                 .min_height(Dp(68.0))
                 .padding_values(PaddingValues {
                     left: pad_start,
@@ -168,12 +169,16 @@ pub fn Snackbar(
         )
         .child((
             Text(msg)
-                .modifier(Modifier::new().padding_values(PaddingValues {
-                    left: Dp(0.0),
-                    right: Dp(0.0),
-                    top: Dp(14.0),
-                    bottom: Dp(14.0),
-                }))
+                .modifier(
+                    Modifier::new()
+                        .fill_max_width()
+                        .padding_values(PaddingValues {
+                            left: Dp(0.0),
+                            right: Dp(0.0),
+                            top: Dp(14.0),
+                            bottom: Dp(14.0),
+                        }),
+                )
                 .color(fg)
                 .size(th.typography.body_medium),
             {
@@ -225,12 +230,16 @@ pub fn Snackbar(
             // intrinsic size and the text wraps instead of pushing them out.
             Box(Modifier::new().weight(1.0)).child(
                 Text(msg)
-                    .modifier(Modifier::new().padding_values(PaddingValues {
-                        left: Dp(0.0),
-                        right: Dp(0.0),
-                        top: Dp(14.0),
-                        bottom: Dp(14.0),
-                    }))
+                    .modifier(
+                        Modifier::new()
+                            .fill_max_width()
+                            .padding_values(PaddingValues {
+                                left: Dp(0.0),
+                                right: Dp(0.0),
+                                top: Dp(14.0),
+                                bottom: Dp(14.0),
+                            }),
+                    )
                     .color(fg)
                     .size(th.typography.body_medium),
             ),

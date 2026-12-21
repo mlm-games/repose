@@ -23,6 +23,29 @@ use crate::textfield::{TextFieldState, TextMeasureConfig, byte_to_char_index, me
 
 use super::*;
 
+fn text_align_offset(align: TextAlign, rtl: bool, available: f32, text_w: f32) -> f32 {
+    let leftover = (available - text_w).max(0.0);
+    match align {
+        TextAlign::Center => leftover * 0.5,
+        TextAlign::Right => leftover,
+        TextAlign::Left | TextAlign::Justify => 0.0,
+        TextAlign::End => {
+            if rtl {
+                0.0
+            } else {
+                leftover
+            }
+        }
+        TextAlign::Start | TextAlign::Unspecified => {
+            if rtl {
+                leftover
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
 pub(crate) struct DeferredPaint {
     node_id: NodeId,
     parent_offset_px: (f32, f32),
@@ -2102,13 +2125,9 @@ impl LayoutEngine {
                         (0, lines.len())
                     };
 
-                let line_align_x = |line_w: f32| -> f32 {
-                    match text_align {
-                        TextAlign::End | TextAlign::Right => (content_rect.w - line_w).max(0.0),
-                        TextAlign::Center => (content_rect.w - line_w).max(0.0) * 0.5,
-                        _ => 0.0,
-                    }
-                };
+                let rtl = locals::text_direction() == locals::TextDirection::Rtl;
+                let line_align_x =
+                    |line_w: f32| text_align_offset(*text_align, rtl, content_rect.w, line_w);
 
                 if let Some(selection) = &modifier.text_selection {
                     selection.set_geometry(TextLayoutGeometry {
@@ -2416,13 +2435,12 @@ impl LayoutEngine {
                             }
                             total_w += info.w;
                         }
-                        let align_x_offset: f32 = match text_align {
-                            TextAlign::End | TextAlign::Right => {
-                                (content_rect.w - total_w).max(0.0)
-                            }
-                            TextAlign::Center => (content_rect.w - total_w).max(0.0) * 0.5,
-                            _ => 0.0,
-                        };
+                        let align_x_offset = text_align_offset(
+                            *text_align,
+                            locals::text_direction() == locals::TextDirection::Rtl,
+                            content_rect.w,
+                            total_w,
+                        );
                         let mut seg_x = content_rect.x + align_x_offset;
                         let line_y = content_rect.y + line_y_offsets[i];
                         let cur_line_h = line_h_for(i);
