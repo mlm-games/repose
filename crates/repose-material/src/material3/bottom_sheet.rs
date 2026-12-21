@@ -552,6 +552,12 @@ pub fn ModalBottomSheet(
     } else {
         0.0
     });
+    // Before the first measurement the sheet's height is unknown, so a partial
+    // anchor would resolve to 0 and the reveal would start from the top of the
+    // viewport. Rest at Expanded until a real partial offset exists.
+    if state.current_anchor() == SheetAnchor::Partial && partial_offset_px.get() <= f32::EPSILON {
+        state.expand();
+    }
     let overlay_guard = remember_with_key(format!("mbs_oguard_{mbs_id}"), || {
         RefCell::new(None::<OverlayGuard>)
     });
