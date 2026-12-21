@@ -33,18 +33,13 @@ impl Default for PullToRefreshConfig {
 
 /// State for `PullToRefresh` - tracks pull progress and refresh trigger.
 ///
-/// Connect to a [`ScrollState`](repose_ui::scroll::ScrollState) via
-/// [`set_scroll_state`](PullToRefreshState::set_scroll_state) so that the
-/// pull offset is automatically driven by scroll overscroll.
+/// Drive the pull with [`nested_scroll_connection`](PullToRefreshState::nested_scroll_connection).
 pub struct PullToRefreshState {
     refreshing: Signal<bool>,
-    scroll_state: RefCell<Option<Rc<repose_ui::scroll::ScrollState>>>,
+    /// Raw pull distance in px (Compose `distancePulled`).
+    distance: Signal<f32>,
     threshold: Cell<f32>,
-    triggered: Cell<bool>,
-    /// Highest pull seen during the current gesture, in px.
-    peak: Cell<f32>,
-    /// Consecutive frames the pull has shrunk since its peak.
-    decaying: Cell<u32>,
+    on_refresh: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     id: u64,
 }
 
@@ -54,15 +49,49 @@ impl Default for PullToRefreshState {
     }
 }
 
+/// Compose `consumeAvailableOffset`: grow or retract the pull by the offered
+/// delta and report what was consumed in the caller's direction.
+fn consume_pull(distance: &Signal<f32>, refreshing: &Signal<bool>, available_y: f32) -> f32 {
+    if refreshing.get() {
+        return 0.0;
+    }
+    let old = distance.get();
+    let new = (old - available_y).max(0.0);
+    if new != old {
+        distance.set(new);
+        repose_core::request_frame();
+    }
+    -(new - old)
+}
+
+/// Compose `onRelease`: fire the refresh once the adjusted pull passed the
+/// threshold, then rest the pull.
+fn release_pull(
+    distance: &Signal<f32>,
+    refreshing: &Signal<bool>,
+    threshold: f32,
+    on_refresh: &RefCell<Option<Rc<dyn Fn()>>>,
+) {
+    if refreshing.get() || distance.get() <= 0.0 {
+        return;
+    }
+    if distance.get() * 0.5 > threshold {
+        let callback = on_refresh.borrow().clone();
+        if let Some(callback) = callback {
+            callback();
+        }
+    }
+    distance.set(0.0);
+    repose_core::request_frame();
+}
+
 impl PullToRefreshState {
     pub fn new() -> Self {
         Self {
             refreshing: signal(false),
-            scroll_state: RefCell::new(None),
+            distance: signal(0.0),
             threshold: Cell::new(PullToRefreshDefaults::THRESHOLD.to_px().0),
-            triggered: Cell::new(false),
-            peak: Cell::new(0.0),
-            decaying: Cell::new(0),
+            on_refresh: Rc::new(RefCell::new(None)),
             id: unique_component_id(),
         }
     }
@@ -71,85 +100,17 @@ impl PullToRefreshState {
         format!("pull:{}_{}", self.id, suffix)
     }
 
-    /// Connect this PullToRefresh state to a scroll state.
-    /// The pull offset is then derived from the scroll state's overscroll.
-    pub fn set_scroll_state(&self, state: Rc<repose_ui::scroll::ScrollState>) {
-        *self.scroll_state.borrow_mut() = Some(state);
-    }
-
-    /// Nested-scroll layer that keeps a pull from escaping to ancestor
-    /// scrollers while forwarding every other delta to `parent`.
-    ///
-    /// Install it with [`Modifier::nested_scroll_chain`] on (or above) the
-    /// scroll container whose state is connected to this pull:
-    /// `Box(Modifier::new().nested_scroll_chain(move |p| state.nested_scroll_connection(p)))`.
-    pub fn nested_scroll_connection(
-        &self,
-        parent: NestedScrollConnection,
-    ) -> NestedScrollConnection {
-        let scroll = self.scroll_state.borrow().clone();
-        let refreshing = self.refreshing.clone();
-        let pre_scroll = scroll.clone();
-        let pre_parent = parent.clone();
-        let post_parent = parent.clone();
-        let pre_fling_parent = parent.clone();
-        NestedScrollConnection::new()
-            .on_pre_scroll(move |available: Vec2, source| {
-                let Some(sc) = pre_scroll.as_ref() else {
-                    return pre_parent.dispatch_pre_scroll(available, source);
-                };
-                let band = sc.overscroll_offset();
-                if available.y > 0.0 && band < 0.0 {
-                    let retract = available.y.min(-band);
-                    sc.set_overscroll(band + retract);
-                    Vec2 { x: 0.0, y: retract }
-                } else {
-                    pre_parent.dispatch_pre_scroll(available, source)
-                }
-            })
-            .on_post_scroll(move |consumed: Vec2, available: Vec2, source| {
-                let Some(sc) = scroll.as_ref() else {
-                    return post_parent.dispatch_post_scroll(consumed, available, source);
-                };
-                // Claim the pull so it neither scrolls the list nor escapes to
-                // an ancestor; the band itself is what the indicator reads.
-                if available.y < 0.0 && sc.get() <= 0.0 && !refreshing.get() {
-                    let leftover = sc.apply_overscroll(available.y);
-                    Vec2 {
-                        x: 0.0,
-                        y: available.y - leftover,
-                    }
-                } else {
-                    post_parent.dispatch_post_scroll(consumed, available, source)
-                }
-            })
-            .on_pre_fling(move |available: Vec2, source| {
-                pre_fling_parent.dispatch_pre_fling(available, source)
-            })
-            .on_post_fling(move |consumed: Vec2, available: Vec2, source| {
-                parent.dispatch_post_fling(consumed, available, source)
-            })
-    }
-
     pub fn is_refreshing(&self) -> bool {
         self.refreshing.get()
     }
 
     pub fn set_refreshing(&self, v: bool) {
         self.refreshing.set_neq(v);
-        if !v {
-            self.peak.set(0.0);
-            self.decaying.set(0);
-            self.triggered.set(false);
-            if let Some(sc) = self.scroll_state.borrow().as_ref() {
-                sc.set_overscroll(0.0);
-            }
-        }
     }
 
-    /// Pull distance in px, after the Compose `DragMultiplier` of 0.5.
+    /// Pull distance in px after Compose's `DragMultiplier` of 0.5.
     pub fn pull_distance(&self) -> f32 {
-        self.pull_offset() * 0.5
+        self.distance.get() * 0.5
     }
 
     /// Distance fraction toward the refresh threshold (Compose
@@ -158,54 +119,87 @@ impl PullToRefreshState {
         self.pull_distance() / self.threshold.get().max(1e-6)
     }
 
-    /// Read the current pull offset from the connected scroll state's overscroll.
-    ///
-    /// The rubber band is damped and saturates, so the undamped pull is
-    /// recovered from it (the same inverse the scroll core uses when it
-    /// accumulates). Reading the band directly capped the pull below the
-    /// refresh threshold, so a refresh could never trigger.
-    pub fn pull_offset(&self) -> f32 {
-        if let Some(sc) = self.scroll_state.borrow().as_ref() {
-            let os = sc.overscroll_offset();
-            if os < 0.0 {
-                let band = (-os).min(repose_core::scroll::SCROLL_OVERSROLL_BAND_MAX * 0.999);
-                let max = repose_core::scroll::SCROLL_OVERSROLL_BAND_MAX;
-                band * max / (max - band)
-            } else {
-                0.0
-            }
-        } else {
-            0.0
-        }
+    /// Finish the current pull: triggers the refresh when it passed the
+    /// threshold and resets the pulled distance.
+    pub fn on_release(&self) {
+        release_pull(
+            &self.distance,
+            &self.refreshing,
+            self.threshold.get(),
+            &self.on_refresh,
+        );
     }
 
-    /// Trigger a refresh if the gesture ended past the threshold.
-    pub fn on_release(&self, on_refresh: impl Fn()) {
-        let pulled = self.peak.replace(0.0).max(self.pull_offset());
-        self.decaying.set(0);
-        if !self.refreshing.get() && pulled * 0.5 > self.threshold.get() {
-            self.triggered.set(true);
-            self.refreshing.set_neq(true);
-            on_refresh();
-        }
-    }
-
-    /// Track the pull during the gesture and report when it has been let go.
+    /// Nested-scroll layer for the pull (Compose `PullToRefreshModifierNode`):
+    /// claims the drag while pulled, retracts it on the way back, releases it
+    /// on fling, and chains everything else to `parent`.
     ///
-    /// A wheel has no pointer up, and the overscroll has already snapped back
-    /// when a touch lifts, so the release is read from the pull shrinking
-    /// after it passed the threshold.
-    fn released_past_threshold(&self, pull: f32, threshold: f32) -> bool {
-        if pull > self.peak.get() {
-            self.peak.set(pull);
-            self.decaying.set(0);
-        } else if pull < self.peak.get() - 0.5 {
-            self.decaying.set(self.decaying.get() + 1);
-        }
-        !self.refreshing.get()
-            && !self.triggered.get()
-            && self.peak.get() * 0.5 > threshold
-            && self.decaying.get() >= 3
+    /// Install it with [`Modifier::nested_scroll_chain`] on (or above) the
+    /// scroll container the pull wraps.
+    pub fn nested_scroll_connection(
+        &self,
+        parent: NestedScrollConnection,
+    ) -> NestedScrollConnection {
+        let pre_distance = self.distance.clone();
+        let pre_refreshing = self.refreshing.clone();
+        let post_distance = self.distance.clone();
+        let post_refreshing = self.refreshing.clone();
+        let release_distance = self.distance.clone();
+        let release_refreshing = self.refreshing.clone();
+        let threshold = self.threshold.clone();
+        let on_refresh = self.on_refresh.clone();
+        let pre_parent = parent.clone();
+        let post_parent = parent.clone();
+        let fling_parent = parent.clone();
+        NestedScrollConnection::new()
+            .on_pre_scroll(move |available: Vec2, source| {
+                let parent_consumed = pre_parent.dispatch_pre_scroll(available, source);
+                let rest = available - parent_consumed;
+                if source == NestedScrollSource::UserInput && rest.y > 0.0 {
+                    let consumed = consume_pull(&pre_distance, &pre_refreshing, rest.y);
+                    Vec2 {
+                        x: parent_consumed.x,
+                        y: parent_consumed.y + consumed,
+                    }
+                } else {
+                    parent_consumed
+                }
+            })
+            .on_post_scroll(move |consumed: Vec2, available: Vec2, source| {
+                let own = if source == NestedScrollSource::UserInput {
+                    Vec2 {
+                        x: 0.0,
+                        y: consume_pull(&post_distance, &post_refreshing, available.y),
+                    }
+                } else {
+                    Vec2::ZERO
+                };
+                let rest = available - own;
+                own + post_parent.dispatch_post_scroll(consumed + own, rest, source)
+            })
+            .on_pre_fling(move |available: Vec2, source| {
+                let parent_consumed = fling_parent.dispatch_pre_fling(available, source);
+                let rest = available - parent_consumed;
+                if release_distance.get() > 0.0 {
+                    release_pull(
+                        &release_distance,
+                        &release_refreshing,
+                        threshold.get(),
+                        &on_refresh,
+                    );
+                    // An upward fling keeps going; only a downward one is held.
+                    if rest.y <= 0.0 {
+                        return Vec2 {
+                            x: parent_consumed.x,
+                            y: parent_consumed.y + rest.y,
+                        };
+                    }
+                }
+                parent_consumed
+            })
+            .on_post_fling(move |consumed: Vec2, available: Vec2, source| {
+                parent.dispatch_post_fling(consumed, available, source)
+            })
     }
 }
 
@@ -228,9 +222,8 @@ impl Drop for PullToRefreshState {
 /// Renders a small spinner at the top when the user pulls down past a threshold,
 /// or shows the current pull offset as a visual indicator.
 ///
-/// The `state` must be connected to a [`ScrollState`](repose_ui::scroll::ScrollState)
-/// via [`set_scroll_state`](PullToRefreshState::set_scroll_state) for the pull
-/// offset to be derived from the scroll overscroll automatically.
+/// Wire the pull with [`nested_scroll_connection`](PullToRefreshState::nested_scroll_connection)
+/// through [`Modifier::nested_scroll_chain`].
 pub fn PullToRefresh(
     state: Rc<PullToRefreshState>,
     modifier: Modifier,
@@ -238,26 +231,13 @@ pub fn PullToRefresh(
     content: View,
     config: PullToRefreshConfig,
 ) -> View {
-    let pull = state.pull_offset();
     let refreshing = state.is_refreshing();
-    // `config.threshold` is the single owner of the trigger threshold; the
-    // state only caches it in px for the release callback.
     let threshold = config.threshold.to_px().0;
     if (state.threshold.get() - threshold).abs() > 1e-3 {
         state.threshold.set(threshold);
     }
-    if state.triggered.get() && !refreshing && pull * 0.5 < threshold {
-        state.triggered.set(false);
-    }
-    // The overscroll is gone by the time the pointer lifts, so the
-    // gesture's peak is what the release threshold is judged on.
-    if state.released_past_threshold(pull, threshold) {
-        state.triggered.set(true);
-        state.refreshing.set_neq(true);
-        let refresh = on_refresh.clone();
-        side_effect(move || refresh());
-    }
-    let adjusted = pull * 0.5;
+    *state.on_refresh.borrow_mut() = Some(on_refresh);
+    let adjusted = state.pull_distance();
     let raw_frac = if refreshing {
         1.0
     } else if threshold > 0.0 {
@@ -267,7 +247,7 @@ pub fn PullToRefresh(
     };
     let animated_fraction =
         animate_f32_from(state.key("fraction"), 0.0, raw_frac, theme().motion.color);
-    let distance_fraction = if pull > 0.0 {
+    let distance_fraction = if adjusted > 0.0 {
         raw_frac
     } else {
         animated_fraction
@@ -430,11 +410,7 @@ pub fn PullToRefresh(
     };
 
     let up_state = state.clone();
-    let release_cb = on_refresh.clone();
-    let on_up = move |_e: PointerEvent| {
-        let cb = release_cb.clone();
-        up_state.on_release(move || cb());
-    };
+    let on_up = move |_e: PointerEvent| up_state.on_release();
 
     Box(modifier
         .align_items(config.content_alignment)
@@ -466,21 +442,21 @@ mod tests {
     use repose_ui_test::UiTest;
 
     #[test]
-    fn a_damped_band_still_reaches_the_refresh_threshold() {
-        let scroll = Rc::new(ScrollState::new());
+    fn a_dragged_pull_reaches_the_refresh_threshold() {
         let pull = Rc::new(PullToRefreshState::new());
-        pull.set_scroll_state(scroll.clone());
-        scroll.set_overscroll(-100.0);
-        assert!(
-            pull.distance_fraction() > 1.0,
-            "the recovered pull passes the threshold: {}",
-            pull.distance_fraction()
-        );
+        pull.threshold.set(100.0);
         let refreshed = Rc::new(Cell::new(false));
         let flag = refreshed.clone();
-        pull.on_release(move || flag.set(true));
+        *pull.on_refresh.borrow_mut() = Some(Rc::new(move || flag.set(true)));
+        consume_pull(&pull.distance, &pull.refreshing, -220.0);
+        assert!(
+            pull.distance_fraction() > 1.0,
+            "the adjusted pull passes the threshold: {}",
+            pull.distance_fraction()
+        );
+        pull.on_release();
         assert!(refreshed.get(), "releasing past the threshold refreshes");
-        assert!(pull.is_refreshing());
+        assert_eq!(pull.distance_fraction(), 0.0);
     }
 
     #[test]
@@ -488,9 +464,8 @@ mod tests {
         use repose_ui::scroll::ScrollState;
         use repose_ui_test::UiTest;
 
-        let scroll = Rc::new(ScrollState::new());
         let pull = Rc::new(PullToRefreshState::new());
-        pull.set_scroll_state(scroll.clone());
+        consume_pull(&pull.distance, &pull.refreshing, -240.0);
         let indicator_state = pull.clone();
         let ui = UiTest::new((300, 400), move || {
             PullToRefresh(
@@ -506,7 +481,6 @@ mod tests {
                 },
             )
         });
-        scroll.set_overscroll(-120.0);
         ui.advance_frames(3);
         let nodes = &ui.frame().scene.nodes;
         assert!(
@@ -524,42 +498,23 @@ mod tests {
     }
 
     #[test]
-    fn the_release_uses_the_pull_seen_during_the_gesture() {
-        use repose_core::runtime::ComposeGuard;
-        use repose_core::scope::Scope;
-        use repose_ui::scroll::remember_scroll_state;
-        let scope = Scope::new();
-        let guard = ComposeGuard::begin();
-        let fired = Rc::new(Cell::new(false));
-        let (state, scroll) = scope.run(|| {
-            let state = remember(PullToRefreshState::new);
-            let scroll = remember_scroll_state("peak-test");
-            state.set_scroll_state(scroll.clone());
-            // The band is stretched while the finger drags.
-            scroll.set_overscroll(-90.0);
-            let fired_c = fired.clone();
-            let _ = PullToRefresh(
-                state.clone(),
-                Modifier::new(),
-                Rc::new(move || fired_c.set(true)),
-                Box(Modifier::new()),
-                PullToRefreshConfig::default(),
-            );
-            (state, scroll)
-        });
-        // It has snapped back by the time the finger lifts.
-        scroll.set_overscroll(0.0);
-        state.on_release(|| fired.set(true));
-        assert!(fired.get(), "the gesture's peak pull should refresh");
-        drop(guard);
-        scope.dispose();
+    fn release_past_the_threshold_refreshes_once() {
+        let pull = Rc::new(PullToRefreshState::new());
+        pull.threshold.set(100.0);
+        let fired = Rc::new(Cell::new(0));
+        let f = fired.clone();
+        *pull.on_refresh.borrow_mut() = Some(Rc::new(move || f.set(f.get() + 1)));
+        consume_pull(&pull.distance, &pull.refreshing, -220.0);
+        pull.on_release();
+        pull.on_release();
+        assert_eq!(fired.get(), 1);
+        assert_eq!(pull.distance_fraction(), 0.0);
     }
 
     #[test]
     fn the_pull_indicator_reports_progress() {
-        let scroll = Rc::new(ScrollState::new());
         let pull = Rc::new(PullToRefreshState::new());
-        pull.set_scroll_state(scroll.clone());
+        consume_pull(&pull.distance, &pull.refreshing, -240.0);
         let ui = UiTest::new((300, 400), move || {
             PullToRefresh(
                 pull.clone(),
@@ -569,7 +524,6 @@ mod tests {
                 PullToRefreshConfig::default(),
             )
         });
-        scroll.set_overscroll(-120.0);
         ui.advance_frames(3);
         let frame = ui.frame();
         let node = frame

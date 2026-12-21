@@ -79,7 +79,6 @@ fn overscroll_demo() -> View {
 fn pull_to_refresh_demo() -> View {
     let scroll_state = remember_scroll_state("ptr_demo");
     let ptr_rc = remember(|| Rc::new(PullToRefreshState::new()));
-    ptr_rc.set_scroll_state(scroll_state.clone());
     let count = remember(|| signal(0u32));
     let refreshing = remember(|| signal(false));
     let frame_counter = remember(|| std::cell::Cell::new(0u32));

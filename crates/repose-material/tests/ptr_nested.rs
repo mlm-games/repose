@@ -17,7 +17,6 @@ fn setup(
     let outer = Rc::new(ScrollState::new());
     let inner = remember_scroll_state("ptr_nested_inner");
     let ptr = Rc::new(PullToRefreshState::new());
-    ptr.set_scroll_state(inner.clone());
     let (outer_view, inner_view, ptr_view) = (outer.clone(), inner.clone(), ptr.clone());
     let ui = UiTest::new((360, 600), move || {
         ScrollArea(
@@ -37,7 +36,10 @@ fn setup(
                     PullToRefresh(
                         ptr_view.clone(),
                         Modifier::new().fill_max_width(),
-                        Rc::new(|| {}),
+                        Rc::new({
+                            let p = ptr_view.clone();
+                            move || p.set_refreshing(true)
+                        }),
                         Column(Modifier::new().fill_max_width()).child(
                             (0..item_count)
                                 .map(|i| {
@@ -60,7 +62,7 @@ fn setup(
         )
     });
     ui.advance_frames(4);
-    outer.set_offset(100.0);
+    outer.set_offset(40.0);
     ui.advance_frames(2);
     (ui, outer, inner, ptr)
 }
@@ -68,13 +70,18 @@ fn setup(
 #[test]
 fn pull_to_refresh_keeps_the_pull_from_escaping_to_the_page() {
     let (ui, outer, _inner, ptr) = setup(20);
-    ui.swipe_at(Vec2 { x: 180.0, y: 40.0 }, Vec2 { x: 180.0, y: 140.0 });
+    ui.swipe_at(Vec2 { x: 180.0, y: 20.0 }, Vec2 { x: 180.0, y: 200.0 });
     ui.advance_frames(8);
-    assert_eq!(outer.get(), 100.0, "the page must not move while pulling");
-    assert!(
-        ptr.pull_distance() > 0.0,
-        "the pull must drive the indicator"
-    );
+    assert_eq!(outer.get(), 40.0, "the page must not move while pulling");
+    assert!(ptr.is_refreshing(), "a pull past the threshold refreshes");
+}
+
+#[test]
+fn pull_to_refresh_works_when_the_list_is_shorter_than_its_viewport() {
+    let (ui, outer, _inner, _ptr) = setup(3);
+    ui.swipe_at(Vec2 { x: 180.0, y: 20.0 }, Vec2 { x: 180.0, y: 120.0 });
+    ui.advance_frames(8);
+    assert_eq!(outer.get(), 40.0, "the page must not move while pulling");
 }
 
 #[test]
@@ -83,7 +90,7 @@ fn ordinary_scroll_still_reaches_the_page_through_pull_to_refresh() {
     ui.swipe_at(Vec2 { x: 180.0, y: 140.0 }, Vec2 { x: 180.0, y: 40.0 });
     ui.advance_frames(8);
     assert!(
-        outer.get() > 100.0,
+        outer.get() > 40.0,
         "leftover scroll must still chain to the page, outer={}",
         outer.get()
     );
