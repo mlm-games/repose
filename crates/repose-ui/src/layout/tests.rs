@@ -1006,6 +1006,39 @@ fn test_subcompose_layout_ancestor_modifier_narrows_scope_through_engine() {
     assert_eq!(observed, 320.0, "ancestor width should propagate to scope");
 }
 
+#[test]
+fn test_subcompose_scope_honors_fractional_max_width() {
+    use crate::subcompose::SubcomposeLayout;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    let captured_max_w = Arc::new(AtomicU32::new(0));
+    let cap = captured_max_w.clone();
+
+    let sub = SubcomposeLayout(Modifier::new(), move |scope| {
+        cap.store(scope.max_width.to_bits(), Ordering::SeqCst);
+        RBox(Modifier::new().size(Dp(100.0), Dp(50.0)))
+    });
+    let root = Column(Modifier::new()).child(
+        RBox(Modifier::new().width(Dp(400.0)))
+            .child(Row(Modifier::new().max_width_frac(0.9)).child(sub)),
+    );
+
+    let _ = LayoutEngine::new().layout_frame(
+        &root,
+        (800, 600),
+        &HashMap::new(),
+        &Interactions::default(),
+        None,
+    );
+
+    let observed = f32::from_bits(captured_max_w.load(Ordering::SeqCst));
+    assert_eq!(
+        observed, 360.0,
+        "a fractional max width should cap the subcompose scope"
+    );
+}
+
 fn make_engine() -> LayoutEngine {
     LayoutEngine::new()
 }

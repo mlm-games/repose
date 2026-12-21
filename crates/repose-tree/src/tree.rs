@@ -1607,6 +1607,12 @@ fn intersect_scope_with_modifier(scope: SubcomposeScope, modifier: &Modifier) ->
     if let Some(mw) = modifier.max_width {
         s.max_width = s.max_width.min(mw);
     }
+    if let Some(fraction) = modifier.max_width_fraction
+        && s.max_width.0.is_finite()
+    {
+        let capped = repose_core::Dp(s.max_width.0 * fraction.clamp(0.0, 1.0));
+        s.max_width = s.max_width.min(capped);
+    }
     if let Some(mh) = modifier.max_height {
         s.max_height = s.max_height.min(mh);
     }
