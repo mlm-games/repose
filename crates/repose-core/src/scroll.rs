@@ -43,6 +43,14 @@ pub enum ScrollAxis {
 }
 
 impl ScrollAxis {
+    pub fn project(self, delta: Vec2) -> Vec2 {
+        match self {
+            Self::Vertical => Vec2 { x: 0.0, y: delta.y },
+            Self::Horizontal => Vec2 { x: delta.x, y: 0.0 },
+            Self::Both => delta,
+        }
+    }
+
     pub fn is_reversed(self, reverse_layout: bool) -> bool {
         reverse_layout
             ^ (self == Self::Horizontal
@@ -172,6 +180,7 @@ impl ScrollbarStyle {
 #[derive(Clone, Default)]
 pub struct ScrollAxisBinding {
     pub on_scroll: Option<Rc<dyn Fn(Vec2) -> Vec2>>,
+    pub on_scroll_stopped: Option<Rc<dyn Fn(Vec2)>>,
     /// Source-aware scroll handler. Takes precedence over `on_scroll` in the
     /// input pipeline; wheel deltas intentionally do not seed a fling.
     pub on_scroll_with_source: Option<Rc<dyn Fn(Vec2, ScrollSource) -> Vec2>>,
@@ -219,6 +228,7 @@ impl std::fmt::Debug for ScrollAxisBinding {
 #[derive(Clone, Default)]
 pub struct ScrollBothBinding {
     pub on_scroll: Option<Rc<dyn Fn(Vec2) -> Vec2>>,
+    pub on_scroll_stopped: Option<Rc<dyn Fn(Vec2)>>,
     /// Source-aware scroll handler; see `ScrollAxisBinding::on_scroll_with_source`.
     pub on_scroll_with_source: Option<Rc<dyn Fn(Vec2, ScrollSource) -> Vec2>>,
     pub set_viewport_width: Option<Rc<dyn Fn(f32)>>,
@@ -271,6 +281,13 @@ pub enum ScrollBinding {
 }
 
 impl ScrollBinding {
+    pub fn on_scroll_stopped(&self) -> Option<Rc<dyn Fn(Vec2)>> {
+        match self {
+            Self::Vertical(b) | Self::Horizontal(b) => b.on_scroll_stopped.clone(),
+            Self::Both(b) => b.on_scroll_stopped.clone(),
+        }
+    }
+
     pub fn axis(&self) -> ScrollAxis {
         match self {
             ScrollBinding::Vertical(_) => ScrollAxis::Vertical,
@@ -577,7 +594,7 @@ pub struct ScrollPhysics {
     /// Active spline fling, initialized on the first integrating tick.
     fling: Option<FlingState>,
     /// Recent (time, cumulative offset) samples for release velocity.
-    samples: std::collections::VecDeque<(Instant, f32)>,
+    samples: crate::VelocityTracker1D,
     sample_cumulative: f32,
 }
 
@@ -616,7 +633,7 @@ impl ScrollPhysics {
             touch_active: touch_gesture_active(),
             clamped_velocity: None,
             fling: None,
-            samples: std::collections::VecDeque::new(),
+            samples: crate::VelocityTracker1D::default(),
             sample_cumulative: 0.0,
         }
     }
@@ -639,34 +656,6 @@ impl ScrollPhysics {
         self.fling = None;
         self.samples.clear();
         self.sample_cumulative = 0.0;
-    }
-
-    /// Least-squares release velocity over the last 100ms of samples.
-    fn estimated_velocity(&self) -> Option<f32> {
-        let &(last_t, _) = self.samples.back()?;
-        let (mut sum_t, mut sum_y, mut sum_tt, mut sum_ty, mut count) =
-            (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
-        for (t, y) in &self.samples {
-            let dt = last_t.duration_since(*t).as_secs_f64();
-            if dt > 0.100 {
-                continue;
-            }
-            let tt = -dt;
-            sum_t += tt;
-            sum_y += *y as f64;
-            sum_tt += tt * tt;
-            sum_ty += tt * *y as f64;
-            count += 1.0;
-        }
-        if count < 2.0 {
-            return None;
-        }
-        let denom = sum_tt - sum_t * sum_t / count;
-        if denom <= f64::EPSILON {
-            return None;
-        }
-        let slope = (sum_ty - sum_t * sum_y / count) / denom;
-        slope.is_finite().then_some(slope as f32)
     }
 
     /// A finger held still before lift must not leave a fling behind. The cutoff
@@ -700,7 +689,7 @@ impl ScrollPhysics {
 
     /// Seed a fling directly, used when a parent continues a child's clamped
     /// fling through post-fling dispatch.
-    pub(crate) fn set_fling_velocity(&mut self, vel: f32) {
+    fn set_fling_velocity(&mut self, vel: f32) {
         self.sync_generation();
         self.vel = vel.clamp(-MAX_SCROLL_VELOCITY, MAX_SCROLL_VELOCITY);
         self.animating = self.vel.abs() > self.input_activate_velocity;
@@ -712,8 +701,17 @@ impl ScrollPhysics {
         self.last_input_t = now;
     }
 
+    pub fn launch(&mut self, velocity: f32, offset: f32, max: f32) -> f32 {
+        if (velocity < 0.0 && offset <= 0.0) || (velocity > 0.0 && offset >= max) {
+            self.clear_velocity();
+            return velocity;
+        }
+        self.set_fling_velocity(velocity);
+        if self.animating { 0.0 } else { velocity }
+    }
+
     /// Consume the velocity the last integration step left at a boundary.
-    pub(crate) fn take_clamped_velocity(&mut self) -> Option<f32> {
+    pub fn take_clamped_velocity(&mut self) -> Option<f32> {
         self.clamped_velocity.take()
     }
 
@@ -741,6 +739,10 @@ impl ScrollPhysics {
     /// over an in-flight fling: Compose's `dispatchRawDelta` bypasses mutual
     /// exclusion precisely so a parent keeps coasting.
     pub fn record_nested_input(&mut self, consumed: f32) {
+        if touch_gesture_active() {
+            self.sync_generation();
+            return;
+        }
         let (instant_vel, _) = self.sample(consumed);
         const SMOOTHING: f32 = 0.35;
         self.vel = self.vel * (1.0 - SMOOTHING) + instant_vel * SMOOTHING;
@@ -783,14 +785,7 @@ impl ScrollPhysics {
 
     fn record_sample(&mut self, consumed: f32, now: Instant) {
         self.sample_cumulative += consumed;
-        self.samples.push_back((now, self.sample_cumulative));
-        while self
-            .samples
-            .front()
-            .is_some_and(|(t, _)| now.duration_since(*t).as_millis() > 150)
-        {
-            self.samples.pop_front();
-        }
+        self.samples.add(now, self.sample_cumulative);
     }
 
     fn dt(&mut self) -> f32 {
@@ -832,7 +827,8 @@ impl ScrollPhysics {
         // VelocityTracker) when available.
         if self.fling.is_none() {
             let seed = self
-                .estimated_velocity()
+                .samples
+                .estimate()
                 .unwrap_or(self.vel)
                 .clamp(-MAX_SCROLL_VELOCITY, MAX_SCROLL_VELOCITY);
             if seed.abs() < self.stop_velocity {
@@ -877,7 +873,7 @@ impl ScrollPhysics {
         let new = raw.clamp(min, clamped_max);
         let spline_velocity = vel_coef * fling.distance / (fling.duration_ns as f32 / 1.0e9);
         let finished = elapsed_ns >= fling.duration_ns;
-        let blocked = (new - current).abs() < 0.01 && (current <= min || current >= clamped_max);
+        let blocked = raw != new;
         if finished || blocked {
             if raw != new {
                 self.clamped_velocity = Some(spline_velocity);
@@ -900,6 +896,94 @@ impl ScrollPhysics {
     }
 }
 
+#[derive(Clone, Copy)]
+struct PendingFling {
+    generation: u64,
+    initial: Vec2,
+    left: Vec2,
+}
+
+#[derive(Clone, Default)]
+pub struct NestedFling(Rc<Cell<Option<PendingFling>>>);
+
+impl NestedFling {
+    pub fn cancel(&self) {
+        self.0.set(None);
+    }
+
+    pub fn start(
+        &self,
+        parent: &RefCell<Option<NestedScrollConnection>>,
+        consumed: Option<Vec2>,
+        velocity: Vec2,
+        launch: impl FnOnce(Vec2) -> Vec2,
+    ) -> Vec2 {
+        let connection = parent.borrow().clone();
+        let source = NestedScrollSource::UserInput;
+        let available = match (&connection, consumed) {
+            (Some(conn), None) => velocity - conn.dispatch_pre_fling(velocity, source),
+            _ => velocity,
+        };
+        let left = launch(available);
+        let consumed = consumed.unwrap_or_default();
+        if left == available {
+            self.cancel();
+            return connection.map_or(Vec2::ZERO, |conn| {
+                conn.dispatch_post_fling(consumed, left, source)
+            });
+        }
+        self.0.set(Some(PendingFling {
+            generation: touch_gesture_generation(),
+            initial: consumed + available,
+            left,
+        }));
+        request_frame();
+        available
+    }
+
+    pub fn update(
+        &self,
+        parent: &RefCell<Option<NestedScrollConnection>>,
+        remaining: Vec2,
+        running: bool,
+    ) {
+        let Some(mut fling) = self.0.take() else {
+            return;
+        };
+        if fling.generation != touch_gesture_generation() {
+            return;
+        }
+        fling.left = fling.left + remaining;
+        if running {
+            self.0.set(Some(fling));
+        } else if let Some(conn) = parent.borrow().clone() {
+            conn.dispatch_post_fling(
+                fling.initial - fling.left,
+                fling.left,
+                NestedScrollSource::UserInput,
+            );
+        }
+    }
+}
+
+pub fn scroll_parent(
+    parent: &Rc<RefCell<Option<NestedScrollConnection>>>,
+) -> NestedScrollConnection {
+    let scroll = parent.clone();
+    let fling = parent.clone();
+    NestedScrollConnection::new()
+        .on_pre_scroll(move |available, source| {
+            scroll.borrow().as_ref().map_or(Vec2::ZERO, |conn| {
+                conn.dispatch_pre_scroll(available, source)
+            })
+        })
+        .on_pre_fling(move |available, source| {
+            fling.borrow().as_ref().map_or(Vec2::ZERO, |conn| {
+                conn.dispatch_pre_fling(available, source)
+            })
+        })
+}
+
 /// Inertial scroll state (single axis Y).
 #[derive(Clone)]
 pub struct ScrollState {
@@ -913,7 +997,7 @@ pub struct ScrollState {
     show_scrollbar: Cell<bool>,
     reversed: Rc<Cell<bool>>,
     prev_tick: Rc<Cell<Instant>>,
-    fling_dispatched: Rc<Cell<bool>>,
+    nested_fling: NestedFling,
 }
 
 impl Default for ScrollState {
@@ -935,7 +1019,7 @@ impl ScrollState {
             show_scrollbar: Cell::new(false),
             reversed: Rc::new(Cell::new(false)),
             prev_tick: Rc::new(Cell::new(Instant::now())),
-            fling_dispatched: Rc::new(Cell::new(false)),
+            nested_fling: NestedFling::default(),
         }
     }
 
@@ -957,13 +1041,11 @@ impl ScrollState {
         let this = Rc::new(self.clone());
         let pc = Rc::clone(&this.parent_connection);
         let fling_target = Rc::clone(&this);
-        NestedScrollConnection::new()
+        scroll_parent(&pc)
             .on_post_scroll(
-                move |consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
-                    if available.x.abs() < 0.001 && available.y.abs() < 0.001 {
-                        return Vec2::ZERO;
-                    }
-                    let leftover_y = this.scroll_nested(available.y);
+                move |consumed: Vec2, available: Vec2, source: NestedScrollSource| -> Vec2 {
+                    let sign = ScrollAxis::Vertical.sign(this.reversed.get());
+                    let leftover_y = this.scroll_nested(available.y * sign) * sign;
                     let own_consumed = available.y - leftover_y;
                     let after = run_post_scroll(
                         &pc,
@@ -975,7 +1057,7 @@ impl ScrollState {
                             x: available.x,
                             y: leftover_y,
                         },
-                        NestedScrollSource::UserInput,
+                        source,
                     );
                     Vec2 {
                         x: available.x - after.x,
@@ -983,23 +1065,9 @@ impl ScrollState {
                     }
                 },
             )
-            .on_post_fling(
-                move |_consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
-                    if available.x.abs() > 0.0 || available.y.abs() > 0.0 {
-                        // Reversed containers fling the other way too.
-                        let sign = if fling_target.reversed.get() {
-                            -1.0
-                        } else {
-                            1.0
-                        };
-                        fling_target.fling(Vec2 {
-                            x: available.x * sign,
-                            y: available.y * sign,
-                        });
-                    }
-                    available
-                },
-            )
+            .on_post_fling(move |consumed, available, _| {
+                fling_target.start_fling(Some(consumed), available)
+            })
     }
 
     pub fn set_show_scrollbar(&self, show: bool) {
@@ -1069,6 +1137,7 @@ impl ScrollState {
 
     /// Stop any in-flight fling immediately (used by snap-to-item behaviors).
     pub fn cancel_fling(&self) {
+        self.nested_fling.cancel();
         self.physics.borrow_mut().clear_velocity();
     }
 
@@ -1110,11 +1179,11 @@ impl ScrollState {
         let consumed = new_off - before;
         match mode {
             DeltaVelocity::User => {
-                self.fling_dispatched.set(false);
+                self.nested_fling.cancel();
                 self.physics.borrow_mut().record_user_input(consumed);
             }
             DeltaVelocity::Nested => self.physics.borrow_mut().record_nested_input(consumed),
-            DeltaVelocity::Wheel => self.physics.borrow_mut().clear_velocity(),
+            DeltaVelocity::Wheel => self.cancel_fling(),
         }
         dy - consumed
     }
@@ -1122,20 +1191,30 @@ impl ScrollState {
     /// Seed a fling from a velocity (px/s), for example velocity handed over
     /// by a parent through `NestedScrollConnection::dispatch_post_fling`.
     pub fn fling(&self, velocity: Vec2) {
-        self.fling_dispatched.set(false);
-        self.physics.borrow_mut().set_fling_velocity(velocity.y);
-        request_frame();
+        let sign = ScrollAxis::Vertical.sign(self.reversed.get());
+        self.start_fling(
+            Some(Vec2::ZERO),
+            Vec2 {
+                x: 0.0,
+                y: velocity.y * sign,
+            },
+        );
     }
 
-    fn dispatch_post_fling(&self, velocity: Vec2) {
-        if self.fling_dispatched.get() {
-            return;
-        }
-        let parent = self.parent_connection.borrow().clone();
-        if let Some(parent) = parent {
-            self.fling_dispatched.set(true);
-            parent.dispatch_post_fling(Vec2::ZERO, velocity, NestedScrollSource::UserInput);
-        }
+    fn start_fling(&self, consumed: Option<Vec2>, velocity: Vec2) -> Vec2 {
+        let sign = ScrollAxis::Vertical.sign(self.reversed.get());
+        self.nested_fling
+            .start(&self.parent_connection, consumed, velocity, |v| {
+                let max = (self.content_height.get() - self.viewport_height.get()).max(0.0);
+                let left =
+                    self.physics
+                        .borrow_mut()
+                        .launch(v.y * sign, self.scroll_offset.get(), max);
+                Vec2 {
+                    x: v.x,
+                    y: left * sign,
+                }
+            })
     }
 
     /// Feed leftover (after the nested parent chain has had its chance via
@@ -1169,26 +1248,18 @@ impl ScrollState {
         let max_off = (ch - vh).max(0.0);
 
         let mut p = self.physics.borrow_mut();
-        if let Some(new_off) = p.tick_integrate(self.scroll_offset.get(), 0.0, max_off) {
-            drop(p);
+        let offset = p.tick_integrate(self.scroll_offset.get(), 0.0, max_off);
+        let left = p.take_clamped_velocity().unwrap_or_default();
+        let running = p.is_animating();
+        drop(p);
+        if let Some(new_off) = offset {
             self.scroll_offset.set(new_off);
             request_frame();
-            true
-        } else {
-            let clamped_velocity = p.take_clamped_velocity();
-            drop(p);
-            if touch_gesture_active() {
-                // Drag still in progress; post-fling dispatch waits for release.
-            } else {
-                if let Some(velocity) = clamped_velocity {
-                    self.dispatch_post_fling(Vec2 {
-                        x: 0.0,
-                        y: velocity,
-                    });
-                }
-            }
-            false
         }
+        let y = left * ScrollAxis::Vertical.sign(self.reversed.get());
+        self.nested_fling
+            .update(&self.parent_connection, Vec2 { x: 0.0, y }, running);
+        offset.is_some()
     }
 
     pub fn show_scrollbar(&self) -> bool {
@@ -1266,6 +1337,9 @@ impl ScrollState {
             })
         };
         ScrollBinding::Vertical(ScrollAxisBinding {
+            on_scroll_stopped: Some(Rc::new(move |v| {
+                this.start_fling(None, ScrollAxis::Vertical.project(v));
+            })),
             on_scroll: Some(c_on_scroll),
             on_scroll_with_source: Some(c_on_scroll_with_source),
             set_viewport_main: Some(c_set_viewport),
@@ -1273,7 +1347,7 @@ impl ScrollState {
             set_content_main: Some(c_set_content),
             get_offset_main: Some(c_get),
             set_offset_main: Some(c_set),
-            reversed: this.reversed.get(),
+            reversed: self.reversed.get(),
             show_scrollbar: self.show_scrollbar(),
             tick: Some(c_tick),
             set_nested_scroll_parent: Some(c_set_nested),
@@ -1294,7 +1368,7 @@ pub struct HorizontalScrollState {
     show_scrollbar: Cell<bool>,
     reversed: Rc<Cell<bool>>,
     prev_tick: Rc<Cell<Instant>>,
-    fling_dispatched: Rc<Cell<bool>>,
+    nested_fling: NestedFling,
 }
 
 impl Default for HorizontalScrollState {
@@ -1316,7 +1390,7 @@ impl HorizontalScrollState {
             show_scrollbar: Cell::new(false),
             reversed: Rc::new(Cell::new(false)),
             prev_tick: Rc::new(Cell::new(Instant::now())),
-            fling_dispatched: Rc::new(Cell::new(false)),
+            nested_fling: NestedFling::default(),
         }
     }
 
@@ -1340,12 +1414,9 @@ impl HorizontalScrollState {
         let sign = ScrollAxis::Horizontal.sign(self.reversed.get());
         let pc = Rc::clone(&this.parent_connection);
         let fling_target = Rc::clone(&this);
-        NestedScrollConnection::new()
+        scroll_parent(&pc)
             .on_post_scroll(
-                move |consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
-                    if available.x.abs() < 0.001 && available.y.abs() < 0.001 {
-                        return Vec2::ZERO;
-                    }
+                move |consumed: Vec2, available: Vec2, source: NestedScrollSource| -> Vec2 {
                     let leftover_x = this.scroll_nested(available.x * sign) * sign;
                     let own_consumed = available.x - leftover_x;
                     let after = run_post_scroll(
@@ -1358,7 +1429,7 @@ impl HorizontalScrollState {
                             x: leftover_x,
                             y: available.y,
                         },
-                        NestedScrollSource::UserInput,
+                        source,
                     );
                     Vec2 {
                         x: available.x - after.x,
@@ -1366,17 +1437,9 @@ impl HorizontalScrollState {
                     }
                 },
             )
-            .on_post_fling(
-                move |_consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
-                    if available.x.abs() > 0.0 || available.y.abs() > 0.0 {
-                        fling_target.fling(Vec2 {
-                            x: available.x * sign,
-                            y: 0.0,
-                        });
-                    }
-                    available
-                },
-            )
+            .on_post_fling(move |consumed, available, _| {
+                fling_target.start_fling(Some(consumed), available, sign)
+            })
     }
 
     pub fn set_show_scrollbar(&self, show: bool) {
@@ -1432,6 +1495,7 @@ impl HorizontalScrollState {
 
     /// Stop any in-flight fling immediately (used by snap-to-item behaviors).
     pub fn cancel_fling(&self) {
+        self.nested_fling.cancel();
         self.physics.borrow_mut().clear_velocity();
     }
 
@@ -1467,31 +1531,41 @@ impl HorizontalScrollState {
         let consumed = new_off - before;
         match mode {
             DeltaVelocity::User => {
-                self.fling_dispatched.set(false);
+                self.nested_fling.cancel();
                 self.physics.borrow_mut().record_user_input(consumed);
             }
             DeltaVelocity::Nested => self.physics.borrow_mut().record_nested_input(consumed),
-            DeltaVelocity::Wheel => self.physics.borrow_mut().clear_velocity(),
+            DeltaVelocity::Wheel => self.cancel_fling(),
         }
         dx - consumed
     }
 
     /// Seed a fling from a velocity (px/s).
     pub fn fling(&self, velocity: Vec2) {
-        self.fling_dispatched.set(false);
-        self.physics.borrow_mut().set_fling_velocity(velocity.x);
-        request_frame();
+        let sign = ScrollAxis::Horizontal.sign(self.reversed.get());
+        self.start_fling(
+            Some(Vec2::ZERO),
+            Vec2 {
+                x: velocity.x * sign,
+                y: 0.0,
+            },
+            sign,
+        );
     }
 
-    fn dispatch_post_fling(&self, velocity: Vec2) {
-        if self.fling_dispatched.get() {
-            return;
-        }
-        let parent = self.parent_connection.borrow().clone();
-        if let Some(parent) = parent {
-            self.fling_dispatched.set(true);
-            parent.dispatch_post_fling(Vec2::ZERO, velocity, NestedScrollSource::UserInput);
-        }
+    fn start_fling(&self, consumed: Option<Vec2>, velocity: Vec2, sign: f32) -> Vec2 {
+        self.nested_fling
+            .start(&self.parent_connection, consumed, velocity, |v| {
+                let max = (self.content_width.get() - self.viewport_width.get()).max(0.0);
+                let left =
+                    self.physics
+                        .borrow_mut()
+                        .launch(v.x * sign, self.scroll_offset.get(), max);
+                Vec2 {
+                    x: left * sign,
+                    y: v.y,
+                }
+            })
     }
 
     /// Feed leftover (after the nested parent chain) into rubber-band overscroll.
@@ -1519,26 +1593,18 @@ impl HorizontalScrollState {
 
         let max_off = (self.content_width.get() - self.viewport_width.get()).max(0.0);
         let mut p = self.physics.borrow_mut();
-        if let Some(new_off) = p.tick_integrate(self.scroll_offset.get(), 0.0, max_off) {
-            drop(p);
+        let offset = p.tick_integrate(self.scroll_offset.get(), 0.0, max_off);
+        let left = p.take_clamped_velocity().unwrap_or_default();
+        let running = p.is_animating();
+        drop(p);
+        if let Some(new_off) = offset {
             self.scroll_offset.set(new_off);
             request_frame();
-            true
-        } else {
-            let clamped_velocity = p.take_clamped_velocity();
-            drop(p);
-            if touch_gesture_active() {
-                // Drag still in progress; post-fling dispatch waits for release.
-            } else {
-                if let Some(velocity) = clamped_velocity {
-                    self.dispatch_post_fling(Vec2 {
-                        x: velocity * ScrollAxis::Horizontal.sign(self.reversed.get()),
-                        y: 0.0,
-                    });
-                }
-            }
-            false
         }
+        let x = left * ScrollAxis::Horizontal.sign(self.reversed.get());
+        self.nested_fling
+            .update(&self.parent_connection, Vec2 { x, y: 0.0 }, running);
+        offset.is_some()
     }
 
     pub fn show_scrollbar(&self) -> bool {
@@ -1611,6 +1677,9 @@ impl HorizontalScrollState {
             })
         };
         ScrollBinding::Horizontal(ScrollAxisBinding {
+            on_scroll_stopped: Some(Rc::new(move |v| {
+                this.start_fling(None, ScrollAxis::Horizontal.project(v), sign);
+            })),
             on_scroll: Some(c_on_scroll),
             on_scroll_with_source: Some(c_on_scroll_with_source),
             set_viewport_main: Some(c_set_vp),
@@ -1618,7 +1687,7 @@ impl HorizontalScrollState {
             set_content_main: Some(c_set_ct),
             get_offset_main: Some(c_get),
             set_offset_main: Some(c_set),
-            reversed: this.reversed.get(),
+            reversed: self.reversed.get(),
             show_scrollbar: this.show_scrollbar(),
             tick: Some(c_tick),
             set_nested_scroll_parent: Some(c_set_nested),
@@ -1645,7 +1714,7 @@ pub struct ScrollStateXY {
     reversed_x: Rc<Cell<bool>>,
     reversed_y: Rc<Cell<bool>>,
     prev_tick: Rc<Cell<Instant>>,
-    fling_dispatched: Rc<Cell<bool>>,
+    nested_fling: NestedFling,
 }
 
 impl Default for ScrollStateXY {
@@ -1673,7 +1742,7 @@ impl ScrollStateXY {
             reversed_x: Rc::new(Cell::new(false)),
             reversed_y: Rc::new(Cell::new(false)),
             prev_tick: Rc::new(Cell::new(Instant::now())),
-            fling_dispatched: Rc::new(Cell::new(false)),
+            nested_fling: NestedFling::default(),
         }
     }
 
@@ -1722,34 +1791,21 @@ impl ScrollStateXY {
         let direction = self.direction();
         let pc = Rc::clone(&this.parent_connection);
         let fling_target = Rc::clone(&this);
-        NestedScrollConnection::new()
+        scroll_parent(&pc)
             .on_post_scroll(
-                move |consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
-                    if available.x.abs() < 0.001 && available.y.abs() < 0.001 {
-                        return Vec2::ZERO;
-                    }
+                move |consumed: Vec2, available: Vec2, source: NestedScrollSource| -> Vec2 {
                     let leftover = direction(this.scroll_nested(direction(available)));
                     let own_consumed = available - leftover;
-                    let after2 = run_post_scroll(
-                        &pc,
-                        consumed + own_consumed,
-                        leftover,
-                        NestedScrollSource::UserInput,
-                    );
+                    let after2 = run_post_scroll(&pc, consumed + own_consumed, leftover, source);
                     Vec2 {
                         x: available.x - after2.x,
                         y: available.y - after2.y,
                     }
                 },
             )
-            .on_post_fling(
-                move |_consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
-                    if available.x.abs() > 0.0 || available.y.abs() > 0.0 {
-                        fling_target.fling(direction(available));
-                    }
-                    available
-                },
-            )
+            .on_post_fling(move |consumed, available, _| {
+                fling_target.start_fling(Some(consumed), available, direction)
+            })
     }
 
     pub fn set_viewport(&self, w: f32, h: f32) {
@@ -1829,7 +1885,7 @@ impl ScrollStateXY {
         let mut py = self.physics_y.borrow_mut();
         match mode {
             DeltaVelocity::User => {
-                self.fling_dispatched.set(false);
+                self.nested_fling.cancel();
                 px.record_user_input(cx);
                 py.record_user_input(cy);
             }
@@ -1838,6 +1894,7 @@ impl ScrollStateXY {
                 py.record_nested_input(cy);
             }
             DeltaVelocity::Wheel => {
+                self.nested_fling.cancel();
                 px.clear_velocity();
                 py.clear_velocity();
             }
@@ -1852,21 +1909,32 @@ impl ScrollStateXY {
 
     /// Seed a fling from a velocity (px/s) on both axes.
     pub fn fling(&self, velocity: Vec2) {
-        self.fling_dispatched.set(false);
-        self.physics_x.borrow_mut().set_fling_velocity(velocity.x);
-        self.physics_y.borrow_mut().set_fling_velocity(velocity.y);
-        request_frame();
+        let direction = self.direction();
+        self.start_fling(Some(Vec2::ZERO), direction(velocity), direction);
     }
 
-    fn dispatch_post_fling(&self, velocity: Vec2) {
-        if self.fling_dispatched.get() {
-            return;
-        }
-        let parent = self.parent_connection.borrow().clone();
-        if let Some(parent) = parent {
-            self.fling_dispatched.set(true);
-            parent.dispatch_post_fling(Vec2::ZERO, velocity, NestedScrollSource::UserInput);
-        }
+    fn start_fling(
+        &self,
+        consumed: Option<Vec2>,
+        velocity: Vec2,
+        direction: impl Fn(Vec2) -> Vec2,
+    ) -> Vec2 {
+        self.nested_fling
+            .start(&self.parent_connection, consumed, velocity, |v| {
+                let max_x = (self.c_w.get() - self.vp_w.get()).max(0.0);
+                let max_y = (self.c_h.get() - self.vp_h.get()).max(0.0);
+                let v = direction(v);
+                direction(Vec2 {
+                    x: self
+                        .physics_x
+                        .borrow_mut()
+                        .launch(v.x, self.off_x.get(), max_x),
+                    y: self
+                        .physics_y
+                        .borrow_mut()
+                        .launch(v.y, self.off_y.get(), max_y),
+                })
+            })
     }
 
     /// Feed leftover (after the nested parent chain) into rubber-band overscroll.
@@ -1933,12 +2001,14 @@ impl ScrollStateXY {
         if running {
             request_frame();
         }
-        if clamped_x.is_some() || clamped_y.is_some() {
-            self.dispatch_post_fling(self.direction()(Vec2 {
+        self.nested_fling.update(
+            &self.parent_connection,
+            self.direction()(Vec2 {
                 x: clamped_x.unwrap_or(0.0),
                 y: clamped_y.unwrap_or(0.0),
-            }));
-        }
+            }),
+            running,
+        );
         running
     }
 
@@ -2017,6 +2087,9 @@ impl ScrollStateXY {
             })
         };
         ScrollBinding::Both(ScrollBothBinding {
+            on_scroll_stopped: Some(Rc::new(move |v| {
+                this.start_fling(None, v, direction);
+            })),
             on_scroll: Some(c_on_scroll),
             on_scroll_with_source: Some(c_on_scroll_with_source),
             set_viewport_width: Some(c_set_vw),
@@ -2027,8 +2100,8 @@ impl ScrollStateXY {
             set_content_height: Some(c_set_ch),
             get_offset_xy: Some(c_get_xy),
             set_offset_xy: Some(c_set_xy),
-            reversed_x: this.reversed_x.get(),
-            reversed_y: this.reversed_y.get(),
+            reversed_x: self.reversed_x.get(),
+            reversed_y: self.reversed_y.get(),
             show_scrollbar: this.show_scrollbar(),
             tick: Some(c_tick),
             set_nested_scroll_parent: Some(c_set_nested),

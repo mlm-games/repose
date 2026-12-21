@@ -1376,6 +1376,8 @@ pub struct HitRegion {
     pub on_double_click: Option<Rc<dyn Fn()>>,
     pub on_long_click: Option<Rc<dyn Fn()>>,
     pub on_scroll: Option<Rc<dyn Fn(crate::Vec2) -> crate::Vec2>>,
+    pub scroll_axis: Option<crate::scroll::ScrollAxis>,
+    pub on_scroll_stopped: Option<Rc<dyn Fn(crate::Vec2)>>,
     pub on_scroll_with_source:
         Option<Rc<dyn Fn(crate::Vec2, crate::input::ScrollSource) -> crate::Vec2>>,
     pub focusable: bool,
@@ -1544,6 +1546,8 @@ impl HitRegion {
             on_drag_over: m.on_drag_over.clone(),
             on_drag_leave: m.on_drag_leave.clone(),
             on_scroll: m.on_scroll.clone(),
+            scroll_axis: m.scroll.as_ref().map(|s| s.axis()),
+            on_scroll_stopped: m.scroll.as_ref().and_then(|s| s.on_scroll_stopped()),
             on_scroll_with_source: m.on_scroll_with_source.clone(),
             on_drop: m.on_drop.clone(),
             drag_preview: m.drag_preview.clone(),

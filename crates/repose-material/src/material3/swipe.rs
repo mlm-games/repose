@@ -291,7 +291,9 @@ pub fn SwipeToDismiss(
     let on_move = {
         let sw = outer_swipeable.clone();
         move |e: PointerEvent| {
-            sw.borrow().on_pointer_move_at(e.window_position, e.id.0);
+            if sw.borrow().on_pointer_move_at(e.window_position, e.id.0) {
+                e.consume();
+            }
         }
     };
     let on_up = {

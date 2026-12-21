@@ -731,7 +731,10 @@ where
             );
             repose_core::Vec2 {
                 x: after_parent.x,
-                y: st.apply_overscroll(reverse_delta(after_parent.y, reverse_layout), ch),
+                y: reverse_delta(
+                    st.apply_overscroll(reverse_delta(after_parent.y, reverse_layout), ch),
+                    reverse_layout,
+                ),
             }
         })
     };
@@ -812,6 +815,7 @@ where
     };
     let binding = ScrollAxisBinding {
         on_scroll,
+        on_scroll_stopped: None,
         on_scroll_with_source: None,
         set_viewport_main: (!measured).then_some(set_viewport as Rc<dyn Fn(f32)>),
         get_viewport_main: Some({
@@ -890,12 +894,16 @@ where
     match sticky_pinned {
         Some(pinned) => {
             let scroll_view = repose_core::View::new(0, repose_core::ViewKind::Box)
-                .modifier(Modifier::new().fill_max_size().vertical_scroll(binding))
+                .modifier(
+                    state
+                        .core
+                        .vertical_scroll(Modifier::new().fill_max_size(), binding),
+                )
                 .with_children(vec![content]);
             crate::ZStack(modifier).child(scroll_view).child(pinned)
         }
         None => repose_core::View::new(0, repose_core::ViewKind::Box)
-            .modifier(modifier.vertical_scroll(binding))
+            .modifier(state.core.vertical_scroll(modifier, binding))
             .with_children(vec![content]),
     }
 }
@@ -1360,7 +1368,10 @@ where
             );
             Vec2 {
                 x: after_parent.x,
-                y: st.apply_overscroll(reverse_delta(after_parent.y, reverse_layout), ch),
+                y: reverse_delta(
+                    st.apply_overscroll(reverse_delta(after_parent.y, reverse_layout), ch),
+                    reverse_layout,
+                ),
             }
         })
     };
@@ -1442,22 +1453,26 @@ where
         Rc::new(move |conn| st.set_nested_scroll_parent(conn))
     };
     View::new(0, ViewKind::Box)
-        .modifier(modifier.vertical_scroll(ScrollAxisBinding {
-            on_scroll,
-            on_scroll_with_source: None,
-            set_viewport_main: Some(set_viewport),
-            get_viewport_main: Some({
-                let st = state.clone();
-                Rc::new(move || st.core.axis.viewport.get())
-            }),
-            set_content_main: Some(Rc::new(move |h| measured_h(h))),
-            get_offset_main: Some(get_scroll),
-            set_offset_main: Some(set_scroll),
-            reversed: false,
-            show_scrollbar,
-            tick: tick_scroll,
-            set_nested_scroll_parent: Some(set_nested_scroll_parent),
-        }))
+        .modifier(state.core.vertical_scroll(
+            modifier,
+            ScrollAxisBinding {
+                on_scroll,
+                on_scroll_stopped: None,
+                on_scroll_with_source: None,
+                set_viewport_main: Some(set_viewport),
+                get_viewport_main: Some({
+                    let st = state.clone();
+                    Rc::new(move || st.core.axis.viewport.get())
+                }),
+                set_content_main: Some(Rc::new(move |h| measured_h(h))),
+                get_offset_main: Some(get_scroll),
+                set_offset_main: Some(set_scroll),
+                reversed: false,
+                show_scrollbar,
+                tick: tick_scroll,
+                set_nested_scroll_parent: Some(set_nested_scroll_parent),
+            },
+        ))
         .with_children(vec![content])
 }
 
@@ -2131,7 +2146,10 @@ where
             );
             Vec2 {
                 x: after_parent.x,
-                y: st.apply_overscroll(reverse_delta(after_parent.y, reverse_layout), ch),
+                y: reverse_delta(
+                    st.apply_overscroll(reverse_delta(after_parent.y, reverse_layout), ch),
+                    reverse_layout,
+                ),
             }
         })
     };
@@ -2212,22 +2230,26 @@ where
         Rc::new(move |conn| st.set_nested_scroll_parent(conn))
     };
     View::new(0, ViewKind::Box)
-        .modifier(modifier.vertical_scroll(ScrollAxisBinding {
-            on_scroll,
-            on_scroll_with_source: None,
-            set_viewport_main: Some(set_viewport),
-            get_viewport_main: Some({
-                let st = state.clone();
-                Rc::new(move || st.core.axis.viewport.get())
-            }),
-            set_content_main: Some(Rc::new(move |h| measured_h(h))),
-            get_offset_main: Some(get_scroll),
-            set_offset_main: Some(set_scroll),
-            reversed: false,
-            show_scrollbar,
-            tick: tick_scroll,
-            set_nested_scroll_parent: Some(set_nested_scroll_parent),
-        }))
+        .modifier(state.core.vertical_scroll(
+            modifier,
+            ScrollAxisBinding {
+                on_scroll,
+                on_scroll_stopped: None,
+                on_scroll_with_source: None,
+                set_viewport_main: Some(set_viewport),
+                get_viewport_main: Some({
+                    let st = state.clone();
+                    Rc::new(move || st.core.axis.viewport.get())
+                }),
+                set_content_main: Some(Rc::new(move |h| measured_h(h))),
+                get_offset_main: Some(get_scroll),
+                set_offset_main: Some(set_scroll),
+                reversed: false,
+                show_scrollbar,
+                tick: tick_scroll,
+                set_nested_scroll_parent: Some(set_nested_scroll_parent),
+            },
+        ))
         .with_children(vec![content])
 }
 

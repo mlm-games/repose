@@ -334,8 +334,6 @@ pub(crate) struct LazyAxis {
     /// Rubber-band stretch while the axis is pinned past an edge.
     pub(crate) overscroll: Signal<f32>,
     overscroll_enabled: Cell<bool>,
-    /// Velocity of the last integrating fling step (px/s).
-    last_axis_velocity: Cell<f32>,
 }
 
 impl LazyAxis {
@@ -346,7 +344,6 @@ impl LazyAxis {
             content: signal(0.0),
             overscroll: signal(0.0),
             overscroll_enabled: Cell::new(true),
-            last_axis_velocity: Cell::new(0.0),
         }
     }
 
@@ -477,30 +474,16 @@ impl LazyAxis {
         }
         let max_offset = (content_px - self.viewport.get()).max(0.0);
         let before = self.offset.get();
-        let was_animating = physics.borrow().is_animating();
         let mut p = physics.borrow_mut();
-        if let Some(new_off) = p.tick_integrate(before, 0.0, max_offset) {
-            if dt > 0.0 {
-                self.last_axis_velocity.set((new_off - before) / dt);
-            }
-            drop(p);
+        let offset = p.tick_integrate(before, 0.0, max_offset);
+        let clamped = p.take_clamped_velocity();
+        let running = p.is_animating();
+        drop(p);
+        if let Some(new_off) = offset {
             self.offset.set(new_off);
-            // Repose only composes on demand, so a live fling has to ask for
-            // the next frame itself or it freezes after one integration.
             request_frame();
-            (true, None)
-        } else {
-            let clamped = if was_animating
-                && (before <= 0.0 || before >= max_offset)
-                && self.last_axis_velocity.get().abs() > 0.5
-            {
-                Some(self.last_axis_velocity.get())
-            } else {
-                None
-            };
-            drop(p);
-            (false, clamped)
         }
+        (running, clamped)
     }
 }
 
@@ -525,14 +508,7 @@ pub(crate) struct LazyScrollCore {
     /// distance from that item's start to the viewport start. Mirrors Compose's
     /// `LazyListScrollPosition.lastKnownFirstItemKey`.
     anchor: Rc<Cell<Option<(u64, f32)>>>,
-    /// Velocity handed over by a child through post-fling dispatch, integrated
-    /// by this container until it stops or clamps at a boundary.
-    pending_fling: Rc<Cell<f32>>,
-    /// Velocity estimated from the last integrating fling step, used to hand a
-    /// clamped fling to the nested-scroll parent.
-    last_axis_velocity: Cell<f32>,
-    /// Guards against dispatching the same clamped fling more than once.
-    fling_dispatched: Rc<Cell<bool>>,
+    nested_fling: scroll::NestedFling,
     scroll_axis: Rc<Cell<(ScrollAxis, f32)>>,
 }
 
@@ -583,9 +559,7 @@ impl LazyScrollCore {
             last_input: Cell::new(None),
             item_count: Cell::new(0),
             anchor: Rc::new(Cell::new(None)),
-            pending_fling: Rc::new(Cell::new(0.0)),
-            last_axis_velocity: Cell::new(0.0),
-            fling_dispatched: Rc::new(Cell::new(false)),
+            nested_fling: scroll::NestedFling::default(),
             scroll_axis: Rc::new(Cell::new((ScrollAxis::Vertical, 1.0))),
         }
     }
@@ -653,26 +627,27 @@ impl LazyScrollCore {
                 let width = st.axis.content.get();
                 if d.x != 0.0 {
                     st.anim.borrow_mut().take();
-                    st.pending_fling.set(0.0);
                 }
                 let remaining = Vec2 {
                     x: st.scroll_immediate(d.x * sign, width) * sign,
                     y: d.y,
                 };
-                if source == input::ScrollSource::Wheel {
-                    st.cancel_fling();
-                }
                 let after = run_post_scroll(
                     &st.parent_connection,
                     d - remaining,
                     remaining,
                     NestedScrollSource::UserInput,
                 );
-                Vec2 {
+                let left = Vec2 {
                     x: st.apply_overscroll(after.x * sign, width) * sign,
                     y: after.y,
+                };
+                if source == input::ScrollSource::Wheel {
+                    st.cancel_fling();
                 }
+                left
             });
+            binding.on_scroll_stopped = Some(self.on_scroll_stopped());
             binding.on_scroll_with_source = Some(scroll.clone());
             binding.on_scroll = Some(Rc::new(move |delta| {
                 scroll(delta, input::ScrollSource::Touch)
@@ -751,6 +726,7 @@ impl LazyScrollCore {
     }
 
     pub(crate) fn cancel_fling(&self) {
+        self.nested_fling.cancel();
         self.physics.borrow_mut().clear_velocity();
     }
 
@@ -780,6 +756,61 @@ impl LazyScrollCore {
         *self.parent_connection.borrow_mut() = Some(conn);
     }
 
+    fn fling_handler(&self) -> impl Fn(Option<Vec2>, Vec2) -> Vec2 + use<> {
+        let axis = self.axis.clone();
+        let physics = self.physics.clone();
+        let parent = self.parent_connection.clone();
+        let fling = self.nested_fling.clone();
+        let scroll_axis = self.scroll_axis.clone();
+        move |consumed, velocity| {
+            let (kind, sign) = scroll_axis.get();
+            let velocity = if consumed.is_none() {
+                kind.project(velocity)
+            } else {
+                velocity
+            };
+            fling.start(&parent, consumed, velocity, |v| {
+                let max = (axis.content.get() - axis.viewport.get()).max(0.0);
+                let left =
+                    physics
+                        .borrow_mut()
+                        .launch(axis_main(kind, v) * sign, axis.offset.get(), max);
+                with_axis_main(kind, v, left * sign)
+            })
+        }
+    }
+
+    fn on_scroll_stopped(&self) -> Rc<dyn Fn(Vec2)> {
+        let fling = self.fling_handler();
+        Rc::new(move |velocity| {
+            fling(None, velocity);
+        })
+    }
+
+    pub(crate) fn vertical_scroll(
+        &self,
+        mut modifier: Modifier,
+        mut binding: ScrollAxisBinding,
+    ) -> Modifier {
+        if let Some(scroll) = binding.on_scroll.clone() {
+            let physics = self.physics.clone();
+            let fling = self.nested_fling.clone();
+            binding.on_scroll_with_source = Some(Rc::new(move |delta, source| {
+                let left = scroll(delta);
+                if source == input::ScrollSource::Wheel {
+                    fling.cancel();
+                    physics.borrow_mut().clear_velocity();
+                }
+                left
+            }));
+            binding.on_scroll_stopped = Some(self.on_scroll_stopped());
+            if modifier.nested_scroll_connection.is_none() {
+                modifier = modifier.nested_scroll(self.connection());
+            }
+        }
+        modifier.vertical_scroll(binding)
+    }
+
     /// A `NestedScrollConnection` that consumes leftover scroll by scrolling
     /// THIS container, then chains anything still unabsorbed to this
     /// container's own parent. This is what lets a lazy container act as a
@@ -789,19 +820,14 @@ impl LazyScrollCore {
         let axis = Rc::clone(&self.axis);
         let physics = Rc::clone(&self.physics);
         let parent = Rc::clone(&self.parent_connection);
-        let fling_target = Rc::clone(&self.pending_fling);
-        let fling_guard = Rc::clone(&self.fling_dispatched);
-        let scroll_axis = Rc::clone(&self.scroll_axis);
-        let post_axis = Rc::clone(&scroll_axis);
+        let fling = self.fling_handler();
+        let post_axis = Rc::clone(&self.scroll_axis);
         let anchor = Rc::clone(&self.anchor);
-        NestedScrollConnection::new()
+        scroll::scroll_parent(&parent)
             .on_post_scroll(
                 move |consumed: Vec2, available: Vec2, source: NestedScrollSource| -> Vec2 {
                     let (axis_kind, sign) = post_axis.get();
                     let available_main = axis_main(axis_kind, available);
-                    if available_main.abs() < 0.001 {
-                        return Vec2::ZERO;
-                    }
                     let leftover =
                         axis.scroll_nested(available_main * sign, axis.content.get(), &physics)
                             * sign;
@@ -819,19 +845,7 @@ impl LazyScrollCore {
                     available - after
                 },
             )
-            .on_post_fling(
-                move |_consumed: Vec2, available: Vec2, _source: NestedScrollSource| -> Vec2 {
-                    let (axis_kind, sign) = scroll_axis.get();
-                    let velocity = axis_main(axis_kind, available);
-                    if velocity.abs() >= 50.0 {
-                        fling_target.set(velocity.clamp(-8000.0, 8000.0) * sign);
-                        fling_guard.set(false);
-                        request_frame();
-                        return with_axis_main(axis_kind, Vec2::ZERO, velocity);
-                    }
-                    available
-                },
-            )
+            .on_post_fling(move |consumed, available, _| fling(Some(consumed), available))
     }
 
     pub(crate) fn set_cache_revision(&self, revision: impl Fn(u64) -> u64 + 'static) {
@@ -867,7 +881,10 @@ impl LazyScrollCore {
     }
 
     pub(crate) fn scroll_immediate(&self, delta_px: f32, content_px: f32) -> f32 {
-        self.fling_dispatched.set(false);
+        self.nested_fling.cancel();
+        if delta_px != 0.0 {
+            self.anim.borrow_mut().take();
+        }
         self.clear_anchor();
         let leftover = self
             .axis
@@ -918,32 +935,6 @@ impl LazyScrollCore {
         if finished {
             self.anim.borrow_mut().take();
         }
-        let mut pending_active = false;
-        let pending = self.pending_fling.get();
-        if pending.abs() > 0.5 {
-            let max = (content_px - self.axis.viewport.get()).max(0.0);
-            let before = self.axis.offset.get();
-            let target = (before + pending * dt).clamp(0.0, max);
-            let moved = target - before;
-            // Same rule as the animation and physics fling paths: a fling
-            // moves the viewport on purpose, so the layout anchor must not
-            // snap it back next frame.
-            self.clear_anchor();
-            self.axis.offset.set(target);
-            request_frame();
-            if moved.abs() < 0.01 && (before <= 0.0 || before >= max) {
-                self.dispatch_post_fling(pending);
-                self.pending_fling.set(0.0);
-            } else {
-                let speed = pending.abs();
-                let t = (speed / 4000.0).min(1.0);
-                let decay = (0.85_f32 + t * 0.10).powf(dt * 60.0);
-                let next = pending * decay;
-                let next = if next.abs() < 15.0 { 0.0 } else { next };
-                self.pending_fling.set(next);
-                pending_active = next != 0.0;
-            }
-        }
         let offset_before_tick = self.axis.offset.get();
         let (active, clamped) = self.axis.tick(content_px, &self.physics, dt);
         if self.axis.offset.get() != offset_before_tick {
@@ -953,32 +944,16 @@ impl LazyScrollCore {
             // scroll_immediate; the fling path has to do the same.
             self.clear_anchor();
         }
-        if let Some(velocity) = clamped {
-            self.dispatch_post_fling(velocity);
-        }
+        let (axis, sign) = self.scroll_axis.get();
+        let left = with_axis_main(axis, Vec2::ZERO, clamped.unwrap_or_default() * sign);
+        self.nested_fling
+            .update(&self.parent_connection, left, active);
         let recent_input = self.last_input.get().is_some_and(|t| {
             t.elapsed() < web_time::Duration::from_millis(150)
                 && repose_core::scroll::touch_gesture_active()
         });
-        self.set_scroll_in_progress(active || pending_active || recent_input);
-        active || pending_active
-    }
-
-    /// Hand a clamped fling's remaining velocity to this container's nested
-    /// parent. The guard keeps a single fling from being forwarded twice.
-    fn dispatch_post_fling(&self, velocity: f32) {
-        if self.fling_dispatched.get() || velocity.abs() < 0.5 {
-            return;
-        }
-        if let Some(ref parent) = *self.parent_connection.borrow() {
-            self.fling_dispatched.set(true);
-            let (axis, sign) = self.scroll_axis.get();
-            parent.dispatch_post_fling(
-                Vec2::ZERO,
-                with_axis_main(axis, Vec2::ZERO, velocity * sign),
-                NestedScrollSource::SideEffect,
-            );
-        }
+        self.set_scroll_in_progress(active || recent_input);
+        active
     }
 }
 
@@ -1235,7 +1210,6 @@ impl LazyColumnState {
     pub fn scroll_to_item(&self, index: usize, scroll_offset_px: f32) {
         self.core.anim.borrow_mut().take();
         self.core.cancel_fling();
-        self.core.pending_fling.set(0.0);
         if self.measured_layout.get() {
             self.pending_item_scroll
                 .set(Some((index, scroll_offset_px, false)));
@@ -1272,7 +1246,6 @@ impl LazyColumnState {
         velocity: f32,
     ) {
         self.core.cancel_fling();
-        self.core.pending_fling.set(0.0);
         if let Some(target) = self.scroll_target(index, scroll_offset_px) {
             self.core.animate_offset_to_with_velocity(
                 target,
@@ -1491,7 +1464,6 @@ impl LazyRowState {
     pub fn scroll_to_item(&self, index: usize, extra_offset_px: f32) {
         self.core.anim.borrow_mut().take();
         self.core.cancel_fling();
-        self.core.pending_fling.set(0.0);
         if let Some(left) = self.offset_for_index(index) {
             self.core.clear_anchor();
             self.core.set_offset(
@@ -1516,7 +1488,6 @@ impl LazyRowState {
         velocity: f32,
     ) {
         self.core.cancel_fling();
-        self.core.pending_fling.set(0.0);
         if let Some(left) = self.offset_for_index(index) {
             self.core.animate_offset_to_with_velocity(
                 left - self.core.pad() + extra_offset_px,

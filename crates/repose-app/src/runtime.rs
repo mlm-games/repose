@@ -10,7 +10,7 @@ use repose_core::input::{
 };
 use repose_core::locals::{Density, set_density_default, with_density};
 use repose_core::runtime::{Frame, Scheduler};
-use repose_core::scroll::set_touch_gesture_active;
+use repose_core::scroll::{ScrollAxis, set_touch_gesture_active};
 use repose_core::shortcuts::DragAction;
 use repose_core::{
     CursorIcon, HitRegion, Interaction, Modifier, RenderContext, Scene, Vec2, View, request_frame,
@@ -1662,35 +1662,24 @@ impl ReposeRuntime {
     /// gesture. Without this the pressed child's ripple stays at full
     /// radius for the whole drag.
     pub fn cancel_touch_press(&mut self, tid: u64) {
+        self.cancel_press_before_scroll(tid, None);
+    }
+
+    pub(crate) fn cancel_press_before_scroll(&mut self, tid: u64, owner: Option<u64>) {
         let Some(capture_id) = self.touch_presses.get(&tid).map(|s| s.capture_id) else {
             return;
         };
         if let Some(targets) = self.touch_targets.get_mut(&tid)
             && let Some(index) = targets.iter().position(|target| {
                 let hit = target.hit();
-                hit.on_scroll.is_some() || hit.on_scroll_with_source.is_some()
+                owner.map_or_else(
+                    || hit.on_scroll.is_some() || hit.on_scroll_with_source.is_some(),
+                    |id| id == hit.id,
+                )
             })
             && index > 0
         {
-            let mut cancelled = Vec::new();
-            let mut remaining = index;
-            targets.retain(|target| {
-                if remaining == 0 {
-                    return true;
-                }
-                remaining -= 1;
-                let hit = target.hit();
-                if hit.on_pointer_down.is_none()
-                    && hit.on_pointer_move.is_none()
-                    && hit.on_pointer_cancel.is_none()
-                    && hit.on_click.is_none()
-                    && hit.on_pointer_up.is_some()
-                {
-                    return true;
-                }
-                cancelled.push(target.clone());
-                false
-            });
+            let cancelled = targets.drain(..index).collect::<Vec<_>>();
             self.touch_paths
                 .insert(tid, targets.iter().map(|target| target.id()).collect());
             self.touch_presses.remove(&tid);
@@ -3316,29 +3305,64 @@ impl ReposeRuntime {
         self.handle_key_event(event, composed_text)
     }
 
-    pub(crate) fn handle_touch_scroll(&self, tid: u64, delta: Vec2) -> bool {
-        let Some(targets) = self.touch_targets.get(&tid) else {
-            return false;
-        };
+    pub(crate) fn touch_scroll_axis(&self, tid: u64, delta: Vec2, slop: f32) -> Option<ScrollAxis> {
+        let mut has_axis = false;
+        for target in self.touch_targets.get(&tid).into_iter().flatten() {
+            let hit = target.hit();
+            if hit.disabled || (hit.on_scroll.is_none() && hit.on_scroll_with_source.is_none()) {
+                continue;
+            }
+            let Some(axis) = hit.scroll_axis else {
+                continue;
+            };
+            has_axis = true;
+            let travel = axis.project(delta);
+            if travel.x.hypot(travel.y) >= slop {
+                return Some(axis);
+            }
+        }
+        (!has_axis && delta.x.hypot(delta.y) >= slop).then_some(ScrollAxis::Both)
+    }
+
+    pub(crate) fn handle_touch_scroll(&self, tid: u64, delta: Vec2) -> Option<u64> {
+        let targets = self.touch_targets.get(&tid)?;
         let mut remaining = delta;
+        let mut owner = None;
         for target in targets {
             let hit = target.hit();
             if !hit.disabled
+                && hit
+                    .scroll_axis
+                    .is_none_or(|axis| axis.project(remaining) != Vec2::ZERO)
                 && let Some(leftover) =
                     run_scroll_handler(hit, remaining, repose_core::input::ScrollSource::Touch)
             {
+                if (remaining.x - leftover.x).abs() > 0.001
+                    || (remaining.y - leftover.y).abs() > 0.001
+                {
+                    owner.get_or_insert(hit.id);
+                }
                 remaining = leftover;
                 if remaining.x.abs() <= 0.001 && remaining.y.abs() <= 0.001 {
                     break;
                 }
             }
         }
-        let consumed =
-            (delta.x - remaining.x).abs() > 0.001 || (delta.y - remaining.y).abs() > 0.001;
-        if consumed {
+        if owner.is_some() {
             request_frame();
         }
-        consumed
+        owner
+    }
+
+    pub(crate) fn finish_touch_scroll(&self, tid: u64, id: u64, velocity: Vec2) {
+        if let Some(target) = self
+            .touch_targets
+            .get(&tid)
+            .and_then(|targets| targets.iter().find(|target| target.id() == id))
+            && let Some(stop) = &target.hit().on_scroll_stopped
+        {
+            stop(velocity);
+        }
     }
 
     pub fn handle_scroll_at(

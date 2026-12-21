@@ -1,10 +1,9 @@
 #![allow(non_snake_case)]
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::rc::Rc;
 
-use web_time::{Duration, Instant};
+use web_time::Duration;
 
 use repose_core::animation::AnimationSpec;
 use repose_core::*;
@@ -166,27 +165,16 @@ impl SheetState {
     }
 
     pub fn snapshot_anchor(&self, offset: f32, partial: f32, distance: f32) -> SheetAnchor {
-        let current = self.anchor.get();
-        let anchors = self.anchors(partial, distance);
-        let position = self.anchor_offset(current, partial, distance);
-        let forward = offset > position;
-        let target = if forward {
-            anchors.iter().find(|(anchor, p)| {
-                *p > position && (*anchor == current || self.allows_transition(*anchor))
-            })
-        } else {
-            anchors.iter().rev().find(|(anchor, p)| {
-                *p < position && (*anchor == current || self.allows_transition(*anchor))
-            })
-        };
-        let Some((anchor, target_position)) = target else {
-            return current;
-        };
-        if (offset - position).abs() >= (*target_position - position).abs() * 0.5 {
-            *anchor
-        } else {
-            current
-        }
+        let partial = if self.partial_expansion { partial } else { 0.0 };
+        modal_sheet_drag_anchor(
+            offset,
+            distance,
+            partial,
+            0.0,
+            0.0,
+            MODAL_SHEET_VELOCITY_THRESHOLD.to_px().0,
+        )
+        .0
     }
 
     /// Skip the partial anchor entirely (Compose `skipPartiallyExpanded = true`):
@@ -280,47 +268,6 @@ const MODAL_SHEET_POSITIONAL_THRESHOLD: Dp = Dp(56.0);
 const MODAL_SHEET_VELOCITY_THRESHOLD: Dp = Dp(125.0);
 const MODAL_SHEET_SPRING_VISIBILITY_THRESHOLD_PX: f32 = 0.01;
 
-type DragSample = (f32, Instant);
-
-fn update_drag_velocity(samples: &mut VecDeque<DragSample>, y: f32, now: Instant) -> f32 {
-    if samples
-        .back()
-        .is_some_and(|(_, time)| now.saturating_duration_since(*time) > Duration::from_millis(40))
-    {
-        samples.clear();
-    }
-    samples.push_back((y, now));
-    while samples.len() > 20
-        || samples.front().is_some_and(|(_, time)| {
-            now.saturating_duration_since(*time) > Duration::from_millis(100)
-        })
-    {
-        samples.pop_front();
-    }
-    if samples.len() < 2 {
-        return 0.0;
-    }
-    let origin = samples.front().map(|(_, time)| *time).unwrap_or(now);
-    let count = samples.len() as f32;
-    let mut sum_time = 0.0;
-    let mut sum_position = 0.0;
-    let mut sum_time_time = 0.0;
-    let mut sum_time_position = 0.0;
-    for (position, time) in samples.iter() {
-        let time = time.saturating_duration_since(origin).as_secs_f32();
-        sum_time += time;
-        sum_position += *position;
-        sum_time_time += time * time;
-        sum_time_position += time * *position;
-    }
-    let denominator = sum_time_time - sum_time * sum_time / count;
-    if denominator <= f32::EPSILON {
-        return 0.0;
-    }
-    let velocity = (sum_time_position - sum_time * sum_position / count) / denominator;
-    if velocity.is_finite() { velocity } else { 0.0 }
-}
-
 fn modal_sheet_drag_anchor(
     offset: f32,
     distance: f32,
@@ -394,8 +341,14 @@ struct SheetPointer {
     id: PointerId,
     kind: PointerKind,
     last: Vec2,
-    samples: VecDeque<DragSample>,
-    velocity: f32,
+    samples: VelocityTracker1D,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SheetDrag {
+    Pointer,
+    Nested,
+    Wheel,
 }
 
 struct SheetMotion {
@@ -407,7 +360,7 @@ struct SheetMotion {
     target: Cell<SheetAnchor>,
     settled: Cell<SheetAnchor>,
     enabled: Cell<bool>,
-    drag: Signal<Option<f32>>,
+    drag: Signal<Option<SheetDrag>>,
     pointer: RefCell<Option<SheetPointer>>,
     wheel_end: RefCell<Option<timer::TimerHandle>>,
 }
@@ -452,28 +405,17 @@ impl SheetMotion {
         self.drag.set_neq(None);
     }
 
-    fn update(self: &Rc<Self>, height: f32, viewport: f32, gestures: bool) {
-        let motion = theme().motion;
-        self.motion.set(motion);
-        let distance = Dp(height).to_px().0;
-        let previous = self.distance.replace(distance);
-        let partial = if !self.state.partial_expansion {
+    fn partial_offset(&self, height: f32, viewport: f32) -> f32 {
+        if !self.state.partial_expansion {
             0.0
         } else if self.state.partial_content_height {
-            distance * 0.5
+            Dp(height * 0.5).to_px().0
         } else {
             Dp(modal_sheet_partial_offset(height, viewport)).to_px().0
-        };
-        let old_partial = self.partial.replace(partial);
-        if distance == 0.0 {
-            self.enabled.set(false);
-            self.stop_drag();
-            self.target.set(SheetAnchor::Hidden);
-            self.settled.set(SheetAnchor::Hidden);
-            self.animation.borrow_mut().snap_to(Dp(viewport).to_px().0);
-            return;
         }
+    }
 
+    fn resolve_anchor(&self, partial: f32) -> SheetAnchor {
         if self.state.pending_show.replace(false) {
             let anchor = if partial > 0.0 {
                 SheetAnchor::Partial
@@ -489,7 +431,25 @@ impl SheetMotion {
         if partial == 0.0 && self.settled.get() == SheetAnchor::Partial {
             self.settled.set(SheetAnchor::Expanded);
         }
-        let anchor = self.state.current_anchor();
+        self.state.current_anchor()
+    }
+
+    fn update(self: &Rc<Self>, height: f32, viewport: f32, gestures: bool) {
+        let motion = theme().motion;
+        self.motion.set(motion);
+        let distance = Dp(height).to_px().0;
+        let previous = self.distance.replace(distance);
+        let partial = self.partial_offset(height, viewport);
+        let old_partial = self.partial.replace(partial);
+        if distance == 0.0 {
+            self.enabled.set(false);
+            self.stop_drag();
+            self.target.set(SheetAnchor::Hidden);
+            self.settled.set(SheetAnchor::Hidden);
+            self.animation.borrow_mut().snap_to(Dp(viewport).to_px().0);
+            return;
+        }
+        let anchor = self.resolve_anchor(partial);
         let old_anchor = self.target.get();
         self.enabled.set(gestures && anchor != SheetAnchor::Hidden);
         let interrupted =
@@ -504,6 +464,11 @@ impl SheetMotion {
             self.animation.borrow_mut().snap_to(distance);
         } else if previous != distance && (animating || self.drag.get().is_some()) {
             let offset = self.offset() + distance - previous;
+            let offset = if self.drag.get().is_some() {
+                modal_sheet_drag_offset(offset, distance)
+            } else {
+                offset
+            };
             self.animation.borrow_mut().snap_to(offset);
         }
         if self.drag.get().is_none() {
@@ -524,20 +489,28 @@ impl SheetMotion {
                 self.settled.set(anchor);
             }
         }
+        self.track_animation();
+    }
+
+    fn track_animation(self: &Rc<Self>) {
         if self.animation.borrow().is_animating() {
             let key = self.state.key("slide");
             animation_driver::touch(&key);
             if !animation_driver::is_registered(&key) {
-                let motion = self.clone();
+                let motion = Rc::downgrade(self);
                 animation_driver::register_tracked(
                     key,
-                    Rc::new(RefCell::new(move || motion.animation.borrow_mut().update())),
+                    Rc::new(RefCell::new(move || {
+                        motion
+                            .upgrade()
+                            .is_some_and(|m| m.animation.borrow_mut().update())
+                    })),
                 );
             }
         }
     }
 
-    fn push(&self, delta: f32) -> f32 {
+    fn push(&self, delta: f32, owner: SheetDrag) -> f32 {
         if !self.enabled.get() || !self.state.is_visible() || !delta.is_finite() {
             return 0.0;
         }
@@ -547,7 +520,7 @@ impl SheetMotion {
             return 0.0;
         }
         self.animation.borrow_mut().snap_to(next);
-        self.drag.set_neq(Some(next));
+        self.drag.set(Some(owner));
         request_frame();
         next - current
     }
@@ -560,7 +533,12 @@ impl SheetMotion {
         let distance = self.distance.get();
         let offset = modal_sheet_drag_offset(self.offset(), distance);
         let threshold = MODAL_SHEET_VELOCITY_THRESHOLD.to_px().0;
-        let mut velocity = if velocity.is_finite() { velocity } else { 0.0 };
+        let cap = maximum_fling_velocity();
+        let mut velocity = if velocity.is_finite() {
+            velocity.clamp(-cap, cap)
+        } else {
+            0.0
+        };
         let zone = Dp(125.0).to_px().0;
         let remaining = distance - offset;
         if velocity > 0.0 && remaining < zone {
@@ -589,12 +567,19 @@ impl SheetMotion {
         if source != NestedScrollSource::UserInput || available.y == 0.0 {
             return Vec2::ZERO;
         }
-        let consumed = -self.push(-available.y);
-        if consumed != 0.0 && !scroll::touch_gesture_active() {
+        let owner = if scroll::touch_gesture_active() {
+            SheetDrag::Nested
+        } else {
+            SheetDrag::Wheel
+        };
+        let consumed = -self.push(-available.y, owner);
+        if owner == SheetDrag::Wheel && self.drag.get() == Some(SheetDrag::Wheel) {
             let sheet = Rc::downgrade(self);
             *self.wheel_end.borrow_mut() =
                 Some(timer::delay(Duration::from_millis(50), move || {
-                    if let Some(sheet) = sheet.upgrade() {
+                    if let Some(sheet) = sheet.upgrade()
+                        && sheet.drag.get() == Some(SheetDrag::Wheel)
+                    {
                         sheet.settle(0.0);
                     }
                 }));
@@ -629,7 +614,7 @@ impl SheetMotion {
             })
             .on_post_fling(move |_, available, _| {
                 if post_fling.enabled.get()
-                    && (available.y != 0.0 || post_fling.drag.get().is_some())
+                    && (available.y != 0.0 || post_fling.drag.get() == Some(SheetDrag::Nested))
                 {
                     post_fling.settle(-available.y);
                     Vec2 {
@@ -648,14 +633,17 @@ impl SheetMotion {
         {
             return;
         }
-        self.wheel_end.borrow_mut().take();
+        if self.drag.get() == Some(SheetDrag::Wheel) {
+            self.settle(0.0);
+        }
         let last = event.position_in_window();
+        let mut samples = VelocityTracker1D::default();
+        samples.add(animation::now(), last.y);
         *self.pointer.borrow_mut() = Some(SheetPointer {
             id: event.id,
             kind: event.kind,
             last,
-            samples: VecDeque::from([(last.y, Instant::now())]),
-            velocity: 0.0,
+            samples,
         });
     }
 
@@ -668,7 +656,7 @@ impl SheetMotion {
             return;
         }
         let pos = event.position_in_window();
-        pointer.velocity = update_drag_velocity(&mut pointer.samples, pos.y, Instant::now());
+        pointer.samples.add(animation::now(), pos.y);
         if event.kind == PointerKind::Touch {
             return;
         }
@@ -681,7 +669,7 @@ impl SheetMotion {
             dy -= slop.copysign(dy);
         }
         pointer.last = pos;
-        if self.push(dy) != 0.0 || self.drag.get().is_some() {
+        if self.push(dy, SheetDrag::Pointer) != 0.0 || self.drag.get().is_some() {
             event.consume();
         }
     }
@@ -697,19 +685,17 @@ impl SheetMotion {
             {
                 return;
             }
-            if matches!(event.event, PointerEventKind::Cancel)
-                || pointer
-                    .samples
-                    .back()
-                    .is_none_or(|(_, t)| t.elapsed() > Duration::from_millis(40))
-            {
+            if matches!(event.event, PointerEventKind::Cancel) {
                 0.0
             } else {
-                pointer.velocity
+                pointer.samples.velocity(animation::now())
             }
         };
         self.pointer.borrow_mut().take();
-        if self.drag.get().is_some() {
+        if self.drag.get() == Some(SheetDrag::Pointer)
+            || (self.drag.get() == Some(SheetDrag::Nested)
+                && matches!(event.event, PointerEventKind::Cancel))
+        {
             self.settle(velocity);
         }
     }
@@ -724,7 +710,7 @@ impl SheetMotion {
             .nested_scroll(self.connection())
             .on_scroll_with_source(move |mut delta, source| {
                 if source == ScrollSource::Touch {
-                    delta.y += scroll.push(-delta.y);
+                    delta.y += scroll.push(-delta.y, SheetDrag::Pointer);
                 }
                 delta
             })
@@ -773,8 +759,9 @@ pub fn ModalBottomSheet(
     let dh_tooltip: Rc<TooltipState> =
         remember_with_key(format!("mbs_dh_tip_{mbs_id}"), TooltipState::new);
 
-    let scrim_target = if let Some(offset) = slide.drag.get() {
-        offset <= (slide.distance.get() + slide.partial.get()) * 0.5
+    let scrim_target = if slide.drag.get().is_some() {
+        state.snapshot_anchor(slide.offset(), slide.partial.get(), slide.distance.get())
+            != SheetAnchor::Hidden
     } else {
         measured && state.is_visible()
     };

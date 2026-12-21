@@ -1023,6 +1023,7 @@ fn facet_hash_scroll_binding(binding: Option<&ScrollBinding>, hashers: &mut Face
                 binding.show_scrollbar.hash(h);
                 hash_rc_identity(&binding.on_scroll, h);
                 hash_rc_identity(&binding.on_scroll_with_source, h);
+                hash_rc_identity(&binding.on_scroll_stopped, h);
                 hash_rc_identity(&binding.set_viewport_width, h);
                 hash_rc_identity(&binding.set_viewport_height, h);
                 hash_rc_identity(&binding.set_content_width, h);
@@ -1046,6 +1047,7 @@ fn facet_hash_scroll_axis(
         binding.show_scrollbar.hash(h);
         hash_rc_identity(&binding.on_scroll, h);
         hash_rc_identity(&binding.on_scroll_with_source, h);
+        hash_rc_identity(&binding.on_scroll_stopped, h);
         hash_rc_identity(&binding.set_viewport_main, h);
         hash_rc_identity(&binding.set_content_main, h);
         hash_rc_identity(&binding.get_offset_main, h);

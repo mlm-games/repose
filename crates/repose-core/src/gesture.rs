@@ -4,6 +4,93 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use web_time::Instant;
 
+#[derive(Clone, Default)]
+pub struct VelocityTracker1D {
+    samples: std::collections::VecDeque<(Instant, f32)>,
+}
+
+impl VelocityTracker1D {
+    pub fn clear(&mut self) {
+        self.samples.clear();
+    }
+
+    pub fn add(&mut self, time: Instant, position: f32) {
+        if !position.is_finite() {
+            return;
+        }
+        if let Some(&(last, _)) = self.samples.back() {
+            if time < last || (time - last).as_millis() > 40 {
+                self.clear();
+            } else if time == last {
+                self.samples.pop_back();
+            }
+        }
+        while self.samples.len() >= 20
+            || self
+                .samples
+                .front()
+                .is_some_and(|(t, _)| (time - *t).as_millis() > 100)
+        {
+            self.samples.pop_front();
+        }
+        self.samples.push_back((time, position));
+    }
+
+    pub fn velocity(&self, release: Instant) -> f32 {
+        if self
+            .samples
+            .back()
+            .is_none_or(|(last, _)| release.saturating_duration_since(*last).as_millis() > 40)
+        {
+            return 0.0;
+        }
+        self.estimate().unwrap_or_default()
+    }
+
+    pub(crate) fn estimate(&self) -> Option<f32> {
+        let &(last, position) = self.samples.back()?;
+        let n = self.samples.len() as f64;
+        let (mut t, mut tt, mut ttt, mut tttt, mut y, mut ty, mut tty) =
+            (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        for &(time, value) in &self.samples {
+            let x = -(last - time).as_secs_f64() * 1000.0;
+            let v = f64::from(value) - f64::from(position);
+            let xx = x * x;
+            t += x;
+            tt += xx;
+            ttt += xx * x;
+            tttt += xx * xx;
+            y += v;
+            ty += x * v;
+            tty += xx * v;
+        }
+        let a = tt - t * t / n;
+        if a <= f64::EPSILON {
+            return None;
+        }
+        let b = ttt - t * tt / n;
+        let c = tttt - tt * tt / n;
+        let d = ty - t * y / n;
+        let e = tty - tt * y / n;
+        let determinant = a * c - b * b;
+        let slope = if n > 2.0 && determinant > a * c * 1e-12 {
+            (d * c - b * e) / determinant
+        } else {
+            d / a
+        };
+        let velocity = (slope * 1000.0) as f32;
+        velocity.is_finite().then_some(velocity)
+    }
+}
+
+pub fn maximum_fling_velocity() -> f32 {
+    if cfg!(any(target_os = "android", target_arch = "wasm32")) {
+        crate::Dp(8000.0).to_px().0
+    } else {
+        f32::MAX
+    }
+}
+
 /// Axis for drag/swipe gestures.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DragOrientation {
@@ -46,7 +133,7 @@ impl Default for SwipeableConfig {
             positional_threshold: 0.5,
             positional_threshold_px: None,
             velocity_threshold: f32::MAX,
-            max_fling_velocity: f32::MAX,
+            max_fling_velocity: maximum_fling_velocity(),
             touch_slop_px: crate::units::Dp(18.0).to_px().0,
             reverse_direction: false,
             max_overshoot: 0.0,
@@ -57,12 +144,9 @@ impl Default for SwipeableConfig {
 #[derive(Default)]
 struct SwipeDrag {
     pointer_id: Option<u64>,
-    start: crate::Vec2,
-    base: f32,
+    last: f32,
     active: bool,
-    rejected: bool,
-    start_immediately: bool,
-    samples: std::collections::VecDeque<(Instant, f32)>,
+    samples: VelocityTracker1D,
 }
 
 /// A generic swipeable state that tracks an animated offset and settles on
@@ -289,43 +373,6 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
         self.anim.borrow().is_animating()
     }
 
-    fn velocity(&self, drag: &SwipeDrag) -> f32 {
-        let now = Instant::now();
-        let window: Vec<(Instant, f32)> = drag
-            .samples
-            .iter()
-            .copied()
-            .filter(|(t, _)| now.duration_since(*t) <= std::time::Duration::from_millis(100))
-            .collect();
-        if window.len() < 2 {
-            return 0.0;
-        }
-        let t0 = window[0].0;
-        let xs: Vec<(f32, f32)> = window
-            .iter()
-            .map(|(t, x)| (t.duration_since(t0).as_secs_f32(), *x))
-            .collect();
-        let n = xs.len() as f32;
-        let mean_t = xs.iter().map(|(t, _)| t).sum::<f32>() / n;
-        let mean_x = xs.iter().map(|(_, x)| x).sum::<f32>() / n;
-        let mut num = 0.0f32;
-        let mut den = 0.0f32;
-        for (t, x) in &xs {
-            num += (t - mean_t) * (x - mean_x);
-            den += (t - mean_t) * (t - mean_t);
-        }
-        if den <= f32::EPSILON {
-            return 0.0;
-        }
-        let slope = num / den;
-        let cap = self.config.borrow().max_fling_velocity;
-        if cap.is_finite() {
-            slope.clamp(-cap, cap)
-        } else {
-            slope
-        }
-    }
-
     /// Begin tracking a pointer at a physical window position. A second
     /// simultaneous pointer is ignored. Dragging starts immediately when an
     /// animation is running, otherwise after touch slop.
@@ -341,14 +388,11 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
             self.anim.borrow_mut().snap_to(base);
         }
         drag.pointer_id = Some(pointer_id);
-        drag.start = pos;
-        drag.base = base;
+        let x = self.logical_x(pos);
+        drag.last = x;
         drag.active = was_animating;
-        drag.rejected = false;
-        drag.start_immediately = was_animating;
         drag.samples.clear();
-        drag.samples
-            .push_back((Instant::now(), self.logical_x(pos)));
+        drag.samples.add(crate::animation::now(), x);
     }
 
     /// Feed a pointer move. Returns true once the drag is past slop and the
@@ -356,38 +400,21 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
     pub fn on_pointer_move_at(&self, pos: crate::Vec2, pointer_id: u64) -> bool {
         let slop = self.config.borrow().touch_slop_px;
         let mut drag = self.drag.borrow_mut();
-        if drag.pointer_id != Some(pointer_id) || drag.rejected {
+        if drag.pointer_id != Some(pointer_id) {
             return false;
         }
-        let delta_phys = crate::geometry::Vec2 {
-            x: pos.x - drag.start.x,
-            y: pos.y - drag.start.y,
-        };
-        if !drag.active && !drag.start_immediately {
-            if delta_phys.x.hypot(delta_phys.y) < slop {
+        let x = self.logical_x(pos);
+        drag.samples.add(crate::animation::now(), x);
+        let mut delta = x - drag.last;
+        if !drag.active {
+            if delta == 0.0 || delta.abs() < slop {
                 return false;
             }
-            if delta_phys.y.abs() > delta_phys.x.abs() * 0.577_350_27 {
-                drag.rejected = true;
-                return false;
-            }
+            delta -= slop.copysign(delta);
             drag.active = true;
-            drag.start = pos;
-            drag.base = self.clamp_offset(*self.anim.borrow().get());
         }
-        let delta_logical = self.logical_x(pos) - self.logical_x(drag.start);
-        let applied = delta_logical;
-        let logical_pos = self.logical_x(pos);
-        let now = Instant::now();
-        drag.samples.push_back((now, logical_pos));
-        while let Some((t, _)) = drag.samples.front() {
-            if now.duration_since(*t) > std::time::Duration::from_millis(100) {
-                drag.samples.pop_front();
-            } else {
-                break;
-            }
-        }
-        let new_offset = drag.base + applied;
+        drag.last = x;
+        let new_offset = *self.anim.borrow().get() + delta;
         drop(drag);
         let clamped = self.clamp_offset(new_offset);
         self.anim.borrow_mut().snap_to(clamped);
@@ -396,26 +423,29 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
     }
 
     /// End the drag for `pointer_id`, settling via Compose `computeTarget`.
-    pub fn on_pointer_up_at(&self, pos: crate::Vec2, pointer_id: u64) {
-        self.finish_drag(pos, pointer_id, false);
+    pub fn on_pointer_up_at(&self, _pos: crate::Vec2, pointer_id: u64) {
+        self.finish_drag(pointer_id, false);
     }
 
     /// Cancel the drag for `pointer_id`, settling with zero velocity.
-    pub fn on_pointer_cancel_at(&self, pos: crate::Vec2, pointer_id: u64) {
-        self.finish_drag(pos, pointer_id, true);
+    pub fn on_pointer_cancel_at(&self, _pos: crate::Vec2, pointer_id: u64) {
+        self.finish_drag(pointer_id, true);
     }
 
-    fn finish_drag(&self, pos: crate::Vec2, pointer_id: u64, cancelled: bool) {
+    fn finish_drag(&self, pointer_id: u64, cancelled: bool) {
         let (active, vel) = {
             let mut drag = self.drag.borrow_mut();
             if drag.pointer_id != Some(pointer_id) {
                 return;
             }
-            if !cancelled {
+            let cap = self.config.borrow().max_fling_velocity.max(0.0);
+            let vel = if cancelled {
+                0.0
+            } else {
                 drag.samples
-                    .push_back((Instant::now(), self.logical_x(pos)));
-            }
-            let vel = if cancelled { 0.0 } else { self.velocity(&drag) };
+                    .velocity(crate::animation::now())
+                    .clamp(-cap, cap)
+            };
             let active = drag.active;
             *drag = SwipeDrag::default();
             (active, vel)
@@ -461,14 +491,7 @@ impl<T: Clone + PartialEq + 'static> SwipeableState<T> {
     }
 
     pub fn on_pointer_up(&self) {
-        let pos = self
-            .drag
-            .borrow()
-            .samples
-            .back()
-            .map(|(_, x)| crate::geometry::Vec2 { x: *x, y: 0.0 })
-            .unwrap_or(crate::geometry::Vec2 { x: 0.0, y: 0.0 });
-        self.on_pointer_up_at(pos, 0);
+        self.finish_drag(0, false);
     }
 
     pub fn on_pointer_cancel(&self) {

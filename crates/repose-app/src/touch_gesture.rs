@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use repose_core::Vec2;
 use repose_core::input::PointerButton;
-use repose_core::scroll::{cancel_flings, set_touch_gesture_active};
+use repose_core::scroll::{ScrollAxis, cancel_flings, set_touch_gesture_active};
+use repose_core::{Vec2, VelocityTracker1D, animation, maximum_fling_velocity};
 
 use crate::runtime::ReposeRuntime;
 use repose_ui::textfield::TAP_SLOP_DP;
@@ -34,6 +34,10 @@ pub struct TouchGestureState {
     prev_touch_px: Option<(f32, f32)>,
     touch_start: Option<(web_time::Instant, (f32, f32))>,
     touch_scrolled: bool,
+    scroll_axis: ScrollAxis,
+    scroll_owner: Option<u64>,
+    velocity_x: VelocityTracker1D,
+    velocity_y: VelocityTracker1D,
     gesture_state: Option<GestureState>,
     past_touch_slop: bool,
     gesture_kind: Option<GestureKind>,
@@ -60,6 +64,10 @@ impl Default for TouchGestureState {
             prev_touch_px: None,
             touch_start: None,
             touch_scrolled: false,
+            scroll_axis: ScrollAxis::Both,
+            scroll_owner: None,
+            velocity_x: VelocityTracker1D::default(),
+            velocity_y: VelocityTracker1D::default(),
             gesture_state: None,
             past_touch_slop: false,
             gesture_kind: None,
@@ -80,6 +88,18 @@ pub struct TouchEnded {
 }
 
 impl TouchGestureState {
+    fn reset_scroll(&mut self, pos: (f32, f32)) {
+        self.touch_scrolled = false;
+        self.scroll_axis = ScrollAxis::Both;
+        self.scroll_owner = None;
+        self.velocity_x.clear();
+        self.velocity_y.clear();
+        let now = animation::now();
+        self.velocity_x.add(now, pos.0);
+        self.velocity_y.add(now, pos.1);
+        self.prev_touch_px = Some(pos);
+    }
+
     fn calc_dynamic_state(&self) -> Option<DynGestureState> {
         let n = self.active_touches.len();
         if n < 2 {
@@ -164,8 +184,7 @@ impl TouchGestureState {
             set_touch_gesture_active(true);
             self.primary_touch_id = Some(tid);
             self.touch_start = Some((web_time::Instant::now(), pos_px));
-            self.touch_scrolled = false;
-            self.prev_touch_px = Some(pos_px);
+            self.reset_scroll(pos_px);
             self.pending_primary = Some((pos, tid));
             return press.focused;
         }
@@ -271,6 +290,9 @@ impl TouchGestureState {
         if self.primary_touch_id != Some(tid) {
             return (dirty, None, None, None);
         }
+        let now = animation::now();
+        self.velocity_x.add(now, pos.x);
+        self.velocity_y.add(now, pos.y);
 
         // Tap-slop grace period: while the finger stays within slop of the
         // press point, swallow the move so a tap cannot jitter the page and
@@ -281,39 +303,40 @@ impl TouchGestureState {
             let slop = TAP_SLOP_DP * scale;
             let dx = pos_px.0 - pending_pos.x;
             let dy = pos_px.1 - pending_pos.y;
-            if dx * dx + dy * dy <= slop * slop {
+            let Some(axis) = rt.touch_scroll_axis(tid, Vec2 { x: dx, y: dy }, slop) else {
                 self.prev_touch_px = Some(pos_px);
                 return (dirty, None, None, None);
-            }
+            };
+            self.scroll_axis = axis;
             rt.suppress_touch_click(pending_tid);
             self.pending_primary = None;
             // Compose's touch slop detector reports only the travel beyond
             // slop as the first drag delta. Without this a single large move
             // event that jumps past slop makes the list lurch on frame one.
-            let dist = (dx * dx + dy * dy).sqrt();
-            let fraction = slop / dist;
-            self.prev_touch_px =
-                Some((pending_pos.x + dx * fraction, pending_pos.y + dy * fraction));
+            let travel = axis.project(Vec2 { x: dx, y: dy });
+            let fraction = slop / travel.x.hypot(travel.y).max(f32::EPSILON);
+            self.prev_touch_px = Some((
+                pending_pos.x + travel.x * fraction,
+                pending_pos.y + travel.y * fraction,
+            ));
         }
 
         if let Some(prev) = self.prev_touch_px {
             let dx_px = pos_px.0 - prev.0;
             let dy_px = pos_px.1 - prev.1;
 
-            if (dx_px != 0.0 || dy_px != 0.0) && !rt.touch_owns_drag(tid) {
-                if !self.touch_scrolled {
+            let delta = self.scroll_axis.project(Vec2 {
+                x: -dx_px,
+                y: -dy_px,
+            });
+            if delta != Vec2::ZERO && !rt.touch_owns_drag(tid) {
+                if self.scroll_owner.is_none() {
                     cancel_flings();
                 }
-                let consumed = rt.handle_touch_scroll(
-                    tid,
-                    Vec2 {
-                        x: -dx_px,
-                        y: -dy_px,
-                    },
-                );
-                if consumed {
-                    if !self.touch_scrolled {
-                        rt.cancel_touch_press(tid);
+                if let Some(owner) = rt.handle_touch_scroll(tid, delta) {
+                    if self.scroll_owner.is_none() {
+                        self.scroll_owner = Some(owner);
+                        rt.cancel_press_before_scroll(tid, Some(owner));
                     }
                     self.touch_scrolled = true;
                 }
@@ -345,6 +368,19 @@ impl TouchGestureState {
 
         let is_primary = self.primary_touch_id == Some(tid);
         let dragging = rt.touch_owns_drag(tid);
+        if is_primary && let Some(owner) = self.scroll_owner.take() {
+            let now = animation::now();
+            let cap = maximum_fling_velocity();
+            let velocity = if cancelled || dragging || self.gesture_kind.is_some() {
+                Vec2::ZERO
+            } else {
+                self.scroll_axis.project(Vec2 {
+                    x: -self.velocity_x.velocity(now).clamp(-cap, cap),
+                    y: -self.velocity_y.velocity(now).clamp(-cap, cap),
+                })
+            };
+            rt.finish_touch_scroll(tid, owner, velocity);
+        }
         let press = if cancelled {
             rt.handle_touch_cancel_at(tid, pos);
             None
@@ -380,8 +416,7 @@ impl TouchGestureState {
             self.primary_touch_id = Some(remaining_tid);
             self.touch_start = None;
             self.pending_primary = None;
-            self.prev_touch_px = Some(remaining_pos);
-            self.touch_scrolled = false;
+            self.reset_scroll(remaining_pos);
         } else if is_primary {
             set_touch_gesture_active(false);
             self.primary_touch_id = None;
