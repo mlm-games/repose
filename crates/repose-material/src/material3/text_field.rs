@@ -1398,7 +1398,8 @@ fn outlined_field_decoration(
                     text_field_icon(lead_c, config.leading_icon.clone()),
                     Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
                     prefix,
-                    with_content_color(text_c, move || text_input),
+                    Box(Modifier::new().weight(1.0))
+                        .child(with_content_color(text_c, move || text_input)),
                     suffix,
                     Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
                     text_field_icon(trail_c, config.trailing_icon.clone()),
