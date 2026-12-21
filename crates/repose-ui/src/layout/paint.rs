@@ -2600,7 +2600,7 @@ impl LayoutEngine {
                                 x += if owns { width } else { object_text_w };
                                 cursor = object_end;
                             }
-                            let _ = emit_run(scene, hits, info, cursor, info.end, x);
+                            x += emit_run(scene, hits, info, cursor, info.end, x);
                             seg_x = x;
                         }
                     }
