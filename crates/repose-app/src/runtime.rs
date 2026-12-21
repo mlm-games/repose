@@ -3454,6 +3454,12 @@ where
     }
 
     set_density_default(Density { scale });
+    let density = repose_core::locals::effective_density_scale();
+    let width = size_px_u32.0 as f32 / density;
+    let height = size_px_u32.1 as f32 / density;
+    if width >= 10.0 && height >= 10.0 {
+        repose_core::locals::set_window_container_size(width, height);
+    }
 
     let current_focused = sched.focused;
 

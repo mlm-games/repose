@@ -306,7 +306,7 @@ impl DialogDefaults {
     /// Compose/Android preferred dialog widths by smallest-side bucket.
     pub const PREFERRED_WIDTH_COMPACT: Dp = Dp(320.0); // smallest < 480
     pub const PREFERRED_WIDTH_MEDIUM: Dp = Dp(440.0); // smallest < 600
-    pub const PREFERRED_WIDTH_EXPANDED: Dp = Dp(560.0); // smallest >= 600
+    pub const PREFERRED_WIDTH_EXPANDED: Dp = Dp(580.0);
 }
 
 pub struct IconButtonDefaults;

@@ -6,9 +6,7 @@ use std::cell::{Cell, RefCell};
 
 use repose_core::*;
 use repose_ui::overlay::{OverlayGuard, ambient_overlay};
-use repose_ui::{
-    Box, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack, box_with_constraints_with_key,
-};
+use repose_ui::{Box, Column, Row, Spacer, Text, TextStyle, ViewExt, ZStack};
 use web_time::Duration;
 
 use super::AlertDialogDefaults;
@@ -135,7 +133,6 @@ pub struct DialogProperties {
     pub decor_fits_system_windows: bool,
     /// Whether the dialog's window forbids screenshots.
     pub secure_policy: SecureFlagPolicy,
-    /// Override the maximum dialog width. Default: `None` (use `DialogDefaults::MAX_WIDTH`).
     pub max_width: Option<Dp>,
 }
 
@@ -172,7 +169,7 @@ fn platform_dialog_state(properties: &DialogProperties) -> (Dp, Dp, PaddingValue
         pad.left = Px(insets.left).to_dp();
         pad.right = Px(insets.right).to_dp();
         pad.top = Px(insets.top).to_dp();
-        pad.bottom = Px(insets.bottom).to_dp() + Px(insets.ime_bottom).to_dp();
+        pad.bottom = Px(insets.bottom.max(insets.ime_bottom)).to_dp();
     }
     let win_w = {
         let w = get_window_container_width();
@@ -192,9 +189,7 @@ fn platform_dialog_state(properties: &DialogProperties) -> (Dp, Dp, PaddingValue
     };
     let avail_w = (win_w - pad.left - pad.right).max(Dp::ZERO);
     let avail_h = (win_h - pad.top - pad.bottom).max(Dp::ZERO);
-    let max_w = properties
-        .max_width
-        .unwrap_or(super::DialogDefaults::MAX_WIDTH);
+    let max_w = properties.max_width.unwrap_or(avail_w);
     let platform_max_w = if properties.use_platform_default_width {
         preferred_dialog_width_dp(win_w, win_h)
             .min(avail_w)
@@ -223,8 +218,6 @@ fn clamp_dialog_modifier(mut m: Modifier, platform_max_w: Dp, platform_max_h: Dp
     // Compose Constraints: min cannot exceed max.
     if let Some(min_w) = m.min_width {
         m.min_width = Some(min_w.min(max_w).max(Dp::ZERO));
-    } else {
-        m.min_width = Some(super::DialogDefaults::MIN_WIDTH.min(max_w).max(Dp::ZERO));
     }
     if let Some(min_h) = m.min_height {
         m.min_height = Some(min_h.min(max_h).max(Dp::ZERO));
@@ -322,117 +315,6 @@ fn dialog_preview_key(
     }
 }
 
-struct PreparedDialog {
-    measure: View,
-    focus_probe: View,
-    platform: (Dp, Dp, PaddingValues),
-}
-
-fn same_platform_state(left: (Dp, Dp, PaddingValues), right: (Dp, Dp, PaddingValues)) -> bool {
-    left.0 == right.0
-        && left.1 == right.1
-        && left.2.left == right.2.left
-        && left.2.right == right.2.right
-        && left.2.top == right.2.top
-        && left.2.bottom == right.2.bottom
-}
-
-fn prepare_dialog(
-    props: Rc<RefCell<DialogProperties>>,
-    platform_state: Rc<RefCell<(Dp, Dp, PaddingValues)>>,
-    focus_requester: Rc<FocusRequester>,
-    focus_pending: Rc<Cell<bool>>,
-    focus_requested: Rc<Cell<bool>>,
-) -> PreparedDialog {
-    let platform = *platform_state.borrow();
-    let props_snapshot = props.borrow().clone();
-    let insets = window_insets();
-    let measure_key = {
-        use std::hash::{Hash, Hasher};
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        props_snapshot.use_platform_default_width.hash(&mut hash);
-        props_snapshot.use_platform_insets.hash(&mut hash);
-        props_snapshot.decor_fits_system_windows.hash(&mut hash);
-        props_snapshot.secure_policy.hash(&mut hash);
-        insets.left.to_bits().hash(&mut hash);
-        insets.right.to_bits().hash(&mut hash);
-        insets.top.to_bits().hash(&mut hash);
-        insets.bottom.to_bits().hash(&mut hash);
-        insets.ime_bottom.to_bits().hash(&mut hash);
-        hash.finish()
-    };
-    let measure_props = props.clone();
-    let measure_state = platform_state.clone();
-    let measure = box_with_constraints_with_key(
-        measure_key,
-        Modifier::new().fill_max_size().hit_passthrough(),
-        move |scope| {
-            let (use_platform_default_width, use_platform_insets, max_w) = {
-                let properties = measure_props.borrow();
-                (
-                    properties.use_platform_default_width,
-                    properties.use_platform_insets && properties.decor_fits_system_windows,
-                    properties
-                        .max_width
-                        .unwrap_or(super::DialogDefaults::MAX_WIDTH),
-                )
-            };
-            let mut pad = PaddingValues::default();
-            if use_platform_insets {
-                let insets = window_insets();
-                pad.left = Px(insets.left).to_dp();
-                pad.right = Px(insets.right).to_dp();
-                pad.top = Px(insets.top).to_dp();
-                pad.bottom = Px(insets.bottom).to_dp() + Px(insets.ime_bottom).to_dp();
-            }
-            let win_w = if scope.max_width.is_finite() && scope.max_width.0 > 10.0 {
-                scope.max_width
-            } else {
-                Dp(1280.0)
-            };
-            let win_h = if scope.max_height.is_finite() && scope.max_height.0 > 10.0 {
-                scope.max_height
-            } else {
-                Dp(800.0)
-            };
-            let avail_w = (win_w - pad.left - pad.right).max(Dp::ZERO);
-            let avail_h = (win_h - pad.top - pad.bottom).max(Dp::ZERO);
-            let platform_max_w = if use_platform_default_width {
-                preferred_dialog_width_dp(win_w, win_h)
-                    .min(avail_w)
-                    .min(max_w)
-            } else {
-                avail_w.min(max_w)
-            };
-            *measure_state.borrow_mut() = (platform_max_w, avail_h, pad);
-            Box(Modifier::new().size(Dp(0.0), Dp(0.0)))
-        },
-    );
-
-    let focus_probe = {
-        let focus_requester = focus_requester.clone();
-        let focus_pending = focus_pending.clone();
-        let focus_requested = focus_requested.clone();
-        Box(Modifier::new()
-            .size(Dp(0.0), Dp(0.0))
-            .hit_passthrough()
-            .on_globally_positioned(move |_| {
-                if focus_pending.get()
-                    && !focus_requested.get()
-                    && focus_requester.target.borrow().is_some()
-                {
-                    focus_requester.request_focus();
-                    focus_requested.set(true);
-                }
-            }))
-    };
-    PreparedDialog {
-        measure,
-        focus_probe,
-        platform,
-    }
-}
-
 fn build_dialog(
     state: Rc<DialogState>,
     content: View,
@@ -474,10 +356,7 @@ fn build_dialog(
         .max_height(platform_max_h)
         .vertical_scroll(axis_binding))
     .child(content);
-    let mut dialog_modifier = Modifier::new()
-        .min_width(super::DialogDefaults::MIN_WIDTH)
-        .max_width(super::DialogDefaults::MAX_WIDTH)
-        .then(modifier)
+    let mut dialog_modifier = modifier
         .justify_content(JustifyContent::CENTER)
         .focus_group()
         .clickable()
@@ -501,11 +380,6 @@ fn build_dialog(
     Box(dialog_modifier).child(scrollable_body)
 }
 
-/// A modal dialog rendered in the overlay layer with scrim and spring animation.
-///
-/// Unlike the inline `AlertDialog`, this version renders outside the layout tree
-/// so it is never clipped by parent containers, scroll areas, or stacks.
-///
 /// Caller should create a `DialogState` and manage visibility via `show()`/`dismiss()`.
 ///
 /// Focus behavior: dialog content is wrapped in a focus group, so Tab/Shift+Tab
@@ -532,7 +406,47 @@ pub fn BasicAlertDialog(
     properties: DialogProperties,
     content: View,
 ) -> View {
+    let modifier = Modifier::new()
+        .min_width(super::DialogDefaults::MIN_WIDTH)
+        .max_width(super::DialogDefaults::MAX_WIDTH)
+        .then(modifier);
     dialog_impl(state, modifier, properties, content, false)
+}
+
+fn dialog_progress(state: &DialogState) -> f32 {
+    let key = state.key("anim");
+    let enter = AnimationSpec::tween(Duration::from_millis(200), Easing::EaseOut);
+    let anim = remember_state_with_key(key.clone(), || AnimatedValue::new(0.0, enter));
+    let last = remember_with_key(state.key("target"), || Cell::new(false));
+    let visible = state.is_visible();
+    let mut animation = anim.borrow_mut();
+    if last.replace(visible) != visible {
+        let progress = *animation.get();
+        if visible {
+            animation.set_spec(enter);
+            animation.set_target(1.0);
+        } else if progress > 0.0 {
+            animation.set_spec(AnimationSpec::tween(
+                Duration::from_secs_f32(0.1 * progress),
+                Easing::EaseOut,
+            ));
+            animation.set_target(0.0);
+        } else {
+            animation.snap_to(0.0);
+        }
+    }
+    if animation.is_animating() {
+        animation_driver::touch(&key);
+        if !animation_driver::is_registered(&key) {
+            let anim = anim.clone();
+            animation_driver::register_tracked(
+                key,
+                Rc::new(RefCell::new(move || anim.borrow_mut().update())),
+            );
+        }
+        request_frame();
+    }
+    *animation.get()
 }
 
 fn dialog_impl(
@@ -546,30 +460,25 @@ fn dialog_impl(
     let overlay_guard =
         remember_with_key(state.key("oguard"), || RefCell::new(None::<OverlayGuard>));
 
-    let current_content = remember_state_with_key(state.key("c"), || Box(Modifier::new()));
-    *current_content.borrow_mut() = content;
-
-    // Store properties so the overlay closure reads fresh values each frame
-    let props = remember_state_with_key(state.key("p"), || properties.clone());
-    state.secure_policy.set(properties.secure_policy);
-    // The window backend reads this global; hiding restores what was there
-    // before, so a secure dialog does not latch the flag on the whole app.
-    if state.is_visible() {
+    let visible_now = state.is_visible();
+    let progress = dialog_progress(&state);
+    let visible = visible_now || progress > 0.0;
+    let current = remember_state_with_key(state.key("panel"), || None::<(View, PaddingValues)>);
+    let props = remember_state_with_key(state.key("p"), DialogProperties::default);
+    if visible_now {
+        state.secure_policy.set(properties.secure_policy);
+        *props.borrow_mut() = properties;
+    }
+    if visible {
         if !state.was_visible.get() {
             state.previous_secure.set(repose_core::secure_flag_policy());
             state.was_visible.set(true);
         }
-        repose_core::set_secure_flag_policy(properties.secure_policy);
+        repose_core::set_secure_flag_policy(state.secure_policy());
     } else if state.was_visible.replace(false) {
         let previous = state.previous_secure.replace(SecureFlagPolicy::Inherit);
         repose_core::set_secure_flag_policy(previous);
     }
-    *props.borrow_mut() = properties;
-
-    let current_modifier = remember_state_with_key(state.key("m"), Modifier::new);
-    *current_modifier.borrow_mut() = modifier;
-    let current_theme = remember_state_with_key(state.key("theme"), theme);
-    *current_theme.borrow_mut() = theme();
 
     let scroll_state: Rc<repose_core::scroll::ScrollState> =
         remember_with_key(state.key("scroll"), repose_core::scroll::ScrollState::new);
@@ -580,12 +489,11 @@ fn dialog_impl(
         remember_with_key(state.key("focus_requested"), || Cell::new(false));
     let was_visible: Rc<Cell<bool>> =
         remember_with_key(state.key("was_visible"), || Cell::new(false));
-    let visible_now = state.is_visible();
     if visible_now && !was_visible.get() {
         focus_pending.set(true);
         focus_requested.set(false);
         *focus_requester.target.borrow_mut() = None;
-    } else if !visible_now && was_visible.get() {
+    } else if !visible && was_visible.get() {
         let owned_focus = !focus_pending.get();
         focus_pending.set(true);
         focus_requested.set(false);
@@ -594,7 +502,7 @@ fn dialog_impl(
             FocusManager::new(Vec::new(), None).clear_focus(false);
         }
     }
-    was_visible.set(visible_now);
+    was_visible.set(visible);
     if visible_now || state.focus_disposer.borrow().is_some() {
         let focus_requester = focus_requester.clone();
         let focus_pending = focus_pending.clone();
@@ -619,93 +527,23 @@ fn dialog_impl(
         *state.focus_disposer.borrow_mut() = Some(disposer);
     }
 
-    let platform_state: Rc<RefCell<(Dp, Dp, PaddingValues)>> =
-        remember_with_key(state.key("plat"), || {
-            RefCell::new(platform_dialog_state(&props.borrow()))
-        });
-    let prepared = remember_with_key(state.key("prepared"), || {
-        RefCell::new(None::<PreparedDialog>)
-    });
-    let desired_platform = platform_dialog_state(&props.borrow());
-    let platform_changed = !same_platform_state(*platform_state.borrow(), desired_platform);
-    if platform_changed {
-        *platform_state.borrow_mut() = desired_platform;
-    }
-
-    let spec = AnimationSpec::tween(
-        Duration::from_millis(if visible_now { 200 } else { 100 }),
-        Easing::EaseOut,
-    );
-    let anim_key = state.key("anim");
-    let anim = remember_state_with_key(anim_key.clone(), || AnimatedValue::new(0.0, spec));
-    let last_target = remember_state_with_key(state.key("atarget"), || f32::NAN);
-    let anim_target = if visible_now { 1.0 } else { 0.0 };
-
-    {
-        repose_core::animation_driver::touch(&anim_key);
-        let mut a = anim.borrow_mut();
-        let mut lt = last_target.borrow_mut();
-        if lt.is_nan() || (*lt - anim_target).abs() > 1e-6 {
-            let active_spec = if anim_target == 0.0 {
-                AnimationSpec::tween(
-                    Duration::from_millis((100.0 * *a.get()).round().max(1.0) as u64),
-                    Easing::EaseOut,
-                )
-            } else {
-                spec
-            };
-            a.set_spec(active_spec);
-            a.set_target(anim_target);
-            *lt = anim_target;
-            drop(lt);
-            drop(a);
-            let reg_anim = anim.clone();
-            repose_core::animation_driver::register(
-                anim_key.clone(),
-                Rc::new(RefCell::new(move || reg_anim.borrow_mut().update())),
-            );
-            request_frame();
-        } else {
-            let needs_reregister =
-                !repose_core::animation_driver::is_registered(&anim_key) && a.is_animating();
-            drop(lt);
-            drop(a);
-            if needs_reregister {
-                let reg_anim = anim.clone();
-                repose_core::animation_driver::register(
-                    anim_key.clone(),
-                    Rc::new(RefCell::new(move || reg_anim.borrow_mut().update())),
-                );
-                request_frame();
-            }
-        }
-    }
-
-    let progress = *anim.borrow().get();
-    // HACK (compared to jetpack compose): First-frame kick
-    if visible_now && progress < 0.01 {
-        request_frame();
-    }
-    let visible = visible_now || progress > 0.01;
-    let animation_active = anim.borrow().is_animating();
-    let platform_snapshot = *platform_state.borrow();
-    let prepared_snapshot = prepared.borrow().as_ref().map(|view| view.platform);
-    let needs_prepare = visible
-        && (prepared_snapshot.is_none()
-            || prepared_snapshot
-                .is_some_and(|snapshot| !same_platform_state(snapshot, platform_snapshot)));
-    if needs_prepare {
-        let prepared_view = prepare_dialog(
+    let appearance = remember_with_key(state.key("appearance"), || Cell::new(0.0));
+    appearance.set(progress);
+    if visible_now {
+        let platform = platform_dialog_state(&props.borrow());
+        let panel = build_dialog(
+            state.clone(),
+            content,
+            modifier,
             props.clone(),
-            platform_state.clone(),
-            focus_requester.clone(),
+            platform,
+            scroll_state,
+            &focus_requester,
             focus_pending.clone(),
-            focus_requested.clone(),
+            theme(),
+            paint_surface,
         );
-        *prepared.borrow_mut() = Some(prepared_view);
-    }
-    if !visible && !animation_active {
-        prepared.borrow_mut().take();
+        *current.borrow_mut() = Some((panel, platform.2));
     }
 
     if visible {
@@ -714,66 +552,51 @@ fn dialog_impl(
         {
             let builder: Rc<dyn Fn() -> View> = Rc::new({
                 let state = state.clone();
-                let anim = anim.clone();
                 let props = props.clone();
-                let prepared = prepared.clone();
-                let current_content = current_content.clone();
-                let current_modifier = current_modifier.clone();
-                let current_theme = current_theme.clone();
-                let scroll_state = scroll_state.clone();
+                let current = current.clone();
                 let focus_requester = focus_requester.clone();
                 let focus_pending = focus_pending.clone();
                 let focus_requested = focus_requested.clone();
                 move || {
-                    let progress_outer = *anim.borrow().get();
-                    let alpha_outer = 0.2 + 0.8 * progress_outer.min(1.0);
-                    let (measure, focus_probe, platform) = {
-                        let prepared_ref = prepared.borrow();
-                        let Some(prepared) = prepared_ref.as_ref() else {
-                            return Box(Modifier::new());
-                        };
-                        (
-                            prepared.measure.clone(),
-                            prepared.focus_probe.clone(),
-                            prepared.platform,
-                        )
+                    let Some((mut dialog, padding)) = current.borrow().clone() else {
+                        return Box(Modifier::new());
                     };
-                    let content = current_content.borrow().clone();
-                    let mut dialog = build_dialog(
-                        state.clone(),
-                        content,
-                        current_modifier.borrow().clone(),
-                        props.clone(),
-                        platform,
-                        scroll_state.clone(),
-                        focus_requester.as_ref(),
-                        focus_pending.clone(),
-                        *current_theme.borrow(),
-                        paint_surface,
-                    );
-                    let mut animated_modifier = dialog.modifier.clone();
-                    animated_modifier.alpha = Some(alpha_outer);
-                    animated_modifier = animated_modifier
-                        .scale(0.95 + 0.05 * progress_outer)
-                        .translate(0.0, Dp(10.0).to_px().0 * (1.0 - progress_outer))
-                        .transform_origin(0.5, 0.5);
-                    dialog.modifier = animated_modifier;
-
-                    if focus_pending.get() && !focus_requested.get() {
-                        if focus_requester.target.borrow().is_some() {
-                            focus_requester.request_focus();
-                            focus_requested.set(true);
-                        } else {
-                            request_frame();
-                        }
+                    let progress = appearance.get().clamp(0.0, 1.0);
+                    let alpha = 0.2 + 0.8 * progress;
+                    if progress < 1.0 {
+                        let layer_alpha = dialog.modifier.graphics_layer.unwrap_or(1.0);
+                        dialog.modifier = dialog
+                            .modifier
+                            .translate(0.0, Dp(10.0).to_px().0 * (1.0 - progress))
+                            .scale(0.95 + 0.05 * progress)
+                            .transform_origin(0.5, 0.5)
+                            .graphics_layer(layer_alpha * alpha);
                     }
 
+                    let focus_probe = {
+                        let state = state.clone();
+                        let requester = focus_requester.clone();
+                        let pending = focus_pending.clone();
+                        let requested = focus_requested.clone();
+                        Box(Modifier::new()
+                            .size(Dp::ZERO, Dp::ZERO)
+                            .hit_passthrough()
+                            .on_globally_positioned(move |_| {
+                                if state.is_visible()
+                                    && pending.get()
+                                    && !requested.get()
+                                    && requester.try_request_focus()
+                                {
+                                    requested.set(true);
+                                }
+                            }))
+                    };
                     let scrim_color = (*state.scrim_color.borrow())
                         .unwrap_or_else(AlertDialogDefaults::scrim_color);
                     let scrim = Box(Modifier::new()
                         .fill_max_size()
                         .background(scrim_color)
-                        .alpha(alpha_outer)
+                        .alpha(alpha)
                         .focusable(false)
                         .input_blocker()
                         .on_scroll(|_| Vec2::default())
@@ -788,7 +611,7 @@ fn dialog_impl(
                                         properties.on_dismiss_request.clone(),
                                     )
                                 };
-                                if dismiss {
+                                if dismiss && state.is_visible() {
                                     if let Some(callback) = callback {
                                         callback();
                                     } else {
@@ -797,18 +620,18 @@ fn dialog_impl(
                                 }
                             }
                         }));
-                    let dialog_container = Box(Modifier::new()
+                    let dialog_container = Column(Modifier::new()
                         .fill_max_size()
-                        .padding_values(platform.2)
+                        .padding_values(padding)
                         .justify_content(JustifyContent::SAFE_CENTER)
                         .align_items(AlignItems::SAFE_CENTER)
                         .hit_passthrough())
-                    .child((dialog, focus_probe));
+                    .child(dialog);
                     ZStack(Modifier::new()
                         .fill_max_size()
                         .absolute()
                         .enabled(state.is_visible()))
-                    .child((scrim, measure, dialog_container))
+                    .child((scrim, dialog_container, focus_probe))
                 }
             });
 
@@ -834,6 +657,8 @@ fn dialog_impl(
         }
     } else {
         *overlay_guard.borrow_mut() = None;
+        current.borrow_mut().take();
+        *props.borrow_mut() = DialogProperties::default();
     }
 
     Box(Modifier::new())
