@@ -2405,7 +2405,13 @@ impl LayoutEngine {
                                     .last()
                                     .copied()
                                     .unwrap_or(0.0);
-                                    info.w += font_px(object.placeholder.width) - object_w;
+                                    let owns =
+                                        object.start >= info.start && object.start < info.end;
+                                    info.w += (if owns {
+                                        font_px(object.placeholder.width)
+                                    } else {
+                                        0.0
+                                    }) - object_w;
                                 }
                             }
                             total_w += info.w;
@@ -2535,7 +2541,23 @@ impl LayoutEngine {
                                 let width = font_px(object.placeholder.width);
                                 let height = font_px(object.placeholder.height);
                                 let object_y = line_y + ((cur_line_h - height) * 0.5).max(0.0);
-                                if let Some(&child_id) = children.get(index) {
+                                let object_text_w = measure_text(
+                                    &text[object_start..object_end],
+                                    info.px,
+                                    TextMeasureConfig {
+                                        font_family: info.font_family,
+                                        font_weight: info.font_weight,
+                                        font_style: info.font_style,
+                                        letter_spacing: font_px(info.letter_spacing),
+                                        ..Default::default()
+                                    },
+                                )
+                                .positions
+                                .last()
+                                .copied()
+                                .unwrap_or(0.0);
+                                let owns = object.start >= info.start && object.start < info.end;
+                                if owns && let Some(&child_id) = children.get(index) {
                                     let child_location = self.layout_for_node(child_id).location;
                                     self.walk_paint(
                                         child_id,
@@ -2557,7 +2579,7 @@ impl LayoutEngine {
                                         defer_except,
                                     );
                                 }
-                                x += width;
+                                x += if owns { width } else { object_text_w };
                                 cursor = object_end;
                             }
                             let _ = emit_run(scene, hits, info, cursor, info.end, x);

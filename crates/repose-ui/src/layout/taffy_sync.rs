@@ -94,6 +94,20 @@ fn definite_axis(m: &repose_core::Modifier, vertical: bool) -> bool {
     }
 }
 
+/// The inline children of a Text, when they match its inline spans one to one.
+/// Such a Text must stay a measurable leaf, so the children are laid out by
+/// its parent instead.
+fn inline_views(view: &View) -> Option<&[View]> {
+    let ViewKind::Text { inline_content, .. } = &view.kind else {
+        return None;
+    };
+    let spans = inline_content.as_ref()?;
+    if spans.is_empty() || spans.len() != view.children.len() {
+        return None;
+    }
+    Some(&view.children)
+}
+
 pub(crate) fn overlay_box(kind: &ViewKind, m: &repose_core::Modifier, n_children: usize) -> bool {
     matches!(kind, ViewKind::Box) && m.scroll.is_none() && m.grid.is_none() && n_children > 1
 }
@@ -113,6 +127,33 @@ pub(crate) fn main_axis_vertical(kind: &ViewKind, m: &repose_core::Modifier) -> 
 }
 
 impl LayoutEngine {
+    fn build_taffy_leaf(
+        &self,
+        view: &View,
+        taffy: &mut taffy::TaffyTree<NodeContext>,
+        font_px: &dyn Fn(Sp) -> f32,
+        parent_main_vertical: Option<bool>,
+    ) -> taffy::NodeId {
+        let is_box = overlay_box(&view.kind, &view.modifier, view.children.len());
+        let style = self.style_from_kind(
+            &view.kind,
+            &view.modifier,
+            is_box,
+            parent_main_vertical,
+            font_px,
+        );
+        let ctx = Self::context_from_kind_or_modifier(&view.kind, &view.modifier);
+        match taffy.new_leaf_with_context(style, ctx) {
+            Ok(id) => id,
+            Err(e) => {
+                log::error!("taffy new_leaf failed: {e:?} - returning fallback leaf");
+                taffy
+                    .new_leaf_with_context(taffy::Style::default(), NodeContext::Container)
+                    .unwrap_or_else(|_| panic!("fallback taffy leaf failed: {e:?}"))
+            }
+        }
+    }
+
     pub(crate) fn build_taffy_subtree(
         &self,
         view: &View,
@@ -133,11 +174,35 @@ impl LayoutEngine {
         let scroll_axis = view.modifier.scroll.as_ref().map(|s| s.axis());
 
         let child_main_vertical = main_axis_vertical(&view.kind, &view.modifier);
-        let child_tids: Vec<taffy::NodeId> = view
-            .children
-            .iter()
-            .map(|c| self.build_taffy_subtree(c, taffy, font_px, child_main_vertical))
-            .collect();
+        let mut child_tids: Vec<taffy::NodeId> = Vec::new();
+        if inline_views(view).is_none() {
+            for c in &view.children {
+                match inline_views(c) {
+                    Some(inline) => {
+                        child_tids.push(self.build_taffy_leaf(
+                            c,
+                            taffy,
+                            font_px,
+                            child_main_vertical,
+                        ));
+                        for inline_view in inline {
+                            child_tids.push(self.build_taffy_subtree(
+                                inline_view,
+                                taffy,
+                                font_px,
+                                child_main_vertical,
+                            ));
+                        }
+                    }
+                    None => child_tids.push(self.build_taffy_subtree(
+                        c,
+                        taffy,
+                        font_px,
+                        child_main_vertical,
+                    )),
+                }
+            }
+        }
 
         let t = if child_tids.is_empty() {
             match taffy.new_leaf_with_context(style, ctx) {
@@ -247,6 +312,14 @@ impl LayoutEngine {
     }
 
     fn inline_content_children(&self, node_id: NodeId) -> Option<Vec<taffy::NodeId>> {
+        self.inline_content_children_in(node_id, &self.taffy_map)
+    }
+
+    pub(crate) fn inline_content_children_in(
+        &self,
+        node_id: NodeId,
+        taffy_map: &rustc_hash::FxHashMap<NodeId, taffy::NodeId>,
+    ) -> Option<Vec<taffy::NodeId>> {
         let node = self.tree.get(node_id)?;
         let ViewKind::Text { inline_content, .. } = &node.kind else {
             return None;
@@ -258,7 +331,7 @@ impl LayoutEngine {
         Some(
             node.children
                 .iter()
-                .filter_map(|id| self.taffy_map.get(id).copied())
+                .filter_map(|id| taffy_map.get(id).copied())
                 .collect(),
         )
     }

@@ -1352,6 +1352,7 @@ impl LayoutEngine {
                     && entry.overflow == *overflow
                     && entry.font_variation_settings == *font_variation_settings
                     && entry.annotations == *annotations
+                    && inline_content_eq(entry.inline_content.as_deref(), inline_content.as_deref())
                 {
                     let sized = match avail.width {
                         AvailableSpace::MinContent => entry.min_h.map(|h| (entry.min_w, h)),
@@ -1378,6 +1379,10 @@ impl LayoutEngine {
                     && cached.overflow == *overflow
                     && cached.font_variation_settings == *font_variation_settings
                     && cached.annotations == *annotations
+                    && inline_content_eq(
+                        cached.inline_content.as_deref(),
+                        inline_content.as_deref(),
+                    )
                 {
                     let width = cached.line_widths.iter().copied().fold(0.0f32, f32::max);
                     let height = if has_annotations && !cached.line_heights.is_empty() {
@@ -1974,6 +1979,7 @@ impl LayoutEngine {
                             overflow: *overflow,
                             font_variation_settings: font_variation_settings.clone(),
                             annotations: annotations.clone(),
+                            inline_content: inline_content.clone(),
                             line_h_px: cache_line_h,
                             line_widths,
                             line_heights: if has_annotations {
@@ -1995,6 +2001,10 @@ impl LayoutEngine {
                             && e.overflow == *overflow
                             && e.font_variation_settings == *font_variation_settings
                             && e.annotations == *annotations
+                            && inline_content_eq(
+                                e.inline_content.as_deref(),
+                                inline_content.as_deref(),
+                            )
                     });
                     let mut entry = IntrinsicTextSize {
                         size_px: size_px_val,
@@ -2008,6 +2018,7 @@ impl LayoutEngine {
                         overflow: *overflow,
                         font_variation_settings: font_variation_settings.clone(),
                         annotations: annotations.clone(),
+                        inline_content: inline_content.clone(),
                         min_w: min_content_w,
                         max_w: max_content_w,
                         min_h: None,

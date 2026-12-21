@@ -189,6 +189,25 @@ impl LayoutEngine {
             })
             .collect();
 
+        let taffy_children: Vec<taffy::NodeId> = {
+            let inline_self = {
+                let st = self.scope_trees.get(scope_key).unwrap();
+                self.inline_content_children_in(node_id, &st.taffy_map)
+            };
+            if inline_self.is_some() {
+                Vec::new()
+            } else {
+                let mut ids = child_tids.clone();
+                for &c in &children {
+                    let st = self.scope_trees.get(scope_key).unwrap();
+                    if let Some(inline) = self.inline_content_children_in(c, &st.taffy_map) {
+                        ids.extend(inline);
+                    }
+                }
+                ids
+            }
+        };
+
         let is_root = self.scope_root_map.contains_key(&node_id);
         let st = self.scope_trees.get_mut(scope_key).unwrap();
         if let Some(&t_id) = st.taffy_map.get(&node_id) {
@@ -204,9 +223,12 @@ impl LayoutEngine {
                 let _ = st.taffy.set_node_context(t_id, Some(ctx));
                 let _ = st.taffy.mark_dirty(t_id);
             }
-            let children_unchanged = st.taffy.children(t_id).is_ok_and(|cur| cur == child_tids);
+            let children_unchanged = st
+                .taffy
+                .children(t_id)
+                .is_ok_and(|cur| cur == taffy_children);
             if !children_unchanged {
-                let _ = st.taffy.set_children(t_id, &child_tids);
+                let _ = st.taffy.set_children(t_id, &taffy_children);
             }
             if is_root {
                 st.root_taffy_id = Some(t_id);
@@ -230,10 +252,10 @@ impl LayoutEngine {
             }
             t_id
         } else {
-            let t_id = if child_tids.is_empty() {
+            let t_id = if taffy_children.is_empty() {
                 st.taffy.new_leaf_with_context(style, ctx).unwrap()
             } else {
-                let t = st.taffy.new_with_children(style, &child_tids).unwrap();
+                let t = st.taffy.new_with_children(style, &taffy_children).unwrap();
                 let _ = st.taffy.set_node_context(t, Some(ctx));
                 t
             };

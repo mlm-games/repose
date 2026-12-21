@@ -432,6 +432,23 @@ pub(crate) fn context_layout_eq(a: &NodeContext, b: &NodeContext) -> bool {
 
 pub(crate) type TextCacheKey = (NodeId, u32);
 
+/// Whether two inline content lists describe the same placeholders.
+pub(crate) fn inline_content_eq(
+    a: Option<&[repose_core::text::InlineTextSpan]>,
+    b: Option<&[repose_core::text::InlineTextSpan]>,
+) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.len() == b.len()
+                && a.iter().zip(b).all(|(a, b)| {
+                    a.start == b.start && a.end == b.end && a.placeholder == b.placeholder
+                })
+        }
+        _ => false,
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct TextLayout {
     pub(crate) lines: Vec<String>,
@@ -449,6 +466,7 @@ pub(crate) struct TextLayout {
     pub(crate) overflow: TextOverflow,
     pub(crate) font_variation_settings: Option<Arc<str>>,
     pub(crate) annotations: Option<Arc<[TextSpan]>>,
+    pub(crate) inline_content: Option<Arc<[repose_core::text::InlineTextSpan]>>,
     pub(crate) line_h_px: f32,
     /// Pre-measured width per line, in the same order as `lines`.
     pub(crate) line_widths: Vec<f32>,
@@ -474,6 +492,7 @@ pub(crate) struct IntrinsicTextSize {
     pub(crate) overflow: TextOverflow,
     pub(crate) font_variation_settings: Option<Arc<str>>,
     pub(crate) annotations: Option<Arc<[TextSpan]>>,
+    pub(crate) inline_content: Option<Arc<[repose_core::text::InlineTextSpan]>>,
     pub(crate) min_w: f32,
     pub(crate) max_w: f32,
     pub(crate) min_h: Option<f32>,
