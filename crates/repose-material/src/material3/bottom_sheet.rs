@@ -47,10 +47,10 @@ impl Default for BottomSheetConfig {
             container_color: BottomSheetDefaults::container_color(),
             content_color: BottomSheetDefaults::content_color(),
             scrim_color: BottomSheetDefaults::scrim_color(),
-            tonal_elevation: BottomSheetDefaults::TONAL_ELEVATION,
+            tonal_elevation: Dp::ZERO,
             shadow_elevation: Dp::ZERO,
             drag_handle_color: BottomSheetDefaults::drag_handle_color(),
-            shape_radius: BottomSheetDefaults::SHAPE_RADIUS,
+            shape_radius: theme().shapes.extra_large,
             max_width: BottomSheetDefaults::MAX_WIDTH,
             drag_handle_width: BottomSheetDefaults::DRAG_HANDLE_WIDTH,
             drag_handle_height: BottomSheetDefaults::DRAG_HANDLE_HEIGHT,
@@ -72,11 +72,18 @@ pub enum SheetAnchor {
     Hidden,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PartialExpansion {
+    Disabled,
+    TallSheets,
+    HalfViewport,
+    HalfContent,
+}
+
 /// Visibility and resting position of a modal bottom sheet.
 pub struct SheetState {
     anchor: Signal<SheetAnchor>,
-    partial_expansion: bool,
-    partial_content_height: bool,
+    partial_expansion: PartialExpansion,
     pending_show: Cell<bool>,
     confirm_value_change: RefCell<Option<Rc<dyn Fn(SheetAnchor) -> bool>>>,
     /// Peek height in [`Dp`] magnitudes.
@@ -90,8 +97,7 @@ impl SheetState {
     pub fn new(peek_height: Dp) -> Self {
         Self {
             anchor: signal(SheetAnchor::Hidden),
-            partial_expansion: false,
-            partial_content_height: false,
+            partial_expansion: PartialExpansion::Disabled,
             pending_show: Cell::new(false),
             confirm_value_change: RefCell::new(None),
             peek_height: signal(peek_height.0),
@@ -102,6 +108,13 @@ impl SheetState {
 
     pub fn key(&self, suffix: &str) -> String {
         format!("sheet_{}_{}", self.id, suffix)
+    }
+
+    pub fn modal() -> Self {
+        Self {
+            partial_expansion: PartialExpansion::HalfViewport,
+            ..Self::new(BottomSheetDefaults::PEEK_HEIGHT)
+        }
     }
 
     /// Compose `rememberStandardBottomSheetState`: a scaffold sheet starts
@@ -115,14 +128,12 @@ impl SheetState {
 
     /// Start at the partial anchor when the sheet is taller than half the viewport.
     pub fn with_partial_expansion(mut self) -> Self {
-        self.partial_expansion = true;
-        self.partial_content_height = false;
+        self.partial_expansion = PartialExpansion::TallSheets;
         self
     }
 
     pub fn with_half_expanded_content(mut self) -> Self {
-        self.partial_expansion = true;
-        self.partial_content_height = true;
+        self.partial_expansion = PartialExpansion::HalfContent;
         self
     }
 
@@ -165,7 +176,11 @@ impl SheetState {
     }
 
     pub fn snapshot_anchor(&self, offset: f32, partial: f32, distance: f32) -> SheetAnchor {
-        let partial = if self.partial_expansion { partial } else { 0.0 };
+        let partial = if self.partial_expansion == PartialExpansion::Disabled {
+            0.0
+        } else {
+            partial
+        };
         modal_sheet_drag_anchor(
             offset,
             distance,
@@ -180,7 +195,7 @@ impl SheetState {
     /// Skip the partial anchor entirely (Compose `skipPartiallyExpanded = true`):
     /// the sheet always shows fully expanded.
     pub fn with_skip_partial_expansion(mut self) -> Self {
-        self.partial_expansion = false;
+        self.partial_expansion = PartialExpansion::Disabled;
         self
     }
 
@@ -223,7 +238,7 @@ impl SheetState {
 
     pub fn show(&self) {
         if !self.is_visible() {
-            if self.partial_expansion && !self.skip_hidden.get() {
+            if self.partial_expansion != PartialExpansion::Disabled && !self.skip_hidden.get() {
                 self.pending_show.set(true);
                 self.anchor.set_neq(SheetAnchor::Partial);
             } else {
@@ -238,7 +253,7 @@ impl SheetState {
 
     /// Settle at the partial anchor (Compose `SheetState.partialExpand`).
     pub fn partial_expand(&self) {
-        if self.partial_expansion {
+        if self.partial_expansion != PartialExpansion::Disabled {
             self.try_set_anchor(SheetAnchor::Partial);
         }
     }
@@ -406,18 +421,22 @@ impl SheetMotion {
     }
 
     fn partial_offset(&self, height: f32, viewport: f32) -> f32 {
-        if !self.state.partial_expansion {
-            0.0
-        } else if self.state.partial_content_height {
-            Dp(height * 0.5).to_px().0
-        } else {
-            Dp(modal_sheet_partial_offset(height, viewport)).to_px().0
+        match self.state.partial_expansion {
+            PartialExpansion::Disabled => 0.0,
+            PartialExpansion::HalfContent => Dp(height * 0.5).to_px().0,
+            PartialExpansion::HalfViewport | PartialExpansion::TallSheets => {
+                Dp(modal_sheet_partial_offset(height, viewport)).to_px().0
+            }
         }
     }
 
-    fn resolve_anchor(&self, partial: f32) -> SheetAnchor {
+    fn has_partial(&self) -> bool {
+        self.partial.get() > 0.0 || self.state.partial_expansion == PartialExpansion::HalfViewport
+    }
+
+    fn resolve_anchor(&self, was_converged: bool) -> SheetAnchor {
         if self.state.pending_show.replace(false) {
-            let anchor = if partial > 0.0 {
+            let anchor = if self.has_partial() {
                 SheetAnchor::Partial
             } else {
                 SheetAnchor::Expanded
@@ -425,10 +444,12 @@ impl SheetMotion {
             if !self.state.try_set_anchor(anchor) {
                 self.state.anchor.set_neq(SheetAnchor::Hidden);
             }
-        } else if partial == 0.0 && self.state.current_anchor() == SheetAnchor::Partial {
+        } else if (!self.has_partial() || was_converged)
+            && self.state.current_anchor() == SheetAnchor::Partial
+        {
             self.state.anchor.set_neq(SheetAnchor::Expanded);
         }
-        if partial == 0.0 && self.settled.get() == SheetAnchor::Partial {
+        if (!self.has_partial() || was_converged) && self.settled.get() == SheetAnchor::Partial {
             self.settled.set(SheetAnchor::Expanded);
         }
         self.state.current_anchor()
@@ -449,7 +470,14 @@ impl SheetMotion {
             self.animation.borrow_mut().snap_to(Dp(viewport).to_px().0);
             return;
         }
-        let anchor = self.resolve_anchor(partial);
+        let resized = previous != distance || old_partial != partial;
+        let was_converged = resized
+            && previous > 0.0
+            && old_partial == 0.0
+            && self.state.partial_expansion == PartialExpansion::HalfViewport
+            && self.state.current_anchor() == SheetAnchor::Partial
+            && !self.state.pending_show.get();
+        let anchor = self.resolve_anchor(was_converged);
         let old_anchor = self.target.get();
         self.enabled.set(gestures && anchor != SheetAnchor::Hidden);
         let interrupted =
@@ -457,7 +485,6 @@ impl SheetMotion {
         if !self.enabled.get() || anchor != old_anchor {
             self.stop_drag();
         }
-        let resized = previous != distance || old_partial != partial;
         let animating = self.animation.borrow().is_animating();
         let velocity = self.animation.borrow().current_velocity();
         if previous == 0.0 {
@@ -472,7 +499,7 @@ impl SheetMotion {
             self.animation.borrow_mut().snap_to(offset);
         }
         if self.drag.get().is_none() {
-            if interrupted || anchor != old_anchor || (resized && animating) {
+            if interrupted || (anchor != old_anchor && !was_converged) || (resized && animating) {
                 let spec = if anchor == SheetAnchor::Hidden
                     || (anchor == SheetAnchor::Partial && old_anchor == SheetAnchor::Expanded)
                 {
@@ -482,6 +509,7 @@ impl SheetMotion {
                 };
                 self.animate(anchor, velocity, spec);
             } else if resized {
+                self.target.set(anchor);
                 let offset = self.state.anchor_offset(anchor, partial, distance);
                 self.animation.borrow_mut().snap_to(offset);
             }
@@ -898,15 +926,16 @@ pub fn ModalBottomSheet(
                     let sheet_body = Box(sheet_mod).child(Column(content_column_mod).child((
                         if config.show_drag_handle || config.drag_handle.is_some() {
                             let handle_state = state.clone();
+                            let current = slide.settled.get();
                             let mut handle = super::util::apply_m3_clickable(
                                 Modifier::new(),
                                 &dh_source,
                                 config.drag_handle_color,
                                 true,
-                                move || match handle_state.current_anchor() {
+                                move || match current {
                                     SheetAnchor::Expanded => handle_state.dismiss(),
                                     SheetAnchor::Partial => handle_state.expand(),
-                                    SheetAnchor::Hidden => {}
+                                    SheetAnchor::Hidden => handle_state.show(),
                                 },
                             )
                             .semantics(
@@ -918,9 +947,9 @@ pub fn ModalBottomSheet(
                                 let dismiss = state.clone();
                                 handle = handle.on_dismiss(move || dismiss.dismiss());
                                 let change = state.clone();
-                                if state.current_anchor() == SheetAnchor::Partial {
+                                if current == SheetAnchor::Partial {
                                     handle = handle.on_expand(move || change.expand());
-                                } else if slide.partial.get() > 0.0 {
+                                } else if slide.has_partial() {
                                     handle = handle.on_collapse(move || change.partial_expand());
                                 }
                             }
@@ -997,10 +1026,7 @@ pub fn ModalBottomSheet(
                     .as_ref()
                     .is_some_and(|(_, _, config)| config.should_dismiss_on_back_press);
                 if dismiss && back_state.is_visible() {
-                    if back_state.anchor.get() == SheetAnchor::Expanded
-                        && back_state.partial_expansion
-                        && slide.partial.get() > 0.0
-                    {
+                    if slide.settled.get() == SheetAnchor::Expanded && slide.has_partial() {
                         back_state.try_set_anchor(SheetAnchor::Partial);
                     } else {
                         back_state.dismiss();

@@ -516,6 +516,40 @@ pub struct SnackbarController {
     inner: Rc<SnackbarControllerInner>,
 }
 
+#[derive(Clone)]
+pub struct WeakSnackbarController(Weak<SnackbarControllerInner>);
+
+impl WeakSnackbarController {
+    fn start_dismiss(&self, id: Option<u64>) -> bool {
+        let Some(inner) = self.0.upgrade() else {
+            return false;
+        };
+        let mut state = inner.state.borrow_mut();
+        let Some(active) = state.active.as_mut() else {
+            return false;
+        };
+        if active.guard.id != id || active.is_dismissing() {
+            return false;
+        }
+        active.start_dismiss(Instant::now());
+        true
+    }
+
+    pub fn current_action(&self) -> Option<SnackbarAction> {
+        let inner = self.0.upgrade()?;
+        inner.state.borrow().active.as_ref()?.action.clone()
+    }
+
+    pub fn dismiss_callback(&self) -> Option<Rc<dyn Fn()>> {
+        let inner = self.0.upgrade()?;
+        let id = inner.state.borrow().active.as_ref()?.guard.id;
+        let owner = self.clone();
+        Some(Rc::new(move || {
+            owner.start_dismiss(id);
+        }))
+    }
+}
+
 struct SnackbarControllerInner {
     state: RefCell<SnackbarState>,
     overlay: OverlayHandle,
@@ -541,6 +575,7 @@ pub struct SnackbarRequest {
 
 struct SnackbarState {
     queue: VecDeque<SnackbarRequest>,
+    queue_limit: usize,
     active: Option<ActiveSnackbar>,
 }
 
@@ -552,9 +587,6 @@ enum SnackbarPhase {
 }
 
 struct ActiveSnackbar {
-    /// Owns the overlay entry; clearing `active` dismisses the entry via drop.
-    /// Never read by name: its `Drop` impl is the whole point.
-    #[allow(dead_code)]
     guard: OverlayGuard,
     message: String,
     action: Option<SnackbarAction>,
@@ -614,6 +646,7 @@ impl SnackbarController {
             inner: Rc::new(SnackbarControllerInner {
                 state: RefCell::new(SnackbarState {
                     queue: VecDeque::new(),
+                    queue_limit: usize::MAX,
                     active: None,
                 }),
                 overlay,
@@ -622,6 +655,17 @@ impl SnackbarController {
 
         SNACKBAR_REGISTRY.with(|reg| reg.borrow_mut().push(Rc::downgrade(&controller.inner)));
         controller
+    }
+
+    pub fn downgrade(&self) -> WeakSnackbarController {
+        WeakSnackbarController(Rc::downgrade(&self.inner))
+    }
+
+    pub fn set_queue_limit(&self, limit: usize) {
+        let mut state = self.inner.state.borrow_mut();
+        state.queue_limit = limit;
+        let excess = state.queue.len().saturating_sub(limit);
+        state.queue.drain(..excess);
     }
 
     /// The handle this controller posts entries to.
@@ -669,7 +713,10 @@ impl SnackbarController {
         if state.active.is_none() && state.queue.is_empty() {
             drop(state);
             self.activate_next(request);
-        } else {
+        } else if state.queue_limit > 0 {
+            if state.queue.len() == state.queue_limit {
+                state.queue.pop_front();
+            }
             state.queue.push_back(request);
             // The queued item is shown on the next tick; wake an idle loop so
             // that tick happens.
@@ -749,18 +796,20 @@ impl SnackbarController {
                 .unwrap_or(false);
             (original_builder)(dismissing)
         });
+        let guard = OverlayGuard::show(&self.inner.overlay, wrapped_builder, 900.0, true);
         let action = req.action.map(|a| SnackbarAction {
             on_click: {
                 let original = a.on_click;
-                let controller = self.clone();
+                let controller = self.downgrade();
+                let id = guard.id;
                 Rc::new(move || {
-                    (original)();
-                    controller.dismiss();
+                    if controller.start_dismiss(id) {
+                        (original)();
+                    }
                 })
             },
             label: a.label,
         });
-        let guard = OverlayGuard::show(&self.inner.overlay, wrapped_builder, 900.0, true);
         let deadline = if req.duration_ms == 0 {
             None
         } else {

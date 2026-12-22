@@ -104,7 +104,13 @@ pub fn Snackbar(
         th.motion.fast_effects,
     );
 
-    let snackbar = Box(Modifier::new()
+    let mut semantics = Semantics::new(Role::Container)
+        .with_pane_title(l10n::get(MaterialString::SnackbarPaneTitle));
+    if !dismissing {
+        semantics = semantics.with_live_region(LiveRegion::Polite);
+    }
+    let mut surface = Modifier::new()
+        .semantics(semantics)
         .margin(Dp(12.0))
         .scale(scale)
         .alpha(alpha)
@@ -114,7 +120,11 @@ pub fn Snackbar(
         .background(bg)
         .shadow(th.elevation.level3, th.elevation.level3 * 0.5)
         .shadow_rounded(config.shape_radius)
-        .clip_rounded(config.shape_radius));
+        .clip_rounded(config.shape_radius);
+    if let Some(dismiss) = config.on_dismiss.clone() {
+        surface = surface.on_dismiss(move || dismiss());
+    }
+    let snackbar = Box(surface);
 
     let dismiss_btn = if config.show_dismiss_action {
         let d = config.on_dismiss.clone();
@@ -180,7 +190,7 @@ pub fn Snackbar(
                         }),
                 )
                 .color(fg)
-                .size(th.typography.body_medium),
+                .type_style(th.typography.body_medium),
             {
                 let mut action_children: Vec<View> = Vec::new();
                 if let Some(a) = action {
@@ -197,7 +207,11 @@ pub fn Snackbar(
                             }),
                             ..Default::default()
                         },
-                        || Text(label).size(th.typography.label_large).single_line(),
+                        || {
+                            Text(label)
+                                .type_style(th.typography.label_large)
+                                .single_line()
+                        },
                     ));
                 }
                 if let Some(dismiss) = dismiss_btn {
@@ -241,7 +255,7 @@ pub fn Snackbar(
                             }),
                     )
                     .color(fg)
-                    .size(th.typography.body_medium),
+                    .type_style(th.typography.body_medium),
             ),
             action
                 .map(|a| {
@@ -258,7 +272,11 @@ pub fn Snackbar(
                             }),
                             ..Default::default()
                         },
-                        || Text(label).size(th.typography.label_large).single_line(),
+                        || {
+                            Text(label)
+                                .type_style(th.typography.label_large)
+                                .single_line()
+                        },
                     )
                 })
                 .unwrap_or(Box(Modifier::new())),
@@ -289,18 +307,11 @@ pub fn show_simple_snackbar(
 ) {
     let message = message.into();
     let view_message = message.clone();
-    let action = action_label.map(|label| {
-        let on_click = on_action.unwrap_or_else(|| Rc::new(|| {}));
-        let controller = controller.clone();
-        SnackbarAction {
-            label,
-            on_click: Rc::new(move || {
-                on_click();
-                controller.dismiss();
-            }),
-        }
+    let action = action_label.map(|label| SnackbarAction {
+        label,
+        on_click: on_action.unwrap_or_else(|| Rc::new(|| {})),
     });
-    let view_action = action.clone();
+    let owner = controller.downgrade();
     let animation_id = unique_component_id();
     controller.show(SnackbarRequest {
         message,
@@ -308,11 +319,17 @@ pub fn show_simple_snackbar(
         duration_ms,
         on_finished: None,
         builder: Rc::new(move |dismissing| {
+            let insets = locals::window_insets();
             Snackbar(
                 view_message.clone(),
-                view_action.clone(),
-                Modifier::new().key(animation_id),
-                SnackbarConfig::default(),
+                owner.current_action(),
+                Modifier::new()
+                    .key(animation_id)
+                    .offset_bottom(Px(insets.bottom.max(insets.ime_bottom)).to_dp()),
+                SnackbarConfig {
+                    on_dismiss: owner.dismiss_callback(),
+                    ..Default::default()
+                },
                 dismissing,
             )
         }),
@@ -324,7 +341,7 @@ pub fn show_simple_snackbar(
 pub struct SnackbarData {
     message: String,
     action_label: Option<String>,
-    controller: SnackbarController,
+    on_dismiss: Option<Rc<dyn Fn()>>,
 }
 
 impl SnackbarData {
@@ -337,7 +354,9 @@ impl SnackbarData {
     }
 
     pub fn dismiss(&self) {
-        self.controller.dismiss();
+        if let Some(dismiss) = &self.on_dismiss {
+            dismiss();
+        }
     }
 }
 
@@ -352,17 +371,21 @@ pub fn show_custom_snackbar(
     content: impl Fn(&SnackbarData, bool) -> View + 'static,
 ) {
     let message = message.into();
-    let data = SnackbarData {
-        message: message.clone(),
-        action_label: action_label.clone(),
-        controller: controller.clone(),
-    };
+    let owner = controller.downgrade();
+    let view_message = message.clone();
     controller.show(SnackbarRequest {
         message,
         action: None,
         duration_ms: duration.to_millis(),
         on_finished: None,
-        builder: Rc::new(move |dismissing| content(&data, dismissing)),
+        builder: Rc::new(move |dismissing| {
+            let data = SnackbarData {
+                message: view_message.clone(),
+                action_label: action_label.clone(),
+                on_dismiss: owner.dismiss_callback(),
+            };
+            content(&data, dismissing)
+        }),
     });
 }
 
