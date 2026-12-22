@@ -1688,7 +1688,7 @@ impl HorizontalScrollState {
             get_offset_main: Some(c_get),
             set_offset_main: Some(c_set),
             reversed: self.reversed.get(),
-            show_scrollbar: this.show_scrollbar(),
+            show_scrollbar: self.show_scrollbar(),
             tick: Some(c_tick),
             set_nested_scroll_parent: Some(c_set_nested),
         })
@@ -2102,7 +2102,7 @@ impl ScrollStateXY {
             set_offset_xy: Some(c_set_xy),
             reversed_x: self.reversed_x.get(),
             reversed_y: self.reversed_y.get(),
-            show_scrollbar: this.show_scrollbar(),
+            show_scrollbar: self.show_scrollbar(),
             tick: Some(c_tick),
             set_nested_scroll_parent: Some(c_set_nested),
         })
