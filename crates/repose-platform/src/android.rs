@@ -518,22 +518,8 @@ pub fn run_android_app_with_options(
         }
 
         fn clear_input_state(&mut self) {
-            let active_touches = self
-                .touch_gestures
-                .active_touches()
-                .iter()
-                .map(|(id, pos)| (*id, *pos))
-                .collect::<Vec<_>>();
-            for (touch_id, pos) in active_touches {
-                self.touch_gestures
-                    .touch_ended(&mut self.rt, touch_id, pos, true);
-            }
             self.touch_gestures = rc::TouchGestureState::default();
-            repose_core::scroll::set_touch_gesture_active(false);
             self.rt.handle_focus_lost();
-            self.rt.touch_paths.clear();
-            self.rt.scroll_capture_id = None;
-            self.rt.pointer_inside = false;
             self.rt.hover_id = None;
             self.rt.hover_ancestors.clear();
             self.rt.last_focus = None;

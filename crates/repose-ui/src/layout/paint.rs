@@ -1129,7 +1129,10 @@ impl LayoutEngine {
             h: local_rect.h,
         };
 
-        let popup_start = modifier.popup_position.as_ref().map(|position| {
+        let skip_defer = skip_defer || modifier.inert;
+        let subtree_start = (modifier.inert || modifier.popup_position.is_some())
+            .then_some((hits.len(), sems.len()));
+        if let Some(position) = &modifier.popup_position {
             let popup = position(Vec2 {
                 x: rect.w,
                 y: rect.h,
@@ -1140,8 +1143,7 @@ impl LayoutEngine {
                 transform.origin_x = popup.transform_origin.x;
                 transform.origin_y = popup.transform_origin.y;
             }
-            (hits.len(), sems.len())
-        });
+        }
 
         let mut content_rect = {
             let pl = layout.padding.left;
@@ -1195,6 +1197,8 @@ impl LayoutEngine {
             && alpha_accum > 0.01
             && (has_pointer
                 || modifier.click
+                || modifier.on_scroll.is_some()
+                || modifier.on_scroll_with_source.is_some()
                 || has_dnd
                 || modifier.on_action.is_some()
                 || modifier.on_set_progress.is_some()
@@ -1294,7 +1298,7 @@ impl LayoutEngine {
         });
         let boundary_cacheable = allow_cache
             && modifier.repaint_boundary
-            && popup_start.is_none()
+            && subtree_start.is_none()
             && graphics_scope.is_none()
             && !self.subtree_has_deferred_render_z(node_id)
             && !self.subtree_has_shared_element(node_id);
@@ -2098,7 +2102,7 @@ impl LayoutEngine {
                 let (size_px, line_h_px, lines, line_ranges, line_widths, line_heights) =
                     if let Some(tl) = tl {
                         (
-                            tl.size_px,
+                            tl.style.size_px,
                             tl.line_h_px,
                             tl.lines.clone(),
                             Some(tl.line_ranges.clone()),
@@ -2132,16 +2136,18 @@ impl LayoutEngine {
                         .content_width();
                         (px, lh, vec![text.clone()], None, Some(vec![width]), None)
                     };
+                let ellipsis_width = tl.map_or(0.0, |layout| layout.suffix_width);
                 let total_h = if let Some(ref hs) = line_heights {
                     hs.iter().copied().sum()
                 } else {
                     lines.len() as f32 * line_h_px
                 };
-                let need_clip = *overflow != TextOverflow::Visible
-                    && (total_h > content_rect.h + 0.5
-                        || line_widths.as_ref().is_some_and(|widths| {
-                            widths.iter().any(|&w| w > content_rect.w + 0.5)
-                        }));
+                let exceeds_width = line_widths
+                    .as_ref()
+                    .is_some_and(|widths| widths.iter().any(|&w| w > content_rect.w + 0.5));
+                let exceeds_height = total_h > content_rect.h + 0.5;
+                let need_clip =
+                    *overflow != TextOverflow::Visible && (exceeds_height || exceeds_width);
                 let mut text_hit_context = node_hit_context.clone();
                 if need_clip {
                     text_hit_context =
@@ -2194,6 +2200,57 @@ impl LayoutEngine {
                 let rtl = locals::text_direction() == locals::TextDirection::Rtl;
                 let line_align_x =
                     |line_w: f32| text_align_offset(*text_align, rtl, content_rect.w, line_w);
+
+                if let Some(callback) = &modifier.on_text_layout {
+                    if !self.suppress_position_callbacks {
+                        let (ascent, descent) = repose_text::primary_font_vertical_metrics(
+                            *font_family,
+                            font_weight.0,
+                            size_px,
+                        );
+                        let mut infos = Vec::with_capacity(lines.len());
+                        for (i, &top) in line_y_offsets.iter().enumerate() {
+                            let (start, end) = line_ranges
+                                .as_ref()
+                                .map_or((0, text.len()), |ranges| ranges[i]);
+                            let width = line_widths.as_ref().map_or(0.0, |widths| widths[i]);
+                            let h = line_h_for(i);
+                            let left = line_align_x(width);
+                            infos.push(repose_core::TextLineInfo {
+                                start,
+                                end,
+                                top,
+                                baseline: top + ((h - ascent - descent) * 0.5).max(0.0) + ascent,
+                                bottom: top + h,
+                                left,
+                                right: left + width,
+                                width,
+                            });
+                        }
+                        let result = repose_core::TextLayoutResult {
+                            line_count: infos.len(),
+                            width_px: content_rect.w,
+                            height_px: content_rect.h,
+                            first_baseline: infos.first().map_or(0.0, |l| l.baseline),
+                            last_baseline: infos.last().map_or(0.0, |l| l.baseline),
+                            did_overflow_width: exceeds_width,
+                            did_overflow_height: exceeds_height
+                                || tl.is_some_and(|tl| tl.truncated),
+                            lines: infos,
+                        };
+                        if self
+                            .prev_text_layouts
+                            .get(&node_id)
+                            .is_none_or(|(prev, layout)| prev != text || layout != &result)
+                        {
+                            callback(&result);
+                            self.prev_text_layouts
+                                .insert(node_id, (text.clone(), result));
+                        }
+                    }
+                } else {
+                    self.prev_text_layouts.remove(&node_id);
+                }
 
                 if let Some(selection) = &modifier.text_selection {
                     selection.set_geometry(TextLayoutGeometry {
@@ -2501,11 +2558,16 @@ impl LayoutEngine {
                             }
                             total_w += info.w;
                         }
+                        let suffix_width = if i + 1 == lines.len() {
+                            ellipsis_width
+                        } else {
+                            0.0
+                        };
                         let align_x_offset = text_align_offset(
                             *text_align,
                             locals::text_direction() == locals::TextDirection::Rtl,
                             content_rect.w,
-                            total_w,
+                            total_w + suffix_width,
                         );
                         let mut seg_x = content_rect.x + align_x_offset;
                         let line_y = content_rect.y + line_y_offsets[i];
@@ -2668,6 +2730,28 @@ impl LayoutEngine {
                             }
                             x += emit_run(scene, hits, info, cursor, info.end, x);
                             seg_x = x;
+                        }
+                        if suffix_width > 0.0 {
+                            scene.nodes.push(SceneNode::Text {
+                                rect: repose_core::Rect {
+                                    x: seg_x,
+                                    y: line_y,
+                                    w: suffix_width,
+                                    h: cur_line_h,
+                                },
+                                text: Arc::from("…"),
+                                color: mul_alpha_color(*color, alpha_accum),
+                                size: Px(size_px),
+                                style: TextPaintStyle {
+                                    font_family: *font_family,
+                                    font_weight: *font_weight,
+                                    font_style: *font_style,
+                                    letter_spacing: Px(font_px(*letter_spacing)),
+                                    line_height: Px(font_px(*line_height)),
+                                    font_variation_settings: font_variation_settings.clone(),
+                                    ..Default::default()
+                                },
+                            });
                         }
                     }
                 } else {
@@ -3670,8 +3754,8 @@ impl LayoutEngine {
                 );
             }
         }
-        if let Some((hit_start, sem_start)) = popup_start {
-            if modifier.disabled || alpha_accum <= 0.01 {
+        if let Some((hit_start, sem_start)) = subtree_start {
+            if modifier.inert || modifier.disabled || alpha_accum <= 0.01 {
                 hits.truncate(hit_start);
                 sems.truncate(sem_start);
             } else {

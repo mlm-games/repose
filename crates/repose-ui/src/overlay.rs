@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
-use repose_core::{FocusRequester, Modifier, View, ViewKind, request_frame};
+use repose_core::{FocusRequester, Modifier, View, ViewKind, animation, request_frame};
 use web_time::{Duration, Instant};
 
 // Registry of live snackbar controllers, held weakly so a dropped
@@ -531,7 +531,7 @@ impl WeakSnackbarController {
         if active.guard.id != id || active.is_dismissing() {
             return false;
         }
-        active.start_dismiss(Instant::now());
+        active.start_dismiss(animation::now());
         true
     }
 
@@ -610,7 +610,9 @@ impl ActiveSnackbar {
     fn start_dismiss(&mut self, now: Instant) {
         if !self.is_dismissing() {
             self.phase = SnackbarPhase::Dismissing {
-                deadline: now + Duration::from_millis(SNACKBAR_EXIT_ANIM_MS),
+                deadline: now
+                    + Duration::from_millis(SNACKBAR_EXIT_ANIM_MS)
+                        .mul_f32(animation::motion_duration_scale()),
             };
             request_frame();
         }
@@ -725,7 +727,7 @@ impl SnackbarController {
     }
 
     pub fn tick(&self) {
-        let now = Instant::now();
+        let now = animation::now();
         let mut finished: Option<ActiveSnackbar> = None;
         {
             let mut state = self.inner.state.borrow_mut();
@@ -752,7 +754,7 @@ impl SnackbarController {
     }
 
     pub fn dismiss(&self) {
-        let now = Instant::now();
+        let now = animation::now();
         if let Some(active) = self.inner.state.borrow_mut().active.as_mut() {
             active.start_dismiss(now);
         }
@@ -813,7 +815,7 @@ impl SnackbarController {
         let deadline = if req.duration_ms == 0 {
             None
         } else {
-            Some(Instant::now() + Duration::from_millis(u64::from(req.duration_ms)))
+            Some(animation::now() + Duration::from_millis(u64::from(req.duration_ms)))
         };
         let on_finished = req.on_finished.clone();
         self.inner.state.borrow_mut().active = Some(ActiveSnackbar {

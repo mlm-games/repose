@@ -279,6 +279,9 @@ fn modifier_identity_change(old: &Modifier, new: &Modifier) -> IdentityChange {
     }
     paint_changed!(
         on_scroll,
+        on_scroll_with_source,
+        on_scroll_stopped,
+        on_text_layout,
         on_pointer_down,
         on_pointer_move,
         on_pointer_up,
@@ -345,6 +348,7 @@ fn modifier_identity_change(old: &Modifier, new: &Modifier) -> IdentityChange {
     }
     if old.layout_offset != new.layout_offset
         || old.absolute_layout_offset != new.absolute_layout_offset
+        || old.size_fraction_offset != new.size_fraction_offset
         || old.wrap_content != new.wrap_content
     {
         change.layout = true;

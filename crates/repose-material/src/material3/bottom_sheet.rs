@@ -666,6 +666,9 @@ impl SheetMotion {
         if self.drag.get() == Some(SheetDrag::Wheel) {
             self.settle(0.0);
         }
+        if event.kind == PointerKind::Touch {
+            return;
+        }
         let last = event.position_in_window();
         let mut samples = VelocityTracker1D::default();
         samples.add(animation::now(), last.y);
@@ -687,9 +690,6 @@ impl SheetMotion {
         }
         let pos = event.position_in_window();
         pointer.samples.add(animation::now(), pos.y);
-        if event.kind == PointerKind::Touch {
-            return;
-        }
         let mut dy = pos.y - pointer.last.y;
         if self.drag.get().is_none() {
             let slop = Dp(0.125).to_px().0;
@@ -722,10 +722,7 @@ impl SheetMotion {
             }
         };
         self.pointer.borrow_mut().take();
-        if self.drag.get() == Some(SheetDrag::Pointer)
-            || (self.drag.get() == Some(SheetDrag::Nested)
-                && matches!(event.event, PointerEventKind::Cancel))
-        {
+        if self.drag.get() == Some(SheetDrag::Pointer) {
             self.settle(velocity);
         }
     }
@@ -736,6 +733,7 @@ impl SheetMotion {
         let up = self.clone();
         let cancel = self.clone();
         let scroll = self.clone();
+        let release = self.clone();
         modifier
             .nested_scroll(self.connection())
             .on_scroll_with_source(move |mut delta, source| {
@@ -743,6 +741,11 @@ impl SheetMotion {
                     delta.y += scroll.push(-delta.y, SheetDrag::Pointer);
                 }
                 delta
+            })
+            .on_scroll_stopped(scroll::ScrollAxis::Vertical, move |velocity| {
+                if release.drag.get() == Some(SheetDrag::Pointer) {
+                    release.settle(-velocity.y);
+                }
             })
             .on_pointer_down(move |event| down.begin(event))
             .on_pointer_move(move |event| track.track(event))

@@ -169,6 +169,7 @@ pub struct LayoutEngine {
 
     /// Previous absolute rects for `on_globally_positioned` / `on_size_changed` callbacks.
     pub(crate) prev_observed_rects: FxHashMap<u64, (repose_core::Rect, u32)>,
+    pub(crate) prev_text_layouts: FxHashMap<NodeId, (String, repose_core::TextLayoutResult)>,
 
     /// Stack of active focus group IDs. When non-empty, newly created hit regions
     /// get `focus_group_id` set to the top of this stack. A focus group is entered
@@ -282,8 +283,6 @@ pub(crate) enum NodeContext {
         font_variation_settings: Option<Arc<str>>,
         annotations: Option<Arc<[TextSpan]>>,
         inline_content: Option<Arc<[repose_core::text::InlineTextSpan]>>,
-        /// Delivered once per computed text layout.
-        on_text_layout: Option<Rc<dyn Fn(&crate::text::TextLayoutResult)>>,
     },
     Container,
     ScrollContainer,
@@ -329,7 +328,6 @@ pub(crate) fn context_layout_eq(a: &NodeContext, b: &NodeContext) -> bool {
                 font_variation_settings: fvs1,
                 annotations: an1,
                 inline_content: ic1,
-                on_text_layout: _,
             },
             NodeContext::Text {
                 text: t2,
@@ -345,7 +343,6 @@ pub(crate) fn context_layout_eq(a: &NodeContext, b: &NodeContext) -> bool {
                 font_variation_settings: fvs2,
                 annotations: an2,
                 inline_content: ic2,
-                on_text_layout: _,
             },
         ) => {
             t1 == t2
@@ -452,21 +449,12 @@ pub(crate) fn inline_content_eq(
 #[derive(Clone)]
 pub(crate) struct TextLayout {
     pub(crate) lines: Vec<String>,
+    pub(crate) truncated: bool,
+    pub(crate) suffix_width: f32,
     /// Byte ranges into the original text for each line (used for annotation splitting).
     pub(crate) line_ranges: Vec<(usize, usize)>,
-    pub(crate) size_px: f32,
     pub(crate) wrap_w_px: f32,
-    pub(crate) font_family: Option<&'static str>,
-    pub(crate) font_weight: FontWeight,
-    pub(crate) font_style: FontStyle,
-    pub(crate) letter_spacing_px: f32,
-    pub(crate) regular_line_h: f32,
-    pub(crate) soft_wrap: bool,
-    pub(crate) max_lines: Option<usize>,
-    pub(crate) overflow: TextOverflow,
-    pub(crate) font_variation_settings: Option<Arc<str>>,
-    pub(crate) annotations: Option<Arc<[TextSpan]>>,
-    pub(crate) inline_content: Option<Arc<[repose_core::text::InlineTextSpan]>>,
+    pub(crate) style: TextMeasureStyle,
     pub(crate) line_h_px: f32,
     /// Pre-measured width per line, in the same order as `lines`.
     pub(crate) line_widths: Vec<f32>,
@@ -481,6 +469,15 @@ pub(crate) struct TextLayout {
 /// miss actually laid out at.
 #[derive(Clone)]
 pub(crate) struct IntrinsicTextSize {
+    pub(crate) style: TextMeasureStyle,
+    pub(crate) min_w: f32,
+    pub(crate) max_w: f32,
+    pub(crate) min_h: Option<f32>,
+    pub(crate) max_h: Option<f32>,
+}
+
+#[derive(Clone)]
+pub(crate) struct TextMeasureStyle {
     pub(crate) size_px: f32,
     pub(crate) font_family: Option<&'static str>,
     pub(crate) font_weight: FontWeight,
@@ -493,8 +490,24 @@ pub(crate) struct IntrinsicTextSize {
     pub(crate) font_variation_settings: Option<Arc<str>>,
     pub(crate) annotations: Option<Arc<[TextSpan]>>,
     pub(crate) inline_content: Option<Arc<[repose_core::text::InlineTextSpan]>>,
-    pub(crate) min_w: f32,
-    pub(crate) max_w: f32,
-    pub(crate) min_h: Option<f32>,
-    pub(crate) max_h: Option<f32>,
+}
+
+impl PartialEq for TextMeasureStyle {
+    fn eq(&self, other: &Self) -> bool {
+        self.size_px == other.size_px
+            && self.font_family == other.font_family
+            && self.font_weight == other.font_weight
+            && self.font_style == other.font_style
+            && self.letter_spacing_px == other.letter_spacing_px
+            && self.regular_line_h == other.regular_line_h
+            && self.soft_wrap == other.soft_wrap
+            && self.max_lines == other.max_lines
+            && self.overflow == other.overflow
+            && self.font_variation_settings == other.font_variation_settings
+            && self.annotations == other.annotations
+            && inline_content_eq(
+                self.inline_content.as_deref(),
+                other.inline_content.as_deref(),
+            )
+    }
 }

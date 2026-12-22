@@ -201,6 +201,7 @@ impl LayoutEngine {
                     || m.required_size.is_some()
                     || m.layout_offset.is_some()
                     || m.absolute_layout_offset.is_some()
+                    || m.size_fraction_offset.is_some()
                     || m.padding_from_baseline.is_some()
                     || m.baseline_align.is_some()
                 {
@@ -1321,7 +1322,6 @@ impl LayoutEngine {
                 font_variation_settings,
                 annotations,
                 inline_content,
-                on_text_layout,
             }) => {
                 let inline_spans: &[repose_core::text::InlineTextSpan] =
                     inline_content.as_deref().unwrap_or(&[]);
@@ -1338,21 +1338,24 @@ impl LayoutEngine {
                 } else {
                     natural_line_height(size_px_val, *font_family, font_weight.0)
                 };
+                let style = TextMeasureStyle {
+                    size_px: size_px_val,
+                    font_family: *font_family,
+                    font_weight: *font_weight,
+                    font_style: *font_style,
+                    letter_spacing_px,
+                    regular_line_h,
+                    soft_wrap: *soft_wrap,
+                    max_lines: *max_lines,
+                    overflow: *overflow,
+                    font_variation_settings: font_variation_settings.clone(),
+                    annotations: annotations.clone(),
+                    inline_content: inline_content.clone(),
+                };
                 if wrap_candidate.is_none()
                     && let Some(node_id) = reverse_map.get(&taffy_node)
                     && let Some(entry) = intrinsic_cache.get(node_id)
-                    && entry.size_px == size_px_val
-                    && entry.font_family == *font_family
-                    && entry.font_weight == *font_weight
-                    && entry.font_style == *font_style
-                    && entry.letter_spacing_px == letter_spacing_px
-                    && entry.regular_line_h == regular_line_h
-                    && entry.soft_wrap == *soft_wrap
-                    && entry.max_lines == *max_lines
-                    && entry.overflow == *overflow
-                    && entry.font_variation_settings == *font_variation_settings
-                    && entry.annotations == *annotations
-                    && inline_content_eq(entry.inline_content.as_deref(), inline_content.as_deref())
+                    && entry.style == style
                 {
                     let sized = match avail.width {
                         AvailableSpace::MinContent => entry.min_h.map(|h| (entry.min_w, h)),
@@ -1368,21 +1371,7 @@ impl LayoutEngine {
                     && let Some(node_id) = reverse_map.get(&taffy_node)
                     && let Some(cached) = text_cache.get(&(*node_id, wrap_w.to_bits()))
                     && cached.wrap_w_px == wrap_w
-                    && cached.size_px == size_px_val
-                    && cached.font_family == *font_family
-                    && cached.font_weight == *font_weight
-                    && cached.font_style == *font_style
-                    && cached.letter_spacing_px == letter_spacing_px
-                    && cached.regular_line_h == regular_line_h
-                    && cached.soft_wrap == *soft_wrap
-                    && cached.max_lines == *max_lines
-                    && cached.overflow == *overflow
-                    && cached.font_variation_settings == *font_variation_settings
-                    && cached.annotations == *annotations
-                    && inline_content_eq(
-                        cached.inline_content.as_deref(),
-                        inline_content.as_deref(),
-                    )
+                    && cached.style == style
                 {
                     let width = cached.line_widths.iter().copied().fold(0.0f32, f32::max);
                     let height = if has_annotations && !cached.line_heights.is_empty() {
@@ -1635,18 +1624,25 @@ impl LayoutEngine {
                 let fvs = font_variation_settings.as_deref();
                 // Whether the layout had to drop or elide text.
                 let mut layout_overflow = false;
-                let (lines, line_ranges): (Vec<String>, Vec<(usize, usize)>) = if *soft_wrap {
-                    if has_annotations {
-                        let width_of = |s: usize, e: usize| annotated_width(s, e);
-                        if !text.contains('\n') && max_content_w <= wrap_w_px + 0.5 {
-                            (vec![text.clone()], vec![(0, text.len())])
-                        } else {
-                            let mut all_ranges: Vec<(usize, usize)> = Vec::new();
-                            let mut truncated = false;
-                            let mut line0_start = 0usize;
-                            let max_lines_remaining =
-                                |out_len: usize| max_lines.map(|ml| ml.saturating_sub(out_len));
-                            let wrap_hard =
+                let single_ellipsis = *max_lines == Some(1) && *overflow == TextOverflow::Ellipsis;
+                let (mut lines, mut line_ranges): (Vec<String>, Vec<(usize, usize)>) =
+                    if single_ellipsis {
+                        let first = text.split(['\n', '\r']).next().unwrap_or_default();
+                        layout_overflow =
+                            first.len() != text.len() || max_content_w > wrap_w_px + 0.5;
+                        (vec![first.to_owned()], vec![(0, first.len())])
+                    } else if *soft_wrap {
+                        if has_annotations {
+                            let width_of = |s: usize, e: usize| annotated_width(s, e);
+                            if !text.contains('\n') && max_content_w <= wrap_w_px + 0.5 {
+                                (vec![text.clone()], vec![(0, text.len())])
+                            } else {
+                                let mut all_ranges: Vec<(usize, usize)> = Vec::new();
+                                let mut truncated = false;
+                                let mut line0_start = 0usize;
+                                let max_lines_remaining =
+                                    |out_len: usize| max_lines.map(|ml| ml.saturating_sub(out_len));
+                                let wrap_hard =
                                 |start: usize,
                                  end: usize,
                                  max_lines_opt: Option<usize>,
@@ -1711,114 +1707,126 @@ impl LayoutEngine {
                                     }
                                     (out, t)
                                 };
-                            for (i, ch) in text.char_indices() {
-                                if ch == '\n' {
+                                for (i, ch) in text.char_indices() {
+                                    if ch == '\n' {
+                                        let (mut ranges, tr) = wrap_hard(
+                                            line0_start,
+                                            i,
+                                            max_lines_remaining(all_ranges.len()),
+                                            &width_of,
+                                        );
+                                        all_ranges.append(&mut ranges);
+                                        if tr {
+                                            truncated = true;
+                                            break;
+                                        }
+                                        line0_start = i + 1;
+                                        if let Some(ml) = max_lines
+                                            && all_ranges.len() >= *ml
+                                        {
+                                            truncated = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if !truncated {
                                     let (mut ranges, tr) = wrap_hard(
                                         line0_start,
-                                        i,
+                                        text.len(),
                                         max_lines_remaining(all_ranges.len()),
                                         &width_of,
                                     );
                                     all_ranges.append(&mut ranges);
-                                    if tr {
-                                        truncated = true;
-                                        break;
-                                    }
-                                    line0_start = i + 1;
-                                    if let Some(ml) = max_lines
-                                        && all_ranges.len() >= *ml
-                                    {
-                                        truncated = true;
-                                        break;
-                                    }
+                                    truncated = tr;
                                 }
+                                layout_overflow = truncated;
+                                if all_ranges.is_empty() {
+                                    all_ranges.push((0, 0));
+                                }
+                                let lns: Vec<String> = all_ranges
+                                    .iter()
+                                    .map(|&(s, e)| text[s..e].to_string())
+                                    .collect();
+                                (lns, all_ranges)
                             }
-                            if !truncated {
-                                let (mut ranges, tr) = wrap_hard(
-                                    line0_start,
-                                    text.len(),
-                                    max_lines_remaining(all_ranges.len()),
-                                    &width_of,
-                                );
-                                all_ranges.append(&mut ranges);
-                                truncated = tr;
-                                layout_overflow = tr;
-                            }
-                            if all_ranges.is_empty() {
-                                all_ranges.push((0, 0));
-                            }
-                            let mut lns: Vec<String> = all_ranges
-                                .iter()
-                                .map(|&(s, e)| text[s..e].to_string())
-                                .collect();
-                            if truncated
-                                && matches!(overflow, TextOverflow::Ellipsis)
-                                && let Some(last) = lns.last_mut()
-                            {
-                                let with_tail = format!("{}…", last);
-                                *last = repose_text::ellipsize_line(
-                                    &with_tail,
-                                    size_px_val,
-                                    wrap_w_px,
-                                    fw,
-                                    fs,
-                                    letter_spacing_px,
-                                    fvs,
-                                );
-                            }
-                            (lns, all_ranges)
-                        }
-                    } else {
-                        let (ranges, truncated) = repose_text::wrap_line_ranges(
-                            text,
-                            size_px_val,
-                            wrap_w_px,
-                            *max_lines,
-                            true,
-                            fw,
-                            fs,
-                            letter_spacing_px,
-                            fvs,
-                        );
-                        let mut lns: Vec<String> = ranges
-                            .iter()
-                            .map(|&(s, e)| text[s..e].to_string())
-                            .collect();
-                        layout_overflow = truncated;
-                        if truncated
-                            && matches!(overflow, TextOverflow::Ellipsis)
-                            && let Some(last) = lns.last_mut()
-                        {
-                            let with_tail = format!("{}…", last);
-                            *last = repose_text::ellipsize_line(
-                                &with_tail,
+                        } else {
+                            let (ranges, truncated) = repose_text::wrap_line_ranges_with_family(
+                                text,
                                 size_px_val,
                                 wrap_w_px,
+                                *max_lines,
+                                true,
+                                *font_family,
                                 fw,
                                 fs,
                                 letter_spacing_px,
                                 fvs,
                             );
+                            let lns: Vec<String> = ranges
+                                .iter()
+                                .map(|&(s, e)| text[s..e].to_string())
+                                .collect();
+                            layout_overflow = truncated;
+                            (lns, ranges)
                         }
-                        (lns, ranges)
+                    } else {
+                        layout_overflow =
+                            *overflow == TextOverflow::Ellipsis && max_content_w > wrap_w_px + 0.5;
+                        let len = text.len();
+                        (vec![text.clone()], vec![(0, len)])
+                    };
+
+                let mut suffix_width = 0.0;
+                if layout_overflow
+                    && *overflow == TextOverflow::Ellipsis
+                    && let Some(last) = lines.last_mut()
+                    && let Some((start, end)) = line_ranges.last_mut()
+                {
+                    if has_annotations {
+                        let ellipsis = measure_text(
+                            "…",
+                            size_px_val,
+                            TextMeasureConfig {
+                                font_family: *font_family,
+                                font_weight: fw,
+                                font_style: fs,
+                                letter_spacing: letter_spacing_px,
+                                font_variation_settings: fvs.map(str::to_owned),
+                            },
+                        )
+                        .content_width();
+                        let cuts: Vec<_> = last
+                            .grapheme_indices(true)
+                            .map(|(i, g)| *start + i + g.len())
+                            .filter(|&cut| {
+                                !inline_spans.iter().any(|s| s.start < cut && cut < s.end)
+                            })
+                            .collect();
+                        let count = cuts.partition_point(|&cut| {
+                            annotated_width(*start, cut) + ellipsis <= wrap_w_px
+                        });
+                        *end = cuts[..count].last().copied().unwrap_or(*start);
+                        last.truncate(*end - *start);
+                        if ellipsis <= wrap_w_px {
+                            last.push('…');
+                            suffix_width = ellipsis;
+                        }
+                    } else {
+                        if *end < text.len() {
+                            last.push('…');
+                        }
+                        *last = repose_text::ellipsize_line_with_family(
+                            last,
+                            size_px_val,
+                            wrap_w_px,
+                            *font_family,
+                            fw,
+                            fs,
+                            letter_spacing_px,
+                            fvs,
+                        );
                     }
-                } else if matches!(overflow, TextOverflow::Ellipsis) {
-                    layout_overflow = true;
-                    let elided = repose_text::ellipsize_line(
-                        text,
-                        size_px_val,
-                        wrap_w_px,
-                        fw,
-                        fs,
-                        letter_spacing_px,
-                        fvs,
-                    );
-                    let elided_len = elided.len();
-                    (vec![elided], vec![(0, elided_len)])
-                } else {
-                    let len = text.len();
-                    (vec![text.clone()], vec![(0, len)])
-                };
+                }
 
                 let (line_widths, line_heights): (Vec<f32>, Vec<f32>) = if has_annotations {
                     let annos = annotations.as_deref().unwrap_or(&[]);
@@ -1826,7 +1834,12 @@ impl LayoutEngine {
                     let mut heights = Vec::with_capacity(lines.len());
                     for (idx, _) in lines.iter().enumerate() {
                         let (s, e) = line_ranges[idx];
-                        let w = annotated_width(s, e);
+                        let w = annotated_width(s, e)
+                            + if idx + 1 == lines.len() {
+                                suffix_width
+                            } else {
+                                0.0
+                            };
                         widths.push(w);
                         let mut max_h = regular_line_h;
                         for span in inline_spans.iter().filter(|sp| sp.start < e && sp.end > s) {
@@ -1924,101 +1937,27 @@ impl LayoutEngine {
                             None => break,
                         }
                     }
-                    // Speculative min/max-content probes must not report.
-                    let final_measure =
-                        known.width.is_some() || matches!(avail.width, AvailableSpace::Definite(_));
-                    if final_measure && let Some(cb) = &on_text_layout {
-                        let (ascent, descent) = repose_text::primary_font_vertical_metrics(
-                            *font_family,
-                            font_weight.0,
-                            size_px_val,
-                        );
-                        let mut top = 0.0f32;
-                        let mut infos = Vec::with_capacity(lines.len());
-                        for (i, range) in line_ranges.iter().enumerate() {
-                            let h = line_heights.get(i).copied().unwrap_or(cache_line_h);
-                            let w = line_widths.get(i).copied().unwrap_or(0.0);
-                            let half_leading = ((h - (ascent + descent)) * 0.5).max(0.0);
-                            infos.push(repose_core::TextLineInfo {
-                                start: range.0,
-                                end: range.1,
-                                top,
-                                baseline: top + half_leading + ascent,
-                                bottom: top + h,
-                                left: 0.0,
-                                right: w,
-                                width: w,
-                            });
-                            top += h;
-                        }
-                        cb(&repose_core::TextLayoutResult {
-                            line_count: infos.len(),
-                            width_px: max_line_w,
-                            height_px: total_h,
-                            first_baseline: infos.first().map(|l| l.baseline).unwrap_or(0.0),
-                            last_baseline: infos.last().map(|l| l.baseline).unwrap_or(0.0),
-                            did_overflow_width: false,
-                            did_overflow_height: layout_overflow,
-                            lines: infos,
-                        });
-                    }
                     text_cache.insert(
                         (*node_id, wrap_w_px.to_bits()),
                         TextLayout {
-                            lines: lines.clone(),
+                            lines,
+                            truncated: layout_overflow,
+                            suffix_width,
                             line_ranges,
-                            size_px: size_px_val,
                             wrap_w_px,
-                            font_family: *font_family,
-                            font_weight: *font_weight,
-                            font_style: *font_style,
-                            letter_spacing_px,
-                            regular_line_h,
-                            soft_wrap: *soft_wrap,
-                            max_lines: *max_lines,
-                            overflow: *overflow,
-                            font_variation_settings: font_variation_settings.clone(),
-                            annotations: annotations.clone(),
-                            inline_content: inline_content.clone(),
+                            style: style.clone(),
                             line_h_px: cache_line_h,
                             line_widths,
                             line_heights: if has_annotations {
-                                line_heights.clone()
+                                line_heights
                             } else {
                                 vec![]
                             },
                         },
                     );
-                    let prev = intrinsic_cache.get(node_id).filter(|e| {
-                        e.size_px == size_px_val
-                            && e.font_family == *font_family
-                            && e.font_weight == *font_weight
-                            && e.font_style == *font_style
-                            && e.letter_spacing_px == letter_spacing_px
-                            && e.regular_line_h == regular_line_h
-                            && e.soft_wrap == *soft_wrap
-                            && e.max_lines == *max_lines
-                            && e.overflow == *overflow
-                            && e.font_variation_settings == *font_variation_settings
-                            && e.annotations == *annotations
-                            && inline_content_eq(
-                                e.inline_content.as_deref(),
-                                inline_content.as_deref(),
-                            )
-                    });
+                    let prev = intrinsic_cache.get(node_id).filter(|e| e.style == style);
                     let mut entry = IntrinsicTextSize {
-                        size_px: size_px_val,
-                        font_family: *font_family,
-                        font_weight: *font_weight,
-                        font_style: *font_style,
-                        letter_spacing_px,
-                        regular_line_h,
-                        soft_wrap: *soft_wrap,
-                        max_lines: *max_lines,
-                        overflow: *overflow,
-                        font_variation_settings: font_variation_settings.clone(),
-                        annotations: annotations.clone(),
-                        inline_content: inline_content.clone(),
+                        style,
                         min_w: min_content_w,
                         max_w: max_content_w,
                         min_h: None,

@@ -1616,11 +1616,7 @@ impl LayoutEngine {
                 font_variation_settings: style.font_variation_settings.clone(),
             };
         }
-        let mut context = Self::context_from_kind(kind);
-        if let NodeContext::Text { on_text_layout, .. } = &mut context {
-            *on_text_layout = m.on_text_layout.clone();
-        }
-        context
+        Self::context_from_kind(kind)
     }
 
     pub(crate) fn context_from_kind(kind: &ViewKind) -> NodeContext {
@@ -1654,7 +1650,6 @@ impl LayoutEngine {
                 font_variation_settings: font_variation_settings.clone(),
                 annotations: annotations.clone(),
                 inline_content: inline_content.clone(),
-                on_text_layout: None,
             },
             ViewKind::OverlayHost => NodeContext::Container,
             ViewKind::SubcomposeLayout { .. } => NodeContext::Container,

@@ -485,7 +485,11 @@ fn facet_hash_modifier(modifier: &Modifier, hashers: &mut FacetHashers) {
         hash_opt_dp_pair(modifier.layout_offset, h)
     });
     hashers.hash(FACET_LAYOUT, |h| {
-        hash_opt_dp_pair(modifier.absolute_layout_offset, h)
+        hash_opt_dp_pair(modifier.absolute_layout_offset, h);
+        modifier
+            .size_fraction_offset
+            .map(|v| (v.x.to_bits(), v.y.to_bits()))
+            .hash(h);
     });
     if let Some(grid) = &modifier.grid {
         hashers.hash(FACET_LAYOUT, |h| {
@@ -521,6 +525,7 @@ fn facet_hash_modifier(modifier: &Modifier, hashers: &mut FacetHashers) {
         modifier.disabled.hash(h);
         modifier.focusable.hash(h);
         modifier.hit_passthrough.hash(h);
+        modifier.inert.hash(h);
     });
     hashers.hash(FACET_LAYOUT_MEASUREMENT_PAINT, |h| modifier.visible.hash(h));
     hashers.hash(FACET_LAYOUT, |h| modifier.propagate_min.hash(h));
@@ -611,6 +616,10 @@ fn facet_hash_modifier(modifier: &Modifier, hashers: &mut FacetHashers) {
         modifier.indication.is_some().hash(h);
         modifier.drag_preview.is_some().hash(h);
         modifier.on_scroll.is_some().hash(h);
+        modifier.on_scroll_with_source.is_some().hash(h);
+        modifier.on_scroll_stopped.is_some().hash(h);
+        modifier.touch_scroll_axis.map(|axis| axis as u8).hash(h);
+        modifier.on_text_layout.is_some().hash(h);
         modifier.on_pointer_down.is_some().hash(h);
         modifier.on_pointer_move.is_some().hash(h);
         modifier.on_pointer_up.is_some().hash(h);

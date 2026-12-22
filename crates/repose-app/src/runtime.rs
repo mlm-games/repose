@@ -232,6 +232,7 @@ pub struct ReposeRuntime {
     touch_move_consumers: HashSet<u64>,
     dnd_capture: Option<DndPointerCapture>,
     touch_primary: Option<u64>,
+    touch_scroll_owner: Option<u64>,
     /// Which scroll consumer currently owns the wheel gesture.
     pub scroll_capture_id: Option<u64>,
     last_scroll_at: Option<web_time::Instant>,
@@ -317,6 +318,7 @@ impl ReposeRuntime {
             touch_move_consumers: HashSet::new(),
             dnd_capture: None,
             touch_primary: None,
+            touch_scroll_owner: None,
             scroll_capture_id: None,
             last_scroll_at: None,
             pressed_ids: HashSet::new(),
@@ -991,7 +993,20 @@ impl ReposeRuntime {
             }
             let capture_stale =
                 old_capture.is_some_and(|id| stale.iter().any(|target| target.id() == id));
-            if capture_stale {
+            if self.touch_primary == Some(tid)
+                && let Some(owner) = self.touch_scroll_owner
+                && (capture_stale || !live.iter().any(|target| target.id() == owner))
+            {
+                self.touch_scroll_owner = None;
+                if let Some(stop) = targets
+                    .iter()
+                    .find(|target| target.id() == owner)
+                    .and_then(|target| target.hit().on_scroll_stopped.as_ref())
+                {
+                    stop(Vec2::ZERO);
+                }
+            }
+            if capture_stale || live.is_empty() {
                 self.touch_paths.remove(&tid);
                 self.touch_presses.remove(&tid);
                 self.touch_move_consumers.remove(&tid);
@@ -1001,19 +1016,6 @@ impl ReposeRuntime {
                     self.end_textfield_drag(source_id);
                     self.cancel_dnd_capture(Some(tid), source_id);
                 }
-                if let Some(key) = old_capture_key {
-                    self.end_textfield_drag_key(key);
-                }
-            } else if live.is_empty() {
-                if let Some(source_id) = old_capture {
-                    self.end_textfield_drag(source_id);
-                    self.cancel_dnd_capture(Some(tid), source_id);
-                }
-                self.touch_paths.remove(&tid);
-                self.touch_presses.remove(&tid);
-                self.touch_move_consumers.remove(&tid);
-                self.taps.cancel(Some(tid));
-                repose_ui::scrollbar_repeat::cancel_track_repeat_for_touch(Some(tid));
                 if let Some(key) = old_capture_key {
                     self.end_textfield_drag_key(key);
                 }
@@ -1550,14 +1552,44 @@ impl ReposeRuntime {
         self.touch_primary
     }
 
+    pub(crate) fn next_touch_id(&self, released: u64) -> Option<u64> {
+        self.touch_positions
+            .keys()
+            .copied()
+            .filter(|id| *id != released)
+            .min()
+    }
+
     fn remove_contact(&mut self, tid: u64) {
         self.touch_positions.remove(&tid);
         if self.touch_primary == Some(tid) {
-            self.touch_primary = self.touch_positions.keys().copied().min();
+            self.touch_primary = self.next_touch_id(tid);
         }
         if self.touch_primary.is_none() {
             set_touch_gesture_active(false);
         }
+    }
+
+    fn finish_touch_capture(
+        &mut self,
+        tid: u64,
+        pos: Vec2,
+        event: PointerEventKind,
+    ) -> (Option<u64>, bool) {
+        let capture = self
+            .touch_presses
+            .remove(&tid)
+            .map(|state| state.capture_id);
+        self.touch_move_consumers.remove(&tid);
+        let path = self.touch_paths.remove(&tid);
+        if let Some(targets) = self.touch_targets.remove(&tid) {
+            self.dispatch_pointer_to_targets(event, pos, &targets, Some(tid));
+        } else if let Some(path) = path {
+            self.dispatch_pointer_to_path(event, pos, &path, Some(tid));
+        } else {
+            return (capture, false);
+        }
+        (capture, true)
     }
 
     fn finish_touch_release(
@@ -1567,21 +1599,10 @@ impl ReposeRuntime {
         button: PointerButton,
         mut result: PointerButtonResult,
     ) -> PointerButtonResult {
-        let capture_id = self
-            .touch_presses
-            .remove(&tid)
-            .map(|state| state.capture_id);
-        self.touch_move_consumers.remove(&tid);
+        let (capture_id, dispatched) =
+            self.finish_touch_capture(tid, pos, PointerEventKind::Up(button));
         result.capture_id = capture_id;
-        let targets = self.touch_targets.remove(&tid);
-        if let Some(targets) = &targets {
-            self.dispatch_pointer_to_targets(PointerEventKind::Up(button), pos, targets, Some(tid));
-            result.consumed = true;
-        } else if let Some(path) = self.touch_paths.remove(&tid) {
-            self.dispatch_pointer_to_path(PointerEventKind::Up(button), pos, &path, Some(tid));
-            result.consumed = true;
-        }
-        self.touch_paths.remove(&tid);
+        result.consumed |= dispatched;
         let primary = self.touch_primary == Some(tid);
         if primary && let Some(cid) = capture_id {
             self.end_textfield_drag(cid);
@@ -1748,18 +1769,10 @@ impl ReposeRuntime {
         let _event_scope = crate::lifecycle::enter_dispatchers(self.event_dispatchers());
         let _dnd_guard = self.dnd_context.enter();
         repose_ui::scrollbar_repeat::cancel_track_repeat_for_touch(Some(tid));
-        let capture_id = self
-            .touch_presses
-            .remove(&tid)
-            .map(|state| state.capture_id);
-        let targets = self.touch_targets.remove(&tid);
-        self.touch_move_consumers.remove(&tid);
-        if let Some(targets) = &targets {
-            self.dispatch_pointer_to_targets(PointerEventKind::Cancel, pos, targets, Some(tid));
-        } else if let Some(path) = self.touch_paths.remove(&tid) {
-            self.dispatch_pointer_to_path(PointerEventKind::Cancel, pos, &path, Some(tid));
+        if self.touch_primary == Some(tid) {
+            self.stop_touch_scroll(Vec2::ZERO);
         }
-        self.touch_paths.remove(&tid);
+        let (capture_id, _) = self.finish_touch_capture(tid, pos, PointerEventKind::Cancel);
         self.remove_contact(tid);
         if let Some(cid) = capture_id {
             self.end_textfield_drag(cid);
@@ -1785,6 +1798,7 @@ impl ReposeRuntime {
         if let Some(cid) = self.capture_id {
             self.end_textfield_drag(cid);
         }
+        self.stop_touch_scroll(Vec2::ZERO);
         let touch_targets = std::mem::take(&mut self.touch_targets);
         let touch_paths = std::mem::take(&mut self.touch_paths);
         let mut touch_ids: Vec<u64> = touch_targets
@@ -2170,7 +2184,7 @@ impl ReposeRuntime {
         // Enter submission for focused TextField
         if event.event_type == KeyEventType::Down
             && !event.is_repeat
-            && event.key == Key::Enter
+            && matches!(event.key, Key::Enter | Key::NumpadEnter)
             && let Some(fid) = self.sched.focused
             && let Some(hit) = f.hit_regions.iter().find(|h| h.id == fid)
         {
@@ -3313,7 +3327,7 @@ impl ReposeRuntime {
         (!has_axis && delta.x.hypot(delta.y) >= slop).then_some(ScrollAxis::Both)
     }
 
-    pub(crate) fn handle_touch_scroll(&self, tid: u64, delta: Vec2) -> Option<u64> {
+    pub(crate) fn handle_touch_scroll(&mut self, tid: u64, delta: Vec2) -> Option<u64> {
         let targets = self.touch_targets.get(&tid)?;
         let mut remaining = delta;
         let mut owner = None;
@@ -3337,10 +3351,27 @@ impl ReposeRuntime {
                 }
             }
         }
-        if owner.is_some() {
+        if let Some(id) = owner {
+            if self.touch_scroll_owner.is_none() {
+                self.touch_scroll_owner = Some(id);
+                self.cancel_press_before_scroll(tid, Some(id));
+            }
             request_frame();
         }
         owner
+    }
+
+    pub(crate) fn touch_scroll_owner(&self) -> Option<u64> {
+        self.touch_scroll_owner
+    }
+
+    pub(crate) fn stop_touch_scroll(&mut self, velocity: Vec2) {
+        if let Some(owner) = self.touch_scroll_owner.take()
+            && let Some(tid) = self.touch_primary
+            && let Some(release) = self.touch_scroll_release(tid, owner)
+        {
+            release(velocity);
+        }
     }
 
     pub(crate) fn touch_scroll_release(&self, tid: u64, id: u64) -> Option<&Rc<dyn Fn(Vec2)>> {

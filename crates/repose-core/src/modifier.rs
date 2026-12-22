@@ -120,7 +120,7 @@ macro_rules! impl_option_fields {
                     align_self, justify_content, align_items_container, align_content,
                     baseline_align,
                     clip_rounded, clip_rect, clip_shape, overflow, render_z_index,
-                    on_scroll, on_scroll_with_source,
+                    on_scroll, on_scroll_with_source, touch_scroll_axis, on_scroll_stopped,
                     scrollbar_style,
                     nested_scroll_connection,
                     nested_scroll_chain,
@@ -129,14 +129,14 @@ macro_rules! impl_option_fields {
                     on_pointer_cancel,
                     on_pointer_enter, on_pointer_leave,
                     on_click, on_double_click, on_long_click,
-                    on_globally_positioned, on_size_changed, popup_position,
+                    on_globally_positioned, on_size_changed, on_text_layout, popup_position,
                     on_key_event, on_preview_key_event, on_ime,
                     semantics, alpha, transform,
                     shared_element,
                     grid, grid_col_span, grid_row_span,
                     position_type,
                     offset_left, offset_right, offset_top, offset_bottom,
-                    layout_offset, absolute_layout_offset,
+                    layout_offset, absolute_layout_offset, size_fraction_offset,
                     margin_left, margin_right, margin_top, margin_bottom,
                     aspect_ratio, intrinsic_width, intrinsic_height,
                     fit_content_width, fit_content_height,
@@ -156,7 +156,7 @@ macro_rules! impl_option_fields {
                     on_dismiss,
                 );
                         merge_flags!(self, other;
-                    hit_passthrough, input_blocker, modal_overlay, repaint_boundary, click, disabled,
+                    hit_passthrough, inert, input_blocker, modal_overlay, repaint_boundary, click, disabled,
                     propagate_min, focus_group, match_parent_size, gone,
                 );
 
@@ -1027,6 +1027,7 @@ pub struct Modifier {
     pub on_text_layout: Option<Rc<dyn Fn(&crate::text::TextLayoutResult)>>,
     /// If true, this view does not create hit regions.
     pub hit_passthrough: bool,
+    pub inert: bool,
     /// If true, this view blocks pointer/touch input for hits below it.
     pub input_blocker: bool,
     pub modal_overlay: bool,
@@ -1050,6 +1051,8 @@ pub struct Modifier {
     /// Scroll handler that receives the input source alongside the delta.
     /// Takes precedence over `on_scroll` when both are set.
     pub on_scroll_with_source: Option<Rc<dyn Fn(Vec2, crate::input::ScrollSource) -> Vec2>>,
+    pub touch_scroll_axis: Option<crate::scroll::ScrollAxis>,
+    pub on_scroll_stopped: Option<Rc<dyn Fn(Vec2)>>,
     /// Scroll modifier binding. When set, the layout engine treats this view as
     /// a scroll container, applying clipping and offset to children.
     ///
@@ -1157,6 +1160,7 @@ pub struct Modifier {
     /// Translation applied after layout that never flips for RTL: `(x, y)`.
     /// Set by [`Modifier::absolute_offset`].
     pub absolute_layout_offset: Option<(Dp, Dp)>,
+    pub size_fraction_offset: Option<Vec2>,
 
     pub margin_left: Option<Dp>,
     pub margin_right: Option<Dp>,
@@ -1321,6 +1325,7 @@ impl std::fmt::Debug for Modifier {
             offset_bottom,
             layout_offset,
             absolute_layout_offset,
+            size_fraction_offset,
             margin_left,
             margin_right,
             margin_top,
@@ -1342,6 +1347,8 @@ impl std::fmt::Debug for Modifier {
         }
         opt_cb!(
             on_scroll,
+            on_scroll_with_source,
+            on_scroll_stopped,
             scroll,
             nested_scroll_connection,
             nested_scroll_chain,
@@ -1385,6 +1392,7 @@ impl std::fmt::Debug for Modifier {
         }
         flag!(
             hit_passthrough,
+            inert,
             input_blocker,
             modal_overlay,
             repaint_boundary,
@@ -2206,6 +2214,17 @@ impl Modifier {
         self.on_scroll_with_source = Some(Rc::new(f));
         self
     }
+
+    pub fn on_scroll_stopped(
+        mut self,
+        axis: crate::scroll::ScrollAxis,
+        f: impl Fn(Vec2) + 'static,
+    ) -> Self {
+        self.touch_scroll_axis = Some(axis);
+        self.on_scroll_stopped = Some(Rc::new(f));
+        self
+    }
+
     /// Attach a vertical scroll binding to this modifier.
     /// The binding provides callbacks for scroll handling, viewport tracking, etc.
     /// Use `ScrollState::to_binding()` to create one from a scroll state.
@@ -2891,6 +2910,10 @@ impl Modifier {
     /// Translate the node by `(x, y)` after layout without RTL mirroring.
     pub fn absolute_offset(mut self, x: Dp, y: Dp) -> Self {
         self.absolute_layout_offset = Some((x, y));
+        self
+    }
+    pub fn offset_by_size(mut self, fraction: Vec2) -> Self {
+        self.size_fraction_offset = Some(fraction);
         self
     }
     pub fn offset_left(mut self, v: Dp) -> Self {

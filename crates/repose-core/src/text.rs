@@ -245,7 +245,7 @@ impl TextFieldValue {
 }
 
 /// Result of text layout for `on_text_layout`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TextLayoutResult {
     pub line_count: usize,
     pub width_px: f32,
@@ -272,7 +272,7 @@ pub enum TextObfuscationMode {
 }
 
 /// Layout information for a single line of text.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TextLineInfo {
     /// Byte offset of the line start in the text.
     pub start: usize,

@@ -2682,6 +2682,16 @@ mod tests {
     }
 }
 
+fn secure_keyboard_options(mut options: KeyboardOptions) -> KeyboardOptions {
+    if matches!(
+        options.keyboard_type,
+        KeyboardType::Unspecified | KeyboardType::Text
+    ) {
+        options.keyboard_type = KeyboardType::Password;
+    }
+    options.fill_unspecified_values_with(Some(&KeyboardOptions::SECURE_TEXT_FIELD))
+}
+
 pub fn SecureTextField(
     modifier: Modifier,
     value: String,
@@ -2689,6 +2699,7 @@ pub fn SecureTextField(
     config: TextFieldConfig,
 ) -> View {
     let mut config = config;
+    config.keyboard_options = secure_keyboard_options(config.keyboard_options);
     config.single_line = true;
     config.sensitive = true;
     if config.visual_transformation.is_none() {
@@ -2712,6 +2723,7 @@ pub fn OutlinedSecureTextField(
     config: OutlinedTextFieldConfig,
 ) -> View {
     let mut config = config;
+    config.keyboard_options = secure_keyboard_options(config.keyboard_options);
     config.single_line = true;
     config.sensitive = true;
     if config.visual_transformation.is_none() {
@@ -2735,6 +2747,7 @@ pub fn OutlinedSecureTextFieldState(
     config: OutlinedTextFieldConfig,
 ) -> View {
     let mut config = config;
+    config.keyboard_options = secure_keyboard_options(config.keyboard_options);
     config.single_line = true;
     config.sensitive = true;
     if config.visual_transformation.is_none() {

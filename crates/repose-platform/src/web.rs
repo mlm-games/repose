@@ -677,21 +677,8 @@ impl App {
     }
 
     fn clear_focus_state(&mut self) {
-        let touch_ids = self
-            .touch_gestures
-            .active_touches()
-            .keys()
-            .copied()
-            .collect::<Vec<_>>();
-        for touch_id in touch_ids {
-            self.rt.handle_touch_cancel(Some(touch_id));
-        }
         self.touch_gestures = rc::TouchGestureState::default();
-        repose_core::scroll::set_touch_gesture_active(false);
         self.rt.handle_focus_lost();
-        self.rt.touch_paths.clear();
-        self.rt.scroll_capture_id = None;
-        self.rt.pointer_inside = false;
         self.rt.hover_id = None;
         self.rt.hover_ancestors.clear();
         self.rt.last_focus = None;

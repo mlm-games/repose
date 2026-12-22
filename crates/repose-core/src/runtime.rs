@@ -521,6 +521,16 @@ pub struct FocusManager {
     pub hit_regions: Vec<HitRegion>,
 }
 
+pub fn clear_focus(force: bool) {
+    if force {
+        FOCUS_CAPTURED.with(|c| *c.borrow_mut() = None);
+    } else if focus_capture().is_some() {
+        return;
+    }
+    FOCUS_REQUESTS.with(|r| r.borrow_mut().push_back(CLEAR_FOCUS_MARKER));
+    crate::request_frame();
+}
+
 impl FocusManager {
     pub fn new(chain: Vec<u64>, focused: Option<u64>) -> Self {
         Self {
@@ -544,12 +554,7 @@ impl FocusManager {
     /// Clears focus entirely on the next frame.
     /// Corresponds to Compose's `FocusManager.clearFocus()`.
     pub fn clear_focus(&self, force: bool) {
-        if force {
-            FOCUS_CAPTURED.with(|c| *c.borrow_mut() = None);
-        } else if focus_capture().is_some() {
-            return;
-        }
-        FOCUS_REQUESTS.with(|r| r.borrow_mut().push_back(CLEAR_FOCUS_MARKER));
+        clear_focus(force);
     }
 
     /// Spatial focus navigation: find the closest focusable element in a given
@@ -1546,8 +1551,12 @@ impl HitRegion {
             on_drag_over: m.on_drag_over.clone(),
             on_drag_leave: m.on_drag_leave.clone(),
             on_scroll: m.on_scroll.clone(),
-            scroll_axis: m.scroll.as_ref().map(|s| s.axis()),
-            on_scroll_stopped: m.scroll.as_ref().and_then(|s| s.on_scroll_stopped()),
+            scroll_axis: m.scroll.as_ref().map(|s| s.axis()).or(m.touch_scroll_axis),
+            on_scroll_stopped: m
+                .scroll
+                .as_ref()
+                .and_then(|s| s.on_scroll_stopped())
+                .or_else(|| m.on_scroll_stopped.clone()),
             on_scroll_with_source: m.on_scroll_with_source.clone(),
             on_drop: m.on_drop.clone(),
             drag_preview: m.drag_preview.clone(),

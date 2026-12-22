@@ -133,6 +133,7 @@ impl LayoutEngine {
         let has_tree_mutation =
             !self.tree.dirty_nodes().is_empty() || !self.tree.removed_ids.is_empty();
         for &node_id in &self.tree.removed_ids {
+            self.prev_text_layouts.remove(&node_id);
             if let Some(&vid) = self.view_ids.get(&node_id) {
                 self.prev_observed_rects.remove(&vid);
                 if let Some(callback) = self.focus_callbacks.remove(&vid)
@@ -214,31 +215,9 @@ impl LayoutEngine {
 
         if has_tree_mutation {
             let dirty: FxHashSet<NodeId> = self.tree.dirty_nodes().iter().copied().collect();
-            let taffy_map = &self.taffy_map;
-            let taffy = &mut self.taffy;
-            self.text_cache.retain(|&(id, _), _| {
-                if dirty.contains(&id) {
-                    if let Some(&tid) = taffy_map.get(&id) {
-                        let _ = taffy.mark_dirty(tid);
-                    }
-                    false
-                } else {
-                    true
-                }
-            });
+            self.text_cache.retain(|&(id, _), _| !dirty.contains(&id));
             for st in self.scope_trees.values_mut() {
-                let st_taffy_map = &st.taffy_map;
-                let st_taffy = &mut st.taffy;
-                st.text_cache.retain(|&(id, _), _| {
-                    if dirty.contains(&id) {
-                        if let Some(&tid) = st_taffy_map.get(&id) {
-                            let _ = st_taffy.mark_dirty(tid);
-                        }
-                        false
-                    } else {
-                        true
-                    }
-                });
+                st.text_cache.retain(|&(id, _), _| !dirty.contains(&id));
                 for &nid in &dirty {
                     st.intrinsic_cache.remove(&nid);
                     st.wrap_keys.remove(&nid);
@@ -860,6 +839,7 @@ impl LayoutEngine {
             focus_callbacks: FxHashMap::default(),
             focus_interaction_sources: FxHashMap::default(),
             prev_observed_rects: FxHashMap::default(),
+            prev_text_layouts: FxHashMap::default(),
             focus_group_stack: Vec::new(),
         }
     }
@@ -905,6 +885,10 @@ impl LayoutEngine {
             if let Some((x, y)) = m.absolute_layout_offset {
                 l.location.x += x.to_px().0;
                 l.location.y += y.to_px().0;
+            }
+            if let Some(fraction) = m.size_fraction_offset {
+                l.location.x += (fraction.x * l.size.width).round();
+                l.location.y += (fraction.y * l.size.height).round();
             }
             if let Some(p) = m.padding_from_baseline
                 && m.baseline_align.is_none()

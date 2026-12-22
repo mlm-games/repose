@@ -1449,12 +1449,12 @@ impl HorizontalScrollState {
     /// container's own parent connection.
     pub fn connection(&self) -> NestedScrollConnection {
         let this = Rc::new(self.clone());
-        let sign = ScrollAxis::Horizontal.sign(self.reversed.get());
         let pc = Rc::clone(&this.parent.current);
         let fling_target = Rc::clone(&this);
         scroll_parent(&pc)
             .on_post_scroll(
                 move |consumed: Vec2, available: Vec2, source: NestedScrollSource| -> Vec2 {
+                    let sign = ScrollAxis::Horizontal.sign(this.reversed.get());
                     let leftover_x = this.scroll_nested(available.x * sign) * sign;
                     let own_consumed = available.x - leftover_x;
                     let after = run_post_scroll(
@@ -1476,7 +1476,7 @@ impl HorizontalScrollState {
                 },
             )
             .on_post_fling(move |consumed, available, _| {
-                fling_target.start_fling(Some(consumed), available, sign)
+                fling_target.start_fling(Some(consumed), available)
             })
     }
 
@@ -1587,11 +1587,11 @@ impl HorizontalScrollState {
                 x: velocity.x * sign,
                 y: 0.0,
             },
-            sign,
         );
     }
 
-    fn start_fling(&self, consumed: Option<Vec2>, velocity: Vec2, sign: f32) -> Vec2 {
+    fn start_fling(&self, consumed: Option<Vec2>, velocity: Vec2) -> Vec2 {
+        let sign = ScrollAxis::Horizontal.sign(self.reversed.get());
         self.nested_fling
             .start(&self.parent.current, consumed, velocity, |v| {
                 let max = (self.content_width.get() - self.viewport_width.get()).max(0.0);
@@ -1653,12 +1653,12 @@ impl HorizontalScrollState {
 
     pub fn to_binding(&self) -> ScrollBinding {
         let this = Rc::new(self.clone());
-        let sign = ScrollAxis::Horizontal.sign(self.reversed.get());
         let c_on_scroll_with_source = {
             let state = Rc::clone(&this.parent.current);
             let this = Rc::clone(&this);
             scroll_handler(move |d, source| {
                 let available = run_pre_scroll(&state, d);
+                let sign = ScrollAxis::Horizontal.sign(this.reversed.get());
                 let leftover_x = this.apply_delta_with_source(available.x * sign, source) * sign;
                 let result = Vec2 {
                     x: leftover_x,
@@ -1711,7 +1711,7 @@ impl HorizontalScrollState {
         };
         ScrollBinding::Horizontal(ScrollAxisBinding {
             on_scroll_stopped: Some(Rc::new(move |v| {
-                this.start_fling(None, ScrollAxis::Horizontal.project(v), sign);
+                this.start_fling(None, ScrollAxis::Horizontal.project(v));
             })),
             on_scroll: Some(c_on_scroll),
             on_scroll_with_source: Some(c_on_scroll_with_source),
