@@ -129,7 +129,7 @@ macro_rules! impl_option_fields {
                     on_pointer_cancel,
                     on_pointer_enter, on_pointer_leave,
                     on_click, on_double_click, on_long_click,
-                    on_globally_positioned, on_size_changed,
+                    on_globally_positioned, on_size_changed, popup_position,
                     on_key_event, on_preview_key_event, on_ime,
                     semantics, alpha, transform,
                     shared_element,
@@ -918,6 +918,12 @@ pub enum WrapContentAxis {
     Height,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PopupPosition {
+    pub offset_px: Vec2,
+    pub transform_origin: Vec2,
+}
+
 #[derive(Clone, Default)]
 pub struct Modifier {
     #[doc(hidden)]
@@ -1088,6 +1094,7 @@ pub struct Modifier {
     /// Called when the element's size changes after layout.
     /// Provides the new size, in px.
     pub on_size_changed: Option<Rc<dyn Fn(crate::Vec2)>>,
+    pub popup_position: Option<Rc<dyn Fn(Vec2) -> PopupPosition>>,
     /// Called when a key event is received while this element is focused.
     /// Return `true` to consume the event. This is the normal handler.
     pub on_key_event: Option<Rc<dyn Fn(crate::input::KeyEvent) -> bool>>,
@@ -1349,6 +1356,7 @@ impl std::fmt::Debug for Modifier {
             on_long_click,
             on_globally_positioned,
             on_size_changed,
+            popup_position,
             on_key_event,
             on_preview_key_event,
             on_ime,
@@ -3254,6 +3262,11 @@ impl Modifier {
     pub fn on_size_changed(mut self, f: impl Fn(crate::Vec2) + 'static) -> Self {
         self.on_size_changed = Some(Rc::new(f));
         self
+    }
+
+    pub fn popup_position(mut self, position: impl Fn(Vec2) -> PopupPosition + 'static) -> Self {
+        self.popup_position = Some(Rc::new(position));
+        self.absolute()
     }
 
     /// Called when a key event is received while this element is focused.

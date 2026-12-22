@@ -156,6 +156,10 @@ impl HitContext {
         apply_matrix(self.world_to_local, point)
     }
 
+    pub(crate) fn to_world(&self, point: Vec2) -> Vec2 {
+        apply_matrix(self.local_to_world, point)
+    }
+
     pub(crate) fn intersects(&self, rect: Rect, world: Rect) -> bool {
         if !self.valid || !self.cull_safe {
             return true;

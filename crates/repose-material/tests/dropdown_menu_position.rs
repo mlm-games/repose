@@ -63,7 +63,7 @@ fn item_rect(ui: &UiTest) -> Option<Rect> {
 fn a_menu_opened_before_its_first_paint_is_never_drawn_at_the_origin() {
     let state = Rc::new(MenuState::new());
     state.open();
-    let ui = harness(state);
+    let ui = harness(state.clone());
     for frame in 0..4 {
         if let Some(rect) = item_rect(&ui) {
             assert!(
@@ -74,8 +74,11 @@ fn a_menu_opened_before_its_first_paint_is_never_drawn_at_the_origin() {
         ui.pump();
     }
     ui.advance_frames(10);
-    let trigger = ui.on_node_with_text("Choose").bounds_in_window();
     let rect = item_rect(&ui).expect("the menu stays open");
+    ui.on_node_with_text("Choose").assert_does_not_exist();
+    state.dismiss();
+    ui.advance_frames(60);
+    let trigger = ui.on_node_with_text("Choose").bounds_in_window();
     assert!(
         rect.y > trigger.y && (rect.x - trigger.x).abs() < 40.0,
         "trigger={trigger:?} item={rect:?}"

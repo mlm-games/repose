@@ -451,6 +451,7 @@ impl ButtonGroupScope {
                     &item,
                     state.menu(),
                     &super::DropdownMenuConfig::default(),
+                    None,
                 )
             })),
         });
@@ -499,6 +500,7 @@ impl ButtonGroupScope {
                     &item,
                     state.menu(),
                     &super::DropdownMenuConfig::default(),
+                    None,
                 )
             })),
         });

@@ -622,6 +622,7 @@ fn facet_hash_modifier(modifier: &Modifier, hashers: &mut FacetHashers) {
         modifier.on_long_click.is_some().hash(h);
         modifier.on_globally_positioned.is_some().hash(h);
         modifier.on_size_changed.is_some().hash(h);
+        modifier.popup_position.is_some().hash(h);
         modifier.on_key_event.is_some().hash(h);
         modifier.on_preview_key_event.is_some().hash(h);
         modifier.on_ime.is_some().hash(h);

@@ -132,6 +132,21 @@ impl LayoutEngine {
         }
         let has_tree_mutation =
             !self.tree.dirty_nodes().is_empty() || !self.tree.removed_ids.is_empty();
+        for &node_id in &self.tree.removed_ids {
+            if let Some(&vid) = self.view_ids.get(&node_id) {
+                self.prev_observed_rects.remove(&vid);
+                if let Some(callback) = self.focus_callbacks.remove(&vid)
+                    && self.prev_focused == Some(vid)
+                {
+                    callback(false);
+                }
+                if let Some(source) = self.focus_interaction_sources.remove(&vid)
+                    && source.collect_is_focused()
+                {
+                    source.to_mutable().emit(Interaction::Unfocus);
+                }
+            }
+        }
         if !self.scope_maps_valid || has_tree_mutation {
             self.build_scope_maps();
         }
@@ -413,15 +428,6 @@ impl LayoutEngine {
             && (focus_changed || ime_changed)
         {
             self.bring_focused_into_view(fid);
-        }
-
-        // Clean up callbacks for removed nodes
-        for &node_id in &self.tree.removed_ids {
-            if let Some(&vid) = self.view_ids.get(&node_id) {
-                self.focus_callbacks.remove(&vid);
-                self.focus_interaction_sources.remove(&vid);
-                self.prev_observed_rects.remove(&vid);
-            }
         }
 
         self.tree.clear_dirty();

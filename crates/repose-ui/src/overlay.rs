@@ -363,6 +363,15 @@ impl OverlayHandle {
             }
             let key = format!("overlay:{}", entry.id);
             let view = repose_core::runtime::keyed(key, || (entry.builder)());
+            if !self
+                .inner
+                .borrow()
+                .entries
+                .iter()
+                .any(|live| live.id == entry.id)
+            {
+                continue;
+            }
             if view.modifier.modal_overlay {
                 active_modal = Some(entry.id);
                 if view.modifier.disabled

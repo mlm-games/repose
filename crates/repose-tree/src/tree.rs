@@ -290,6 +290,7 @@ fn modifier_identity_change(old: &Modifier, new: &Modifier) -> IdentityChange {
         on_long_click,
         on_globally_positioned,
         on_size_changed,
+        popup_position,
         on_key_event,
         on_preview_key_event,
         on_ime,

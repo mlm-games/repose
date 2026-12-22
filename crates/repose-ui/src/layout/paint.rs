@@ -147,12 +147,24 @@ fn matrix_is_identity(matrix: &[f32; 9]) -> bool {
 }
 
 impl LayoutEngine {
-    fn notify_layout(&mut self, view_id: u64, modifier: &Modifier, rect: Rect) {
+    fn notify_layout(
+        &mut self,
+        view_id: u64,
+        modifier: &Modifier,
+        mut rect: Rect,
+        context: &HitContext,
+    ) {
         if self.suppress_position_callbacks
             || (modifier.on_globally_positioned.is_none() && modifier.on_size_changed.is_none())
         {
             return;
         }
+        let origin = context.to_world(Vec2 {
+            x: rect.x,
+            y: rect.y,
+        });
+        rect.x = origin.x;
+        rect.y = origin.y;
         let scale_bits = repose_core::locals::effective_density_scale().to_bits();
         let previous = self.prev_observed_rects.insert(view_id, (rect, scale_bits));
         if previous == Some((rect, scale_bits)) {
@@ -1039,7 +1051,7 @@ impl LayoutEngine {
         skip_defer: bool,
         defer_except: Option<NodeId>,
     ) {
-        let (subtree_hash, modifier, semantics, kind, children) = {
+        let (subtree_hash, mut modifier, semantics, kind, children) = {
             let n = self.tree.get(node_id).unwrap();
             n.modifier.attach_nodes();
             (
@@ -1116,6 +1128,20 @@ impl LayoutEngine {
             w: local_rect.w,
             h: local_rect.h,
         };
+
+        let popup_start = modifier.popup_position.as_ref().map(|position| {
+            let popup = position(Vec2 {
+                x: rect.w,
+                y: rect.h,
+            });
+            rect.x = parent_offset_px.0 + popup.offset_px.x;
+            rect.y = parent_offset_px.1 + popup.offset_px.y;
+            if let Some(transform) = &mut modifier.transform {
+                transform.origin_x = popup.transform_origin.x;
+                transform.origin_y = popup.transform_origin.y;
+            }
+            (hits.len(), sems.len())
+        });
 
         let mut content_rect = {
             let pl = layout.padding.left;
@@ -1268,6 +1294,7 @@ impl LayoutEngine {
         });
         let boundary_cacheable = allow_cache
             && modifier.repaint_boundary
+            && popup_start.is_none()
             && graphics_scope.is_none()
             && !self.subtree_has_deferred_render_z(node_id)
             && !self.subtree_has_shared_element(node_id);
@@ -1325,7 +1352,10 @@ impl LayoutEngine {
             let cached_nodes = entry.nodes.clone();
             let cached_hits = entry.hits.clone();
             let cached_sems = entry.sems.clone();
-            self.notify_layout(view_id, &modifier, rect);
+            if let Some(tf) = modifier.transform {
+                node_hit_context = node_hit_context.with_transform(resolved_transform(rect, tf));
+            }
+            self.notify_layout(view_id, &modifier, rect, &node_hit_context);
             if let Some(callback) = &modifier.on_focus_changed {
                 self.focus_callbacks.insert(view_id, callback.clone());
             }
@@ -3183,7 +3213,7 @@ impl LayoutEngine {
             }
         }
 
-        self.notify_layout(view_id, &modifier, rect);
+        self.notify_layout(view_id, &modifier, rect, &node_hit_context);
 
         // Children
         let child_offset_px = base_px;
@@ -3604,58 +3634,54 @@ impl LayoutEngine {
                     scene.nodes.push(SceneNode::PopClip);
                 }
             }
-            self.close_node(
-                scene,
-                &modifier,
-                layer_id,
-                scope_transform_pushed,
-                push_bounds_clip,
-                overflow_clip,
-                push_round_clip,
-                shape_clip.is_some(),
-                indication.as_deref(),
-                view_id,
-                rect,
-                round_clip_px,
-                alpha_accum,
-            );
-            return;
-        }
-        // Non-scroll children. Every kind walks its children the same way;
-        // stacking and clipping are carried by the modifiers above.
-        // Inline content children were already painted at their placeholders.
-        let inline_children = match &kind {
-            ViewKind::Text {
-                inline_content: Some(spans),
-                ..
-            } => spans.len(),
-            _ => 0,
-        };
-        for (index, &child_id) in children.iter().enumerate() {
-            if index < inline_children {
-                continue;
+        } else {
+            // Non-scroll children. Every kind walks its children the same way;
+            // stacking and clipping are carried by the modifiers above.
+            // Inline content children were already painted at their placeholders.
+            let inline_children = match &kind {
+                ViewKind::Text {
+                    inline_content: Some(spans),
+                    ..
+                } => spans.len(),
+                _ => 0,
+            };
+            for (index, &child_id) in children.iter().enumerate() {
+                if index < inline_children {
+                    continue;
+                }
+                self.walk_paint(
+                    child_id,
+                    scene,
+                    hits,
+                    sems,
+                    textfield_states,
+                    interactions,
+                    focused,
+                    child_offset_px,
+                    alpha_accum,
+                    next_sem_parent,
+                    child_interaction_source,
+                    &node_hit_context,
+                    font_px,
+                    allow_cache,
+                    deferred,
+                    skip_defer,
+                    defer_except,
+                );
             }
-            self.walk_paint(
-                child_id,
-                scene,
-                hits,
-                sems,
-                textfield_states,
-                interactions,
-                focused,
-                child_offset_px,
-                alpha_accum,
-                next_sem_parent,
-                child_interaction_source,
-                &node_hit_context,
-                font_px,
-                allow_cache,
-                deferred,
-                skip_defer,
-                defer_except,
-            );
         }
-
+        if let Some((hit_start, sem_start)) = popup_start {
+            if modifier.disabled || alpha_accum <= 0.01 {
+                hits.truncate(hit_start);
+                sems.truncate(sem_start);
+            } else {
+                for hit in &mut hits[hit_start..] {
+                    if hit.id != view_id {
+                        hit.z_index += modifier.z_index;
+                    }
+                }
+            }
+        }
         self.close_node(
             scene,
             &modifier,
