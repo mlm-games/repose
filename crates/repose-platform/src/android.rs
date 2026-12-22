@@ -137,15 +137,13 @@ fn splash_set_keep_on_screen(keep: bool) {
 
 /// Push the UI's secure-flag policy onto the Android window, only when it
 /// changes.
-fn secure_flag_apply() {
-    use std::sync::atomic::AtomicU8;
-    static APPLIED: AtomicU8 = AtomicU8::new(u8::MAX);
-    let secure = rlobkit_app_events::system_bars::screen_security()
-        || repose_core::secure_flag_policy() == repose_core::SecureFlagPolicy::SecureOn;
-    let desired = u8::from(secure);
-    if APPLIED.load(Ordering::Relaxed) == desired {
+fn secure_flag_apply(applied: &mut Option<(bool, bool)>) {
+    let base = rlobkit_app_events::system_bars::screen_security();
+    let overlay = repose_core::secure_flag_policy() == repose_core::SecureFlagPolicy::SecureOn;
+    if *applied == Some((base, overlay)) {
         return;
     }
+    let secure = base || overlay;
     use jni::objects::JValue;
     use jni::{jni_sig, jni_str};
     let result = jni_min_helper::jni_with_env(|env| {
@@ -161,7 +159,7 @@ fn secure_flag_apply() {
     if let Err(e) = result {
         log::debug!("repose_platform::android: secure flag={secure} skipped: {e}");
     } else {
-        APPLIED.store(desired, Ordering::Relaxed);
+        *applied = Some((base, overlay));
     }
 }
 
@@ -419,6 +417,7 @@ pub fn run_android_app_with_options(
 
         frame_pacer: rc::FramePacer,
         redraw_deferred: bool,
+        secure_flags: Option<(bool, bool)>,
         /// A committed gesture whose back dispatch waits for the transition to
         /// finish leaving.
         pending_back: bool,
@@ -464,6 +463,7 @@ pub fn run_android_app_with_options(
 
                 frame_pacer: rc::FramePacer::new(effective_max_fps(options.common.max_fps)),
                 redraw_deferred: false,
+                secure_flags: None,
                 pending_back: false,
 
                 a11y_adapter: None,
@@ -485,7 +485,6 @@ pub fn run_android_app_with_options(
         }
 
         fn request_redraw(&self) {
-            secure_flag_apply();
             repose_core::request_frame();
         }
 
@@ -917,6 +916,7 @@ pub fn run_android_app_with_options(
         }
 
         fn resumed(&mut self, el: &winit::event_loop::ActiveEventLoop) {
+            self.secure_flags = None;
             let _event_scope =
                 repose_app::lifecycle::enter_dispatchers(self.rt.event_dispatchers());
             self.set_foreground(true);
@@ -1224,6 +1224,7 @@ pub fn run_android_app_with_options(
                     let do_compose = compose_requested || self.continuous_redraw();
 
                     if !do_compose {
+                        secure_flag_apply(&mut self.secure_flags);
                         self.process_render_commands();
                         let scale = self.scale();
                         let dragging = repose_core::dnd::is_dragging();
@@ -1268,6 +1269,7 @@ pub fn run_android_app_with_options(
                     self.rt.scale = scale;
 
                     let output = self.rt.frame(&mut self.root, &self.render);
+                    secure_flag_apply(&mut self.secure_flags);
                     self.process_render_commands();
 
                     self.ime_output_allowed = output.platform.ime_allowed;

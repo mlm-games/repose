@@ -242,6 +242,7 @@ impl OverlayHandle {
         previous_focus: Option<u64>,
         focused: &mut Option<u64>,
         chain: &[u64],
+        remaps: &[(u64, u64)],
     ) {
         let mut inner = self.inner.borrow_mut();
         let current = inner.active_modal;
@@ -251,6 +252,13 @@ impl OverlayHandle {
                 .is_none_or(|layer| inner.entries.iter().any(|entry| entry.id == layer))
         {
             inner.saved_focus.insert(previous_modal, id);
+        }
+        if !remaps.is_empty() {
+            for id in inner.saved_focus.values_mut() {
+                if let Some(&(_, new)) = remaps.iter().find(|(old, _)| *old == *id) {
+                    *id = new;
+                }
+            }
         }
         let before = *focused;
         if previous_modal != current {

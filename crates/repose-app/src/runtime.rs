@@ -464,37 +464,25 @@ impl ReposeRuntime {
         let rc = render_ctx.clone();
         let overlay = self.overlay.clone();
         let mut compose_once = |this: &mut Self| {
-            let previous_modal = this.overlay.active_modal();
-            let previous_focus = this.sched.focused;
-            let overlay = overlay.clone();
-            let ambient = this.overlay.clone();
             let mut inner = |s: &mut Scheduler| {
-                repose_ui::overlay::with_ambient_overlay(ambient.clone(), || {
-                    let content = (root_fn)(s, &rc);
-                    overlay.host(Modifier::new().fill_max_size(), content)
-                })
+                let content = (root_fn)(s, &rc);
+                overlay.host(Modifier::new().fill_max_size(), content)
             };
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                compose_frame_inner_with_ancestors(
-                    &mut this.sched,
-                    &mut inner,
-                    this.scale,
-                    size,
-                    this.hover_id,
-                    &this.hover_ancestors,
-                    &this.pressed_ids,
-                    &this.textfield_states,
-                )
+                repose_ui::overlay::with_ambient_overlay(overlay.clone(), || {
+                    compose_frame_inner_with_ancestors(
+                        &mut this.sched,
+                        &mut inner,
+                        this.scale,
+                        size,
+                        this.hover_id,
+                        &this.hover_ancestors,
+                        &this.pressed_ids,
+                        &this.textfield_states,
+                    )
+                })
             })) {
-                Ok(frame) => {
-                    this.overlay.reconcile_focus(
-                        previous_modal,
-                        previous_focus,
-                        &mut this.sched.focused,
-                        &frame.focus_chain,
-                    );
-                    frame
-                }
+                Ok(frame) => frame,
                 Err(_) => {
                     log::error!("compose panicked; presenting last good frame");
                     this.frame_cache
@@ -3544,6 +3532,9 @@ where
     F: FnMut(&mut Scheduler) -> View,
 {
     repose_core::runtime::bump_composition_count();
+    let overlay = repose_ui::overlay::ambient_overlay();
+    let previous_modal = overlay.as_ref().and_then(|overlay| overlay.active_modal());
+    let previous_focus = sched.focused;
     for requested_id in repose_core::runtime::drain_focus_requests() {
         if requested_id == repose_core::runtime::CLEAR_FOCUS_MARKER {
             sched.focused = None;
@@ -3599,10 +3590,20 @@ where
         // that is in this frame's chain, follow it instead of dropping focus.
         // Dropping focus here hides the soft keyboard mid-edit on Android.
         let remapped = remaps
-            .into_iter()
+            .iter()
+            .copied()
             .find(|(old, new)| *old == fid && frame.focus_chain.contains(new))
             .map(|(_, new)| new);
         sched.focused = remapped;
+    }
+    if let Some(overlay) = overlay {
+        overlay.reconcile_focus(
+            previous_modal,
+            previous_focus,
+            &mut sched.focused,
+            &frame.focus_chain,
+            &remaps,
+        );
     }
 
     frame
