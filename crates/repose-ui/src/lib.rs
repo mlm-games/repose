@@ -814,6 +814,20 @@ pub fn apply_text_style(mut view: View, style: &repose_core::TextStyle) -> View 
 pub trait TextStyle {
     fn color(self, c: Color) -> View;
     fn size(self, size: impl Into<Sp>) -> View;
+    fn type_style(self, style: repose_core::TypeStyle) -> View
+    where
+        Self: Sized,
+    {
+        let text = self
+            .size(style.font_size)
+            .font_weight(FontWeight(style.font_weight))
+            .line_height(style.line_height)
+            .letter_spacing(style.letter_spacing);
+        match style.font_family {
+            Some(family) => text.font_family(family),
+            None => text,
+        }
+    }
     fn max_lines(self, n: usize) -> View;
     /// Minimum number of lines the text box reserves.
     fn min_lines(self, n: usize) -> View;

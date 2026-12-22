@@ -209,6 +209,21 @@ fn circular_sweep_keyframes() -> KeyframesSpec<f32> {
     }
 }
 
+fn progress_semantics(value: Option<f32>) -> Semantics {
+    let value = value.map(|v| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) });
+    Semantics {
+        role: Role::ProgressBar,
+        value: value.map(|v| format!("{}%", (v * 100.0).round() as i32)),
+        progress: value.map(|current| ProgressRangeInfo {
+            current,
+            min: 0.0,
+            max: 1.0,
+            step: None,
+        }),
+        ..Default::default()
+    }
+}
+
 /// M3 Circular Progress Indicator.
 ///
 /// Determinate (`Some(0..1)`): draws arc from 12 o'clock clockwise.
@@ -381,14 +396,7 @@ pub fn CircularProgressIndicator(
             }
         },
     ))
-    .semantics(Semantics {
-        role: Role::ProgressBar,
-        value: val.map(|v| {
-            let semantic = if v.is_finite() { v } else { 0.0 };
-            format!("{}%", (semantic * 100.0).round() as i32)
-        }),
-        ..Default::default()
-    })
+    .semantics(progress_semantics(val))
 }
 
 /// Configuration for [`CircularWavyProgressIndicator`].
@@ -1284,14 +1292,7 @@ pub fn CircularWavyProgressIndicator(
             }
         },
     ))
-    .semantics(Semantics {
-        role: Role::ProgressBar,
-        value: val.map(|v| {
-            let semantic = if v.is_finite() { v } else { 0.0 };
-            format!("{}%", (semantic * 100.0).round() as i32)
-        }),
-        ..Default::default()
-    })
+    .semantics(progress_semantics(val))
 }
 
 /// Configuration for [`LinearProgressIndicator`].
@@ -1501,18 +1502,7 @@ pub fn LinearProgressIndicator(value: Option<f32>, config: LinearProgressIndicat
                 }
             }
         }))
-    .semantics(Semantics {
-        role: Role::ProgressBar,
-        value: value.map(|v| {
-            let v = if v.is_finite() {
-                v.clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            format!("{}%", (v * 100.0).round() as i32)
-        }),
-        ..Default::default()
-    })
+    .semantics(progress_semantics(value))
 }
 
 #[cfg(test)]
@@ -3146,17 +3136,7 @@ pub fn LoadingIndicator(progress: Option<f32>, config: LoadingIndicatorConfig) -
     }
     Box(box_mod
         .then(config.modifier)
-        .semantics(Semantics {
-            role: Role::ProgressBar,
-            value: shown_progress.map(|v| format!("{:.0}%", v * 100.0)),
-            progress: shown_progress.map(|v| ProgressRangeInfo {
-                current: v,
-                min: 0.0,
-                max: 1.0,
-                step: None,
-            }),
-            ..Default::default()
-        })
+        .semantics(progress_semantics(shown_progress))
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
             let morph_points = custom_morph_points
                 .clone()
@@ -3356,17 +3336,7 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
     }
     Box(base
         .then(config.modifier)
-        .semantics(Semantics {
-            role: Role::ProgressBar,
-            value: shown.map(|v| format!("{:.0}%", v * 100.0)),
-            progress: shown.map(|v| ProgressRangeInfo {
-                current: v,
-                min: 0.0,
-                max: 1.0,
-                step: None,
-            }),
-            ..Default::default()
-        })
+        .semantics(progress_semantics(shown))
         .painter(move |scene: &mut Scene, rect: Rect, alpha: f32| {
             let t = driver.as_ref().map(|d| d.get()).unwrap_or(0.0);
             let cycle_ms = cycle.as_ref().map(|d| d.get()).unwrap_or(0.0) * 1750.0;
