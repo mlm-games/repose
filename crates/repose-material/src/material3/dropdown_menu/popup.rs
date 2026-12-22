@@ -375,7 +375,12 @@ impl Panel {
             .focus_requester(self.focus.clone())
             .on_key_event({
                 let path = path.clone();
+                let trigger_key = model.trigger_key.clone();
+                let exposed = depth == 0 && model.on_expanded_change.is_some();
                 move |event| {
+                    if exposed && targets.borrow().is_empty() {
+                        return trigger_key.as_ref().is_some_and(|f| f(event));
+                    }
                     if event.event_type != KeyEventType::Down {
                         return false;
                     }

@@ -324,17 +324,14 @@ fn dropdown_menu(
     on_expanded_change: Option<Rc<dyn Fn(bool)>>,
 ) -> View {
     let popup = remember_with_key(format!("dropdown:{}", state.id), popup::MenuPopup::default);
-    let position = remember_auto("dropdown-trigger", || Cell::new(None));
-    if popup.trigger.get().is_none() {
-        popup.trigger.set(position.get());
-    }
+    let mut modifier = modifier;
+    modifier.key.get_or_insert(state.id);
     let previous = trigger.modifier.on_globally_positioned.take();
     let anchor = popup.trigger.clone();
     trigger.modifier = trigger.modifier.on_globally_positioned(move |rect| {
         if let Some(callback) = &previous {
             callback(rect);
         }
-        position.set(Some(rect));
         if anchor.replace(Some(rect)) != Some(rect) {
             request_frame();
         }
@@ -411,11 +408,12 @@ pub(crate) fn render_dropdown_item(
     if item.enabled {
         let click = item.on_click.clone();
         row.modifier = row.modifier.on_click(move || {
-            if state.is_open() {
-                state.dismiss();
-                if let Some(change) = &change {
-                    change(false);
-                }
+            if !state.is_open() {
+                return;
+            }
+            state.dismiss();
+            if let Some(change) = &change {
+                change(false);
             }
             click();
         });
