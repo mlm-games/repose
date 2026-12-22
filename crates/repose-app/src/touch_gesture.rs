@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use repose_core::input::PointerButton;
-use repose_core::scroll::{ScrollAxis, cancel_flings, set_touch_gesture_active};
+use repose_core::scroll::{ScrollAxis, set_touch_gesture_active};
 use repose_core::{Vec2, VelocityTracker1D, animation, maximum_fling_velocity};
 
 use crate::runtime::ReposeRuntime;
@@ -30,7 +30,6 @@ pub struct MultiTouchDelta {
 
 pub struct TouchGestureState {
     active_touches: BTreeMap<u64, (f32, f32)>,
-    primary_touch_id: Option<u64>,
     prev_touch_px: Option<(f32, f32)>,
     touch_start: Option<(web_time::Instant, (f32, f32))>,
     touch_scrolled: bool,
@@ -60,7 +59,6 @@ impl Default for TouchGestureState {
     fn default() -> Self {
         Self {
             active_touches: BTreeMap::new(),
-            primary_touch_id: None,
             prev_touch_px: None,
             touch_start: None,
             touch_scrolled: false,
@@ -88,10 +86,7 @@ pub struct TouchEnded {
 }
 
 impl TouchGestureState {
-    fn reset_scroll(&mut self, pos: (f32, f32)) {
-        self.touch_scrolled = false;
-        self.scroll_axis = ScrollAxis::Both;
-        self.scroll_owner = None;
+    fn reset_velocity(&mut self, pos: (f32, f32)) {
         self.velocity_x.clear();
         self.velocity_y.clear();
         let now = animation::now();
@@ -179,16 +174,17 @@ impl TouchGestureState {
         // parity).
         let press = rt.handle_touch_press(Self::touch_finger(tid), pos, PointerButton::Primary);
 
-        let is_primary = was_empty;
-        if is_primary {
+        if was_empty {
             set_touch_gesture_active(true);
-            self.primary_touch_id = Some(tid);
+            self.touch_scrolled = false;
+            self.scroll_axis = ScrollAxis::Both;
+            self.scroll_owner = None;
             self.touch_start = Some((web_time::Instant::now(), pos_px));
-            self.reset_scroll(pos_px);
+            self.reset_velocity(pos_px);
             self.pending_primary = Some((pos, tid));
             return press.focused;
         }
-        if let Some(primary_tid) = self.primary_touch_id {
+        if let Some(primary_tid) = rt.primary_touch_id() {
             rt.suppress_touch_click(primary_tid);
         }
         rt.suppress_touch_click(tid);
@@ -281,13 +277,13 @@ impl TouchGestureState {
                     dirty = false;
                 }
             }
-            if self.primary_touch_id == Some(tid) {
+            if rt.primary_touch_id() == Some(tid) {
                 self.prev_touch_px = Some(pos_px);
             }
             return (dirty, pinch, pan, rotation);
         }
 
-        if self.primary_touch_id != Some(tid) {
+        if rt.primary_touch_id() != Some(tid) {
             return (dirty, None, None, None);
         }
         let now = animation::now();
@@ -330,9 +326,6 @@ impl TouchGestureState {
                 y: -dy_px,
             });
             if delta != Vec2::ZERO && !rt.touch_owns_drag(tid) {
-                if self.scroll_owner.is_none() {
-                    cancel_flings();
-                }
                 if let Some(owner) = rt.handle_touch_scroll(tid, delta) {
                     if self.scroll_owner.is_none() {
                         self.scroll_owner = Some(owner);
@@ -366,12 +359,27 @@ impl TouchGestureState {
             y: pos_px.1,
         };
 
-        let is_primary = self.primary_touch_id == Some(tid);
+        let is_primary = rt.primary_touch_id() == Some(tid);
         let dragging = rt.touch_owns_drag(tid);
-        if is_primary && let Some(owner) = self.scroll_owner.take() {
+        let handoff = is_primary
+            && !cancelled
+            && !dragging
+            && self
+                .scroll_owner
+                .zip(self.active_touches.first_key_value())
+                .is_some_and(|(owner, (&next, _))| rt.touch_scroll_release(next, owner).is_some());
+        if is_primary
+            && !handoff
+            && let Some(owner) = self.scroll_owner.take()
+            && let Some(release) = rt.touch_scroll_release(tid, owner)
+        {
             let now = animation::now();
             let cap = maximum_fling_velocity();
-            let velocity = if cancelled || dragging || self.gesture_kind.is_some() {
+            let velocity = if cancelled
+                || dragging
+                || self.gesture_kind.is_some()
+                || !self.active_touches.is_empty()
+            {
                 Vec2::ZERO
             } else {
                 self.scroll_axis.project(Vec2 {
@@ -379,7 +387,7 @@ impl TouchGestureState {
                     y: -self.velocity_y.velocity(now).clamp(-cap, cap),
                 })
             };
-            rt.finish_touch_scroll(tid, owner, velocity);
+            release(velocity);
         }
         let press = if cancelled {
             rt.handle_touch_cancel_at(tid, pos);
@@ -388,6 +396,7 @@ impl TouchGestureState {
             let release =
                 rt.handle_touch_release(Self::touch_finger(tid), pos, PointerButton::Primary);
             let tap = is_primary
+                && self.touch_start.is_some()
                 && !dragging
                 && self.pending_primary.is_some_and(|(start, _)| {
                     let dx = pos.x - start.x;
@@ -396,7 +405,6 @@ impl TouchGestureState {
                 });
             tap.then_some(release.focused)
         };
-        let resumed = is_primary && self.active_touches.len() == 1;
         let mut swipe_right = None;
         if is_primary
             && !cancelled
@@ -411,20 +419,30 @@ impl TouchGestureState {
                 swipe_right = Some(dx > 0.0);
             }
         }
-        if resumed {
-            let (&remaining_tid, &remaining_pos) = self.active_touches.first_key_value().unwrap();
-            self.primary_touch_id = Some(remaining_tid);
-            self.touch_start = None;
-            self.pending_primary = None;
-            self.reset_scroll(remaining_pos);
-        } else if is_primary {
-            set_touch_gesture_active(false);
-            self.primary_touch_id = None;
+        if is_primary {
             self.pending_primary = None;
             self.touch_start = None;
             self.prev_touch_px = None;
         }
-        self.update_gesture(!resumed);
+        if let Some(primary) = rt.primary_touch_id()
+            && let Some(&remaining) = self.active_touches.get(&primary)
+        {
+            self.reset_velocity(remaining);
+            if handoff {
+                rt.cancel_press_before_scroll(primary, self.scroll_owner);
+            }
+            if self.active_touches.len() == 1 && self.scroll_owner.is_none() {
+                self.scroll_axis = ScrollAxis::Both;
+                self.pending_primary = Some((
+                    Vec2 {
+                        x: remaining.0,
+                        y: remaining.1,
+                    },
+                    primary,
+                ));
+            }
+        }
+        self.update_gesture(true);
         TouchEnded { swipe_right, press }
     }
 

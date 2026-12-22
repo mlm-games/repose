@@ -708,7 +708,7 @@ where
     let on_scroll = {
         let st = state.clone();
         Rc::new(move |d: repose_core::Vec2| -> repose_core::Vec2 {
-            let d = run_pre_scroll(&st.core.parent_connection, d);
+            let d = run_pre_scroll(&st.core.parent.current, d);
             let ch = st.core.axis.content.get();
             let ch = if ch > 0.0 { ch } else { content_height_px };
             let leftover_y_px = reverse_delta(
@@ -724,7 +724,7 @@ where
                 y: d.y - result.y,
             };
             let after_parent = run_post_scroll(
-                &st.core.parent_connection,
+                &st.core.parent.current,
                 consumed,
                 result,
                 NestedScrollSource::UserInput,
@@ -809,10 +809,6 @@ where
         None
     };
 
-    let set_nested_scroll_parent = {
-        let st = state.clone();
-        Rc::new(move |conn| st.set_nested_scroll_parent(conn))
-    };
     let binding = ScrollAxisBinding {
         on_scroll,
         on_scroll_stopped: None,
@@ -828,7 +824,7 @@ where
         reversed: false,
         show_scrollbar,
         tick: tick_scroll,
-        set_nested_scroll_parent: Some(set_nested_scroll_parent),
+        set_nested_scroll_parent: Some(state.core.parent.binding()),
     };
     let sticky_pinned = sticky_active.and_then(|vi| {
         let data_index = data_idx_of(vi);
@@ -1349,7 +1345,7 @@ where
     let on_scroll = {
         let st = state.clone();
         Rc::new(move |d: Vec2| -> Vec2 {
-            let d = run_pre_scroll(&st.core.parent_connection, d);
+            let d = run_pre_scroll(&st.core.parent.current, d);
             let ch = st.core.axis.content.get();
             let ch = if ch > 0.0 { ch } else { content_height_px };
             let result = Vec2 {
@@ -1361,7 +1357,7 @@ where
             };
             let consumed = d - result;
             let after_parent = run_post_scroll(
-                &st.core.parent_connection,
+                &st.core.parent.current,
                 consumed,
                 result,
                 NestedScrollSource::UserInput,
@@ -1448,10 +1444,6 @@ where
 
     let content = crate::Column(Modifier::new().fill_max_width()).with_children(children);
 
-    let set_nested_scroll_parent = {
-        let st = state.clone();
-        Rc::new(move |conn| st.set_nested_scroll_parent(conn))
-    };
     View::new(0, ViewKind::Box)
         .modifier(state.core.vertical_scroll(
             modifier,
@@ -1470,7 +1462,7 @@ where
                 reversed: false,
                 show_scrollbar,
                 tick: tick_scroll,
-                set_nested_scroll_parent: Some(set_nested_scroll_parent),
+                set_nested_scroll_parent: Some(state.core.parent.binding()),
             },
         ))
         .with_children(vec![content])
@@ -2128,7 +2120,7 @@ where
     let on_scroll = {
         let st = state.clone();
         Rc::new(move |d: Vec2| -> Vec2 {
-            let d = run_pre_scroll(&st.core.parent_connection, d);
+            let d = run_pre_scroll(&st.core.parent.current, d);
             let ch = st.core.axis.content.get().max(st.core.axis.viewport.get());
             let result = Vec2 {
                 x: d.x,
@@ -2139,7 +2131,7 @@ where
             };
             let consumed = d - result;
             let after_parent = run_post_scroll(
-                &st.core.parent_connection,
+                &st.core.parent.current,
                 consumed,
                 result,
                 NestedScrollSource::UserInput,
@@ -2225,10 +2217,6 @@ where
     let content =
         crate::Row(Modifier::new().fill_max_width().gap(lane_gap_dp)).with_children(col_views);
 
-    let set_nested_scroll_parent = {
-        let st = state.clone();
-        Rc::new(move |conn| st.set_nested_scroll_parent(conn))
-    };
     View::new(0, ViewKind::Box)
         .modifier(state.core.vertical_scroll(
             modifier,
@@ -2247,7 +2235,7 @@ where
                 reversed: false,
                 show_scrollbar,
                 tick: tick_scroll,
-                set_nested_scroll_parent: Some(set_nested_scroll_parent),
+                set_nested_scroll_parent: Some(state.core.parent.binding()),
             },
         ))
         .with_children(vec![content])

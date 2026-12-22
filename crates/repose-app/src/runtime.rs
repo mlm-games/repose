@@ -1045,8 +1045,8 @@ impl ReposeRuntime {
         let _event_scope = crate::lifecycle::enter_dispatchers(self.event_dispatchers());
         let _dnd_guard = self.dnd_context.enter();
         self.mouse_pos_px = (pos.x, pos.y);
-        if let Some(tid) = touch {
-            self.touch_positions.insert(tid, pos);
+        if let Some(position) = touch.and_then(|tid| self.touch_positions.get_mut(&tid)) {
+            *position = pos;
         }
         let from_mouse = touch.is_none();
         if from_mouse {
@@ -1265,6 +1265,7 @@ impl ReposeRuntime {
         }
         if let Some(tid) = touch {
             self.touch_positions.insert(tid, pos);
+            self.touch_primary.get_or_insert(tid);
         }
 
         let Some(frame) = self.frame_cache.clone() else {
@@ -1286,12 +1287,7 @@ impl ReposeRuntime {
             clicked_id: None,
         };
         let primary_pointer = match touch {
-            Some(tid) => {
-                if self.touch_primary.is_none() {
-                    self.touch_primary = Some(tid);
-                }
-                self.touch_primary == Some(tid)
-            }
+            Some(tid) => self.touch_primary == Some(tid),
             None => !continuing_capture || button == PointerButton::Primary,
         };
 
@@ -1455,7 +1451,6 @@ impl ReposeRuntime {
             } else if let Some(tid) = touch {
                 self.touch_paths.remove(&tid);
                 self.touch_targets.remove(&tid);
-                self.touch_positions.remove(&tid);
             }
             self.finish_compositions();
             self.sched.focused = None;
@@ -1551,6 +1546,20 @@ impl ReposeRuntime {
         result
     }
 
+    pub(crate) fn primary_touch_id(&self) -> Option<u64> {
+        self.touch_primary
+    }
+
+    fn remove_contact(&mut self, tid: u64) {
+        self.touch_positions.remove(&tid);
+        if self.touch_primary == Some(tid) {
+            self.touch_primary = self.touch_positions.keys().copied().min();
+        }
+        if self.touch_primary.is_none() {
+            set_touch_gesture_active(false);
+        }
+    }
+
     fn finish_touch_release(
         &mut self,
         tid: u64,
@@ -1573,7 +1582,6 @@ impl ReposeRuntime {
             result.consumed = true;
         }
         self.touch_paths.remove(&tid);
-        self.touch_positions.remove(&tid);
         let primary = self.touch_primary == Some(tid);
         if primary && let Some(cid) = capture_id {
             self.end_textfield_drag(cid);
@@ -1596,9 +1604,7 @@ impl ReposeRuntime {
             self.taps.cancel(Some(tid));
         }
         self.rebuild_pressed_ids();
-        if primary {
-            self.touch_primary = None;
-        }
+        self.remove_contact(tid);
         request_frame();
         result
     }
@@ -1742,7 +1748,6 @@ impl ReposeRuntime {
         let _event_scope = crate::lifecycle::enter_dispatchers(self.event_dispatchers());
         let _dnd_guard = self.dnd_context.enter();
         repose_ui::scrollbar_repeat::cancel_track_repeat_for_touch(Some(tid));
-        let was_primary = self.touch_primary == Some(tid);
         let capture_id = self
             .touch_presses
             .remove(&tid)
@@ -1755,15 +1760,11 @@ impl ReposeRuntime {
             self.dispatch_pointer_to_path(PointerEventKind::Cancel, pos, &path, Some(tid));
         }
         self.touch_paths.remove(&tid);
-        self.touch_positions.remove(&tid);
+        self.remove_contact(tid);
         if let Some(cid) = capture_id {
             self.end_textfield_drag(cid);
         }
         self.taps.cancel(Some(tid));
-        if was_primary {
-            set_touch_gesture_active(false);
-            self.touch_primary = None;
-        }
         self.rebuild_pressed_ids();
         if let Some(source_id) = capture_id {
             self.cancel_dnd_capture(Some(tid), source_id);
@@ -3342,15 +3343,11 @@ impl ReposeRuntime {
         owner
     }
 
-    pub(crate) fn finish_touch_scroll(&self, tid: u64, id: u64, velocity: Vec2) {
-        if let Some(target) = self
-            .touch_targets
+    pub(crate) fn touch_scroll_release(&self, tid: u64, id: u64) -> Option<&Rc<dyn Fn(Vec2)>> {
+        self.touch_targets
             .get(&tid)
             .and_then(|targets| targets.iter().find(|target| target.id() == id))
-            && let Some(stop) = &target.hit().on_scroll_stopped
-        {
-            stop(velocity);
-        }
+            .and_then(|target| target.hit().on_scroll_stopped.as_ref())
     }
 
     pub fn handle_scroll_at(

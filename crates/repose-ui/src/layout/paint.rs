@@ -180,15 +180,18 @@ impl LayoutEngine {
             let Some(node) = self.tree.get(id) else {
                 continue;
             };
-            let tick = node
-                .modifier
-                .scroll
-                .as_ref()
-                .and_then(|scroll| match scroll {
-                    ScrollBinding::Vertical(binding) => binding.tick.as_ref(),
-                    ScrollBinding::Horizontal(binding) => binding.tick.as_ref(),
-                    ScrollBinding::Both(binding) => binding.tick.as_ref(),
-                });
+            let Some(scroll) = &node.modifier.scroll else {
+                continue;
+            };
+            let (set_parent, tick) = match scroll {
+                ScrollBinding::Vertical(b) | ScrollBinding::Horizontal(b) => {
+                    (&b.set_nested_scroll_parent, &b.tick)
+                }
+                ScrollBinding::Both(b) => (&b.set_nested_scroll_parent, &b.tick),
+            };
+            if let Some(set_parent) = set_parent {
+                set_parent(self.find_ancestor_nested_scroll(id));
+            }
             if let Some(tick) = tick {
                 tick();
             }
@@ -3206,11 +3209,6 @@ impl LayoutEngine {
             };
             match scroll {
                 ScrollBinding::Vertical(b) => {
-                    if let Some(set_parent) = &b.set_nested_scroll_parent
-                        && let Some(conn) = self.find_ancestor_nested_scroll(node_id)
-                    {
-                        set_parent(conn);
-                    }
                     if !modifier.hit_passthrough {
                         let mut scroll_hit = HitRegion {
                             id: view_id,
@@ -3319,11 +3317,6 @@ impl LayoutEngine {
                     scene.nodes.push(SceneNode::PopClip);
                 }
                 ScrollBinding::Horizontal(b) => {
-                    if let Some(set_parent) = &b.set_nested_scroll_parent
-                        && let Some(conn) = self.find_ancestor_nested_scroll(node_id)
-                    {
-                        set_parent(conn);
-                    }
                     if !modifier.hit_passthrough {
                         let mut scroll_hit = HitRegion {
                             id: view_id,
@@ -3431,11 +3424,6 @@ impl LayoutEngine {
                     scene.nodes.push(SceneNode::PopClip);
                 }
                 ScrollBinding::Both(b) => {
-                    if let Some(set_parent) = &b.set_nested_scroll_parent
-                        && let Some(conn) = self.find_ancestor_nested_scroll(node_id)
-                    {
-                        set_parent(conn);
-                    }
                     if !modifier.hit_passthrough {
                         let mut scroll_hit = HitRegion {
                             id: view_id,

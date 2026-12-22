@@ -469,7 +469,13 @@ impl LazyAxis {
         physics: &RefCell<ScrollPhysics>,
         dt: f32,
     ) -> (bool, Option<f32>) {
-        if repose_core::scroll::tick_os_axis(&self.overscroll, self.overscroll_enabled.get(), dt) {
+        if !physics.borrow().is_dragging()
+            && repose_core::scroll::tick_os_axis(
+                &self.overscroll,
+                self.overscroll_enabled.get(),
+                dt,
+            )
+        {
             return (true, None);
         }
         let max_offset = (content_px - self.viewport.get()).max(0.0);
@@ -493,7 +499,7 @@ impl LazyAxis {
 pub(crate) struct LazyScrollCore {
     pub(crate) axis: Rc<LazyAxis>,
     pub(crate) physics: Rc<RefCell<ScrollPhysics>>,
-    pub(crate) parent_connection: Rc<RefCell<Option<NestedScrollConnection>>>,
+    pub(crate) parent: scroll::ScrollParent,
     cache_revision: RefCell<Option<CacheRevision>>,
     prev_tick: Cell<Instant>,
     anim: RefCell<Option<repose_core::animation::AnimatedValue<f32>>>,
@@ -547,7 +553,7 @@ impl LazyScrollCore {
         Self {
             axis: Rc::new(LazyAxis::new()),
             physics: Rc::new(RefCell::new(ScrollPhysics::new())),
-            parent_connection: Rc::new(RefCell::new(None)),
+            parent: scroll::ScrollParent::default(),
             cache_revision: RefCell::new(None),
             prev_tick: Cell::new(Instant::now()),
             anim: RefCell::new(None),
@@ -608,10 +614,7 @@ impl LazyScrollCore {
                     st.set_offset(x, st.axis.content.get());
                 })
             }),
-            set_nested_scroll_parent: Some({
-                let st = self.clone();
-                Rc::new(move |conn| st.set_nested_scroll_parent(conn))
-            }),
+            set_nested_scroll_parent: Some(self.parent.binding()),
             tick: Some({
                 let st = self.clone();
                 Rc::new(move || {
@@ -622,8 +625,8 @@ impl LazyScrollCore {
         };
         if user_scroll_enabled {
             let st = self.clone();
-            let scroll = Rc::new(move |delta: Vec2, source: input::ScrollSource| {
-                let d = run_pre_scroll(&st.parent_connection, delta);
+            let scroll = scroll::scroll_handler(move |delta, source| {
+                let d = run_pre_scroll(&st.parent.current, delta);
                 let width = st.axis.content.get();
                 if d.x != 0.0 {
                     st.anim.borrow_mut().take();
@@ -633,7 +636,7 @@ impl LazyScrollCore {
                     y: d.y,
                 };
                 let after = run_post_scroll(
-                    &st.parent_connection,
+                    &st.parent.current,
                     d - remaining,
                     remaining,
                     NestedScrollSource::UserInput,
@@ -753,13 +756,13 @@ impl LazyScrollCore {
     }
 
     pub(crate) fn set_nested_scroll_parent(&self, conn: NestedScrollConnection) {
-        *self.parent_connection.borrow_mut() = Some(conn);
+        self.parent.set(conn);
     }
 
     fn fling_handler(&self) -> impl Fn(Option<Vec2>, Vec2) -> Vec2 + use<> {
         let axis = self.axis.clone();
         let physics = self.physics.clone();
-        let parent = self.parent_connection.clone();
+        let parent = self.parent.current.clone();
         let fling = self.nested_fling.clone();
         let scroll_axis = self.scroll_axis.clone();
         move |consumed, velocity| {
@@ -795,7 +798,7 @@ impl LazyScrollCore {
         if let Some(scroll) = binding.on_scroll.clone() {
             let physics = self.physics.clone();
             let fling = self.nested_fling.clone();
-            binding.on_scroll_with_source = Some(Rc::new(move |delta, source| {
+            binding.on_scroll_with_source = Some(scroll::scroll_handler(move |delta, source| {
                 let left = scroll(delta);
                 if source == input::ScrollSource::Wheel {
                     fling.cancel();
@@ -819,7 +822,7 @@ impl LazyScrollCore {
     pub fn connection(&self) -> NestedScrollConnection {
         let axis = Rc::clone(&self.axis);
         let physics = Rc::clone(&self.physics);
-        let parent = Rc::clone(&self.parent_connection);
+        let parent = Rc::clone(&self.parent.current);
         let fling = self.fling_handler();
         let post_axis = Rc::clone(&self.scroll_axis);
         let anchor = Rc::clone(&self.anchor);
@@ -946,8 +949,7 @@ impl LazyScrollCore {
         }
         let (axis, sign) = self.scroll_axis.get();
         let left = with_axis_main(axis, Vec2::ZERO, clamped.unwrap_or_default() * sign);
-        self.nested_fling
-            .update(&self.parent_connection, left, active);
+        self.nested_fling.update(&self.parent.current, left, active);
         let recent_input = self.last_input.get().is_some_and(|t| {
             t.elapsed() < web_time::Duration::from_millis(150)
                 && repose_core::scroll::touch_gesture_active()

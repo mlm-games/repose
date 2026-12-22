@@ -567,7 +567,9 @@ impl SheetMotion {
         if source != NestedScrollSource::UserInput || available.y == 0.0 {
             return Vec2::ZERO;
         }
-        let owner = if scroll::touch_gesture_active() {
+        let owner = if scroll::scroll_source().map_or_else(scroll::touch_gesture_active, |source| {
+            source == ScrollSource::Touch
+        }) {
             SheetDrag::Nested
         } else {
             SheetDrag::Wheel

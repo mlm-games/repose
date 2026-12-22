@@ -409,13 +409,7 @@ pub fn PullToRefresh(
         Box(Modifier::new())
     };
 
-    let up_state = state.clone();
-    let on_up = move |_e: PointerEvent| up_state.on_release();
-
-    Box(modifier
-        .align_items(config.content_alignment)
-        .on_pointer_up(on_up))
-    .child((content, indicator))
+    Box(modifier.align_items(config.content_alignment)).child((content, indicator))
 }
 
 impl PullToRefreshDefaults {
