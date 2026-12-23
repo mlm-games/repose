@@ -43,6 +43,14 @@ impl Default for SurfaceConfig {
     }
 }
 
+#[track_caller]
+fn surface_source(config: &SurfaceConfig) -> Rc<MutableInteractionSource> {
+    match &config.interaction_source {
+        Some(source) => Rc::new(source.clone()),
+        None => remember(MutableInteractionSource::new),
+    }
+}
+
 fn surface_modifier(config: SurfaceConfig, source: &Rc<MutableInteractionSource>) -> Modifier {
     let mut m = Modifier::new().background(config.color);
     m = apply_tonal_elevation(m, config.tonal_elevation, config.color);
@@ -74,11 +82,7 @@ fn surface_modifier(config: SurfaceConfig, source: &Rc<MutableInteractionSource>
 /// M3 Surface - a basic container with shape, color, elevation, and border.
 /// Sets the ContentColor and absolute tonal elevation locals for children.
 pub fn Surface(config: SurfaceConfig, content: impl FnOnce() -> View) -> View {
-    let sf_source: Rc<MutableInteractionSource> = config
-        .interaction_source
-        .clone()
-        .map(Rc::new)
-        .unwrap_or_else(|| remember(MutableInteractionSource::new));
+    let sf_source = surface_source(&config);
     let content_color = config
         .content_color
         .unwrap_or_else(|| locals::content_color_for(config.color));
@@ -103,11 +107,7 @@ pub fn ClickableSurface(
     config: SurfaceConfig,
     content: impl FnOnce() -> View,
 ) -> View {
-    let sf_source: Rc<MutableInteractionSource> = config
-        .interaction_source
-        .clone()
-        .map(Rc::new)
-        .unwrap_or_else(|| remember(MutableInteractionSource::new));
+    let sf_source = surface_source(&config);
     interactive_surface(
         config,
         &sf_source,
@@ -123,11 +123,7 @@ pub fn SelectableSurface(
     config: SurfaceConfig,
     content: impl FnOnce() -> View,
 ) -> View {
-    let sf_source: Rc<MutableInteractionSource> = config
-        .interaction_source
-        .clone()
-        .map(Rc::new)
-        .unwrap_or_else(|| remember(MutableInteractionSource::new));
+    let sf_source = surface_source(&config);
     interactive_surface(
         config,
         &sf_source,
@@ -147,11 +143,7 @@ pub fn ToggleableSurface(
     config: SurfaceConfig,
     content: impl FnOnce() -> View,
 ) -> View {
-    let sf_source: Rc<MutableInteractionSource> = config
-        .interaction_source
-        .clone()
-        .map(Rc::new)
-        .unwrap_or_else(|| remember(MutableInteractionSource::new));
+    let sf_source = surface_source(&config);
     interactive_surface(
         config,
         &sf_source,

@@ -1124,7 +1124,7 @@ impl ReposeRuntime {
                 let previous = st.selection.clone();
                 st.drag_to(idx);
                 drop(st);
-                report_controlled_selection(hit, st_rc, previous);
+                report_field_edit(hit, st_rc, previous, false);
             }
         }
 
@@ -1410,7 +1410,7 @@ impl ReposeRuntime {
                     let previous = st.selection.clone();
                     st.handle_pointer_down(idx, (pos.x, pos.y), self.modifiers.shift, tap_slop_px);
                     drop(st);
-                    report_controlled_selection(hit, &st_rc, previous);
+                    report_field_edit(hit, &st_rc, previous, false);
                 }
             }
 
@@ -2447,13 +2447,9 @@ impl ReposeRuntime {
             return false;
         }
         tf_ensure_caret_visible_for_hit(hit, &mut edited);
-        let selection_changed =
-            hit.tf_selection.is_some() && edited.selection != state.borrow().selection;
-        let text = (changed || selection_changed).then(|| edited.text.clone());
+        let previous = state.borrow().selection.clone();
         *state.borrow_mut() = edited;
-        if let Some(text) = text {
-            self.notify_text_change(frame, id, text);
-        }
+        report_field_edit(hit, state, previous, changed);
         request_frame();
         true
     }
@@ -2617,7 +2613,7 @@ impl ReposeRuntime {
                 if let Some(hit) = hit {
                     tf_ensure_caret_visible_for_hit(hit, &mut st);
                     drop(st);
-                    report_controlled_selection(hit, &state_rc, previous);
+                    report_field_edit(hit, &state_rc, previous, false);
                 }
                 request_frame();
                 true
@@ -2935,18 +2931,14 @@ impl ReposeRuntime {
         let Some(state) = self.textfield_states.get(&hit.tf_state_key.unwrap_or(id)) else {
             return;
         };
-        let mut state = state.borrow_mut();
-        let previous = state.selection.clone();
+        let mut edited = state.borrow_mut();
+        let previous = edited.selection.clone();
         let changed =
-            repose_ui::textfield::apply_ime_edit(hit, &mut state, text, selection, composition);
-        self.ime_preedit = state.composition.is_some();
-        tf_ensure_caret_visible_for_hit(hit, &mut state);
-        let value = (changed || hit.tf_selection.is_some() && previous != state.selection)
-            .then(|| state.text.clone());
-        drop(state);
-        if let Some(value) = value {
-            self.notify_text_change(frame, id, value);
-        }
+            repose_ui::textfield::apply_ime_edit(hit, &mut edited, text, selection, composition);
+        self.ime_preedit = edited.composition.is_some();
+        tf_ensure_caret_visible_for_hit(hit, &mut edited);
+        drop(edited);
+        report_field_edit(hit, state, previous, changed);
         request_frame();
     }
 
@@ -3908,20 +3900,20 @@ impl ReposeRuntime {
     }
 }
 
-fn report_controlled_selection(
+fn report_field_edit(
     hit: &HitRegion,
     state: &RefCell<TextFieldState>,
     previous: std::ops::Range<usize>,
+    text_changed: bool,
 ) {
-    if hit.tf_selection.is_some()
-        && let Some(callback) = &hit.on_text_change
-    {
-        let state = state.borrow();
-        if previous != state.selection {
-            let value = (state.text.clone(), state.selection.clone());
-            drop(state);
-            callback(value.0, value.1);
-        }
+    let Some(callback) = &hit.on_text_change else {
+        return;
+    };
+    let state = state.borrow();
+    if text_changed || (hit.tf_selection.is_some() && previous != state.selection) {
+        let (text, selection) = (state.text.clone(), state.selection.clone());
+        drop(state);
+        callback(text, selection);
     }
 }
 

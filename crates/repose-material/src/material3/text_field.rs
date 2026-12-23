@@ -439,6 +439,18 @@ impl TextFieldDefaults {
     }
 }
 
+fn field_change_handler(
+    on_text: impl Fn(String) + 'static,
+    on_value: Option<Rc<dyn Fn(String, std::ops::Range<usize>)>>,
+) -> Rc<dyn Fn(String, std::ops::Range<usize>)> {
+    Rc::new(move |text, selection| {
+        if let Some(callback) = &on_value {
+            callback(text.clone(), selection);
+        }
+        on_text(text);
+    })
+}
+
 fn text_field_line_limits(
     single_line: bool,
     min_lines: usize,
@@ -696,17 +708,10 @@ pub fn OutlinedTextField(
         selection: config.selection.clone(),
         min_lines: limits_min,
         max_lines: Some(limits_max),
-        on_change: {
-            let value_change = config.on_value_change.clone();
-            Some(
-                Rc::new(move |text: String, selection: std::ops::Range<usize>| {
-                    if let Some(cb) = &value_change {
-                        cb(text.clone(), selection);
-                    }
-                    on_value_change(text);
-                }) as Rc<dyn Fn(String, std::ops::Range<usize>)>,
-            )
-        },
+        on_change: Some(field_change_handler(
+            on_value_change,
+            config.on_value_change.clone(),
+        )),
         on_submit: config.on_submit.clone().map(|f| {
             let f = f.clone();
             Rc::new(move |s| f(s)) as Rc<dyn Fn(String)>
@@ -1818,17 +1823,10 @@ pub fn TextField(
         selection: config.selection.clone(),
         min_lines: limits_min,
         max_lines: Some(limits_max),
-        on_change: {
-            let value_change = config.on_value_change.clone();
-            Some(
-                Rc::new(move |text: String, selection: std::ops::Range<usize>| {
-                    if let Some(cb) = &value_change {
-                        cb(text.clone(), selection);
-                    }
-                    on_value_change(text);
-                }) as Rc<dyn Fn(String, std::ops::Range<usize>)>,
-            )
-        },
+        on_change: Some(field_change_handler(
+            on_value_change,
+            config.on_value_change.clone(),
+        )),
         on_submit: config.on_submit.clone().map(|f| {
             let f = f.clone();
             Rc::new(move |s| f(s)) as Rc<dyn Fn(String)>

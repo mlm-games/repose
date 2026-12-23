@@ -797,8 +797,9 @@ pub fn ExposedDropdownMenuBox(
         .focusable(focus_wrapper)
         .on_key_event({
             let on_expanded_change = on_expanded_change.clone();
-            let menu_state = menu_state.clone();
+            let toggle = toggle.clone();
             move |ev| match (ev.event_type, ev.key) {
+                (KeyEventType::Down, Key::Enter | Key::NumpadEnter | Key::Space) => true,
                 (KeyEventType::Down, Key::ArrowDown) => {
                     on_expanded_change(true);
                     true
@@ -810,7 +811,7 @@ pub fn ExposedDropdownMenuBox(
                 // Compose toggles on key-up for Enter and Spacebar
                 // (`KeyEvent.isClick` in ExposedDropdownMenuBox).
                 (KeyEventType::Up, Key::Enter | Key::NumpadEnter | Key::Space) => {
-                    on_expanded_change(!menu_state.is_open());
+                    toggle();
                     true
                 }
                 _ => false,
