@@ -740,10 +740,22 @@ mod cached_scope_overlay_tests {
     }
 }
 
+fn read_only_anchor(view: &mut View) -> Option<&mut Modifier> {
+    if view
+        .modifier
+        .text_input
+        .as_ref()
+        .is_some_and(|input| input.read_only && input.enabled)
+    {
+        return Some(&mut view.modifier);
+    }
+    view.children.iter_mut().find_map(read_only_anchor)
+}
+
 pub fn ExposedDropdownMenuBox(
     expanded: bool,
     on_expanded_change: impl Fn(bool) + 'static,
-    text_field: View,
+    mut text_field: View,
     menu_state: Rc<MenuState>,
     modifier: Modifier,
     menu_modifier: Modifier,
@@ -767,9 +779,22 @@ pub fn ExposedDropdownMenuBox(
         let on_expanded_change = on_expanded_change.clone();
         move || on_expanded_change(!expanded)
     };
+    let anchor = read_only_anchor(&mut text_field);
+    let focus_wrapper = anchor.is_none();
+    if let Some(input) = anchor {
+        let previous = input.on_click.take();
+        let toggle = toggle.clone();
+        input.click = true;
+        input.on_click = Some(Rc::new(move || {
+            if let Some(previous) = &previous {
+                previous();
+            }
+            toggle();
+        }));
+    }
     let field = Box(Modifier::new()
         .fill_max_width()
-        .focusable(true)
+        .focusable(focus_wrapper)
         .on_key_event({
             let on_expanded_change = on_expanded_change.clone();
             let menu_state = menu_state.clone();

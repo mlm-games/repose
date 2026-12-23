@@ -902,10 +902,6 @@ pub fn OutlinedTextFieldValueState(
     {
         let mut st = state.borrow_mut();
         st.apply_controlled_value_and_selection(&value.text, Some(value.selection.clone()));
-        if st.selection != value.selection {
-            st.selection = value.selection.clone();
-            st.drag_anchor = None;
-        }
         st.composition = value.composition.clone();
     }
     OutlinedTextFieldState(modifier, state, on_value_change, config)

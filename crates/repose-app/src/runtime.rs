@@ -1121,7 +1121,10 @@ impl ReposeRuntime {
                 } else {
                     index_for_x_bytes_vt(&st, &metrics, content_x)
                 };
+                let previous = st.selection.clone();
                 st.drag_to(idx);
+                drop(st);
+                report_controlled_selection(hit, st_rc, previous);
             }
         }
 
@@ -1404,8 +1407,10 @@ impl ReposeRuntime {
                     // Compose's `pointerSlop` is density-scaled; scale the shared dp value into
                     // the physical-pixel space the pointer position and tap distance use.
                     let tap_slop_px = repose_ui::textfield::tap_slop_px(self.scale);
+                    let previous = st.selection.clone();
                     st.handle_pointer_down(idx, (pos.x, pos.y), self.modifiers.shift, tap_slop_px);
-                    // caret was placed by pointer this gesture
+                    drop(st);
+                    report_controlled_selection(hit, &st_rc, previous);
                 }
             }
 
@@ -2442,7 +2447,9 @@ impl ReposeRuntime {
             return false;
         }
         tf_ensure_caret_visible_for_hit(hit, &mut edited);
-        let text = changed.then(|| edited.text.clone());
+        let selection_changed =
+            hit.tf_selection.is_some() && edited.selection != state.borrow().selection;
+        let text = (changed || selection_changed).then(|| edited.text.clone());
         *state.borrow_mut() = edited;
         if let Some(text) = text {
             self.notify_text_change(frame, id, text);
@@ -2605,9 +2612,12 @@ impl ReposeRuntime {
             Action::SelectAll => {
                 let mut st = state_rc.borrow_mut();
                 let len = st.text.len();
+                let previous = st.selection.clone();
                 st.selection = 0..len;
                 if let Some(hit) = hit {
                     tf_ensure_caret_visible_for_hit(hit, &mut st);
+                    drop(st);
+                    report_controlled_selection(hit, &state_rc, previous);
                 }
                 request_frame();
                 true
@@ -2926,11 +2936,13 @@ impl ReposeRuntime {
             return;
         };
         let mut state = state.borrow_mut();
+        let previous = state.selection.clone();
         let changed =
             repose_ui::textfield::apply_ime_edit(hit, &mut state, text, selection, composition);
         self.ime_preedit = state.composition.is_some();
         tf_ensure_caret_visible_for_hit(hit, &mut state);
-        let value = changed.then(|| state.text.clone());
+        let value = (changed || hit.tf_selection.is_some() && previous != state.selection)
+            .then(|| state.text.clone());
         drop(state);
         if let Some(value) = value {
             self.notify_text_change(frame, id, value);
@@ -3893,6 +3905,23 @@ impl ReposeRuntime {
             .map(|state| state.borrow().selection.clone())
             .unwrap_or(0..0);
         cb(text, selection);
+    }
+}
+
+fn report_controlled_selection(
+    hit: &HitRegion,
+    state: &RefCell<TextFieldState>,
+    previous: std::ops::Range<usize>,
+) {
+    if hit.tf_selection.is_some()
+        && let Some(callback) = &hit.on_text_change
+    {
+        let state = state.borrow();
+        if previous != state.selection {
+            let value = (state.text.clone(), state.selection.clone());
+            drop(state);
+            callback(value.0, value.1);
+        }
     }
 }
 

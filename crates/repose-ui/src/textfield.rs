@@ -2237,6 +2237,15 @@ impl TextFieldState {
         selection: Option<std::ops::Range<usize>>,
     ) {
         if self.text == value {
+            if let Some(selection) = selection {
+                let selection = clamp_range(value, selection);
+                if selection != self.selection {
+                    self.selection = selection;
+                    self.drag_anchor = None;
+                    self.preferred_x_px = None;
+                    self.reset_caret_blink();
+                }
+            }
             return;
         }
         self.composition = None;
