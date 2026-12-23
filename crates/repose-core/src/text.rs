@@ -118,6 +118,10 @@ impl TextSelection {
         crate::request_frame();
     }
 
+    pub fn toolbar_requested(&self) -> bool {
+        self.toolbar.get().is_some()
+    }
+
     pub fn toolbar_anchor(&self) -> Option<(crate::Rect, bool)> {
         let length = self.toolbar.get()?;
         let range = self.range().filter(|s| !s.is_collapsed())?;
@@ -227,82 +231,56 @@ impl TextFieldValue {
     }
 
     pub fn with_selection(mut self, start: usize, end: usize) -> Self {
-        let len = self.annotated_string.text.len();
-        self.selection = TextRange::new(start.min(len), end.min(len));
+        self.selection = TextRange::new(start, end).clamped_to(self.text());
         self
     }
 
     pub fn get_text_before_selection(&self, max_chars: usize) -> AnnotatedString {
-        let sel_min = self.selection.min();
-        let start = sel_min.saturating_sub(max_chars);
-        let text = self.annotated_string.text[start..sel_min].to_string();
-        // Preserve spans that intersect the sub-range
-        let spans: Vec<TextSpan> = self
-            .annotated_string
-            .spans
-            .iter()
-            .filter(|s| s.start >= start && s.end <= sel_min)
-            .map(|s| TextSpan {
-                start: s.start - start,
-                end: s.end - start,
-                style: s.style.clone(),
-                url: s.url.clone(),
-            })
-            .collect();
-        AnnotatedString::new(text, spans)
+        let end = self.selection.clamped_to(self.text()).min();
+        let start = self.text()[..end]
+            .char_indices()
+            .rev()
+            .take(max_chars)
+            .last()
+            .map_or(end, |(i, _)| i);
+        self.annotated_string.sub_sequence(start, end)
     }
 
     pub fn get_text_after_selection(&self, max_chars: usize) -> AnnotatedString {
-        let sel_max = self.selection.max();
-        let end = (sel_max + max_chars).min(self.annotated_string.text.len());
-        let text = self.annotated_string.text[sel_max..end].to_string();
-        let spans: Vec<TextSpan> = self
-            .annotated_string
-            .spans
-            .iter()
-            .filter(|s| s.start >= sel_max && s.end <= end)
-            .map(|s| TextSpan {
-                start: s.start - sel_max,
-                end: s.end - sel_max,
-                style: s.style.clone(),
-                url: s.url.clone(),
-            })
-            .collect();
-        AnnotatedString::new(text, spans)
+        let start = self.selection.clamped_to(self.text()).max();
+        let end = self.text()[start..]
+            .char_indices()
+            .nth(max_chars)
+            .map_or(self.text().len(), |(i, _)| start + i);
+        self.annotated_string.sub_sequence(start, end)
     }
 
     pub fn get_selected_text(&self) -> AnnotatedString {
-        let r = self.selection.min()..self.selection.max();
-        let text = self.annotated_string.text[r.clone()].to_string();
-        let spans: Vec<TextSpan> = self
-            .annotated_string
-            .spans
-            .iter()
-            .filter(|s| s.start >= r.start && s.end <= r.end)
-            .map(|s| TextSpan {
-                start: s.start - r.start,
-                end: s.end - r.start,
-                style: s.style.clone(),
-                url: s.url.clone(),
-            })
-            .collect();
-        AnnotatedString::new(text, spans)
+        let range = self.selection.clamped_to(self.text());
+        self.annotated_string.sub_sequence(range.min(), range.max())
     }
 
     pub fn copy(&self, annotated_string: AnnotatedString) -> Self {
         TextFieldValue {
+            selection: self.selection.clamped_to(&annotated_string.text),
+            composition: self
+                .composition
+                .map(|r| r.clamped_to(&annotated_string.text)),
             annotated_string,
-            selection: self.selection,
-            composition: self.composition,
         }
     }
 
     pub fn copy_text(&self, text: String) -> Self {
-        TextFieldValue {
-            annotated_string: AnnotatedString::from(text),
-            selection: self.selection,
-            composition: self.composition,
-        }
+        self.copy(AnnotatedString::from(text))
+    }
+}
+
+impl TextRange {
+    fn clamped_to(self, text: &str) -> Self {
+        Self::new(
+            text.floor_char_boundary(self.start),
+            text.floor_char_boundary(self.end),
+        )
     }
 }
 
@@ -1115,6 +1093,10 @@ pub enum ImePurposeHint {
 }
 
 impl KeyboardType {
+    pub fn is_password(self) -> bool {
+        self.ime_purpose_hint() == ImePurposeHint::Password
+    }
+
     /// Map this keyboard type to the coarser platform IME purpose.
     pub fn ime_purpose_hint(self) -> ImePurposeHint {
         use KeyboardType::*;
@@ -1579,6 +1561,37 @@ impl AnnotatedString {
 
     pub fn as_str(&self) -> &str {
         &self.text
+    }
+
+    fn sub_sequence(&self, start: usize, end: usize) -> Self {
+        if start == 0 && end == self.text.len() {
+            return self.clone();
+        }
+        let spans = self
+            .spans
+            .iter()
+            .filter(|s| s.start < end && start < s.end)
+            .map(|s| TextSpan {
+                start: s.start.max(start) - start,
+                end: s.end.min(end) - start,
+                ..s.clone()
+            })
+            .collect();
+        let inline_content = self
+            .inline_content
+            .iter()
+            .filter(|s| start <= s.start && s.end <= end)
+            .map(|s| InlineTextSpan {
+                start: s.start - start,
+                end: s.end - start,
+                ..s.clone()
+            })
+            .collect();
+        Self {
+            text: self.text[start..end].to_owned(),
+            spans,
+            inline_content,
+        }
     }
 
     pub fn layout_spans(&self) -> Arc<[TextSpan]> {

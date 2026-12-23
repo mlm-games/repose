@@ -1437,6 +1437,7 @@ fn time_input_field(
     }
     let input_view = View::new(0, ViewKind::Box)
         .modifier(input_modifier.text_input(TextInputConfig {
+            state_key: None,
             hint: String::new(),
             multiline: false,
             on_change: Some(Rc::new(

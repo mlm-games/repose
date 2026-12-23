@@ -352,7 +352,19 @@ pub fn on_key_parts(
         &mapped,
         &rt.modifiers,
     );
-    rt.handle_key_with_text(&ke, text)
+    if rt.handle_key_with_text(&ke, text) {
+        return true;
+    }
+    if !pressed || repeat {
+        return false;
+    }
+    use repose_core::shortcuts::Action;
+    match physical_key {
+        PhysicalKey::Code(KeyCode::Copy) => rt.dispatch_action(Action::Copy),
+        PhysicalKey::Code(KeyCode::Cut) => rt.dispatch_action(Action::Cut),
+        PhysicalKey::Code(KeyCode::Paste) => rt.dispatch_action(Action::Paste),
+        _ => false,
+    }
 }
 
 struct KeyParts {

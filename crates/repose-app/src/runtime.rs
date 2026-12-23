@@ -43,9 +43,14 @@ fn ensure_all_tf_states_from_frame(
 ) {
     for hit in &frame.hit_regions {
         if let Some(key) = hit.tf_state_key {
+            if let Some(state) = repose_ui::bound_textfield_state(hit) {
+                map.insert(key, state);
+                continue;
+            }
             let st = ensure_tf_state(map, key, hit.tf_value.as_str());
-            // Only sync text; do not move caret.
-            st.borrow_mut().apply_controlled_value_and_selection(
+            let mut state = st.borrow_mut();
+            state.secure = tf_is_sensitive(hit);
+            state.apply_controlled_value_and_selection(
                 hit.tf_value.as_str(),
                 hit.tf_selection.clone(),
             );
@@ -674,7 +679,11 @@ impl ReposeRuntime {
         let _dnd_guard = self.dnd_context.enter();
         ensure_all_tf_states_from_frame(&mut self.textfield_states, &frame);
         self.prune_textfield_states(&frame);
-        self.ensure_focused_state_in_frame(&frame);
+        if let Some(id) = self.sched.focused
+            && let Some(state) = self.textfield_states.get(&tf_key_of(&frame, id))
+        {
+            self.ime_preedit = state.borrow().composition.is_some();
+        }
         self.reconcile_hover_from_mouse_pos(&frame);
         self.dispatch_focused_bounds_callbacks(&frame);
         repose_core::dnd::set_shared_dnd_frame(Some(frame));
@@ -728,9 +737,7 @@ impl ReposeRuntime {
         if let Some(hit) = frame.hit_regions.iter().find(|h| h.id == fid)
             && let Some(key) = hit.tf_state_key
         {
-            let st = ensure_tf_state(&mut self.textfield_states, key, hit.tf_value.as_str());
-            st.borrow_mut()
-                .apply_controlled_value_and_selection(&hit.tf_value, hit.tf_selection.clone());
+            ensure_tf_state(&mut self.textfield_states, key, hit.tf_value.as_str());
         }
     }
 
@@ -1369,9 +1376,6 @@ impl ReposeRuntime {
                 let st_rc = ensure_tf_state(&mut self.textfield_states, key, seed);
                 {
                     let mut st = st_rc.borrow_mut();
-                    // Sync text only; never place-at-end here.
-                    st.apply_controlled_value(seed);
-
                     if st.inner_width <= 0.0 {
                         let local_rect = repose_ui::hit_region_local_rect(hit);
                         st.set_inner_width(local_rect.w.max(1.0));
@@ -1419,9 +1423,7 @@ impl ReposeRuntime {
                     let key = tf_key_of(f, hit.id);
                     let st =
                         ensure_tf_state(&mut self.textfield_states, key, hit.tf_value.as_str());
-                    let mut s = st.borrow_mut();
-                    s.apply_controlled_value_and_selection(&hit.tf_value, hit.tf_selection.clone());
-                    s.reset_caret_blink();
+                    st.borrow_mut().reset_caret_blink();
                 } else {
                     // Buttons and other clickables receive focus on click, not
                     // on pointer-down. Deferring keeps focus on a previously
@@ -2535,11 +2537,7 @@ impl ReposeRuntime {
                 && let Some(key) = hit.tf_state_key
             {
                 let st = ensure_tf_state(&mut self.textfield_states, key, hit.tf_value.as_str());
-                {
-                    let mut s = st.borrow_mut();
-                    s.apply_controlled_value_and_selection(&hit.tf_value, hit.tf_selection.clone());
-                    s.reset_caret_blink();
-                }
+                st.borrow_mut().reset_caret_blink();
             }
             request_frame();
             return true;
@@ -3855,15 +3853,7 @@ const SENSOR_GYRO_DEADBAND: f32 = 0.5;
 const SENSOR_ACCEL_DEADBAND: f32 = 0.02;
 
 fn tf_is_sensitive(hit: &HitRegion) -> bool {
-    hit.tf_sensitive
-        || matches!(
-            hit.keyboard_type,
-            repose_core::KeyboardType::Password
-                | repose_core::KeyboardType::NumberPassword
-                | repose_core::KeyboardType::DecimalPassword
-                | repose_core::KeyboardType::NumberPasswordSigned
-                | repose_core::KeyboardType::DecimalPasswordSigned
-        )
+    hit.tf_sensitive || hit.keyboard_type.is_password()
 }
 
 fn is_tf_editable(f: &Frame, id: u64) -> bool {

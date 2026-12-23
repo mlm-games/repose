@@ -944,7 +944,6 @@ pub fn apply_ime_edit(
         );
     }
     if before != state.text {
-        state.pending_controlled_value = None;
         if let Some(edit) = canonical_edit(&before, before_selection, state, Instant::now(), true) {
             state.record_edit(edit);
         }
@@ -1419,8 +1418,6 @@ pub struct TextFieldState {
     redo_stack: Vec<TextUndoOp>,
     /// Staging area for the latest operation that may still merge.
     staging_undo: Option<TextUndoOp>,
-    /// A host value that arrived during IME composition, applied when it ends.
-    pending_controlled_value: Option<String>,
 }
 
 impl std::fmt::Debug for TextFieldState {
@@ -1487,7 +1484,6 @@ impl Clone for TextFieldState {
             undo_stack: self.undo_stack.clone(),
             redo_stack: self.redo_stack.clone(),
             staging_undo: self.staging_undo.clone(),
-            pending_controlled_value: self.pending_controlled_value.clone(),
         }
     }
 }
@@ -1519,7 +1515,6 @@ impl TextFieldState {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             staging_undo: None,
-            pending_controlled_value: None,
         }
     }
 
@@ -1886,9 +1881,6 @@ impl TextFieldState {
         self.composition = None;
         self.preferred_x_px = None;
         self.reset_caret_blink();
-        if let Some(value) = self.pending_controlled_value.take() {
-            self.apply_controlled_value(&value);
-        }
     }
 
     pub fn cancel_composition(&mut self) {
@@ -1902,9 +1894,6 @@ impl TextFieldState {
         }
         self.preferred_x_px = None;
         self.reset_caret_blink();
-        if let Some(value) = self.pending_controlled_value.take() {
-            self.apply_controlled_value(&value);
-        }
     }
 }
 
@@ -2018,22 +2007,17 @@ impl TextFieldState {
         }
         self.preferred_x_px = None;
         self.reset_caret_blink();
-        let (start, end) = (
-            self.selection.start.min(self.selection.end),
-            self.selection.start.max(self.selection.end),
-        );
-        if !self.secure && start < end {
-            repose_core::clipboard::set_primary_selection(&self.text[start..end]);
-        }
+        self.publish_primary_selection();
     }
     pub fn end_drag(&mut self) {
         self.drag_anchor = None;
-        let (start, end) = (
-            self.selection.start.min(self.selection.end),
-            self.selection.start.max(self.selection.end),
-        );
-        if !self.secure && start < end {
-            repose_core::clipboard::set_primary_selection(&self.text[start..end]);
+        self.publish_primary_selection();
+    }
+
+    fn publish_primary_selection(&self) {
+        let range = self.selection_range();
+        if !self.secure && !range.is_empty() {
+            repose_core::clipboard::set_primary_selection(&self.text[range]);
         }
     }
 
@@ -2080,9 +2064,7 @@ impl TextFieldState {
             self.drag_anchor = None;
             self.preferred_x_px = None;
             self.reset_caret_blink();
-            if !self.secure && e > s {
-                repose_core::clipboard::set_primary_selection(&self.text[s..e]);
-            }
+            self.publish_primary_selection();
             return;
         }
 
@@ -2093,9 +2075,7 @@ impl TextFieldState {
             self.drag_anchor = Some(s);
             self.preferred_x_px = None;
             self.reset_caret_blink();
-            if !self.secure && e > s {
-                repose_core::clipboard::set_primary_selection(&self.text[s..e]);
-            }
+            self.publish_primary_selection();
             return;
         }
 
@@ -2251,51 +2231,28 @@ impl TextFieldState {
         self.reset_caret_blink();
     }
 
-    /// Apply host-controlled value without clobbering IME composition or a
-    /// user-placed caret more than necessary.
-    /// Call *before* paint and *before* pointer→index mapping.
-    /// Apply a controlled text value and, when the text actually changed,
-    /// the caller's selection too (so a stale selection never pins the caret).
     pub fn apply_controlled_value_and_selection(
         &mut self,
         value: &str,
         selection: Option<std::ops::Range<usize>>,
     ) {
-        let changed = self.text.as_str() != value;
-        self.apply_controlled_value(value);
-        if !changed {
+        if self.text == value {
             return;
         }
-        let Some(selection) = selection else {
-            return;
-        };
-        let len = self.text.len();
-        let selection = selection.start.min(len)..selection.end.min(len);
-        if self.selection != selection {
-            self.selection = selection;
-            self.drag_anchor = None;
-        }
-    }
-
-    pub fn apply_controlled_value(&mut self, value: &str) {
-        if self.text.as_str() == value {
-            return;
-        }
-        if self.composition.is_some() {
-            // Applying now would fight the IME; keep it for when it ends.
-            self.pending_controlled_value = Some(value.to_string());
-            return;
-        }
+        self.composition = None;
         self.text = value.to_string();
         // The history describes the old text; replaying it would corrupt this one.
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.staging_undo = None;
-        let len = self.text.len();
-        let ns = clamp_to_char_boundary(&self.text, self.selection.start.min(len));
-        let ne = clamp_to_char_boundary(&self.text, self.selection.end.min(len));
-        self.selection = ns..ne;
+        self.selection = clamp_range(value, selection.unwrap_or_else(|| self.selection.clone()));
+        self.preferred_x_px = None;
         self.drag_anchor = None;
+        self.reset_caret_blink();
+    }
+
+    pub fn apply_controlled_value(&mut self, value: &str) {
+        self.apply_controlled_value_and_selection(value, None);
     }
 
     pub fn set_inner_width(&mut self, w_px: f32) {
@@ -2490,7 +2447,8 @@ pub fn BasicTextField(
     hint: impl Into<String>,
     config: TextFieldConfig,
 ) -> repose_core::View {
-    state.borrow_mut().secure = config.secure;
+    let secure = config.secure || config.keyboard_options.keyboard_type.is_password();
+    state.borrow_mut().secure = secure;
     let (single_line, max_lines, min_lines) = match config.line_limits {
         repose_core::TextFieldLineLimits::SingleLine => (true, 1, 1),
         repose_core::TextFieldLineLimits::MultiLine {
@@ -2499,38 +2457,10 @@ pub fn BasicTextField(
         } => (false, max_height_in_lines, min_height_in_lines),
     };
 
-    let ka = if let Some(ref handler) = config.on_keyboard_action {
-        let default_submit = config.on_submit.clone();
-        let default_state = state.clone();
-        let make_action = move |handler: Rc<dyn repose_core::KeyboardActionHandler>,
-                                action: repose_core::ImeAction| {
-            let default_submit = default_submit.clone();
-            let default_state = default_state.clone();
-            Rc::new(move |scope: &dyn repose_core::KeyboardActionScope| {
-                handler.on_keyboard_action(&|| match action {
-                    repose_core::ImeAction::Next | repose_core::ImeAction::Previous => {
-                        scope.default_keyboard_action(action);
-                    }
-                    _ => {
-                        if let Some(callback) = &default_submit {
-                            let text = default_state.borrow().text.clone();
-                            callback(text);
-                        }
-                    }
-                });
-            }) as Rc<dyn Fn(&dyn repose_core::KeyboardActionScope)>
-        };
-        repose_core::KeyboardActions {
-            on_done: Some(make_action(handler.clone(), repose_core::ImeAction::Done)),
-            on_go: Some(make_action(handler.clone(), repose_core::ImeAction::Go)),
-            on_next: Some(make_action(handler.clone(), repose_core::ImeAction::Next)),
-            on_previous: Some(make_action(
-                handler.clone(),
-                repose_core::ImeAction::Previous,
-            )),
-            on_search: Some(make_action(handler.clone(), repose_core::ImeAction::Search)),
-            on_send: Some(make_action(handler.clone(), repose_core::ImeAction::Send)),
-        }
+    let ka = if let Some(handler) = config.on_keyboard_action {
+        repose_core::KeyboardActions::on_any(move |action, scope| {
+            handler.on_keyboard_action(&|| scope.default_keyboard_action(action));
+        })
     } else {
         repose_core::KeyboardActions::default()
     };
@@ -2600,6 +2530,8 @@ pub fn BasicTextField(
 
     text_field_view(
         modifier,
+        key,
+        secure,
         hint.into(),
         value,
         !single_line,
@@ -3773,6 +3705,8 @@ pub(crate) fn paint_text_field(
 /// by layout.rs when it encounters `modifier.text_input` (Compose-aligned).
 fn text_field_view(
     modifier: Modifier,
+    state_key: u64,
+    sensitive: bool,
     hint: String,
     value: String,
     multiline: bool,
@@ -3804,6 +3738,7 @@ fn text_field_view(
             as Rc<dyn Fn(String, std::ops::Range<usize>)>
     });
     let mut modif = modifier.text_input(TextInputConfig {
+        state_key: Some(state_key),
         hint,
         multiline,
         on_change,
@@ -3821,14 +3756,7 @@ fn text_field_view(
         spellcheck_enabled,
         enabled,
         read_only,
-        sensitive: matches!(
-            keyboard_type,
-            repose_core::KeyboardType::Password
-                | repose_core::KeyboardType::NumberPassword
-                | repose_core::KeyboardType::DecimalPassword
-                | repose_core::KeyboardType::NumberPasswordSigned
-                | repose_core::KeyboardType::DecimalPasswordSigned
-        ),
+        sensitive,
         max_lines,
         min_lines,
         cursor_color,

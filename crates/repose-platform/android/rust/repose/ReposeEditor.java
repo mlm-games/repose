@@ -299,6 +299,19 @@ public final class ReposeEditor extends View {
             return true;
         }
 
+        @Override public boolean performContextMenuAction(int id) {
+            if (connection != this) return false;
+            if (id == android.R.id.selectAll) return setSelection(0, buffer.length());
+            int key;
+            if (id == android.R.id.copy) key = KeyEvent.KEYCODE_COPY;
+            else if (id == android.R.id.cut) key = KeyEvent.KEYCODE_CUT;
+            else if (id == android.R.id.paste) key = KeyEvent.KEYCODE_PASTE;
+            else return false;
+            sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, key));
+            sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, key));
+            return true;
+        }
+
         @Override public boolean sendKeyEvent(KeyEvent event) {
             if (connection != this) return false;
             publish();

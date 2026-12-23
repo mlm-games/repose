@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use repose_core::{
@@ -9,7 +10,7 @@ use repose_core::{
     Vec2,
 };
 
-use crate::textfield::TextFieldMetrics;
+use crate::textfield::{TextFieldMetrics, TextFieldState};
 
 #[derive(Clone)]
 pub(crate) struct HitClip {
@@ -218,6 +219,7 @@ pub(crate) struct HitRegionMetadata {
     world_to_local: [f64; 9],
     clips: HitClipChain,
     textfield_metrics: Option<TextFieldMetrics>,
+    field_state: Option<Rc<RefCell<TextFieldState>>>,
     keyboard_actions: Option<KeyboardActions>,
     textfield_transform_id: Option<u64>,
 }
@@ -291,6 +293,9 @@ pub(crate) fn register_hit(
         world_to_local: context.world_to_local,
         clips: context.clips.clone(),
         textfield_metrics: text_input.map(TextFieldMetrics::from_config),
+        field_state: text_input
+            .and_then(|input| input.state_key)
+            .and_then(crate::textfield::get_textfield_state),
         keyboard_actions: text_input.and_then(|input| input.keyboard_actions.clone()),
         textfield_transform_id: text_input
             .and_then(|input| input.visual_transformation.as_ref())
@@ -525,6 +530,10 @@ pub(crate) fn textfield_metrics(hit: &HitRegion) -> TextFieldMetrics {
 
 pub(crate) fn textfield_transform_id(hit: &HitRegion) -> Option<u64> {
     with_metadata(hit, |metadata| metadata.textfield_transform_id).flatten()
+}
+
+pub fn bound_textfield_state(hit: &HitRegion) -> Option<Rc<RefCell<TextFieldState>>> {
+    with_metadata(hit, |metadata| metadata.field_state.clone()).flatten()
 }
 
 fn contains(hit: &HitRegion, metadata: Option<&HitRegionMetadata>, position: Vec2) -> bool {

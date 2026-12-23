@@ -399,7 +399,7 @@ fn make_selectable(
                         let e = range.max();
                         if e > s {
                             repose_core::clipboard::copy_to_clipboard(&text[s..e]);
-                            if selection.toolbar_anchor().is_some() {
+                            if selection.toolbar_requested() {
                                 set_sel(None);
                             }
                             return true;

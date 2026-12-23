@@ -676,6 +676,9 @@ pub fn run_android_app_with_options(
         // repose_core::locals. This estimate is only a fallback for apps that
         // have not wired an insets source yet.
         fn update_ime_inset(&self) {
+            if rlobkit_app_events::insets::last_window_insets().is_some() {
+                return;
+            }
             // Prefer live insets (filled by the app, check mlm-games/retorrent for eg). If the keyboard is
             // closed, keep the authoritative 0 (or clear a stale estimate).
             let current = repose_core::locals::window_insets();
@@ -1170,6 +1173,7 @@ pub fn run_android_app_with_options(
                 }
 
                 WindowEvent::RedrawRequested => {
+                    self.rt.process_lifecycle();
                     if !self.surface_active || self.backend.is_none() {
                         return; // surface gone; never touch the GPU
                     }

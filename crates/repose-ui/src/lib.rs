@@ -89,11 +89,11 @@ pub mod anim_ext;
 pub mod color_picker;
 pub(crate) mod hit_testing;
 pub use hit_testing::{
-    HitRegionSnapshot, dispatch_keyboard_action, hit_region_contains, hit_region_extended_contains,
-    hit_region_local_rect, hit_region_pointer_coordinates, hit_region_to_local,
-    hit_region_transformed_origin, hit_region_world_rect, hit_test_disabled_clickable_above,
-    hit_test_enabled_frame, hit_test_frame, hit_test_frame_path, hit_test_frame_regions,
-    hit_test_touch_path,
+    HitRegionSnapshot, bound_textfield_state, dispatch_keyboard_action, hit_region_contains,
+    hit_region_extended_contains, hit_region_local_rect, hit_region_pointer_coordinates,
+    hit_region_to_local, hit_region_transformed_origin, hit_region_world_rect,
+    hit_test_disabled_clickable_above, hit_test_enabled_frame, hit_test_frame, hit_test_frame_path,
+    hit_test_frame_regions, hit_test_touch_path,
 };
 pub mod layout;
 pub use layout::IntrinsicSizeMode;
@@ -384,18 +384,42 @@ pub fn Text(text: impl Into<String>) -> View {
 /// Create a text view with rich text spans (AnnotatedString).
 ///
 /// Each span can override color and font_size for a range of text.
-pub fn AnnotatedText(annotated: AnnotatedString) -> View {
+pub fn AnnotatedText(mut annotated: AnnotatedString) -> View {
     let annotations: Option<std::sync::Arc<[TextSpan]>> = if annotated.spans.is_empty() {
         None
     } else {
         Some(annotated.layout_spans())
     };
-    let inline_content: Option<std::sync::Arc<[repose_core::text::InlineTextSpan]>> =
-        if annotated.inline_content.is_empty() {
-            None
-        } else {
-            Some(annotated.inline_content.clone())
-        };
+    if !annotated.inline_content.is_sorted_by_key(|s| s.start) {
+        std::sync::Arc::make_mut(&mut annotated.inline_content).sort_by_key(|s| s.start);
+    }
+    let valid = |span: &repose_core::text::InlineTextSpan| {
+        span.start < span.end
+            && annotated
+                .text
+                .get(span.start..span.end)
+                .is_some_and(|s| !s.contains('\n'))
+    };
+    if !annotated.inline_content.iter().all(valid)
+        || annotated
+            .inline_content
+            .windows(2)
+            .any(|w| w[0].end > w[1].start)
+    {
+        let mut end = 0;
+        annotated.inline_content = annotated
+            .inline_content
+            .iter()
+            .filter(|span| {
+                if span.start < end || !valid(span) {
+                    return false;
+                }
+                end = span.end;
+                true
+            })
+            .cloned()
+            .collect();
+    }
     let inline_views: Vec<View> = annotated
         .inline_content
         .iter()
@@ -407,6 +431,7 @@ pub fn AnnotatedText(annotated: AnnotatedString) -> View {
             .child(span.content.clone())
         })
         .collect();
+    let inline_content = (!inline_views.is_empty()).then_some(annotated.inline_content);
     let (
         font_size,
         font_family,

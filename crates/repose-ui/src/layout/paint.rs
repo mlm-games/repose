@@ -146,6 +146,31 @@ fn matrix_is_identity(matrix: &[f32; 9]) -> bool {
         .all(|(value, expected)| (value - expected).abs() < 1e-5)
 }
 
+fn hash_field_state(
+    key: u64,
+    states: &HashMap<u64, Rc<RefCell<TextFieldState>>>,
+    h: &mut FxHasher,
+) {
+    key.hash(h);
+    let state = states.get(&key);
+    state.is_some().hash(h);
+    let Some(state) = state else { return };
+    let st = state.borrow();
+    st.text.hash(h);
+    st.selection.hash(h);
+    st.composition.hash(h);
+    ((st.scroll_offset * 8.0) as i32).hash(h);
+    ((st.scroll_offset_y * 8.0) as i32).hash(h);
+    st.caret_visible().hash(h);
+    st.inner_width.to_bits().hash(h);
+    st.inner_height.to_bits().hash(h);
+    st.visual_transformation
+        .as_ref()
+        .map(|transformation| Rc::as_ptr(transformation) as *const () as usize)
+        .hash(h);
+    st.offset_map.is_some().hash(h);
+}
+
 impl LayoutEngine {
     fn notify_layout(
         &mut self,
@@ -752,36 +777,9 @@ impl LayoutEngine {
                     None => 0u8.hash(&mut h),
                 }
             }
-            if n.modifier.text_input.is_some() {
+            if let Some(input) = &n.modifier.text_input {
                 let vid = *self.view_ids.get(&id).unwrap_or(&0);
-                let tf_key = vid;
-                let state = textfield_states.get(&tf_key);
-                state.is_some().hash(&mut h);
-                if let Some(st_rc) = state {
-                    let st = st_rc.borrow();
-                    let mut th = FxHasher::default();
-                    st.text.hash(&mut th);
-                    th.finish().hash(&mut h);
-                    st.selection.start.hash(&mut h);
-                    st.selection.end.hash(&mut h);
-                    if let Some(r) = &st.composition {
-                        r.start.hash(&mut h);
-                        r.end.hash(&mut h);
-                    } else {
-                        0usize.hash(&mut h);
-                        0usize.hash(&mut h);
-                    }
-                    ((st.scroll_offset * 8.0) as i32).hash(&mut h);
-                    ((st.scroll_offset_y * 8.0) as i32).hash(&mut h);
-                    st.caret_visible().hash(&mut h);
-                    st.inner_width.to_bits().hash(&mut h);
-                    st.inner_height.to_bits().hash(&mut h);
-                    st.visual_transformation
-                        .as_ref()
-                        .map(|transformation| Rc::as_ptr(transformation) as *const () as usize)
-                        .hash(&mut h);
-                    st.offset_map.is_some().hash(&mut h);
-                }
+                hash_field_state(input.state_key.unwrap_or(vid), textfield_states, &mut h);
             }
             if let Some(ref src) = n.modifier.interaction_source {
                 src.collect_is_hovered().hash(&mut h);
@@ -851,35 +849,9 @@ impl LayoutEngine {
                     None => 0u8.hash(&mut h),
                 }
             }
-            if n.modifier.text_input.is_some() {
+            if let Some(input) = &n.modifier.text_input {
                 let vid = *self.view_ids.get(&id).unwrap_or(&0);
-                let state = textfield_states.get(&vid);
-                state.is_some().hash(&mut h);
-                if let Some(st_rc) = state {
-                    let st = st_rc.borrow();
-                    let mut th = FxHasher::default();
-                    st.text.hash(&mut th);
-                    th.finish().hash(&mut h);
-                    st.selection.start.hash(&mut h);
-                    st.selection.end.hash(&mut h);
-                    if let Some(r) = &st.composition {
-                        r.start.hash(&mut h);
-                        r.end.hash(&mut h);
-                    } else {
-                        0usize.hash(&mut h);
-                        0usize.hash(&mut h);
-                    }
-                    ((st.scroll_offset * 8.0) as i32).hash(&mut h);
-                    ((st.scroll_offset_y * 8.0) as i32).hash(&mut h);
-                    st.caret_visible().hash(&mut h);
-                    st.inner_width.to_bits().hash(&mut h);
-                    st.inner_height.to_bits().hash(&mut h);
-                    st.visual_transformation
-                        .as_ref()
-                        .map(|transformation| Rc::as_ptr(transformation) as *const () as usize)
-                        .hash(&mut h);
-                    st.offset_map.is_some().hash(&mut h);
-                }
+                hash_field_state(input.state_key.unwrap_or(vid), textfield_states, &mut h);
             }
             if let Some(ref src) = n.modifier.interaction_source {
                 src.collect_is_hovered().hash(&mut h);
@@ -1829,15 +1801,21 @@ impl LayoutEngine {
             }
         }
         let mut text_content_rect = content_rect;
+        let input_state = modifier.text_input.as_ref().and_then(|ti| {
+            ti.state_key
+                .and_then(crate::textfield::get_textfield_state)
+                .or_else(|| textfield_states.get(&view_id).cloned())
+        });
         // Native text field painting (Compose-aligned: text_input modifier triggers built-in paint)
         if let Some(ref ti) = modifier.text_input {
-            let tf_key = view_id;
-            let state = textfield_states.get(&tf_key).cloned();
             let is_focused = focused == Some(view_id);
 
-            if let Some(ref state_rc) = state {
+            if let Some(ref state_rc) = input_state {
                 let mut st = state_rc.borrow_mut();
-                st.apply_controlled_value(&ti.value);
+                if ti.state_key.is_none() {
+                    st.apply_controlled_value_and_selection(&ti.value, ti.selection.clone());
+                }
+                st.secure = ti.sensitive || ti.keyboard_type.is_password();
                 st.set_inner_width(content_rect.w);
                 st.set_inner_height(content_rect.h);
                 if let Some(vt) = ti.visual_transformation.as_ref() {
@@ -1876,7 +1854,7 @@ impl LayoutEngine {
                 scene,
                 text_content_rect,
                 ti,
-                state.as_ref(),
+                input_state.as_ref(),
                 is_focused,
                 alpha_accum,
             );
@@ -2552,17 +2530,14 @@ impl LayoutEngine {
                             if info.start >= info.end {
                                 continue;
                             }
-                            let mut objects: Vec<usize> = (0..inline_spans.len())
-                                .filter(|&index| {
-                                    inline_spans[index].start < info.end
-                                        && inline_spans[index].end > info.start
-                                })
-                                .collect();
-                            objects.sort_by_key(|&index| inline_spans[index].start);
                             let mut cursor = info.start;
                             let mut x = seg_x;
-                            for index in objects {
-                                let object = &inline_spans[index];
+                            for (index, object) in inline_spans
+                                .iter()
+                                .enumerate()
+                                .take_while(|(_, span)| span.start < info.end)
+                                .filter(|(_, span)| span.end > info.start)
+                            {
                                 let object_start = object.start.max(info.start);
                                 let object_end = object.end.min(info.end);
                                 x += emit_run(
@@ -2599,7 +2574,7 @@ impl LayoutEngine {
                                         alpha_accum,
                                         next_sem_parent,
                                         child_interaction_source,
-                                        &node_hit_context,
+                                        &text_hit_context,
                                         font_px,
                                         allow_cache,
                                         deferred,
@@ -2817,8 +2792,7 @@ impl LayoutEngine {
                 let on_change = &ti.on_change;
                 let on_submit = &ti.on_submit;
                 let focus_tracker = &ti.focus_tracker;
-                let value = &ti.value;
-                let tf_key = view_id;
+                let tf_key = ti.state_key.unwrap_or(view_id);
 
                 if let Some(cell) = focus_tracker.as_ref() {
                     let was = cell.get();
@@ -2828,20 +2802,16 @@ impl LayoutEngine {
                     }
                 }
 
-                // Sync still needed for hit-region path / thread-local map, but paint already did apply.
-                if let Some(state_rc) = textfield_states.get(&tf_key) {
+                if let Some(state_rc) = &input_state {
                     crate::textfield::set_textfield_state(tf_key, state_rc.clone());
-                    let mut st = state_rc.borrow_mut();
-                    st.apply_controlled_value(value);
                 }
 
                 // Scroll wheel support for multiline text areas
                 let scroll_metrics = crate::textfield::TextFieldMetrics::from_config(ti);
                 let on_scroll = if multiline {
-                    let key = tf_key;
                     let h = content_rect.h;
                     let wrap_w = content_rect.w.max(1.0);
-                    let states = textfield_states.get(&key).cloned();
+                    let states = input_state.clone();
                     let metrics = scroll_metrics.clone();
                     Some(Rc::new(move |d: Vec2| -> Vec2 {
                         let Some(st_rc) = states.as_ref() else {
@@ -2875,9 +2845,8 @@ impl LayoutEngine {
                     }) as Rc<dyn Fn(Vec2) -> Vec2>)
                 } else {
                     // Single-line horizontal scroll (mouse wheel or trackpad)
-                    let key = tf_key;
                     let inner_w = content_rect.w.max(1.0);
-                    let states = textfield_states.get(&key).cloned();
+                    let states = input_state.clone();
                     let metrics = scroll_metrics;
                     Some(Rc::new(move |d: Vec2| -> Vec2 {
                         let Some(st_rc) = states.as_ref() else {
@@ -2914,15 +2883,7 @@ impl LayoutEngine {
                 };
 
                 if !modifier.hit_passthrough {
-                    let sensitive = ti.sensitive
-                        || matches!(
-                            ti.keyboard_type,
-                            repose_core::KeyboardType::Password
-                                | repose_core::KeyboardType::NumberPassword
-                                | repose_core::KeyboardType::DecimalPassword
-                                | repose_core::KeyboardType::NumberPasswordSigned
-                                | repose_core::KeyboardType::DecimalPasswordSigned
-                        );
+                    let sensitive = ti.sensitive || ti.keyboard_type.is_password();
                     let user_on_action = modifier.on_action.clone().map(|handler| {
                         Rc::new(move |action| {
                             if sensitive
@@ -2942,7 +2903,7 @@ impl LayoutEngine {
                     let is_multiline = multiline;
                     let can_edit = ti.enabled && !ti.read_only;
                     let text_config = ti.clone();
-                    let action_state = textfield_states.get(&tf_key).cloned();
+                    let action_state = input_state.clone();
                     let action_metrics = crate::textfield::TextFieldMetrics::from_config(ti);
                     let tf_on_action: Option<Rc<dyn Fn(repose_core::shortcuts::Action) -> bool>> =
                         Some(Rc::new(move |action| {
@@ -3120,7 +3081,7 @@ impl LayoutEngine {
                         tf_content_origin: Some((text_content_rect.x, text_content_rect.y)),
                         tf_enabled: ti.enabled,
                         tf_read_only: ti.read_only,
-                        tf_sensitive: ti.sensitive,
+                        tf_sensitive: sensitive,
                         tf_value: ti.value.clone(),
                         tf_font_size: font_size_sp,
                         tf_selection: ti.selection.clone(),
@@ -3129,30 +3090,8 @@ impl LayoutEngine {
                         keyboard_type: ti.keyboard_type,
                         capitalization: ti.capitalization,
                         ime_action: ti.ime_action,
-                        auto_correct: ti.auto_correct_enabled.or_else(|| {
-                            use repose_core::text::KeyboardType::*;
-                            matches!(
-                                ti.keyboard_type,
-                                Password
-                                    | NumberPassword
-                                    | DecimalPassword
-                                    | NumberPasswordSigned
-                                    | DecimalPasswordSigned
-                            )
-                            .then_some(false)
-                        }),
-                        spellcheck: ti.spellcheck_enabled.or_else(|| {
-                            use repose_core::text::KeyboardType::*;
-                            matches!(
-                                ti.keyboard_type,
-                                Password
-                                    | NumberPassword
-                                    | DecimalPassword
-                                    | NumberPasswordSigned
-                                    | DecimalPasswordSigned
-                            )
-                            .then_some(false)
-                        }),
+                        auto_correct: ti.auto_correct_enabled.or(sensitive.then_some(false)),
+                        spellcheck: ti.spellcheck_enabled.or(sensitive.then_some(false)),
                         focus_group_id: if modifier.focus_group {
                             Some(view_id)
                         } else {

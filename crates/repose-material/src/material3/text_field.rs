@@ -901,9 +901,7 @@ pub fn OutlinedTextFieldValueState(
     let value = value.clamp();
     {
         let mut st = state.borrow_mut();
-        if st.text != value.text {
-            st.text = value.text.clone();
-        }
+        st.apply_controlled_value_and_selection(&value.text, Some(value.selection.clone()));
         if st.selection != value.selection {
             st.selection = value.selection.clone();
             st.drag_anchor = None;
@@ -955,6 +953,7 @@ pub fn OutlinedTextFieldState(
         input_modifier,
         tf_placeholder,
         BasicTextFieldConfig {
+            secure: config.sensitive,
             center_hint_when_empty: config.center_placeholder_when_empty,
             text_style: repose_core::TextStyle {
                 color: Some(resolved_field_text_color(
@@ -964,7 +963,7 @@ pub fn OutlinedTextFieldState(
                     is_focused,
                     text_value.is_empty(),
                 )),
-                ..Default::default()
+                ..config.text_style.clone().unwrap_or_default()
             },
             cursor_brush: Some(repose_core::Brush::Solid(resolved_cursor_color(
                 &config.colors,
@@ -979,6 +978,7 @@ pub fn OutlinedTextFieldState(
             keyboard_options: config.keyboard_options.clone(),
             input_transformation: config.input_transformation.clone(),
             output_transformation: config.output_transformation.clone(),
+            interaction_source: config.interaction_source.clone(),
             focus_tracker: Some(focus_tracker),
             enabled: config.enabled,
             read_only: config.read_only,
@@ -1002,6 +1002,12 @@ pub fn OutlinedTextFieldState(
 
     if let Some(input) = &mut text_input.modifier.text_input {
         input.center_content_vertically = config.center_content_vertically;
+        input.keyboard_actions = config.keyboard_actions.clone();
+        input.selection_color = config
+            .colors
+            .as_ref()
+            .and_then(|c| c.text_selection_colors)
+            .map(|colors| colors.background);
     }
 
     outlined_field_decoration(

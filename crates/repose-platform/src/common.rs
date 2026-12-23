@@ -850,7 +850,7 @@ pub(crate) fn map_key(
         PhysicalKey::Code(KeyCode::NumpadSubtract) => Key::Character('-'),
         PhysicalKey::Code(KeyCode::NumpadMultiply) => Key::Character('*'),
         PhysicalKey::Code(KeyCode::NumpadDivide) => Key::Character('/'),
-        PhysicalKey::Code(KeyCode::NumpadEnter) => Key::Enter,
+        PhysicalKey::Code(KeyCode::NumpadEnter) => Key::NumpadEnter,
         PhysicalKey::Code(KeyCode::NumpadDecimal) => Key::Character('.'),
         PhysicalKey::Code(KeyCode::Numpad0) => Key::Character('0'),
         PhysicalKey::Code(KeyCode::Numpad1) => Key::Character('1'),

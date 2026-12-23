@@ -407,6 +407,7 @@ pub enum PositionType {
 /// Configuration for a text input field.
 #[derive(Clone)]
 pub struct TextInputConfig {
+    pub state_key: Option<u64>,
     pub hint: String,
     pub multiline: bool,
     /// Reports the edited text and the caret/selection it left behind
@@ -467,6 +468,7 @@ pub struct TextInputConfig {
 impl Default for TextInputConfig {
     fn default() -> Self {
         Self {
+            state_key: None,
             hint: String::new(),
             multiline: false,
             on_change: None,
