@@ -13,6 +13,7 @@ repose-canvas.workspace = true
 repose-text.workspace = true
 repose-tree.workspace = true
 web-time.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }
 
 [dev-dependencies]
 repose-ui-test.workspace = true

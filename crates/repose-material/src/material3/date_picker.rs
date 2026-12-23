@@ -78,6 +78,7 @@ pub struct DatePickerState {
     pub day: Signal<u32>,
     pub displayed_year: Signal<i32>,
     pub displayed_month: Signal<u32>,
+    has_selection: Signal<bool>,
     id: u64,
     _parts: Rc<DateParts>,
 }
@@ -86,10 +87,20 @@ impl DatePickerState {
     pub fn new(year: i32, month: u32, day: u32) -> Self {
         let month = month.clamp(1, 12);
         let day = day.clamp(1, days_in_month(year, month));
-        Self::from_signals(signal(year), signal(month), signal(day))
+        Self::from_signals(signal(year), signal(month), signal(day), true)
     }
 
-    fn from_signals(year: Signal<i32>, month: Signal<u32>, day: Signal<u32>) -> Self {
+    pub fn unselected() -> Self {
+        let (year, month, day) = today_date();
+        Self::from_signals(signal(year), signal(month), signal(day), false)
+    }
+
+    fn from_signals(
+        year: Signal<i32>,
+        month: Signal<u32>,
+        day: Signal<u32>,
+        selected: bool,
+    ) -> Self {
         let parts = Rc::new(DateParts {
             year: year.clone(),
             month: month.clone(),
@@ -106,6 +117,7 @@ impl DatePickerState {
             day,
             displayed_year,
             displayed_month,
+            has_selection: signal(selected),
             id: unique_component_id(),
             _parts: parts,
         }
@@ -116,8 +128,7 @@ impl DatePickerState {
     }
 
     pub fn try_new(year: i32, month: u32, day: u32) -> Option<Self> {
-        is_valid_date(year, month, day)
-            .then(|| Self::from_signals(signal(year), signal(month), signal(day)))
+        is_valid_date(year, month, day).then(|| Self::new(year, month, day))
     }
 
     pub fn is_valid(year: i32, month: u32, day: u32) -> bool {
@@ -131,39 +142,29 @@ impl DatePickerState {
     pub fn set_year(&self, year: i32) {
         let month = self.month.get().clamp(1, 12);
         let day = self.day.get().clamp(1, days_in_month(year, month));
-        repose_core::reactive::batch(|| {
-            self.year.set_neq(year);
-            self.month.set_neq(month);
-            self.day.set_neq(day);
-            self.displayed_year.set_neq(year);
-            self.displayed_month.set_neq(month);
-        });
+        self.set_date(year, month, day);
     }
 
     pub fn set_month(&self, month: u32) {
         let month = month.clamp(1, 12);
         let year = self.year.get();
         let day = self.day.get().clamp(1, days_in_month(year, month));
-        repose_core::reactive::batch(|| {
-            self.year.set_neq(year);
-            self.month.set_neq(month);
-            self.day.set_neq(day);
-            self.displayed_year.set_neq(year);
-            self.displayed_month.set_neq(month);
-        });
+        self.set_date(year, month, day);
     }
 
     pub fn set_day(&self, day: u32) {
         let year = self.year.get();
         let month = self.month.get().clamp(1, 12);
         let day = day.clamp(1, days_in_month(year, month));
-        repose_core::reactive::batch(|| {
-            self.year.set_neq(year);
-            self.month.set_neq(month);
-            self.day.set_neq(day);
-            self.displayed_year.set_neq(year);
-            self.displayed_month.set_neq(month);
-        });
+        self.set_date(year, month, day);
+    }
+
+    pub fn clear_selection(&self) {
+        self.has_selection.set_neq(false);
+    }
+
+    pub fn selection(&self) -> Option<CalendarDate> {
+        self.has_selection.get().then(|| self.selected_date())
     }
 
     pub fn set_date(&self, year: i32, month: u32, day: u32) -> bool {
@@ -174,6 +175,7 @@ impl DatePickerState {
             self.year.set_neq(year);
             self.month.set_neq(month);
             self.day.set_neq(day);
+            self.has_selection.set_neq(true);
             self.displayed_year.set_neq(year);
             self.displayed_month.set_neq(month);
         });
@@ -242,57 +244,14 @@ pub fn days_in_month(year: i32, month: u32) -> u32 {
     }
 }
 
-/// Day of week for the first day of the given month/year.
-/// Returns 0=Mon ... 6=Sun using Zeller-like formula for Gregorian calendar.
 fn first_day_of_month(year: i32, month: u32) -> u32 {
-    let m = month as i32;
-    let (y, adj_m) = if m <= 2 {
-        (year - 1, m + 12)
-    } else {
-        (year, m)
-    };
-    let k = y % 100;
-    let j = y / 100;
-    let h = (1 + (13 * (adj_m + 1)) / 5 + k + k / 4 + j / 4 + 5 * j) % 7;
-    // Convert Zeller's Saturday=0 to Monday=0, Sunday=6
-    ((h + 5) % 7) as u32
-}
-
-/// Simple calendar date for today-highlighting in DatePicker.
-struct ReposeDate {
-    year: i32,
-    month: u32,
-    day: u32,
-}
-
-impl ReposeDate {
-    fn now() -> Self {
-        let duration = web_time::SystemTime::now()
-            .duration_since(web_time::UNIX_EPOCH)
-            .unwrap_or_default();
-        let days = (duration.as_secs() / 86_400) as i64;
-        // Howard Hinnant's civil_from_days
-        let z = days + 719468;
-        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-        let doe = (z - era * 146_097) as u64;
-        let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-        let y = (yoe as i64) + era * 400;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let d = doy - (153 * mp + 2) / 5 + 1;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 };
-        let y = if m <= 2 { y + 1 } else { y };
-        Self {
-            year: y as i32,
-            month: m as u32,
-            day: d as u32,
-        }
-    }
+    l10n::weekday_mon0(year, month, 1) as u32
 }
 
 pub fn today_date() -> (i32, u32, u32) {
-    let today = ReposeDate::now();
-    (today.year, today.month, today.day)
+    use chrono::Datelike;
+    let today = chrono::Local::now().date_naive();
+    (today.year(), today.month(), today.day())
 }
 
 const YEAR_RANGE_FIRST: i32 = 1900;
@@ -443,38 +402,34 @@ fn navigation_button(
     .child(Icon(symbol).color(content_color).size(Sp(24.0)))
 }
 
-/// Move a calendar date by whole days, clamped into the picker's year window.
-fn shift_date(date: CalendarDate, delta: i32) -> CalendarDate {
-    let (mut year, mut month, mut day) = date;
-    let mut remaining = delta;
-    while remaining != 0 {
-        if remaining > 0 {
-            day += 1;
-            if day > days_in_month(year, month) {
-                day = 1;
-                month += 1;
-                if month > 12 {
-                    month = 1;
-                    year += 1;
-                }
-            }
-            remaining -= 1;
-        } else {
-            if day > 1 {
-                day -= 1;
-            } else {
-                if month > 1 {
-                    month -= 1;
-                } else {
-                    month = 12;
-                    year -= 1;
-                }
-                day = days_in_month(year, month);
-            }
-            remaining += 1;
+fn date_enabled(
+    (year, month, day): CalendarDate,
+    (first, last): (i32, i32),
+    rules: Option<&dyn SelectableDates>,
+) -> bool {
+    (first..=last).contains(&year)
+        && rules
+            .is_none_or(|r| r.is_selectable_year(year) && r.is_selectable_date(year, month, day))
+}
+
+fn next_calendar_focus(
+    (year, month, day): CalendarDate,
+    delta: i64,
+    range: (i32, i32),
+    rules: Option<&dyn SelectableDates>,
+) -> Option<CalendarDate> {
+    use chrono::{Datelike, NaiveDate, TimeDelta};
+    let mut current = NaiveDate::from_ymd_opt(year, month, day)?;
+    loop {
+        current = current.checked_add_signed(TimeDelta::days(delta))?;
+        let date = (current.year(), current.month(), current.day());
+        if !(range.0..=range.1).contains(&date.0) || (delta.abs() == 7 && date.1 != month) {
+            return None;
+        }
+        if date_enabled(date, range, rules) {
+            return Some(date);
         }
     }
-    (year.clamp(YEAR_RANGE_FIRST, YEAR_RANGE_LAST), month, day)
 }
 
 /// M3 Date Picker with month/year navigation, proper calendar grid,
@@ -490,7 +445,7 @@ pub fn DatePicker(
     let (range_start, range_end) = config
         .year_range
         .unwrap_or((YEAR_RANGE_FIRST, YEAR_RANGE_LAST));
-    let (sel_year, sel_month, day) = state.selected_date();
+    let selection = state.selection();
     let (year, month) = state.displayed_month_date();
     let dim = days_in_month(year, month);
     let start_dow = first_day_of_month(year, month);
@@ -664,7 +619,7 @@ pub fn DatePicker(
     let next_enabled = year <= range_end && !(year == range_end && month == 12);
 
     let today = today_date();
-    let selected_value = format!("{sel_year:04}-{sel_month:02}-{day:02}");
+    let selected_value = selection.map(|(y, m, d)| format!("{y:04}-{m:02}-{d:02}"));
     let dismiss_label = config.dismiss_label.clone();
     let confirm_label = config.confirm_label.clone();
     let dismiss_semantics_label = dismiss_label.clone();
@@ -674,14 +629,27 @@ pub fn DatePicker(
         .formatter
         .clone()
         .unwrap_or_else(|| Rc::new(DefaultDatePickerFormatter));
-    let headline_text = formatter.format_date(sel_year, sel_month, day);
+    let (headline_text, verbose_date) = match selection {
+        Some((y, m, d)) => (
+            formatter.format_date(y, m, d),
+            formatter.format_date_verbose(y, m, d),
+        ),
+        None => (
+            l10n::get(if is_input_mode {
+                MaterialString::DateInputHeadline
+            } else {
+                MaterialString::DatePickerHeadline
+            }),
+            l10n::get(MaterialString::DatePickerNoSelectionDescription),
+        ),
+    };
     let headline_description = l10n::get_with_arg(
         if is_input_mode {
             MaterialString::DateInputHeadlineDescription
         } else {
             MaterialString::DatePickerHeadlineDescription
         },
-        &formatter.format_date_verbose(sel_year, sel_month, day),
+        &verbose_date,
     );
     let title_text = if is_input_mode {
         l10n::get(MaterialString::DateInputTitle)
@@ -1104,12 +1072,12 @@ pub fn DatePicker(
                     let slot = calendar_slot(bounds.max_width.0);
                     let cell = calendar_cell(slot);
                     let mut rows: Vec<View> = Vec::new();
-                    // Arrows move the selection; keyboard focus follows it to
-                    // the newly selected cell (Compose routes focus with a
-                    // FocusRequester per calendar element).
+                    let rtl = locals::text_direction() == locals::TextDirection::Rtl;
                     let day_focus = remember_with_key(state.key("day-focus"), FocusRequester::new);
                     let day_focus_pending =
-                        remember_mutable_with_key(state.key("day-focus-pending"), || false);
+                        remember_mutable_with_key(state.key("day-focus-pending"), || {
+                            None::<CalendarDate>
+                        });
                     let dow_headers: Vec<View> = l10n::weekday_headers(true)
                         .into_iter()
                         .map(|d| {
@@ -1141,9 +1109,8 @@ pub fn DatePicker(
                             } else {
                                 let day_num = (cell_idx - start_dow + 1) as i32;
                                 if day_num <= dim as i32 {
-                                    let is_selected = year == sel_year
-                                        && month == sel_month
-                                        && day_num == day as i32;
+                                    let is_selected =
+                                        selection == Some((year, month, day_num as u32));
                                     let is_today = today.0 == year
                                         && today.1 == month
                                         && today.2 == day_num as u32;
@@ -1173,11 +1140,12 @@ pub fn DatePicker(
                                         },
                                         th.motion.color,
                                     );
-                                    let is_selectable =
-                                        config.selectable_dates.as_ref().is_none_or(|rules| {
-                                            rules.is_selectable_date(year, month, day_num as u32)
-                                        }) && year >= range_start
-                                            && year <= range_end;
+                                    let date = (year, month, day_num as u32);
+                                    let is_selectable = date_enabled(
+                                        date,
+                                        (range_start, range_end),
+                                        config.selectable_dates.as_deref(),
+                                    );
                                     let day_color = if is_selectable {
                                         day_color
                                     } else {
@@ -1207,8 +1175,7 @@ pub fn DatePicker(
                                         {
                                             let s = s.clone();
                                             move || {
-                                                let (y, m) = s.displayed_month_date();
-                                                s.set_date(y, m, day_num as u32);
+                                                s.set_date(date.0, date.1, date.2);
                                             }
                                         },
                                     );
@@ -1216,34 +1183,52 @@ pub fn DatePicker(
                                         let s = s.clone();
                                         let pending = day_focus_pending.clone();
                                         let focus = day_focus.clone();
+                                        let rules = config.selectable_dates.clone();
                                         move |ev| {
                                             if ev.event_type != KeyEventType::Down {
                                                 return false;
                                             }
-                                            let delta: i32 = match ev.key {
-                                                Key::ArrowLeft => -1,
-                                                Key::ArrowRight => 1,
+                                            let delta = match ev.key {
+                                                Key::ArrowLeft => {
+                                                    if rtl {
+                                                        1
+                                                    } else {
+                                                        -1
+                                                    }
+                                                }
+                                                Key::ArrowRight => {
+                                                    if rtl {
+                                                        -1
+                                                    } else {
+                                                        1
+                                                    }
+                                                }
                                                 Key::ArrowUp => -7,
                                                 Key::ArrowDown => 7,
                                                 _ => return false,
                                             };
-                                            let (y, m) = s.displayed_month_date();
-                                            let date = shift_date((y, m, day_num as u32), delta);
-                                            let moved = s.set_date(date.0, date.1, date.2);
-                                            // The requester still points at the old
-                                            // cell: drop it so the retry waits for the
-                                            // new cell to be laid out.
+                                            let Some(next) = next_calendar_focus(
+                                                date,
+                                                delta,
+                                                (range_start, range_end),
+                                                rules.as_deref(),
+                                            ) else {
+                                                return false;
+                                            };
                                             *focus.target.borrow_mut() = None;
-                                            pending.set(true);
-                                            moved
+                                            pending.set(Some(next));
+                                            s.set_displayed_month(next.0, next.1);
+                                            true
                                         }
                                     });
-                                    if is_selected {
+                                    if is_selectable
+                                        && day_focus_pending.with(|pending| *pending == Some(date))
+                                    {
                                         cell_mod = cell_mod.focus_requester((*day_focus).clone());
-                                        if day_focus_pending.with(|pending| *pending)
-                                            && day_focus.try_request_focus()
-                                        {
-                                            day_focus_pending.set(false);
+                                        if day_focus.try_request_focus() {
+                                            day_focus_pending.set(None);
+                                        } else if day_focus.target.borrow().is_none() {
+                                            request_frame();
                                         }
                                     }
                                     cell_mod = cell_mod.semantics(Semantics {
@@ -1340,7 +1325,7 @@ pub fn DatePicker(
             })
             .semantics(Semantics {
                 role: Role::Container,
-                value: Some(selected_value),
+                value: selected_value,
                 ..Default::default()
             }),
     )
@@ -1376,10 +1361,14 @@ pub fn DatePicker(
                 Modifier::new(),
                 {
                     let on_confirm = on_confirm.clone();
+                    let on_dismiss = on_dismiss.clone();
                     let s = state.clone();
                     move || {
-                        let (y, m, d) = s.selected_date();
-                        on_confirm(y, m, d);
+                        if let Some((y, m, d)) = s.selection() {
+                            on_confirm(y, m, d);
+                        } else {
+                            on_dismiss();
+                        }
                     }
                 },
                 ButtonConfig::default(),
@@ -1861,11 +1850,11 @@ pub fn DateRangePicker(
                             };
                             let is_today = today == date;
                             let s = state.clone();
-                            let is_selectable =
-                                config.selectable_dates.as_ref().is_none_or(|rules| {
-                                    rules.is_selectable_date(year, month, day_num as u32)
-                                }) && year >= range_start
-                                    && year <= range_end;
+                            let is_selectable = date_enabled(
+                                date,
+                                (range_start, range_end),
+                                config.selectable_dates.as_deref(),
+                            );
                             let day_color = if !is_selectable {
                                 config.colors.day_color.with_alpha_f32(0.38)
                             } else if is_endpoint {
@@ -2028,9 +2017,14 @@ pub fn DateRangePicker(
 }
 
 fn parse_calendar_date(text: &str) -> Option<CalendarDate> {
-    let mut parts = text.trim().split('-');
+    let mut parts = text.split('-');
     let (y, m, d) = (parts.next()?, parts.next()?, parts.next()?);
-    if parts.next().is_some() {
+    if parts.next().is_some()
+        || (y.len(), m.len(), d.len()) != (4, 2, 2)
+        || ![y, m, d]
+            .iter()
+            .all(|part| part.bytes().all(|c| c.is_ascii_digit()))
+    {
         return None;
     }
     let (y, m, d) = (
@@ -2055,8 +2049,10 @@ pub fn DateInputWithRules(
     selectable_dates: Option<Rc<dyn SelectableDates>>,
     year_range: Option<(i32, i32)>,
 ) -> View {
-    let (y, m, d) = state.selected_date();
-    let formatted = format!("{y:04}-{m:02}-{d:02}");
+    let formatted = state
+        .selection()
+        .map(|(y, m, d)| format!("{y:04}-{m:02}-{d:02}"))
+        .unwrap_or_default();
     let draft = remember_mutable_with_key(state.key("input-draft"), || formatted.clone());
     let last_synced = remember_mutable_with_key(state.key("input-synced"), || formatted.clone());
     if *last_synced.get() != formatted {
@@ -2078,29 +2074,27 @@ pub fn DateInputWithRules(
         draft_text,
         move |v| {
             draft.set(v.clone());
-            if v.trim().is_empty() {
-                error.set(None);
-                return;
-            }
+            let mut validation_error = None;
             match parse_calendar_date(&v) {
                 Some((y, m, d)) => {
-                    // The calendar itself never leaves this window, so input
-                    // is validated against it even without an explicit range.
-                    let (lo, hi) = year_range.unwrap_or((YEAR_RANGE_FIRST, YEAR_RANGE_LAST));
-                    let allowed = y >= lo
-                        && y <= hi
-                        && selectable_dates
-                            .as_ref()
-                            .is_none_or(|rules| rules.is_selectable_date(y, m, d));
-                    error.set(None);
+                    let allowed = date_enabled(
+                        (y, m, d),
+                        year_range.unwrap_or((YEAR_RANGE_FIRST, YEAR_RANGE_LAST)),
+                        selectable_dates.as_deref(),
+                    );
                     if allowed && state.set_date(y, m, d) {
                         last_synced.set(format!("{y:04}-{m:02}-{d:02}"));
-                    } else {
-                        error.set(Some("Date is not selectable".into()));
+                        error.set(None);
+                        return;
                     }
+                    validation_error = Some("Date is not selectable".into());
                 }
-                None => error.set(Some("Invalid date".into())),
+                None if v.len() >= 10 => validation_error = Some("Invalid date".into()),
+                None => {}
             }
+            state.clear_selection();
+            last_synced.set(String::new());
+            error.set(validation_error);
         },
         config,
     )
