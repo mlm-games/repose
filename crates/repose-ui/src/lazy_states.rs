@@ -964,7 +964,7 @@ impl LazyScrollCore {
 pub struct LazyListItemInfo {
     /// Item index in data order.
     pub index: usize,
-    /// Offset of the item's start from the content start, in px.
+    pub key: u64,
     pub offset_px: f32,
 }
 
@@ -976,7 +976,6 @@ pub struct LazyListLayoutInfo {
     pub total_items_count: usize,
     /// Main-axis viewport size in px.
     pub viewport_size_px: f32,
-    /// Current scroll offset of the viewport start, in px.
     pub viewport_start_offset_px: f32,
 }
 
@@ -986,6 +985,7 @@ pub struct LazyColumnState {
     reverse_layout: Cell<bool>,
     padding_bottom_px: Cell<f32>,
     first_visible_item: Signal<Option<(usize, f32)>>,
+    layout_info: Signal<LazyListLayoutInfo>,
     pub(crate) measured_layout: Cell<bool>,
     pending_item_scroll: Cell<Option<(usize, f32, bool)>>,
 }
@@ -1004,6 +1004,7 @@ impl LazyColumnState {
             reverse_layout: Cell::new(false),
             padding_bottom_px: Cell::new(0.0),
             first_visible_item: signal(None),
+            layout_info: signal(LazyListLayoutInfo::default()),
             measured_layout: Cell::new(false),
             pending_item_scroll: Cell::new(None),
         }
@@ -1117,52 +1118,60 @@ impl LazyColumnState {
         self.core.visible_range_signal()
     }
 
-    /// Whether the list can scroll toward its end (newer items in a
-    /// reversed timeline), mirroring Compose `LazyListState.canScrollForward`.
     pub fn can_scroll_forward(&self) -> bool {
         self.core.axis.can_scroll_forward(self.reverse_layout.get())
     }
 
-    /// Whether the list can scroll toward its start (older items in a
-    /// reversed timeline), mirroring Compose `LazyListState.canScrollBackward`.
     pub fn can_scroll_backward(&self) -> bool {
         self.core
             .axis
             .can_scroll_backward(self.reverse_layout.get())
     }
 
-    /// First visible item in data order and its signed offset from the
-    /// viewport start, in physical pixels, excluding before-content padding.
-    /// For a reversed column, the start is the bottom edge.
     pub fn first_visible_item(&self) -> Option<(usize, f32)> {
         self.first_visible_item.get()
     }
 
     /// Snapshot of the visible items (Compose `LazyListState.layoutInfo`).
     pub fn layout_info(&self) -> LazyListLayoutInfo {
+        self.layout_info.get()
+    }
+
+    pub(crate) fn update_layout_info(&self, visual_keys: &[u64]) {
         let (first, last) = self.visible_range();
-        let total = self.core.item_count();
+        let total = visual_keys.len();
         let last = last.min(total);
-        let visible_items = (first.min(last)..last)
+        let first = first.min(last);
+        let reverse = self.reverse_layout.get();
+        let (range, padding) = if reverse {
+            (total - last..total - first, self.padding_bottom_px.get())
+        } else {
+            (first..last, self.core.pad())
+        };
+        let offset = self.offset();
+        let visible_items: Vec<_> = range
             .map(|index| LazyListItemInfo {
                 index,
-                offset_px: self.offset_for_index(index).unwrap_or(0.0),
+                key: visual_keys[if reverse { total - 1 - index } else { index }],
+                offset_px: self.scroll_target(index, -offset).unwrap(),
             })
             .collect();
-        LazyListLayoutInfo {
+        let first_item = visible_items
+            .iter()
+            .rfind(|item| item.offset_px <= 0.0)
+            .or_else(|| visible_items.first())
+            .map(|item| (item.index, (-item.offset_px).max(0.0)));
+        self.first_visible_item.set_neq(first_item);
+        self.layout_info.set_neq(LazyListLayoutInfo {
             visible_items,
             total_items_count: total,
             viewport_size_px: self.core.axis.viewport.get(),
-            viewport_start_offset_px: self.core.axis.paint_offset(),
-        }
+            viewport_start_offset_px: -padding,
+        });
     }
 
     pub fn offset(&self) -> f32 {
         self.core.axis.offset.get()
-    }
-
-    pub(crate) fn set_first_visible_item(&self, item: Option<(usize, f32)>) {
-        self.first_visible_item.set_neq(item);
     }
 
     pub(crate) fn set_reverse_layout(&self, reverse_layout: bool, padding_bottom_px: f32) {

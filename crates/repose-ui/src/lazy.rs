@@ -284,6 +284,7 @@ where
         (0, 0)
     };
     state.set_visible_range(first_visible, last_visible);
+    state.update_layout_info(&current_keys);
 
     if reverse_layout && state.core.axis.offset.get() <= f32::EPSILON {
         state.core.clear_anchor();
@@ -323,37 +324,6 @@ where
             (padding_top_px + stride * index as f32, height)
         }
     };
-    let first_item = if viewport_height_px > 0.0 && !items.is_empty() {
-        if reverse_layout {
-            let content_end = viewport_height_px - padding_bottom_px;
-            let mut found = None;
-            for data in 0..src_len {
-                let vis = src_len - 1 - data;
-                let (top, h) = current_geometry(vis);
-                let screen_top = top - scroll_offset_px;
-                if screen_top < content_end {
-                    found = Some((data, (screen_top + h - content_end).max(0.0)));
-                    break;
-                }
-            }
-            found
-        } else {
-            let mut found = None;
-            for i in 0..src_len {
-                let (top, h) = current_geometry(i);
-                let screen_top = top - scroll_offset_px;
-                if screen_top + h > padding_top_px {
-                    found = Some((i, (padding_top_px - screen_top).max(0.0)));
-                    break;
-                }
-            }
-            found
-        }
-    } else {
-        None
-    };
-    state.set_first_visible_item(first_item);
-
     let sticky_active: Option<usize> = if sticky_keys.is_empty() || items.is_empty() {
         None
     } else {
