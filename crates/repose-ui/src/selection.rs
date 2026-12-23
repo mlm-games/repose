@@ -15,10 +15,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use repose_core::prelude::*;
-use repose_core::{CursorIcon, FontStyle, PointerEvent, TextRange, TextSelection, View};
+use repose_core::{CursorIcon, PointerEvent, TextRange, TextSelection, View};
 use web_time::{Duration, Instant};
 
-use crate::textfield::{TextFieldMetrics, index_for_xy_bytes_with_metrics, word_range};
+use crate::textfield::word_range;
 use crate::{Text, TextStyle};
 
 // Shared tap-timing with TextFieldState (textfield.rs): 300ms double-tap
@@ -36,44 +36,11 @@ pub trait SelectableTextExt {
 
 impl SelectableTextExt for View {
     fn selectable(self, on_selection_change: impl Fn(Option<(usize, usize)>) + 'static) -> View {
-        let (text, metrics) = match &self.kind {
-            ViewKind::Text {
-                inline_content: None,
-                text,
-                font_size,
-                font_family,
-                font_weight,
-                font_style,
-                letter_spacing,
-                line_height,
-                font_variation_settings,
-                ..
-            } => {
-                let font_px = font_size.to_px().0;
-                let metrics = TextFieldMetrics {
-                    font_px,
-                    font_family: *font_family,
-                    font_weight: font_weight.0,
-                    font_style: if matches!(font_style, FontStyle::Italic) {
-                        1
-                    } else {
-                        0
-                    },
-                    letter_spacing_px: letter_spacing.to_px().0,
-                    font_variation_settings: font_variation_settings
-                        .as_ref()
-                        .map(|settings| settings.to_string()),
-                    line_height_px: if line_height.0 > 0.0 {
-                        line_height.to_px().0
-                    } else {
-                        font_px
-                    },
-                };
-                (text.clone(), metrics)
-            }
+        let text = match &self.kind {
+            ViewKind::Text { text, .. } => text.clone(),
             _ => return self,
         };
-        make_selectable(self, text, metrics, on_selection_change)
+        make_selectable(self, text, on_selection_change)
     }
 }
 
@@ -90,39 +57,41 @@ pub fn SelectableText(
     font_size_sp: Sp,
     on_selection_change: impl Fn(Option<(usize, usize)>) + 'static,
 ) -> View {
-    let text: String = text.into();
-    let v = Text(text.clone()).size(font_size_sp);
-    let font_px = font_size_sp.to_px().0;
-    let metrics = TextFieldMetrics {
-        font_px,
-        line_height_px: font_px,
-        ..TextFieldMetrics::default()
-    };
-    make_selectable(v, text, metrics, on_selection_change)
+    Text(text)
+        .size(font_size_sp)
+        .selectable(on_selection_change)
 }
 
 fn make_selectable(
     mut v: View,
     text: String,
-    metrics: TextFieldMetrics,
     on_selection_change: impl Fn(Option<(usize, usize)>) + 'static,
 ) -> View {
-    let text_for_handlers = text.clone();
-
-    let selection = TextSelection::clone(&remember(TextSelection::default));
-    let anchor: Rc<RefCell<usize>> = remember(|| RefCell::new(0));
-    let dragging: Rc<RefCell<bool>> = remember(|| RefCell::new(false));
-    // What a continuing drag extends by, decided by the last tap count
-    // (Compose `SelectionAdjustment`).
-    let adjustment: Rc<RefCell<Adjustment>> = remember(|| RefCell::new(Adjustment::Character));
-
-    // Tap counting for double/triple
-    let last_tap_time: Rc<RefCell<Option<Instant>>> = remember(|| RefCell::new(None));
-    let last_tap_pos: Rc<RefCell<Option<(f32, f32)>>> = remember(|| RefCell::new(None));
-    let tap_count: Rc<RefCell<u8>> = remember(|| RefCell::new(0));
+    let text_for_handlers: Rc<str> = text.into();
+    let selection = TextSelection::clone(&repose_core::remember_auto(
+        "selection",
+        TextSelection::default,
+    ));
+    let anchor = repose_core::remember_auto("selection-anchor", || RefCell::new(0usize));
+    let dragging = repose_core::remember_auto("selection-drag", || RefCell::new(false));
+    let adjustment =
+        repose_core::remember_auto("selection-adjust", || RefCell::new(Adjustment::Character));
+    let last_tap_time =
+        repose_core::remember_auto("selection-time", || RefCell::new(None::<Instant>));
+    let last_tap_pos =
+        repose_core::remember_auto("selection-position", || RefCell::new(None::<(f32, f32)>));
+    let tap_count = repose_core::remember_auto("selection-taps", || RefCell::new(0u8));
+    let previous =
+        repose_core::remember_auto("selection-text", || RefCell::new(text_for_handlers.clone()));
+    if *previous.borrow() != text_for_handlers {
+        *previous.borrow_mut() = text_for_handlers.clone();
+        selection.set_range(None);
+        *anchor.borrow_mut() = 0;
+        *dragging.borrow_mut() = false;
+        *tap_count.borrow_mut() = 0;
+    }
 
     let callback = Rc::new(on_selection_change);
-    let metrics = Rc::new(metrics);
 
     let set_sel = {
         let selection = selection.clone();
@@ -133,33 +102,9 @@ fn make_selectable(
         }
     };
 
-    // Map a pointer position to a byte offset using the geometry the engine
-    // published for this node, so wrapping and line height match what is painted.
     let hit_test = {
-        let text = text_for_handlers.clone();
         let selection = selection.clone();
-        let metrics = metrics.clone();
-        move |x: f32, y: f32| -> usize {
-            let geo = selection.geometry();
-            if geo.wrap_width_px <= 0.0 {
-                return 0;
-            }
-            let layout_metrics = TextFieldMetrics {
-                line_height_px: if geo.line_height_px > 0.0 {
-                    geo.line_height_px
-                } else {
-                    metrics.line_height_px
-                },
-                ..(*metrics).clone()
-            };
-            index_for_xy_bytes_with_metrics(
-                &text,
-                geo.wrap_width_px,
-                (x - geo.origin.0).max(0.0),
-                (y - geo.origin.1).max(0.0),
-                &layout_metrics,
-            )
-        }
+        move |x, y| selection.offset_for_position(x, y)
     };
 
     let on_down = {
@@ -222,8 +167,8 @@ fn make_selectable(
                 *adjustment.borrow_mut() = Adjustment::Paragraph;
                 set_sel(sel);
                 *dragging.borrow_mut() = true;
-                if !text.is_empty() {
-                    repose_core::clipboard::set_primary_selection(&text);
+                if e > s {
+                    repose_core::clipboard::set_primary_selection(&text[s..e]);
                 }
                 let _ = is_multi;
                 return;

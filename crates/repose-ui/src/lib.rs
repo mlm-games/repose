@@ -388,7 +388,7 @@ pub fn AnnotatedText(annotated: AnnotatedString) -> View {
     let annotations: Option<std::sync::Arc<[TextSpan]>> = if annotated.spans.is_empty() {
         None
     } else {
-        Some(annotated.spans.clone())
+        Some(annotated.layout_spans())
     };
     let inline_content: Option<std::sync::Arc<[repose_core::text::InlineTextSpan]>> =
         if annotated.inline_content.is_empty() {

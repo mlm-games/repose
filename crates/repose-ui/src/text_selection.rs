@@ -8,7 +8,68 @@
 
 use std::ops::Range;
 
-use repose_core::{Brush, Color, Px, Rect, Scene, SceneNode};
+use repose_core::{Brush, Color, Px, Rect, Scene, SceneNode, TextRange, TextSelectionLine};
+
+pub(crate) struct SelectionLayout {
+    pub lines: Vec<TextSelectionLine>,
+    pub range: Option<TextRange>,
+    pub origin: (f32, f32),
+    pub brush: Brush,
+}
+
+impl SelectionLayout {
+    pub fn line(&mut self, top: f32, height: f32, start: usize, left: f32) {
+        self.lines.push(TextSelectionLine {
+            top,
+            height,
+            offsets: vec![(start, left)],
+        });
+    }
+
+    pub fn run(&mut self, scene: &mut Scene, x: f32, offsets: impl Iterator<Item = (usize, f32)>) {
+        let Some(line) = self.lines.last_mut() else {
+            return;
+        };
+        let left = x - self.origin.0;
+        let mut previous = None;
+        let mut selected: Option<(f32, f32)> = None;
+        for (byte, pos) in offsets {
+            let point = (byte, left + pos);
+            if line
+                .offsets
+                .last()
+                .is_some_and(|&(offset, _)| offset == byte)
+            {
+                line.offsets.pop();
+            }
+            line.offsets.push(point);
+            if let Some((from, x0)) = previous
+                && let Some(range) = self.range
+                && from < range.max()
+                && byte > range.min()
+            {
+                let (start, end) = selected.get_or_insert((x0, x0));
+                *start = start.min(point.1);
+                *end = end.max(point.1);
+            }
+            previous = Some(point);
+        }
+        if let Some((start, end)) = selected
+            && end > start
+        {
+            scene.nodes.push(SceneNode::Rect {
+                rect: Rect {
+                    x: self.origin.0 + start,
+                    y: self.origin.1 + line.top,
+                    w: end - start,
+                    h: line.height,
+                },
+                brush: self.brush.clone(),
+                radius: [Px::ZERO; 4],
+            });
+        }
+    }
+}
 
 /// Compose `TextSelectionBackgroundOpacity` from `MaterialTheme.kt`.
 pub(crate) const SELECTION_BACKGROUND_ALPHA: u8 = (0.4 * 255.0) as u8;

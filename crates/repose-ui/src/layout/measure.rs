@@ -28,6 +28,74 @@ pub(super) fn natural_line_height(px: f32, family: Option<&str>, weight: u16) ->
     (px + TEXT_LINE_LEADING_PX).max(ascent.ceil() + descent.ceil())
 }
 
+fn wrap_annotated(
+    text: &str,
+    objects: &[InlineTextSpan],
+    max_width: f32,
+    max_lines: Option<usize>,
+    width: impl Fn(usize, usize) -> f32,
+) -> (Vec<(usize, usize)>, bool) {
+    let mut lines = Vec::new();
+    let limit = max_lines.unwrap_or(usize::MAX).max(1);
+    let fits = |start, end| width(start, end) <= max_width + 0.5;
+    let mut start = 0;
+    let mut hard_start = 0;
+    let breaks = text
+        .match_indices('\n')
+        .map(|(i, _)| i)
+        .filter(|&i| !objects.iter().any(|s| s.start <= i && i < s.end))
+        .chain(std::iter::once(text.len()));
+    for end in breaks {
+        if lines.len() == limit {
+            return (lines, true);
+        }
+        if !fits(start, end) {
+            let mut token_start = start;
+            let mut object = objects.partition_point(|s| s.end <= start);
+            for (_, offset) in repose_text::breakable_units(&text[hard_start..end]) {
+                let token_end = hard_start + offset;
+                while object < objects.len() && objects[object].end <= token_end {
+                    object += 1;
+                }
+                if objects.get(object).is_some_and(|s| s.start < token_end) {
+                    continue;
+                }
+                if !fits(start, token_end) {
+                    if token_start > start {
+                        lines.push((start, token_start));
+                        if lines.len() == limit {
+                            return (lines, true);
+                        }
+                        start = token_start;
+                    }
+                    if !fits(start, token_end) {
+                        let mut cut = start;
+                        for (offset, g) in text[token_start..token_end].grapheme_indices(true) {
+                            let next = token_start + offset + g.len();
+                            if objects.iter().any(|s| s.start < next && next < s.end) {
+                                continue;
+                            }
+                            if cut > start && !fits(start, next) {
+                                lines.push((start, cut));
+                                if lines.len() == limit {
+                                    return (lines, true);
+                                }
+                                start = cut;
+                            }
+                            cut = next;
+                        }
+                    }
+                }
+                token_start = token_end;
+            }
+        }
+        lines.push((start, end));
+        hard_start = end + 1;
+        start = hard_start;
+    }
+    (lines, false)
+}
+
 impl LayoutEngine {
     fn length_value(value: taffy::LengthPercentageAuto) -> Option<f32> {
         match value.expand() {
@@ -1392,34 +1460,11 @@ impl LayoutEngine {
 
                 let width_memo =
                     std::cell::RefCell::new(FxHashMap::<(usize, usize), f32>::default());
-                let inline_delta = |start_b: usize, end_b: usize| -> f32 {
-                    let mut delta = 0.0f32;
-                    for span in inline_spans {
-                        let is = span.start.max(start_b);
-                        let ie = span.end.min(end_b);
-                        if is < ie {
-                            let object_w = measure_text(
-                                &text[is..ie],
-                                size_px_val,
-                                TextMeasureConfig {
-                                    font_family: *font_family,
-                                    font_weight: fw,
-                                    font_style: fs,
-                                    letter_spacing: letter_spacing_px,
-                                    ..Default::default()
-                                },
-                            )
-                            .content_width();
-                            delta += font_px(span.placeholder.width) - object_w;
-                        }
+                let run_width = |start_b: usize, end_b: usize| -> f32 {
+                    if start_b >= end_b {
+                        return 0.0;
                     }
-                    delta
-                };
-                let annotated_width = |start_b: usize, end_b: usize| -> f32 {
-                    if let Some(w) = width_memo.borrow().get(&(start_b, end_b)) {
-                        return *w;
-                    }
-                    let w = if !has_annotations || start_b >= end_b {
+                    if annotations.as_ref().is_none_or(|spans| spans.is_empty()) {
                         measure_text(
                             &text[start_b..end_b],
                             size_px_val,
@@ -1534,8 +1579,22 @@ impl LayoutEngine {
                         }
                         width += leading_expand.unwrap_or(0.0) + trailing_expand.unwrap_or(0.0);
                         width
-                    };
-                    let w = w + inline_delta(start_b, end_b);
+                    }
+                };
+                let annotated_width = |start_b: usize, end_b: usize| -> f32 {
+                    if let Some(w) = width_memo.borrow().get(&(start_b, end_b)) {
+                        return *w;
+                    }
+                    let mut cursor = start_b;
+                    let mut w = 0.0;
+                    for object in inline_spans
+                        .iter()
+                        .filter(|s| s.start < end_b && s.end > start_b)
+                    {
+                        w += run_width(cursor, object.start) + font_px(object.placeholder.width);
+                        cursor = object.end;
+                    }
+                    w += run_width(cursor, end_b);
                     width_memo.borrow_mut().insert((start_b, end_b), w);
                     w
                 };
@@ -1633,122 +1692,17 @@ impl LayoutEngine {
                         (vec![first.to_owned()], vec![(0, first.len())])
                     } else if *soft_wrap {
                         if has_annotations {
-                            let width_of = |s: usize, e: usize| annotated_width(s, e);
-                            if !text.contains('\n') && max_content_w <= wrap_w_px + 0.5 {
-                                (vec![text.clone()], vec![(0, text.len())])
-                            } else {
-                                let mut all_ranges: Vec<(usize, usize)> = Vec::new();
-                                let mut truncated = false;
-                                let mut line0_start = 0usize;
-                                let max_lines_remaining =
-                                    |out_len: usize| max_lines.map(|ml| ml.saturating_sub(out_len));
-                                let wrap_hard =
-                                |start: usize,
-                                 end: usize,
-                                 max_lines_opt: Option<usize>,
-                                 width_of: &dyn Fn(usize, usize) -> f32|
-                                 -> (Vec<(usize, usize)>, bool) {
-                                    if start >= end {
-                                        return (vec![(start, start)], false);
-                                    }
-                                    if width_of(start, end) <= wrap_w_px + 0.5 {
-                                        return (vec![(start, end)], false);
-                                    }
-                                    let mut out = Vec::new();
-                                    let mut line_start = start;
-                                    let mut best_break = line_start;
-                                    let mut t = false;
-                                    let units =
-                                        repose_text::breakable_units(&text[line_start..end]);
-                                    for &(unit_start, unit_end) in &units {
-                                        let tok_abs_start = start + unit_start;
-                                        let tok_abs_end = start + unit_end;
-                                        let tok = &text[tok_abs_start..tok_abs_end];
-                                        let w = width_of(line_start, tok_abs_end);
-                                        if w <= wrap_w_px + 0.5 {
-                                            best_break = tok_abs_end;
-                                            continue;
-                                        }
-                                        if best_break > line_start {
-                                            out.push((line_start, best_break));
-                                            line_start = best_break;
-                                        } else {
-                                            let mut cut = tok_abs_start;
-                                            for (ofs, g) in tok.grapheme_indices(true) {
-                                                let next = tok_abs_start + ofs + g.len();
-                                                if width_of(line_start, next) <= wrap_w_px + 0.5 {
-                                                    cut = next;
-                                                } else {
-                                                    break;
-                                                }
-                                            }
-                                            if cut == line_start
-                                                && let Some((ofs, gr)) =
-                                                    tok.grapheme_indices(true).next()
-                                            {
-                                                cut = tok_abs_start + ofs + gr.len();
-                                            }
-                                            out.push((line_start, cut));
-                                            line_start = cut;
-                                        }
-                                        if let Some(ml) = max_lines_opt
-                                            && out.len() >= ml
-                                        {
-                                            t = true;
-                                            break;
-                                        }
-                                        best_break = line_start;
-                                    }
-                                    if !t
-                                        && line_start < end
-                                        && max_lines_opt.is_none_or(|ml| out.len() < ml)
-                                    {
-                                        out.push((line_start, end));
-                                    }
-                                    (out, t)
-                                };
-                                for (i, ch) in text.char_indices() {
-                                    if ch == '\n' {
-                                        let (mut ranges, tr) = wrap_hard(
-                                            line0_start,
-                                            i,
-                                            max_lines_remaining(all_ranges.len()),
-                                            &width_of,
-                                        );
-                                        all_ranges.append(&mut ranges);
-                                        if tr {
-                                            truncated = true;
-                                            break;
-                                        }
-                                        line0_start = i + 1;
-                                        if let Some(ml) = max_lines
-                                            && all_ranges.len() >= *ml
-                                        {
-                                            truncated = true;
-                                            break;
-                                        }
-                                    }
-                                }
-                                if !truncated {
-                                    let (mut ranges, tr) = wrap_hard(
-                                        line0_start,
-                                        text.len(),
-                                        max_lines_remaining(all_ranges.len()),
-                                        &width_of,
-                                    );
-                                    all_ranges.append(&mut ranges);
-                                    truncated = tr;
-                                }
-                                layout_overflow = truncated;
-                                if all_ranges.is_empty() {
-                                    all_ranges.push((0, 0));
-                                }
-                                let lns: Vec<String> = all_ranges
-                                    .iter()
-                                    .map(|&(s, e)| text[s..e].to_string())
-                                    .collect();
-                                (lns, all_ranges)
-                            }
+                            let (ranges, truncated) = wrap_annotated(
+                                text,
+                                inline_spans,
+                                wrap_w_px,
+                                *max_lines,
+                                &annotated_width,
+                            );
+                            layout_overflow = truncated;
+                            let lines =
+                                ranges.iter().map(|&(s, e)| text[s..e].to_owned()).collect();
+                            (lines, ranges)
                         } else {
                             let (ranges, truncated) = repose_text::wrap_line_ranges_with_family(
                                 text,

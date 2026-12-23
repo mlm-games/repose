@@ -81,6 +81,12 @@ pub struct TextLayoutGeometry {
     pub origin: (f32, f32),
 }
 
+pub struct TextSelectionLine {
+    pub top: f32,
+    pub height: f32,
+    pub offsets: Vec<(usize, f32)>,
+}
+
 /// Selected range of a `Text` node, drawn by the layout engine behind the
 /// glyphs the way Compose's `SelectionController` draws from a
 /// `TextLayoutResult`.
@@ -91,6 +97,7 @@ pub struct TextLayoutGeometry {
 pub struct TextSelection {
     range: Rc<std::cell::RefCell<Option<TextRange>>>,
     geometry: Rc<std::cell::RefCell<TextLayoutGeometry>>,
+    lines: Rc<std::cell::RefCell<Vec<TextSelectionLine>>>,
 }
 
 impl TextSelection {
@@ -109,6 +116,24 @@ impl TextSelection {
     /// Called by the layout engine after measuring the node.
     pub fn set_geometry(&self, geometry: TextLayoutGeometry) {
         *self.geometry.borrow_mut() = geometry;
+    }
+
+    pub fn set_lines(&self, lines: Vec<TextSelectionLine>) {
+        *self.lines.borrow_mut() = lines;
+    }
+
+    pub fn offset_for_position(&self, x: f32, y: f32) -> usize {
+        let (left, top) = self.geometry().origin;
+        let lines = self.lines.borrow();
+        let index = lines.partition_point(|line| line.top + line.height <= y - top);
+        let Some(line) = lines.get(index).or_else(|| lines.last()) else {
+            return 0;
+        };
+        let x = x - left;
+        line.offsets
+            .iter()
+            .min_by(|(_, a), (_, b)| (a - x).abs().total_cmp(&(b - x).abs()))
+            .map_or(0, |&(offset, _)| offset)
     }
 
     /// Stable identity: the pointer of the shared state Rc.
@@ -1331,6 +1356,40 @@ pub struct SpanStyle {
 }
 
 impl SpanStyle {
+    fn overlay(&mut self, style: &Self) {
+        macro_rules! apply {
+            ($($field:ident),*) => {
+                $(if style.$field.is_some() {
+                    self.$field.clone_from(&style.$field);
+                })*
+            };
+        }
+        apply!(
+            color,
+            font_size,
+            font_weight,
+            font_family,
+            font_style,
+            text_align,
+            letter_spacing,
+            line_height,
+            background,
+            background_radius,
+            text_decoration,
+            text_direction,
+            font_synthesis,
+            baseline_shift,
+            hyphens,
+            line_break,
+            text_indent,
+            draw_style,
+            font_variation_settings
+        );
+        if style.alpha > 0.0 {
+            self.alpha = style.alpha;
+        }
+    }
+
     pub const fn default() -> Self {
         Self {
             color: None,
@@ -1484,6 +1543,50 @@ impl AnnotatedString {
     pub fn as_str(&self) -> &str {
         &self.text
     }
+
+    pub fn layout_spans(&self) -> Arc<[TextSpan]> {
+        let valid = |s: &TextSpan| s.start < s.end && self.text.get(s.start..s.end).is_some();
+        if self.spans.iter().all(valid) && self.spans.windows(2).all(|w| w[0].end <= w[1].start) {
+            return self.spans.clone();
+        }
+        let mut edges = Vec::with_capacity(self.spans.len() * 2);
+        for (index, span) in self.spans.iter().enumerate() {
+            if valid(span) {
+                edges.push((span.start, true, index));
+                edges.push((span.end, false, index));
+            }
+        }
+        edges.sort_unstable();
+        let mut active = std::collections::BTreeSet::<usize>::new();
+        let mut runs = Vec::new();
+        let mut start = 0;
+        for (end, entering, index) in edges {
+            if end > start && !active.is_empty() {
+                let mut style = SpanStyle::default();
+                let mut url = None;
+                for &i in &active {
+                    let span = &self.spans[i];
+                    style.overlay(&span.style);
+                    if span.url.is_some() {
+                        url.clone_from(&span.url);
+                    }
+                }
+                runs.push(TextSpan {
+                    start,
+                    end,
+                    style,
+                    url,
+                });
+            }
+            if entering {
+                active.insert(index);
+            } else {
+                active.remove(&index);
+            }
+            start = end;
+        }
+        runs.into()
+    }
 }
 
 impl From<String> for AnnotatedString {
@@ -1598,13 +1701,12 @@ impl AnnotatedStringBuilder {
 
     pub fn build(&mut self) -> AnnotatedString {
         let text = std::mem::take(&mut self.text);
-        self.spans.sort_by_key(|s| s.start);
-        // Merge overlapping/adjacent spans with same style
         let mut merged: Vec<TextSpan> = Vec::new();
         for span in std::mem::take(&mut self.spans) {
             if let Some(last) = merged.last_mut()
                 && last.end == span.start
                 && last.style == span.style
+                && last.url == span.url
             {
                 last.end = span.end;
                 continue;

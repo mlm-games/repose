@@ -853,14 +853,12 @@ fn apply_textfield_input_transformation_id(id: Option<u64>, state: &mut TextFiel
     state.selection =
         byte_for_char(&state.text, selection.start)..byte_for_char(&state.text, selection.end);
     if let Some(composition) = composition {
-        state.composition = Some(remap_text_range(&before, &state.text, composition));
+        let range = remap_text_range(&before, &state.text, composition);
+        state.composition = (!range.is_empty()).then_some(range);
     }
 }
 
-fn remap_text_range(before: &str, after: &str, range: Range<usize>) -> Range<usize> {
-    if before == after {
-        return range;
-    }
+fn changed_span(before: &str, after: &str) -> (usize, usize, usize) {
     let mut prefix = before
         .as_bytes()
         .iter()
@@ -870,11 +868,10 @@ fn remap_text_range(before: &str, after: &str, range: Range<usize>) -> Range<usi
     while prefix > 0 && (!before.is_char_boundary(prefix) || !after.is_char_boundary(prefix)) {
         prefix -= 1;
     }
-    let max_suffix = (before.len() - prefix).min(after.len() - prefix);
-    let mut suffix = before[before.len() - max_suffix..]
+    let mut suffix = before[prefix..]
         .bytes()
         .rev()
-        .zip(after[after.len() - max_suffix..].bytes().rev())
+        .zip(after[prefix..].bytes().rev())
         .take_while(|(left, right)| left == right)
         .count();
     while suffix > 0
@@ -883,24 +880,23 @@ fn remap_text_range(before: &str, after: &str, range: Range<usize>) -> Range<usi
     {
         suffix -= 1;
     }
-    let new_end = after.len() - suffix;
-    let old_start = prefix.min(range.start.min(before.len()));
-    let old_range_end = range.end.min(before.len()).max(old_start);
-    let map = |offset: usize| {
-        let offset = offset.clamp(old_start, old_range_end);
-        if offset == old_start {
-            prefix
-        } else if offset == old_range_end {
+    (prefix, before.len() - suffix, after.len() - suffix)
+}
+
+fn remap_text_range(before: &str, after: &str, range: Range<usize>) -> Range<usize> {
+    let (start, old_end, new_end) = changed_span(before, after);
+    let map = |offset: usize, trailing: bool| {
+        if offset < start || (offset == start && (trailing || start != old_end)) {
+            offset
+        } else if offset >= old_end {
+            new_end + (offset - old_end)
+        } else if trailing {
             new_end
         } else {
-            let relative = offset - old_start;
-            let changed_len = new_end.saturating_sub(prefix);
-            prefix + relative.min(changed_len)
+            start
         }
     };
-    let start = map(old_start);
-    let end = map(old_range_end);
-    clamp_range(after, start.min(end)..start.max(end))
+    clamp_range(after, map(range.start, false)..map(range.end, true))
 }
 
 pub fn apply_textfield_input_transformation(hit: &HitRegion, state: &mut TextFieldState) {
@@ -1158,30 +1154,7 @@ fn canonical_edit_between(
     if before == after {
         return None;
     }
-    let mut prefix = before
-        .as_bytes()
-        .iter()
-        .zip(after.as_bytes())
-        .take_while(|(left, right)| left == right)
-        .count();
-    while prefix > 0 && (!before.is_char_boundary(prefix) || !after.is_char_boundary(prefix)) {
-        prefix -= 1;
-    }
-    let max_suffix = (before.len() - prefix).min(after.len() - prefix);
-    let mut suffix = before[before.len() - max_suffix..]
-        .bytes()
-        .rev()
-        .zip(after[after.len() - max_suffix..].bytes().rev())
-        .take_while(|(left, right)| left == right)
-        .count();
-    while suffix > 0
-        && (!before.is_char_boundary(before.len() - suffix)
-            || !after.is_char_boundary(after.len() - suffix))
-    {
-        suffix -= 1;
-    }
-    let pre_end = before.len() - suffix;
-    let post_end = after.len() - suffix;
+    let (prefix, pre_end, post_end) = changed_span(before, after);
     Some(TextUndoOp {
         index: prefix,
         pre_text: before[prefix..pre_end].to_string(),

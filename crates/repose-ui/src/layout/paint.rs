@@ -18,8 +18,8 @@ use web_time::Duration;
 
 use crate::anim::{animate_color, animate_f32_from, animate_f32_snapping};
 use crate::hit_testing::{HitContext, register_hit, restore_metadata};
-use crate::text_selection::{SelectionLine, push_selection, selection_brush, selection_rects};
-use crate::textfield::{TextFieldState, TextMeasureConfig, byte_to_char_index, measure_text};
+use crate::text_selection::SelectionLayout;
+use crate::textfield::{TextFieldState, TextMeasureConfig, measure_text};
 
 use super::*;
 
@@ -2252,89 +2252,22 @@ impl LayoutEngine {
                     self.prev_text_layouts.remove(&node_id);
                 }
 
-                if let Some(selection) = &modifier.text_selection {
+                let mut selection_layout = modifier.text_selection.as_ref().map(|selection| {
                     selection.set_geometry(TextLayoutGeometry {
                         wrap_width_px: content_rect.w,
                         line_height_px: line_h_px,
                         origin: (content_rect.x - rect.x, content_rect.y - rect.y),
                     });
-                    if let Some(range) = selection.range()
-                        && !range.is_collapsed()
-                        && let Some(ref ranges) = line_ranges
-                    {
-                        let measure_cfg = TextMeasureConfig {
-                            font_family: *font_family,
-                            font_weight: font_weight.0,
-                            font_style: if matches!(font_style, FontStyle::Italic) {
-                                1
-                            } else {
-                                0
-                            },
-                            letter_spacing: font_px(*letter_spacing),
-                            font_variation_settings: font_variation_settings
-                                .as_ref()
-                                .map(|s| s.to_string()),
-                        };
-                        let x_for = |line: &SelectionLine, byte: usize| -> f32 {
-                            let local = byte.saturating_sub(line.start);
-                            let m = measure_text(
-                                &text[line.start..line.end],
-                                size_px,
-                                measure_cfg.clone(),
-                            );
-                            m.positions
-                                .get(byte_to_char_index(&m, local))
-                                .copied()
-                                .unwrap_or(0.0)
-                        };
-                        let line_width_of = |i: usize| -> f32 {
-                            if let Some(w) = line_widths.as_ref().and_then(|w| w.get(i).copied()) {
-                                return w;
-                            }
-                            let (start, end) = ranges[i];
-                            measure_text(&text[start..end], size_px, measure_cfg.clone())
-                                .positions
-                                .last()
-                                .copied()
-                                .unwrap_or(0.0)
-                        };
-                        let sel_lines: Vec<SelectionLine> = (first_line..last_line)
-                            .filter_map(|i| {
-                                let &(start, end) = ranges.get(i)?;
-                                let line_w = line_width_of(i);
-                                let left = line_align_x(line_w);
-                                Some(SelectionLine {
-                                    start,
-                                    end,
-                                    left,
-                                    right: left + line_w,
-                                    top: line_y_offsets[i],
-                                    height: line_h_for(i),
-                                })
-                            })
-                            .collect();
-                        let rects = selection_rects(
-                            &sel_lines,
-                            &(range.min()..range.max()),
-                            &x_for,
-                            (content_rect.x, content_rect.y),
-                        );
-                        push_selection(
-                            scene,
-                            rects,
-                            mul_alpha_brush(
-                                selection_brush(
-                                    modifier
-                                        .text_input
-                                        .as_ref()
-                                        .and_then(|c| c.selection_color)
-                                        .unwrap_or_else(|| locals::theme().primary),
-                                ),
-                                alpha_accum,
-                            ),
-                        );
+                    SelectionLayout {
+                        lines: Vec::with_capacity(last_line.saturating_sub(first_line)),
+                        range: selection.range().filter(|range| !range.is_collapsed()),
+                        origin: (content_rect.x, content_rect.y),
+                        brush: mul_alpha_brush(
+                            Brush::Solid(locals::text_selection_colors().background),
+                            alpha_accum,
+                        ),
                     }
-                }
+                });
 
                 if has_annotations {
                     let annos = annotations.as_deref().unwrap_or(&[]);
@@ -2353,7 +2286,6 @@ impl LayoutEngine {
                             start: usize,
                             end: usize,
                             color: Color,
-                            font_sp: Sp,
                             decoration: TextDecoration,
                             url: Option<Arc<str>>,
                             font_weight: u16,
@@ -2368,7 +2300,6 @@ impl LayoutEngine {
                             font_synthesis: FontSynthesis,
                             baseline_shift: BaselineShift,
                             draw_style: DrawStyle,
-                            w: f32,
                             px: f32,
                             font_variation_settings: Option<Arc<str>>,
                         }
@@ -2382,14 +2313,12 @@ impl LayoutEngine {
                         let mut segments: Vec<SegInfo> = Vec::new();
                         let mut cursor = line_start;
 
-                        let mut relevant: Vec<&TextSpan> = annos
+                        let relevant = annos
                             .iter()
-                            .filter(|s| s.start < line_end && s.end > line_start)
-                            .collect();
-                        relevant.sort_by_key(|s| s.start);
+                            .filter(|s| s.start < line_end && s.end > line_start);
                         let view_draw_style = draw_style;
 
-                        for span in &relevant {
+                        for span in relevant {
                             let seg_start = span.start.max(line_start);
                             let seg_end = span.end.min(line_end);
 
@@ -2399,7 +2328,6 @@ impl LayoutEngine {
                                     start: cursor,
                                     end: seg_start,
                                     color: *color,
-                                    font_sp: *font_size,
                                     decoration: *text_decoration,
                                     url: None,
                                     font_weight: font_weight.0,
@@ -2414,9 +2342,8 @@ impl LayoutEngine {
                                     font_synthesis: FontSynthesis::Unspecified,
                                     baseline_shift: BaselineShift::Unspecified,
                                     draw_style: view_draw_style.clone(),
-                                    w: 0.0,
-                                    px: 0.0,
-                                    font_variation_settings: None,
+                                    px: size_px,
+                                    font_variation_settings: font_variation_settings.clone(),
                                 });
                             }
 
@@ -2448,13 +2375,16 @@ impl LayoutEngine {
                                 .clone()
                                 .unwrap_or_else(|| view_draw_style.clone());
                             let span_url = span.url.clone();
-                            let span_fvs =
-                                span.style.font_variation_settings.clone().map(Arc::from);
+                            let span_fvs = span
+                                .style
+                                .font_variation_settings
+                                .clone()
+                                .map(Arc::from)
+                                .or_else(|| font_variation_settings.clone());
                             segments.push(SegInfo {
                                 start: seg_start,
                                 end: seg_end,
                                 color: span_color,
-                                font_sp: span_size,
                                 decoration: span_decoration,
                                 url: span_url,
                                 font_weight: span_weight,
@@ -2469,8 +2399,7 @@ impl LayoutEngine {
                                 font_synthesis: span_fs,
                                 baseline_shift: span_bs,
                                 draw_style: span_ds,
-                                w: 0.0,
-                                px: 0.0,
+                                px: font_px(span_size),
                                 font_variation_settings: span_fvs,
                             });
                             cursor = seg_end;
@@ -2481,7 +2410,6 @@ impl LayoutEngine {
                                 start: cursor,
                                 end: line_end,
                                 color: *color,
-                                font_sp: *font_size,
                                 decoration: *text_decoration,
                                 url: None,
                                 font_weight: font_weight.0,
@@ -2496,84 +2424,27 @@ impl LayoutEngine {
                                 font_synthesis: FontSynthesis::Unspecified,
                                 baseline_shift: BaselineShift::Unspecified,
                                 draw_style: view_draw_style.clone(),
-                                w: 0.0,
-                                px: 0.0,
-                                font_variation_settings: None,
+                                px: size_px,
+                                font_variation_settings: font_variation_settings.clone(),
                             });
                         }
 
-                        // Measure and emit each segment.
-                        // Sp -> px via the ambient Density * TextScale
-                        // (Compose `TextUnit.toPx`).
-                        let mut total_w = 0.0f32;
-                        let mut seg_measurements: Vec<&mut SegInfo> = segments.iter_mut().collect();
-                        for info in &mut seg_measurements {
-                            let seg_text = &text[info.start..info.end];
-                            if seg_text.is_empty() {
-                                continue;
-                            }
-                            info.px = font_px(info.font_sp);
-                            info.w = measure_text(
-                                seg_text,
-                                info.px,
-                                TextMeasureConfig {
-                                    font_family: info.font_family,
-                                    font_weight: info.font_weight,
-                                    font_style: info.font_style,
-                                    letter_spacing: font_px(info.letter_spacing),
-                                    ..Default::default()
-                                },
-                            )
-                            .positions
-                            .last()
-                            .copied()
-                            .unwrap_or(0.0);
-                            for object in inline_spans {
-                                let is = object.start.max(info.start);
-                                let ie = object.end.min(info.end);
-                                if is < ie {
-                                    let object_w = measure_text(
-                                        &text[is..ie],
-                                        info.px,
-                                        TextMeasureConfig {
-                                            font_family: info.font_family,
-                                            font_weight: info.font_weight,
-                                            font_style: info.font_style,
-                                            letter_spacing: font_px(info.letter_spacing),
-                                            ..Default::default()
-                                        },
-                                    )
-                                    .positions
-                                    .last()
-                                    .copied()
-                                    .unwrap_or(0.0);
-                                    let owns =
-                                        object.start >= info.start && object.start < info.end;
-                                    info.w += (if owns {
-                                        font_px(object.placeholder.width)
-                                    } else {
-                                        0.0
-                                    }) - object_w;
-                                }
-                            }
-                            total_w += info.w;
-                        }
                         let suffix_width = if i + 1 == lines.len() {
                             ellipsis_width
                         } else {
                             0.0
                         };
-                        let align_x_offset = text_align_offset(
-                            *text_align,
-                            locals::text_direction() == locals::TextDirection::Rtl,
-                            content_rect.w,
-                            total_w + suffix_width,
-                        );
+                        let align_x_offset =
+                            line_align_x(line_widths.as_ref().map_or(0.0, |w| w[i]));
                         let mut seg_x = content_rect.x + align_x_offset;
                         let line_y = content_rect.y + line_y_offsets[i];
                         let cur_line_h = line_h_for(i);
+                        if let Some(layout) = &mut selection_layout {
+                            layout.line(line_y_offsets[i], cur_line_h, line_start, align_x_offset);
+                        }
                         let emit_run = |scene: &mut Scene,
                                         hits: &mut Vec<HitRegion>,
+                                        selection: &mut Option<SelectionLayout>,
                                         info: &SegInfo,
                                         from: usize,
                                         to: usize,
@@ -2583,7 +2454,7 @@ impl LayoutEngine {
                                 return 0.0;
                             }
                             let run_text = &text[from..to];
-                            let run_w = measure_text(
+                            let metrics = measure_text(
                                 run_text,
                                 info.px,
                                 TextMeasureConfig {
@@ -2591,13 +2462,13 @@ impl LayoutEngine {
                                     font_weight: info.font_weight,
                                     font_style: info.font_style,
                                     letter_spacing: font_px(info.letter_spacing),
-                                    ..Default::default()
+                                    font_variation_settings: info
+                                        .font_variation_settings
+                                        .as_deref()
+                                        .map(str::to_owned),
                                 },
-                            )
-                            .positions
-                            .last()
-                            .copied()
-                            .unwrap_or(0.0);
+                            );
+                            let run_w = metrics.content_width();
                             let seg_rect = repose_core::Rect {
                                 x,
                                 y: line_y,
@@ -2619,6 +2490,17 @@ impl LayoutEngine {
                                     brush: Brush::Solid(mul_alpha_color(*bg, alpha_accum)),
                                     radius: [radius; 4],
                                 });
+                            }
+                            if let Some(layout) = selection {
+                                layout.run(
+                                    scene,
+                                    x,
+                                    metrics
+                                        .byte_offsets
+                                        .into_iter()
+                                        .map(|byte| from + byte)
+                                        .zip(metrics.positions),
+                                );
                             }
                             scene.nodes.push(SceneNode::Text {
                                 rect: seg_rect,
@@ -2683,26 +2565,26 @@ impl LayoutEngine {
                                 let object = &inline_spans[index];
                                 let object_start = object.start.max(info.start);
                                 let object_end = object.end.min(info.end);
-                                x += emit_run(scene, hits, info, cursor, object_start, x);
+                                x += emit_run(
+                                    scene,
+                                    hits,
+                                    &mut selection_layout,
+                                    info,
+                                    cursor,
+                                    object_start,
+                                    x,
+                                );
                                 let width = font_px(object.placeholder.width);
                                 let height = font_px(object.placeholder.height);
                                 let object_y = line_y + ((cur_line_h - height) * 0.5).max(0.0);
-                                let object_text_w = measure_text(
-                                    &text[object_start..object_end],
-                                    info.px,
-                                    TextMeasureConfig {
-                                        font_family: info.font_family,
-                                        font_weight: info.font_weight,
-                                        font_style: info.font_style,
-                                        letter_spacing: font_px(info.letter_spacing),
-                                        ..Default::default()
-                                    },
-                                )
-                                .positions
-                                .last()
-                                .copied()
-                                .unwrap_or(0.0);
                                 let owns = object.start >= info.start && object.start < info.end;
+                                if owns && let Some(layout) = &mut selection_layout {
+                                    layout.run(
+                                        scene,
+                                        x,
+                                        [(object.start, 0.0), (object.end, width)].into_iter(),
+                                    );
+                                }
                                 if owns && let Some(&child_id) = children.get(index) {
                                     let child_location = self.layout_for_node(child_id).location;
                                     self.walk_paint(
@@ -2725,10 +2607,20 @@ impl LayoutEngine {
                                         defer_except,
                                     );
                                 }
-                                x += if owns { width } else { object_text_w };
+                                if owns {
+                                    x += width;
+                                }
                                 cursor = object_end;
                             }
-                            x += emit_run(scene, hits, info, cursor, info.end, x);
+                            x += emit_run(
+                                scene,
+                                hits,
+                                &mut selection_layout,
+                                info,
+                                cursor,
+                                info.end,
+                                x,
+                            );
                             seg_x = x;
                         }
                         if suffix_width > 0.0 {
@@ -2789,6 +2681,39 @@ impl LayoutEngine {
                             w: content_rect.w,
                             h: line_h_for(i),
                         };
+                        if let Some(layout) = &mut selection_layout {
+                            let (start, end) = line_ranges
+                                .as_ref()
+                                .map_or((0, text.len()), |ranges| ranges[i]);
+                            let visible = if ln.ends_with('…') && ln != &text[start..end] {
+                                &ln[..ln.len() - '…'.len_utf8()]
+                            } else {
+                                ln.as_str()
+                            };
+                            let metrics = measure_text(
+                                visible,
+                                size_px,
+                                TextMeasureConfig {
+                                    font_family: *font_family,
+                                    font_weight: fw_val,
+                                    font_style: fs_val,
+                                    letter_spacing: font_px(*letter_spacing),
+                                    font_variation_settings: font_variation_settings
+                                        .as_deref()
+                                        .map(str::to_owned),
+                                },
+                            );
+                            layout.line(line_y_offsets[i], seg_rect.h, start, line_align_x(line_w));
+                            layout.run(
+                                scene,
+                                seg_rect.x,
+                                metrics
+                                    .byte_offsets
+                                    .into_iter()
+                                    .map(|byte| start + byte)
+                                    .zip(metrics.positions),
+                            );
+                        }
                         scene.nodes.push(SceneNode::Text {
                             rect: seg_rect,
                             text: Arc::<str>::from(ln.clone()),
@@ -2826,6 +2751,11 @@ impl LayoutEngine {
                     }
                 }
 
+                if let (Some(selection), Some(layout)) =
+                    (&modifier.text_selection, selection_layout)
+                {
+                    selection.set_lines(layout.lines);
+                }
                 if need_clip {
                     scene.nodes.push(SceneNode::PopClip);
                 }
