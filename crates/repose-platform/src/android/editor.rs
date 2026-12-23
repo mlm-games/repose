@@ -16,6 +16,56 @@ static EVENTS: Mutex<VecDeque<(i64, Event)>> = Mutex::new(VecDeque::new());
 enum Event {
     Edit(i64, Value),
     Action(ImeAction),
+    Selection(bool),
+}
+
+extern "system" fn native_selection(
+    _env: EnvUnowned,
+    _class: JClass,
+    token: i64,
+    select_all: jni::sys::jboolean,
+) {
+    enqueue(token, Event::Selection(select_all));
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Toolbar {
+    id: u64,
+    bounds: [i32; 4],
+    can_select_all: bool,
+}
+
+impl Toolbar {
+    fn current(rt: &ReposeRuntime) -> Option<Self> {
+        let id = rt.sched.focused?;
+        let hit = rt
+            .frame_cache
+            .as_ref()?
+            .hit_regions
+            .iter()
+            .find(|hit| hit.id == id && !hit.disabled)?;
+        let (anchor, can_select_all) = hit.text_selection.as_ref()?.toolbar_anchor()?;
+        let origin = repose_ui::hit_region_transformed_origin(hit);
+        let left = origin.x + anchor.x;
+        let top = origin.y + anchor.y;
+        let center = repose_core::Vec2 {
+            x: left + anchor.w * 0.5,
+            y: top + anchor.h * 0.5,
+        };
+        if !repose_ui::hit_region_contains(hit, center) {
+            return None;
+        }
+        Some(Self {
+            id,
+            can_select_all,
+            bounds: [
+                left as i32,
+                top as i32,
+                (left + anchor.w).ceil() as i32,
+                (top + anchor.h).ceil() as i32,
+            ],
+        })
+    }
 }
 
 #[derive(Default, PartialEq)]
@@ -173,6 +223,8 @@ impl EditorInfo {
 pub(super) struct Editor {
     app: AndroidApp,
     class: Option<Global<JClass<'static>>>,
+    toolbar: Option<Toolbar>,
+    toolbar_token: i64,
     field: Option<u64>,
     session: i64,
     revision: i64,
@@ -204,6 +256,11 @@ impl Editor {
                             jni_str!("(JI)V"),
                             native_action as *mut _,
                         ),
+                        NativeMethod::from_raw_parts(
+                            jni_str!("nativeSelection"),
+                            jni_str!("(JZ)V"),
+                            native_selection as *mut _,
+                        ),
                     ],
                 )?;
             }
@@ -214,6 +271,8 @@ impl Editor {
         Self {
             app,
             class,
+            toolbar: None,
+            toolbar_token: 0,
             field: None,
             session: 0,
             revision: 0,
@@ -231,11 +290,21 @@ impl Editor {
         while self.action.is_none() {
             let next = EVENTS.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
             let Some((session, event)) = next else { break };
-            if session != self.session || !self.focused(rt) {
-                continue;
-            }
             match event {
-                Event::Edit(revision, value) => {
+                Event::Selection(select_all) => {
+                    if session == self.toolbar_token
+                        && self.toolbar.is_some()
+                        && Toolbar::current(rt) == self.toolbar
+                    {
+                        use repose_core::shortcuts::Action;
+                        rt.dispatch_action(if select_all {
+                            Action::SelectAll
+                        } else {
+                            Action::Copy
+                        });
+                    }
+                }
+                Event::Edit(revision, value) if session == self.session && self.focused(rt) => {
                     self.revision = revision;
                     rt.apply_ime_edit(
                         value.text.clone(),
@@ -244,20 +313,60 @@ impl Editor {
                     );
                     self.value = value;
                 }
-                Event::Action(action) => {
+                Event::Action(action) if session == self.session && self.focused(rt) => {
                     self.action = Some(action);
                     repose_core::request_frame();
                 }
+                _ => {}
             }
         }
     }
 
     pub fn after_frame(&mut self, rt: &mut ReposeRuntime) {
+        self.update_toolbar(Toolbar::current(rt));
         if let Some(action) = self.action.take()
             && self.focused(rt)
         {
             rt.perform_ime_action(action);
         }
+    }
+
+    pub fn hide_toolbar(&mut self) {
+        self.update_toolbar(None);
+    }
+
+    fn update_toolbar(&mut self, toolbar: Option<Toolbar>) {
+        let Some(class) = &self.class else { return };
+        if self.toolbar == toolbar {
+            return;
+        }
+        let token = toolbar.map_or(0, |_| NEXT_SESSION.fetch_add(1, Ordering::Relaxed));
+        let [left, top, right, bottom] = toolbar.map_or([0; 4], |t| t.bounds);
+        let result = jni_min_helper::jni_with_env(|env| {
+            let activity = unsafe { JObject::from_raw(env, self.app.activity_as_ptr() as *mut _) };
+            env.call_static_method(
+                &**class,
+                jni_str!("toolbar"),
+                jni_sig!("(Landroid/app/Activity;JIIIIZ)V"),
+                &[
+                    JValue::Object(&activity),
+                    JValue::Long(token),
+                    JValue::Int(left),
+                    JValue::Int(top),
+                    JValue::Int(right),
+                    JValue::Int(bottom),
+                    JValue::Bool(toolbar.is_some_and(|t| t.can_select_all)),
+                ],
+            )?;
+            env.exception_catch()?;
+            Ok(())
+        });
+        if let Err(error) = result {
+            log::warn!("Android text toolbar unavailable: {error}");
+            return;
+        }
+        self.toolbar = toolbar;
+        self.toolbar_token = token;
     }
 
     pub fn sync(&mut self, rt: &ReposeRuntime, target: Option<u64>, force: bool) -> bool {

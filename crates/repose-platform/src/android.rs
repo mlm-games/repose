@@ -553,6 +553,7 @@ pub fn run_android_app_with_options(
             }
             self.ime_visible = false;
             self.ime_shown_for = None;
+            self.editor.hide_toolbar();
             self.editor.sync(&self.rt, None, false);
             if let Some(win) = &self.window {
                 rc::set_ime_for_textfield(win, false);

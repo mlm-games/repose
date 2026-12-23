@@ -98,6 +98,7 @@ pub struct TextSelection {
     range: Rc<std::cell::RefCell<Option<TextRange>>>,
     geometry: Rc<std::cell::RefCell<TextLayoutGeometry>>,
     lines: Rc<std::cell::RefCell<Vec<TextSelectionLine>>>,
+    toolbar: Rc<std::cell::Cell<Option<usize>>>,
 }
 
 impl TextSelection {
@@ -107,6 +108,42 @@ impl TextSelection {
 
     pub fn set_range(&self, range: Option<TextRange>) {
         *self.range.borrow_mut() = range;
+        if range.is_none_or(TextRange::is_collapsed) {
+            self.toolbar.set(None);
+        }
+    }
+
+    pub fn set_toolbar(&self, text_len: Option<usize>) {
+        self.toolbar.set(text_len);
+        crate::request_frame();
+    }
+
+    pub fn toolbar_anchor(&self) -> Option<(crate::Rect, bool)> {
+        let length = self.toolbar.get()?;
+        let range = self.range().filter(|s| !s.is_collapsed())?;
+        let lines = self.lines.borrow();
+        let line = lines.iter().find(|line| {
+            line.offsets
+                .last()
+                .is_some_and(|&(byte, _)| byte > range.min())
+        })?;
+        let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
+        for &(offset, x) in &line.offsets {
+            if range.min() <= offset && offset <= range.max() {
+                left = left.min(x);
+                right = right.max(x);
+            }
+        }
+        let (x, y) = self.geometry().origin;
+        (right >= left).then_some((
+            crate::Rect {
+                x: x + left,
+                y: y + line.top,
+                w: right - left,
+                h: line.height,
+            },
+            range.min() != 0 || range.max() != length,
+        ))
     }
 
     pub fn geometry(&self) -> TextLayoutGeometry {

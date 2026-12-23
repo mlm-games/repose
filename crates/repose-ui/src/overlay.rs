@@ -51,6 +51,7 @@ pub type BackHandler = Rc<dyn Fn() -> bool>;
 
 struct OverlayState {
     next_id: u64,
+    suspended: bool,
     entries: Vec<OverlayEntry>,
     back_handlers: HashMap<u64, BackHandler>,
     active_modal: Option<u64>,
@@ -93,6 +94,7 @@ impl OverlayHandle {
         Self {
             inner: Rc::new(RefCell::new(OverlayState {
                 next_id: 1,
+                suspended: false,
                 entries: Vec::new(),
                 back_handlers: HashMap::new(),
                 active_modal: None,
@@ -196,6 +198,9 @@ impl OverlayHandle {
     pub fn handle_back(&self) -> bool {
         let handlers = {
             let inner = self.inner.borrow();
+            if inner.suspended {
+                return false;
+            }
             let mut handlers = inner
                 .entries
                 .iter()
@@ -229,7 +234,16 @@ impl OverlayHandle {
     /// Used by platform runners to decide whether back should reach the system
     /// at all; the handler itself is only run on an actual press.
     pub fn has_back_handler(&self) -> bool {
-        !self.inner.borrow().back_handlers.is_empty()
+        let inner = self.inner.borrow();
+        !inner.suspended && !inner.back_handlers.is_empty()
+    }
+
+    pub fn set_suspended(&self, suspended: bool) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.suspended != suspended {
+            inner.suspended = suspended;
+            request_frame();
+        }
     }
 
     pub fn active_modal(&self) -> Option<u64> {
@@ -342,6 +356,10 @@ impl OverlayHandle {
     pub fn host(&self, modifier: Modifier, content: View) -> View {
         let mut root = View::new(0, ViewKind::OverlayHost).modifier(modifier);
         root.children.push(content);
+        if self.inner.borrow().suspended {
+            self.inner.borrow_mut().active_modal = None;
+            return root;
+        }
         let mut overlays = self.inner.borrow().entries.clone();
         // Sort ascending by z_index so higher z_index overlays are painted last (on top)
         overlays.sort_by(|a, b| {

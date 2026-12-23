@@ -1077,7 +1077,6 @@ impl LayoutEngine {
         // Reserve at least `min_lines` lines of vertical space. The natural
         // line height is approximated from the font size when none is set.
         if let ViewKind::Text {
-            inline_content: None,
             min_lines,
             font_size,
             line_height,

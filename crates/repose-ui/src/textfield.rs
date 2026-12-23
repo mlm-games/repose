@@ -568,8 +568,26 @@ impl TransformationBuffer {
         }
     }
 
-    fn normalized(&mut self) {
-        self.selection = clamp_range(&self.text, self.selection.clone());
+    fn replace_bytes(&mut self, start: usize, end: usize, text: &str) {
+        let from = self.selection.start.min(self.selection.end);
+        let to = self.selection.start.max(self.selection.end);
+        let inserted_end = start + text.len();
+        let shift = |pos: usize| pos - end + inserted_end;
+        if to >= start {
+            self.selection = if from <= start && end <= to {
+                let new_end = shift(to);
+                (if from == to { new_end } else { from })..new_end
+            } else if from > start && to < end {
+                inserted_end..inserted_end
+            } else if from >= end {
+                shift(from)..shift(to)
+            } else if start < from {
+                inserted_end..shift(to)
+            } else {
+                from..start
+            };
+        }
+        self.text.replace_range(start..end, text);
     }
 }
 
@@ -579,8 +597,10 @@ impl TextFieldBuffer for TransformationBuffer {
     }
 
     fn set_text(&mut self, text: &str) {
-        self.text = text.to_string();
-        self.normalized();
+        if self.text != text {
+            let (start, end, new_end) = changed_span(&self.text, text);
+            self.replace_bytes(start, end, &text[start..new_end]);
+        }
     }
 
     fn selection(&self) -> TextRange {
@@ -592,15 +612,8 @@ impl TextFieldBuffer for TransformationBuffer {
     }
 
     fn set_selection(&mut self, selection: TextRange) {
-        let (start, end) = if selection.start <= selection.end {
-            (selection.start, selection.end)
-        } else {
-            (selection.end, selection.start)
-        };
-        self.selection = clamp_range(
-            &self.text,
-            byte_for_char(&self.text, start)..byte_for_char(&self.text, end),
-        );
+        self.selection =
+            byte_for_char(&self.text, selection.start)..byte_for_char(&self.text, selection.end);
     }
 
     fn length(&self) -> usize {
@@ -610,21 +623,15 @@ impl TextFieldBuffer for TransformationBuffer {
     fn replace(&mut self, start: usize, end: usize, text: &str) {
         let start = byte_for_char(&self.text, start);
         let end = byte_for_char(&self.text, end);
-        self.text.replace_range(start..end.max(start), text);
-        self.selection = clamp_range(&self.text, start..start + text.len());
+        self.replace_bytes(start, end.max(start), text);
     }
 
     fn insert(&mut self, index: usize, text: &str) {
-        let start = byte_for_char(&self.text, index);
-        self.text.insert_str(start, text);
-        self.selection = clamp_range(&self.text, start..start + text.len());
+        self.replace(index, index, text);
     }
 
     fn delete(&mut self, start: usize, end: usize) {
-        let start = byte_for_char(&self.text, start);
-        let end = byte_for_char(&self.text, end);
-        self.text.replace_range(start..end.max(start), "");
-        self.selection = clamp_range(&self.text, start..start);
+        self.replace(start, end, "");
     }
 
     fn place_cursor_before_char_at(&mut self, index: usize) {
@@ -651,7 +658,10 @@ impl TextFieldBuffer for TransformationBuffer {
     }
 
     fn original_selection(&self) -> TextRange {
-        TextRange::new(self.original_selection.start, self.original_selection.end)
+        TextRange::new(
+            char_for_byte(&self.original_text, self.original_selection.start),
+            char_for_byte(&self.original_text, self.original_selection.end),
+        )
     }
 
     fn has_selection(&self) -> bool {
@@ -832,7 +842,11 @@ pub(crate) fn textfield_transform_id(transformation: &Rc<dyn VisualTransformatio
     TEXTFIELD_TRANSFORM_MARKERS.with(|markers| markers.borrow().get(&pointer).copied())
 }
 
-fn apply_textfield_input_transformation_id(id: Option<u64>, state: &mut TextFieldState) {
+fn apply_textfield_input_transformation_id(
+    id: Option<u64>,
+    state: &mut TextFieldState,
+    previous: Option<(&str, Range<usize>)>,
+) {
     let Some(id) = id else {
         return;
     };
@@ -844,17 +858,18 @@ fn apply_textfield_input_transformation_id(id: Option<u64>, state: &mut TextFiel
     let Some(input) = input else {
         return;
     };
-    let before = state.text.clone();
-    let composition = state.composition.clone();
-    let mut buffer = TransformationBuffer::new(state.text.clone(), state.selection.clone());
+    let (original, original_selection) = previous.unwrap_or((&state.text, state.selection.clone()));
+    let mut buffer = TransformationBuffer {
+        original_text: original.to_owned(),
+        original_selection,
+        text: state.text.clone(),
+        selection: state.selection.clone(),
+    };
     input.transform_input(&mut buffer);
-    state.text = buffer.text;
-    let selection = buffer.selection.clone();
-    state.selection =
-        byte_for_char(&state.text, selection.start)..byte_for_char(&state.text, selection.end);
-    if let Some(composition) = composition {
-        let range = remap_text_range(&before, &state.text, composition);
-        state.composition = (!range.is_empty()).then_some(range);
+    if state.text != buffer.text || state.selection != buffer.selection {
+        state.text = buffer.text;
+        state.selection = buffer.selection;
+        state.composition = None;
     }
 }
 
@@ -883,24 +898,26 @@ fn changed_span(before: &str, after: &str) -> (usize, usize, usize) {
     (prefix, before.len() - suffix, after.len() - suffix)
 }
 
-fn remap_text_range(before: &str, after: &str, range: Range<usize>) -> Range<usize> {
-    let (start, old_end, new_end) = changed_span(before, after);
-    let map = |offset: usize, trailing: bool| {
-        if offset < start || (offset == start && (trailing || start != old_end)) {
-            offset
-        } else if offset >= old_end {
-            new_end + (offset - old_end)
-        } else if trailing {
-            new_end
-        } else {
-            start
-        }
-    };
-    clamp_range(after, map(range.start, false)..map(range.end, true))
+pub fn apply_textfield_input_transformation(hit: &HitRegion, state: &mut TextFieldState) {
+    apply_textfield_input_transformation_id(
+        crate::hit_testing::textfield_transform_id(hit),
+        state,
+        None,
+    );
 }
 
-pub fn apply_textfield_input_transformation(hit: &HitRegion, state: &mut TextFieldState) {
-    apply_textfield_input_transformation_id(crate::hit_testing::textfield_transform_id(hit), state);
+pub fn update_composition_with_input_transformation(
+    hit: &HitRegion,
+    state: &mut TextFieldState,
+    text: String,
+    cursor: Option<(usize, usize)>,
+) {
+    let id = crate::hit_testing::textfield_transform_id(hit);
+    let before = id.map(|_| (state.text.clone(), state.selection.clone()));
+    state.set_composition(text, cursor);
+    if let Some((text, selection)) = before {
+        apply_textfield_input_transformation_id(id, state, Some((&text, selection)));
+    }
 }
 
 pub fn apply_ime_edit(
@@ -919,9 +936,15 @@ pub fn apply_ime_edit(
     state.drag_anchor = None;
     state.preferred_x_px = None;
     state.reset_caret_blink();
+    if before != state.text || before_selection != state.selection {
+        apply_textfield_input_transformation_id(
+            crate::hit_testing::textfield_transform_id(hit),
+            state,
+            Some((&before, before_selection.clone())),
+        );
+    }
     if before != state.text {
         state.pending_controlled_value = None;
-        apply_textfield_input_transformation(hit, state);
         if let Some(edit) = canonical_edit(&before, before_selection, state, Instant::now(), true) {
             state.record_edit(edit);
         }
@@ -1109,7 +1132,11 @@ fn perform_input_edit<T>(
         state.redo_stack = redo;
         return (output, false);
     };
-    apply_textfield_input_transformation_id(transform_id, state);
+    apply_textfield_input_transformation_id(
+        transform_id,
+        state,
+        Some((&before, before_selection.clone())),
+    );
     let canonical = canonical_edit(
         &before,
         before_selection,

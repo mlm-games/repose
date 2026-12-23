@@ -1599,6 +1599,13 @@ impl ReposeRuntime {
         button: PointerButton,
         mut result: PointerButtonResult,
     ) -> PointerButtonResult {
+        if self.touch_primary == Some(tid)
+            && button == PointerButton::Primary
+            && let Some(frame) = self.frame_cache.as_ref()
+        {
+            self.taps.moved(Some(tid), pos, self.scale, frame);
+            self.poll_taps();
+        }
         let (capture_id, dispatched) =
             self.finish_touch_capture(tid, pos, PointerEventKind::Up(button));
         result.capture_id = capture_id;
@@ -2721,12 +2728,18 @@ impl ReposeRuntime {
                 None
             }
             ImeEvent::Update { text, cursor } => {
-                edited.set_composition(text.clone(), *cursor);
                 if let Some(hit) = hit {
-                    repose_ui::textfield::apply_textfield_input_transformation(hit, &mut edited);
+                    repose_ui::textfield::update_composition_with_input_transformation(
+                        hit,
+                        &mut edited,
+                        text.clone(),
+                        *cursor,
+                    );
                     tf_ensure_caret_visible_for_hit(hit, &mut edited);
+                } else {
+                    edited.set_composition(text.clone(), *cursor);
                 }
-                self.ime_preedit = !text.is_empty();
+                self.ime_preedit = edited.composition.is_some();
                 Some(edited.text.clone())
             }
             ImeEvent::Commit(text) => {

@@ -1441,6 +1441,7 @@ pub struct HitRegion {
 
     /// Controlled selection for this field, in byte offsets.
     pub tf_selection: Option<std::ops::Range<usize>>,
+    pub text_selection: Option<crate::TextSelection>,
 
     /// Font size for this text field in [`Sp`](crate::units::Sp)
     /// (for hit-test / caret mapping). `Sp::ZERO` means use `TF_FONT_SP` default.
@@ -1550,6 +1551,7 @@ impl HitRegion {
             on_pointer_leave: m.on_pointer_leave.clone(),
             drag_owner: m.on_pointer_move.is_some() && m.pointer_dispatch().is_none(),
             on_action: m.on_action.clone(),
+            text_selection: m.text_selection.clone(),
             on_set_progress: m.on_set_progress.clone(),
             on_expand: m.on_expand.clone(),
             on_collapse: m.on_collapse.clone(),

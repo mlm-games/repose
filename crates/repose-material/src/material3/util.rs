@@ -195,11 +195,12 @@ pub(crate) fn apply_m3_clickable_without_indication(
 
 /// Attach Compose-equivalent action semantics (role + enabled) to a control's
 /// modifier.
-pub(crate) fn with_button_semantics(m: Modifier, enabled: bool) -> Modifier {
+pub(crate) fn with_button_semantics(mut m: Modifier, enabled: bool) -> Modifier {
+    let existing = m.semantics.take().unwrap_or_default();
     m.semantics(Semantics {
         role: Role::Button,
         enabled,
-        ..Default::default()
+        ..existing
     })
 }
 
@@ -277,11 +278,7 @@ pub(crate) fn force_content_color_on_view(view: &mut View, to: Color) {
     // Material icons are font glyphs (Text). Leave Image tints alone, and
     // never overwrite a color the caller chose explicitly.
     if !view.text_color_explicit
-        && let ViewKind::Text {
-            inline_content: None,
-            color,
-            ..
-        } = &mut view.kind
+        && let ViewKind::Text { color, .. } = &mut view.kind
     {
         *color = to;
     }

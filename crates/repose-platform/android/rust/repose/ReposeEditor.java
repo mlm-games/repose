@@ -2,11 +2,15 @@ package rust.repose;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Rect;
 import android.os.Build;
 import android.text.Editable;
 import android.text.Selection;
 import android.text.SpannableStringBuilder;
+import android.view.ActionMode;
 import android.view.KeyEvent;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.BaseInputConnection;
@@ -15,6 +19,8 @@ import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import java.lang.ref.WeakReference;
+import java.util.WeakHashMap;
 
 public final class ReposeEditor extends View {
     private final InputMethodManager manager;
@@ -42,6 +48,80 @@ public final class ReposeEditor extends View {
     private static native void nativeEdit(long session, long revision, String text,
             int start, int end, int composingStart, int composingEnd);
     private static native void nativeAction(long session, int action);
+    private static native void nativeSelection(long token, boolean selectAll);
+
+    private static final WeakHashMap<View, WeakReference<Toolbar>> toolbars = new WeakHashMap<>();
+
+    public static void toolbar(Activity activity, long token, int left, int top, int right, int bottom,
+            boolean canSelectAll) {
+        if (Build.VERSION.SDK_INT < 23) return;
+        activity.runOnUiThread(() -> {
+            if (activity.isDestroyed()) return;
+            View root = activity.findViewById(android.R.id.content);
+            if (root == null) return;
+            WeakReference<Toolbar> reference = toolbars.get(root);
+            Toolbar toolbar = reference == null ? null : reference.get();
+            if (token == 0) {
+                if (toolbar != null && toolbar.mode != null) toolbar.mode.finish();
+                return;
+            }
+            if (toolbar == null) {
+                toolbar = new Toolbar();
+                toolbars.put(root, new WeakReference<>(toolbar));
+            }
+            toolbar.token = token;
+            toolbar.bounds.set(left, top, right, bottom);
+            toolbar.canSelectAll = canSelectAll;
+            if (toolbar.mode == null) {
+                toolbar.mode = root.startActionMode(toolbar, ActionMode.TYPE_FLOATING);
+            } else {
+                toolbar.mode.invalidate();
+                toolbar.mode.invalidateContentRect();
+            }
+        });
+    }
+
+    private static final class Toolbar extends ActionMode.Callback2 {
+        final Rect bounds = new Rect();
+        ActionMode mode;
+        long token;
+        boolean canSelectAll;
+
+        @Override public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+            menu.add(0, android.R.id.copy, 0, android.R.string.copy)
+                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+            menu.add(0, android.R.id.selectAll, 1, android.R.string.selectAll)
+                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+            return true;
+        }
+
+        @Override public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+            MenuItem item = menu.findItem(android.R.id.selectAll);
+            if (item.isVisible() == canSelectAll) return false;
+            item.setVisible(canSelectAll);
+            return true;
+        }
+
+        @Override public void onGetContentRect(ActionMode mode, View view, Rect outRect) {
+            outRect.set(bounds);
+        }
+
+        @Override public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+            if (item.getItemId() == android.R.id.copy) {
+                nativeSelection(token, false);
+                mode.finish();
+            } else if (item.getItemId() == android.R.id.selectAll) {
+                nativeSelection(token, true);
+            } else {
+                return false;
+            }
+            return true;
+        }
+
+        @Override public void onDestroyActionMode(ActionMode mode) {
+            this.mode = null;
+        }
+    }
 
     public static void sync(Activity activity, long session, long revision, String text,
             int start, int end, int composingStart, int composingEnd,

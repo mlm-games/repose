@@ -11,11 +11,11 @@
 //! text layout (Compose's `SelectionController` drawing
 //! `getPathForRange`), so it tracks wrapping, line height and text alignment.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use repose_core::prelude::*;
-use repose_core::{CursorIcon, PointerEvent, TextRange, TextSelection, View};
+use repose_core::{CursorIcon, PointerEvent, PointerKind, TextRange, TextSelection, View};
 use web_time::{Duration, Instant};
 
 use crate::textfield::word_range;
@@ -72,7 +72,15 @@ fn make_selectable(
         "selection",
         TextSelection::default,
     ));
-    let anchor = repose_core::remember_auto("selection-anchor", || RefCell::new(0usize));
+    let anchor = repose_core::remember_auto("selection-anchor", || Cell::new((0usize, 0usize)));
+    let touch =
+        repose_core::remember_auto("selection-touch", || Cell::new(None::<(PointerId, usize)>));
+    let focus = repose_core::remember_auto("selection-focus", FocusRequester::new);
+    let focus = v
+        .modifier
+        .focus_requester
+        .clone()
+        .unwrap_or_else(|| (*focus).clone());
     let dragging = repose_core::remember_auto("selection-drag", || RefCell::new(false));
     let adjustment =
         repose_core::remember_auto("selection-adjust", || RefCell::new(Adjustment::Character));
@@ -86,7 +94,8 @@ fn make_selectable(
     if *previous.borrow() != text_for_handlers {
         *previous.borrow_mut() = text_for_handlers.clone();
         selection.set_range(None);
-        *anchor.borrow_mut() = 0;
+        anchor.set((0, 0));
+        touch.set(None);
         *dragging.borrow_mut() = false;
         *tap_count.borrow_mut() = 0;
     }
@@ -104,7 +113,56 @@ fn make_selectable(
 
     let hit_test = {
         let selection = selection.clone();
-        move |x, y| selection.offset_for_position(x, y)
+        let text = text_for_handlers.clone();
+        move |x, y| {
+            let offset = selection.offset_for_position(x, y);
+            text.floor_char_boundary(offset.min(text.len()))
+        }
+    };
+
+    let word = {
+        let text = text_for_handlers.clone();
+        let objects = match &v.kind {
+            ViewKind::Text { inline_content, .. } => inline_content.clone(),
+            _ => None,
+        };
+        move |byte| {
+            if let Some(span) = objects
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .find(|s| s.start <= byte && byte <= s.end)
+            {
+                (span.start, span.end)
+            } else {
+                word_range(&text, byte)
+            }
+        }
+    };
+    let on_long_click = {
+        let touch = touch.clone();
+        let focus = focus.clone();
+        let anchor = anchor.clone();
+        let dragging = dragging.clone();
+        let adjustment = adjustment.clone();
+        let set_sel = set_sel.clone();
+        let word = word.clone();
+        let previous = v.modifier.on_long_click.clone();
+        move || {
+            let Some((_, byte)) = touch.get() else {
+                if let Some(callback) = &previous {
+                    callback();
+                }
+                return;
+            };
+            focus.request_focus();
+            let span = word(byte);
+            anchor.set(span);
+            *adjustment.borrow_mut() = Adjustment::Word;
+            *dragging.borrow_mut() = true;
+            set_sel(Some(span));
+            repose_core::haptics::perform(repose_core::haptics::HapticFeedbackType::TextHandleMove);
+        }
     };
 
     let on_down = {
@@ -117,8 +175,25 @@ fn make_selectable(
         let tap_count = tap_count.clone();
         let set_sel = set_sel.clone();
         let hit_test = hit_test.clone();
+        let focus = focus.clone();
+        let touch = touch.clone();
+        let word = word.clone();
+        let selection = selection.clone();
         move |ev: PointerEvent| {
+            if !matches!(ev.event, PointerEventKind::Down(PointerButton::Primary))
+                || touch.get().is_some()
+            {
+                return;
+            }
             let byte = hit_test(ev.position.x, ev.position.y);
+            selection.set_toolbar(None);
+            if ev.kind != PointerKind::Mouse {
+                touch.set(Some((ev.id, byte)));
+                *dragging.borrow_mut() = false;
+                *tap_count.borrow_mut() = 0;
+                return;
+            }
+            focus.request_focus();
 
             // Tap counting
             let now = Instant::now();
@@ -163,7 +238,7 @@ fn make_selectable(
                 // `SelectionAdjustment.Paragraph`).
                 let (s, e) = crate::textfield::paragraph_range(&text, byte);
                 let sel = Some((s, e));
-                *anchor.borrow_mut() = s;
+                anchor.set((s, e));
                 *adjustment.borrow_mut() = Adjustment::Paragraph;
                 set_sel(sel);
                 *dragging.borrow_mut() = true;
@@ -176,9 +251,9 @@ fn make_selectable(
 
             if count == 2 {
                 // Double-tap: select word
-                let (s, e) = word_range(&text, byte);
+                let (s, e) = word(byte);
                 let sel = Some((s, e));
-                *anchor.borrow_mut() = s;
+                anchor.set((s, e));
                 *adjustment.borrow_mut() = Adjustment::Word;
                 set_sel(sel);
                 *dragging.borrow_mut() = true;
@@ -191,11 +266,12 @@ fn make_selectable(
 
             // Single tap / start drag
             if shift {
-                let a = *anchor.borrow();
+                let a = anchor.get().0;
+                *adjustment.borrow_mut() = Adjustment::Character;
                 let sel = Some((a.min(byte), a.max(byte)));
                 set_sel(sel);
             } else {
-                *anchor.borrow_mut() = byte;
+                anchor.set((byte, byte));
                 *adjustment.borrow_mut() = Adjustment::Character;
                 set_sel(Some((byte, byte)));
             }
@@ -211,37 +287,34 @@ fn make_selectable(
         let adjustment = adjustment.clone();
         let set_sel = set_sel.clone();
         let hit_test = hit_test.clone();
+        let touch = touch.clone();
+        let selection = selection.clone();
         move |ev: PointerEvent| {
-            if !*dragging.borrow() {
+            if !*dragging.borrow() || touch.get().is_some_and(|(id, _)| id != ev.id) {
                 return;
             }
             let byte = hit_test(ev.position.x, ev.position.y);
-            let a = *anchor.borrow();
+            let (a, b) = anchor.get();
             // Keep the word (or paragraph) selected while dragging from a
             // multi-tap, like Compose's adjustment.
-            let sel = Some(match *adjustment.borrow() {
-                Adjustment::Word => {
-                    let (ws, we) = word_range(&text, byte);
-                    if byte >= a {
-                        (a, we.max(a))
-                    } else {
-                        (ws.min(a), a)
-                    }
-                }
-                Adjustment::Paragraph => {
-                    let (ps, pe) = crate::textfield::paragraph_range(&text, byte);
-                    if byte >= a {
-                        (a, pe.max(a))
-                    } else {
-                        (ps.min(a), a)
-                    }
-                }
-                Adjustment::Character => (a.min(byte), a.max(byte)),
-            });
-            set_sel(sel);
-            if let Some((s, e)) = sel
-                && e > s
-            {
+            let (start, end) = match *adjustment.borrow() {
+                Adjustment::Word => word(byte),
+                Adjustment::Paragraph => crate::textfield::paragraph_range(&text, byte),
+                Adjustment::Character => (byte, byte),
+            };
+            let (s, e) = (start.min(a), end.max(b));
+            if touch.get().is_some() || s != e {
+                ev.consume();
+            }
+            if selection.range() == Some(TextRange::new(s, e)) {
+                return;
+            }
+            set_sel(Some((s, e)));
+            if touch.get().is_some() {
+                repose_core::haptics::perform(
+                    repose_core::haptics::HapticFeedbackType::TextHandleMove,
+                );
+            } else if e > s {
                 repose_core::clipboard::set_primary_selection(&text[s..e]);
             }
         }
@@ -252,8 +325,20 @@ fn make_selectable(
         let selection = selection.clone();
         let dragging = dragging.clone();
         let set_sel = set_sel.clone();
-        move |_ev: PointerEvent| {
-            *dragging.borrow_mut() = false;
+        let touch = touch.clone();
+        move |ev: PointerEvent| {
+            if touch.get().is_some_and(|(id, _)| id != ev.id) {
+                return;
+            }
+            let selected = dragging.replace(false);
+            if touch.take().is_some() {
+                if selected {
+                    selection.set_toolbar(Some(text.len()));
+                } else {
+                    set_sel(None);
+                }
+                return;
+            }
             let sel = selection.range().map(|r| (r.start, r.end));
             if let Some((a, b)) = sel {
                 let s = a.min(b);
@@ -271,7 +356,12 @@ fn make_selectable(
         let tap_count = tap_count.clone();
         let last_tap_time = last_tap_time.clone();
         let last_tap_pos = last_tap_pos.clone();
-        move |_ev: PointerEvent| {
+        let touch = touch.clone();
+        move |ev: PointerEvent| {
+            if touch.get().is_some_and(|(id, _)| id != ev.id) {
+                return;
+            }
+            touch.set(None);
             *dragging.borrow_mut() = false;
             *tap_count.borrow_mut() = 0;
             *last_tap_time.borrow_mut() = None;
@@ -279,8 +369,20 @@ fn make_selectable(
         }
     };
 
+    let previous_focus = v.modifier.on_focus_changed.clone();
+    let cleared = set_sel.clone();
     v.modifier = v
         .modifier
+        .focus_requester(focus)
+        .on_focus_changed(move |focused| {
+            if !focused {
+                cleared(None);
+            }
+            if let Some(previous) = &previous_focus {
+                previous(focused);
+            }
+        })
+        .on_long_click(on_long_click)
         .on_pointer_down(on_down)
         .on_pointer_move(on_move)
         .on_pointer_up(on_up)
@@ -297,6 +399,9 @@ fn make_selectable(
                         let e = range.max();
                         if e > s {
                             repose_core::clipboard::copy_to_clipboard(&text[s..e]);
+                            if selection.toolbar_anchor().is_some() {
+                                set_sel(None);
+                            }
                             return true;
                         }
                     }
@@ -304,8 +409,8 @@ fn make_selectable(
                 }
                 repose_core::shortcuts::Action::SelectAll => {
                     let len = text.len();
-                    selection.set_range(Some(TextRange { start: 0, end: len }));
-                    *anchor.borrow_mut() = 0;
+                    set_sel(Some((0, len)));
+                    anchor.set((0, 0));
                     if len > 0 {
                         repose_core::clipboard::set_primary_selection(&text);
                     }
