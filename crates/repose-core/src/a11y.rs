@@ -36,6 +36,8 @@ impl ActionHandler for ReposeActionHandler {
     }
 }
 
+pub const LONG_CLICK_ACTION: i32 = 1;
+
 #[derive(Default)]
 pub struct A11yTree {
     prev_hash: FxHashMap<u64, u64>,
@@ -278,20 +280,31 @@ fn build_accesskit_node(sem: &SemNode, children: &[u64], scale: f64) -> Node {
         node.set_value(v.clone());
     }
 
-    if sem.enabled {
-        match sem.role {
+    if !sem.enabled {
+        node.set_disabled();
+        return node;
+    }
+    if let Some(label) = &sem.long_click_label {
+        node.add_action(Action::CustomAction);
+        node.push_custom_action(accesskit::CustomAction {
+            id: LONG_CLICK_ACTION,
+            description: label.clone(),
+        });
+    }
+    if sem.can_click
+        || matches!(
+            sem.role,
             CoreRole::Button
-            | CoreRole::Checkbox
-            | CoreRole::Switch
-            | CoreRole::RadioButton
-            | CoreRole::Tab => {
-                node.add_action(Action::Click);
-            }
-            CoreRole::TextField | CoreRole::Slider => {
-                node.add_action(Action::Focus);
-            }
-            _ => {}
-        }
+                | CoreRole::Checkbox
+                | CoreRole::Switch
+                | CoreRole::RadioButton
+                | CoreRole::Tab
+        )
+    {
+        node.add_action(Action::Click);
+    }
+    if matches!(sem.role, CoreRole::TextField | CoreRole::Slider) {
+        node.add_action(Action::Focus);
     }
 
     if sem.scrollable {
@@ -368,6 +381,8 @@ fn hash_sem_node(sem: &SemNode, children: &[u64], scale: f64) -> u64 {
     sem.can_expand.hash(&mut h);
     sem.can_collapse.hash(&mut h);
     sem.can_dismiss.hash(&mut h);
+    sem.can_click.hash(&mut h);
+    sem.long_click_label.hash(&mut h);
 
     if let Some(lbl) = &sem.label {
         lbl.hash(&mut h);

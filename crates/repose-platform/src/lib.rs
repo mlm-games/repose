@@ -215,9 +215,37 @@ pub(crate) fn process_a11y_actions(
     let mut handled = false;
     for req in pending {
         let target_id = req.target_node.0;
+        let Some(node) = f
+            .semantics_nodes
+            .iter()
+            .find(|n| n.id == target_id && n.enabled && !n.hidden)
+        else {
+            continue;
+        };
         match req.action {
+            accesskit::Action::CustomAction
+                if matches!(
+                    req.data,
+                    Some(accesskit::ActionData::CustomAction(
+                        repose_core::a11y::LONG_CLICK_ACTION
+                    ))
+                ) && node.long_click_label.is_some() =>
+            {
+                if let Some(hit) = f
+                    .hit_regions
+                    .iter()
+                    .find(|h| h.id == target_id && !h.disabled)
+                    && let Some(cb) = &hit.on_long_click
+                {
+                    cb();
+                    handled = true;
+                }
+            }
             accesskit::Action::Click => {
-                if let Some(hit) = f.hit_regions.iter().find(|h| h.id == target_id)
+                if let Some(hit) = f
+                    .hit_regions
+                    .iter()
+                    .find(|h| h.id == target_id && !h.disabled)
                     && let Some(cb) = &hit.on_click
                 {
                     cb();
@@ -225,6 +253,13 @@ pub(crate) fn process_a11y_actions(
                 }
             }
             accesskit::Action::Focus => {
+                if !f
+                    .hit_regions
+                    .iter()
+                    .any(|h| h.id == target_id && h.focusable && !h.disabled)
+                {
+                    continue;
+                }
                 let _ = repose_core::request_input_mode(repose_core::InputMode::Keyboard);
                 rt.sched.focused = Some(target_id);
                 handled = true;

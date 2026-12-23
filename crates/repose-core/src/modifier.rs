@@ -2623,13 +2623,15 @@ impl Modifier {
         on_long_click: Option<impl Fn() + 'static>,
         on_double_click: Option<impl Fn() + 'static>,
     ) -> Self {
-        let _ = on_long_click_label;
         if !enabled {
             return self.clickable_ext(false, on_click_label, role, || {});
         }
         self = self.clickable_ext(true, on_click_label, role, on_click);
         if let Some(f) = on_long_click {
             self = self.on_long_click(f);
+            self.semantics
+                .get_or_insert_with(Default::default)
+                .long_click_label = on_long_click_label;
         }
         if let Some(f) = on_double_click {
             self = self.on_double_click(f);

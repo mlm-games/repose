@@ -44,6 +44,7 @@ pub struct Semantics {
     /// Human‑readable label for screen readers. For buttons, this is the
     /// “name” that is announced.
     pub label: Option<String>,
+    pub long_click_label: Option<String>,
     /// Whether this node is currently focused.
     pub focused: bool,
     /// Whether this node is actionable. Disabled nodes remain in the tree
@@ -81,6 +82,7 @@ impl Semantics {
         Self {
             role,
             label: None,
+            long_click_label: None,
             focused: false,
             enabled: true,
             selectable_group: false,

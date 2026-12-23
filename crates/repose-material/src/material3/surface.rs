@@ -83,9 +83,9 @@ pub fn Surface(config: SurfaceConfig, content: impl FnOnce() -> View) -> View {
         .content_color
         .unwrap_or_else(|| locals::content_color_for(config.color));
     let absolute = locals::absolute_tonal_elevation() + config.tonal_elevation;
-    let m = surface_modifier(config, &sf_source)
-        .input_blocker()
-        .semantics(Semantics::new(Role::Container));
+    let mut m = surface_modifier(config, &sf_source).input_blocker();
+    m.semantics
+        .get_or_insert_with(|| Semantics::new(Role::Container));
     Box(m.propagate_min_constraints(true))
         .color(content_color)
         .child(locals::with_absolute_tonal_elevation(absolute, || {
@@ -133,10 +133,9 @@ pub fn SelectableSurface(
         &sf_source,
         content,
         move |m, source, color, enabled| {
-            apply_m3_clickable(m, source, color, enabled, on_click).semantics(Semantics {
-                selected: Some(selected),
-                ..Default::default()
-            })
+            let mut m = apply_m3_clickable(m, source, color, enabled, on_click);
+            m.semantics.get_or_insert_with(Default::default).selected = Some(selected);
+            m
         },
     )
 }
@@ -158,14 +157,12 @@ pub fn ToggleableSurface(
         &sf_source,
         content,
         move |m, source, color, enabled| {
-            apply_m3_clickable(m, source, color, enabled, {
+            let mut m = apply_m3_clickable(m, source, color, enabled, {
                 let cb = on_checked_change;
                 move || cb(!checked)
-            })
-            .semantics(Semantics {
-                checked: Some(checked),
-                ..Default::default()
-            })
+            });
+            m.semantics.get_or_insert_with(Default::default).checked = Some(checked);
+            m
         },
     )
 }
@@ -180,7 +177,23 @@ fn interactive_surface(
         .content_color
         .unwrap_or_else(|| locals::content_color_for(config.color));
     let absolute = locals::absolute_tonal_elevation() + config.tonal_elevation;
-    let visual = surface_modifier(config.clone(), sf_source);
+    let enabled = config.enabled && !config.modifier.disabled;
+    let mut visual = surface_modifier(config, sf_source);
+    let mut semantic = visual.semantics.take().unwrap_or_default();
+    semantic.enabled &= enabled;
+    let mut target = Modifier::new().semantics(semantic);
+    target.focusable = visual.focusable.take();
+    target.focus_requester = visual.focus_requester.take();
+    target.on_focus_changed = visual.on_focus_changed.take();
+    target.on_long_click = visual.on_long_click.take();
+    target.on_double_click = visual.on_double_click.take();
+    target.click = true;
+    target = interact(target, sf_source, content_color, enabled);
+    visual.click = visual.on_click.is_some();
+    let indication = target.indication.take();
+    if enabled {
+        visual.indication = indication;
+    }
     let visual = Box(visual.propagate_min_constraints(true))
         .color(content_color)
         .child(locals::with_absolute_tonal_elevation(absolute, || {
@@ -188,9 +201,7 @@ fn interactive_surface(
         }));
     // The click lives on the interactive slot, not only the visual inside it,
     // so the whole minimum-size target responds.
-    let mut wrapped = super::util::min_interactive_wrap(visual);
-    wrapped.modifier = interact(wrapped.modifier, sf_source, content_color, config.enabled);
-    wrapped
+    super::util::min_interactive_wrap(visual).modifier(target)
 }
 
 #[cfg(test)]

@@ -2741,6 +2741,8 @@ impl LayoutEngine {
                     id: view_id,
                     parent: sem_parent,
                     role: semantic.map_or(Role::Text, |s| s.role),
+                    can_click: modifier.on_click.is_some(),
+                    long_click_label: semantic.and_then(|s| s.long_click_label.clone()),
                     label: semantic
                         .and_then(|s| s.label.clone())
                         .or_else(|| Some(text.clone())),
@@ -3110,12 +3112,14 @@ impl LayoutEngine {
                     id: view_id,
                     parent: sem_parent,
                     role: semantic.map_or(Role::TextField, |s| s.role),
+                    can_click: modifier.on_click.is_some(),
+                    long_click_label: semantic.and_then(|s| s.long_click_label.clone()),
                     label: semantic
                         .and_then(|s| s.label.clone())
                         .or_else(|| Some(hint.clone())),
                     rect,
                     focused: is_focused,
-                    enabled: ti.enabled && semantic.is_none_or(|s| s.enabled),
+                    enabled: ti.enabled && !modifier.disabled && semantic.is_none_or(|s| s.enabled),
                     selectable_group: semantic.is_some_and(|s| s.selectable_group),
                     checked: semantic.and_then(|s| s.checked),
                     mixed: semantic.is_some_and(|s| s.mixed),
@@ -3143,9 +3147,11 @@ impl LayoutEngine {
                         parent: sem_parent,
                         role: s.role,
                         label: s.label.clone(),
+                        can_click: modifier.on_click.is_some(),
+                        long_click_label: s.long_click_label.clone(),
                         rect,
                         focused: is_focused,
-                        enabled: !modifier.disabled,
+                        enabled: s.enabled && !modifier.disabled,
                         selectable_group: s.selectable_group,
                         checked: s.checked,
                         selected: s.selected,

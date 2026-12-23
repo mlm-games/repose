@@ -1390,6 +1390,7 @@ pub struct HitRegion {
     /// pointer dispatch to determine ancestor/descendant ordering.
     pub depth: u32,
     pub parent: Option<u64>,
+    pub clickable: bool,
     pub on_click: Option<Rc<dyn Fn()>>,
     pub on_double_click: Option<Rc<dyn Fn()>>,
     pub on_long_click: Option<Rc<dyn Fn()>>,
@@ -1540,6 +1541,7 @@ impl HitRegion {
             id,
             rect,
             z_index: m.z_index,
+            clickable: m.click,
             on_click: m.on_click.clone(),
             on_double_click: m.on_double_click.clone(),
             on_long_click: m.on_long_click.clone(),
@@ -1650,6 +1652,7 @@ pub struct SemNode {
 
     pub role: Role,
     pub label: Option<String>,
+    pub long_click_label: Option<String>,
     pub rect: Rect,
     pub focused: bool,
     pub enabled: bool,
@@ -1676,6 +1679,7 @@ pub struct SemNode {
     pub can_expand: bool,
     pub can_collapse: bool,
     pub can_dismiss: bool,
+    pub can_click: bool,
     pub test_tag: Option<String>,
 }
 
@@ -1686,6 +1690,7 @@ impl Default for SemNode {
             parent: None,
             role: Role::default(),
             label: None,
+            long_click_label: None,
             rect: Rect::default(),
             focused: false,
             enabled: true,
@@ -1711,6 +1716,7 @@ impl Default for SemNode {
             can_expand: false,
             can_collapse: false,
             can_dismiss: false,
+            can_click: false,
             test_tag: None,
         }
     }
