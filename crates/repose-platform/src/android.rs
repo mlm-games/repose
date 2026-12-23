@@ -1,16 +1,6 @@
 //! Android runner (winit native-activity).
-//!
-//! winit can show and hide the Android soft keyboard, but it does not create
-//! an Android `InputConnection` or a native editable view. Soft-keyboard text,
-//! composing text, selection, and key events must therefore be bridged by the
-//! host application: implement the activity's `onCreateInputConnection`, keep
-//! an editable buffer synchronized with the focused Repose field, and forward
-//! `BaseInputConnection` `commitText`/`setComposingText`/
-//! `finishComposingText`/`deleteSurroundingText`/`setSelection`/
-//! `performEditorAction` results to the runtime; winit does not turn Android
-//! soft-keyboard edits into `WindowEvent::Ime` for this canvas. The
-//! `set_ime_allowed` calls below only control keyboard visibility; they are not
-//! an editor implementation.
+
+mod editor;
 
 use crate::common as rc;
 
@@ -374,7 +364,7 @@ pub fn run_android_app_with_options(
         crate::wake_event_loop();
     });
     let event_loop = winit::event_loop::EventLoopBuilder::new()
-        .with_android_app(app)
+        .with_android_app(app.clone())
         .build()?;
     crate::set_event_loop_proxy(event_loop.create_proxy());
     install_back_bridge();
@@ -397,6 +387,7 @@ pub fn run_android_app_with_options(
         touch_gestures: rc::TouchGestureState,
 
         ime_visible: bool,
+        editor: editor::Editor,
         /// Focused id the keyboard was last shown for.
         ime_shown_for: Option<u64>,
 
@@ -434,6 +425,7 @@ pub fn run_android_app_with_options(
         fn new(
             root: Box<dyn FnMut(&mut Scheduler, &RenderContext) -> View>,
             options: AndroidOptions,
+            app: AndroidApp,
         ) -> Self {
             Self {
                 root,
@@ -447,6 +439,7 @@ pub fn run_android_app_with_options(
                 touch_gestures: rc::TouchGestureState::default(),
 
                 ime_visible: false,
+                editor: editor::Editor::new(app),
                 ime_shown_for: None,
                 #[cfg(feature = "gamepad")]
                 gamepad: crate::gamepad::create_android_backend().expect("android gamepad backend"),
@@ -560,6 +553,7 @@ pub fn run_android_app_with_options(
             }
             self.ime_visible = false;
             self.ime_shown_for = None;
+            self.editor.sync(&self.rt, None, false);
             if let Some(win) = &self.window {
                 rc::set_ime_for_textfield(win, false);
             }
@@ -661,11 +655,14 @@ pub fn run_android_app_with_options(
 
             let focused_tf = if ime_allowed { self.ime_target() } else { None };
             let ime_active = focused_tf.is_some();
+            let managed = self.editor.sync(&self.rt, focused_tf, force);
             if !force && focused_tf == self.ime_shown_for && ime_active == self.ime_visible {
                 return;
             }
 
-            win.set_ime_allowed(ime_active);
+            if !managed {
+                win.set_ime_allowed(ime_active);
+            }
             self.ime_visible = ime_active;
             self.ime_shown_for = focused_tf;
             if !ime_active {
@@ -975,6 +972,7 @@ pub fn run_android_app_with_options(
             let _event_scope =
                 repose_app::lifecycle::enter_dispatchers(self.rt.event_dispatchers());
             let _dnd_guard = self.rt.dnd_context.enter();
+            self.editor.drain(&mut self.rt);
             match event {
                 WindowEvent::CloseRequested => el.exit(),
 
@@ -1312,6 +1310,7 @@ pub fn run_android_app_with_options(
                     });
 
                     self.rt.cache_frame(frame);
+                    self.editor.after_frame(&mut self.rt);
                     self.update_ime_state(false, ime_allowed);
                     if presented {
                         self.frame_pacer.rendered(web_time::Instant::now());
@@ -1331,6 +1330,7 @@ pub fn run_android_app_with_options(
             self.apply_max_fps();
             self.rt.process_deeplinks();
             self.rt.process_lifecycle();
+            self.editor.drain(&mut self.rt);
             self.drain_back_events();
             if crate::process_a11y_actions(&mut self.rt, &self.a11y_actions) {
                 self.request_redraw();
@@ -1508,7 +1508,7 @@ pub fn run_android_app_with_options(
         }
     }
 
-    let mut app_state = AppState::new(Box::new(root), options);
+    let mut app_state = AppState::new(Box::new(root), options, app);
     event_loop.run_app(&mut app_state)?;
     Ok(())
 }

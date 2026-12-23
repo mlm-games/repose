@@ -907,6 +907,34 @@ pub fn apply_textfield_input_transformation(hit: &HitRegion, state: &mut TextFie
     apply_textfield_input_transformation_id(crate::hit_testing::textfield_transform_id(hit), state);
 }
 
+pub fn apply_ime_edit(
+    hit: &HitRegion,
+    state: &mut TextFieldState,
+    text: String,
+    selection: Range<usize>,
+    composition: Option<Range<usize>>,
+) -> bool {
+    let before = std::mem::replace(&mut state.text, text);
+    let before_selection =
+        std::mem::replace(&mut state.selection, clamp_range(&state.text, selection));
+    state.composition = composition
+        .map(|range| clamp_range(&state.text, range))
+        .filter(|range| range.start < range.end);
+    state.drag_anchor = None;
+    state.preferred_x_px = None;
+    state.reset_caret_blink();
+    if before != state.text {
+        state.pending_controlled_value = None;
+        apply_textfield_input_transformation(hit, state);
+        if let Some(edit) = canonical_edit(&before, before_selection, state, Instant::now(), true) {
+            state.record_edit(edit);
+        }
+    } else if state.composition.is_none() {
+        state.finish_composition();
+    }
+    before != state.text
+}
+
 pub fn dispatch_textfield_keyboard_action(
     hit: &HitRegion,
     action: repose_core::ImeAction,

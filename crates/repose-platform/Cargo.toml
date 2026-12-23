@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 description = "Platform runners (winit Desktop, Android and Web)"
 
+[package.metadata.android.cargo_rapk]
+java_sources = "android"
+
 [features]
 # Gamepad hardware polling..
 gamepad = ["dep:gilrs"]

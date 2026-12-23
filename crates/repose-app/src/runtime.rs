@@ -2195,35 +2195,7 @@ impl ReposeRuntime {
                 true
             };
             if should_submit {
-                let key = tf_key_of(f, fid);
-                if let Some(state_rc) = self.textfield_states.get(&key) {
-                    let text = state_rc.borrow().text.clone();
-                    let action = match hit.ime_action {
-                        repose_core::text::ImeAction::Unspecified => {
-                            repose_core::text::ImeAction::Done
-                        }
-                        action => action,
-                    };
-                    let advance: Cell<Option<repose_core::shortcuts::Action>> = Cell::new(None);
-                    repose_ui::textfield::dispatch_textfield_keyboard_action(hit, action, &|| {
-                        match action {
-                            repose_core::text::ImeAction::Next => {
-                                advance.set(Some(repose_core::shortcuts::Action::FocusNext));
-                            }
-                            repose_core::text::ImeAction::Previous => {
-                                advance.set(Some(repose_core::shortcuts::Action::FocusPrevious));
-                            }
-                            _ => {
-                                if let Some(on_submit) = &hit.on_text_submit {
-                                    on_submit(text.clone());
-                                }
-                            }
-                        }
-                    });
-                    if let Some(step) = advance.take() {
-                        self.dispatch_action(step);
-                    }
-                    request_frame();
+                if self.perform_ime_action(hit.ime_action) {
                     return true;
                 }
             } else {
@@ -2922,6 +2894,75 @@ impl ReposeRuntime {
             ),
             None => defaults(),
         }
+    }
+
+    pub fn apply_ime_edit(
+        &mut self,
+        text: String,
+        selection: std::ops::Range<usize>,
+        composition: Option<std::ops::Range<usize>>,
+    ) {
+        let (Some(frame), Some(id)) = (&self.frame_cache, self.sched.focused) else {
+            return;
+        };
+        let Some(hit) = frame.hit_regions.iter().find(|hit| hit.id == id) else {
+            return;
+        };
+        if !is_tf_editable(frame, id) || hit.disabled {
+            return;
+        }
+        let Some(state) = self.textfield_states.get(&hit.tf_state_key.unwrap_or(id)) else {
+            return;
+        };
+        let mut state = state.borrow_mut();
+        let changed =
+            repose_ui::textfield::apply_ime_edit(hit, &mut state, text, selection, composition);
+        self.ime_preedit = state.composition.is_some();
+        tf_ensure_caret_visible_for_hit(hit, &mut state);
+        let value = changed.then(|| state.text.clone());
+        drop(state);
+        if let Some(value) = value {
+            self.notify_text_change(frame, id, value);
+        }
+        request_frame();
+    }
+
+    pub fn perform_ime_action(&mut self, action: repose_core::ImeAction) -> bool {
+        use repose_core::{ImeAction, shortcuts::Action};
+        let (Some(frame), Some(id)) = (&self.frame_cache, self.sched.focused) else {
+            return false;
+        };
+        let Some(hit) = frame.hit_regions.iter().find(|hit| hit.id == id) else {
+            return false;
+        };
+        if !is_tf_editable(frame, id) || hit.disabled {
+            return false;
+        }
+        let Some(state) = self.textfield_states.get(&hit.tf_state_key.unwrap_or(id)) else {
+            return false;
+        };
+        let action = match action {
+            ImeAction::Unspecified | ImeAction::Default if !hit.tf_multiline => ImeAction::Done,
+            action => action,
+        };
+        let advance = Cell::new(None);
+        repose_ui::textfield::dispatch_textfield_keyboard_action(hit, action, &|| match action {
+            ImeAction::Next => advance.set(Some(Action::FocusNext)),
+            ImeAction::Previous => advance.set(Some(Action::FocusPrevious)),
+            _ => {
+                if let Some(on_submit) = &hit.on_text_submit {
+                    let text = state.borrow().text.clone();
+                    on_submit(text);
+                } else if action == ImeAction::Done {
+                    repose_core::hide_software_keyboard();
+                }
+            }
+        });
+        if let Some(step) = advance.take() {
+            self.dispatch_action(step);
+        }
+        request_frame();
+        true
     }
 
     pub fn focused_ime_action(&self) -> repose_core::text::ImeAction {

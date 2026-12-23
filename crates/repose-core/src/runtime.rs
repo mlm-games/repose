@@ -531,6 +531,19 @@ pub fn clear_focus(force: bool) {
     crate::request_frame();
 }
 
+thread_local! {
+    static HIDE_KEYBOARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn hide_software_keyboard() {
+    HIDE_KEYBOARD.set(true);
+    crate::request_frame();
+}
+
+pub fn take_hide_keyboard_request() -> bool {
+    HIDE_KEYBOARD.replace(false)
+}
+
 impl FocusManager {
     pub fn new(chain: Vec<u64>, focused: Option<u64>) -> Self {
         Self {
