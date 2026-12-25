@@ -691,7 +691,7 @@ pub fn OutlinedTextField(
 
     let tf_placeholder = config.placeholder.clone().unwrap_or_default();
 
-    let mut input_modifier = Modifier::new().flex_grow(1.0);
+    let mut input_modifier = Modifier::new().flex_grow(1.0).min_width(Dp::ZERO);
     input_modifier.focus_requester = modifier.focus_requester.take();
     let limits = text_field_line_limits(config.single_line, config.min_lines, config.max_lines);
     let (limits_min, limits_max) = match limits {
@@ -947,7 +947,7 @@ pub fn OutlinedTextFieldState(
 
     let text_value = state.borrow().text.clone();
     let semantic_value = accessible_value(&text_value, config.visual_transformation.as_ref());
-    let mut input_modifier = Modifier::new().flex_grow(1.0);
+    let mut input_modifier = Modifier::new().flex_grow(1.0).min_width(Dp::ZERO);
     input_modifier.focus_requester = modifier.focus_requester.take();
     let mut text_input = BasicTextField(
         state,
@@ -1405,7 +1405,7 @@ fn outlined_field_decoration(
                     text_field_icon(lead_c, config.leading_icon.clone()),
                     Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
                     prefix,
-                    Box(Modifier::new().weight(1.0))
+                    Box(Modifier::new().weight(1.0).min_width(Dp::ZERO))
                         .child(with_content_color(text_c, move || text_input)),
                     suffix,
                     Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
