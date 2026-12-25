@@ -879,7 +879,6 @@ fn flexible_app_bar(
         nav,
         Box(Modifier::new()
             .weight(1.0)
-            .min_width(Dp::ZERO)
             .padding_values(PaddingValues {
                 left: Dp(4.0),
                 right: Dp(0.0),
@@ -1529,7 +1528,6 @@ pub fn BottomAppBar(actions: Vec<View>, config: BottomAppBarConfig) -> View {
     });
     let actions_row = Row(Modifier::new()
         .weight(1.0)
-        .min_width(Dp::ZERO)
         .height(config.height)
         .padding_values(config.content_padding)
         .align_items(AlignItems::CENTER)

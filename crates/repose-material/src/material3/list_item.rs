@@ -442,7 +442,6 @@ pub fn ListItem(
             Column(
                 Modifier::new()
                     .weight(1.0)
-                    .min_width(Dp::ZERO)
                     .justify_content(JustifyContent::CENTER),
             )
             .child((
