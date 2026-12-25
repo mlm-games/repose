@@ -870,7 +870,7 @@ pub fn run_desktop_app_with_config(
             }
         }
 
-        fn create_window(&mut self, el: &winit::event_loop::ActiveEventLoop) {
+        fn create_window(&mut self, el: &winit::event_loop::ActiveEventLoop, fatal: bool) {
             let mut attributes = WindowAttributes::default()
                 .with_title(self.window_title.clone())
                 .with_inner_size(PhysicalSize::new(self.window_size.0, self.window_size.1))
@@ -947,7 +947,9 @@ pub fn run_desktop_app_with_config(
                 }
                 Err(e) => {
                     log::error!("Failed to create window: {e:?}");
-                    el.exit();
+                    if fatal {
+                        el.exit();
+                    }
                 }
             }
         }
@@ -976,9 +978,13 @@ pub fn run_desktop_app_with_config(
         #[cfg(target_os = "linux")]
         fn restore_window(&mut self, el: &winit::event_loop::ActiveEventLoop) {
             WINDOW_VISIBLE.store(true, Ordering::Relaxed);
+            self.occluded = false;
+            WINDOW_OCCLUDED.store(false, Ordering::Relaxed);
+            self.os_focused = true;
+            self.rt.sched.window_focused = true;
             if self.window.is_none() {
                 log::info!("restore_window: recreating window from tray");
-                self.create_window(el);
+                self.create_window(el, false);
             } else if let Some(w) = &self.window {
                 #[allow(deprecated)]
                 w.focus_window();
@@ -1022,7 +1028,7 @@ pub fn run_desktop_app_with_config(
             let _ = rc::setup_clipboard();
 
             if self.window.is_none() {
-                self.create_window(el);
+                self.create_window(el, true);
             }
             if self.window.is_some() {
                 push_runtime_window_lifecycle(&mut self.rt, WINDOW_VISIBLE.load(Ordering::Relaxed));
