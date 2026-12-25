@@ -514,7 +514,7 @@ pub(crate) struct LazyScrollCore {
     /// distance from that item's start to the viewport start. Mirrors Compose's
     /// `LazyListScrollPosition.lastKnownFirstItemKey`.
     anchor: Rc<Cell<Option<(u64, f32)>>>,
-    nested_fling: scroll::NestedFling,
+    pub(crate) nested_fling: scroll::NestedFling,
     scroll_axis: Rc<Cell<(ScrollAxis, f32)>>,
 }
 
@@ -783,7 +783,7 @@ impl LazyScrollCore {
         }
     }
 
-    fn on_scroll_stopped(&self) -> Rc<dyn Fn(Vec2)> {
+    pub(crate) fn on_scroll_stopped(&self) -> Rc<dyn Fn(Vec2)> {
         let fling = self.fling_handler();
         Rc::new(move |velocity| {
             fling(None, velocity);

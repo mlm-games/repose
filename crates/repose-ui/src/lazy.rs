@@ -1414,8 +1414,9 @@ where
     let scroll_with_source = if user_scroll_enabled {
         let physics = state.core.physics.clone();
         let fling = state.core.nested_fling.clone();
+        let scroll = on_scroll.clone().expect("scroll handler enabled");
         Some(repose_core::scroll::scroll_handler(move |delta, source| {
-            let left = on_scroll(delta);
+            let left = scroll(delta);
             if source == repose_core::input::ScrollSource::Wheel {
                 fling.cancel();
                 physics.borrow_mut().clear_velocity();
