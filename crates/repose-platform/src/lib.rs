@@ -4,6 +4,8 @@ use accesskit_winit::Adapter;
 use repose_core::a11y::ReposeActionHandler;
 use repose_core::*;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "linux")]
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use web_time::Instant;
 
@@ -35,11 +37,18 @@ pub use render::{ImageHandleGuard, RenderCommand, RenderContext};
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 use winit::window::Window;
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::OnceLock;
-
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
-static APP_WINDOW: OnceLock<Arc<Window>> = OnceLock::new();
+static APP_WINDOW: Mutex<Option<Arc<Window>>> = Mutex::new(None);
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy)]
+enum WindowCommand {
+    Hide,
+    Show,
+}
+
+#[cfg(target_os = "linux")]
+static WINDOW_COMMANDS: Mutex<Option<Sender<WindowCommand>>> = Mutex::new(None);
 
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 static WINDOW_VISIBLE: AtomicBool = AtomicBool::new(true);
@@ -117,10 +126,30 @@ pub fn push_deeplink(data: Vec<u8>) {
     wake_event_loop();
 }
 
-/// Store the application window handle (called once during app setup).
+/// Store the application window handle.
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 pub fn set_app_window(window: Arc<Window>) {
-    let _ = APP_WINDOW.set(window);
+    if let Ok(mut slot) = APP_WINDOW.lock() {
+        *slot = Some(window);
+    }
+}
+
+#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+fn clear_app_window() {
+    if let Ok(mut slot) = APP_WINDOW.lock() {
+        *slot = None;
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn send_window_command(command: WindowCommand) {
+    let sender = WINDOW_COMMANDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(sender) = sender {
+        let _ = sender.send(command);
+    }
 }
 
 /// Store the event loop proxy so tray commands / deeplinks can wake the event loop.
@@ -153,7 +182,14 @@ pub fn wake_event_loop() {
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 pub fn show_app_window() {
     WINDOW_VISIBLE.store(true, Ordering::Relaxed);
-    if let Some(w) = APP_WINDOW.get() {
+    #[cfg(target_os = "linux")]
+    send_window_command(WindowCommand::Show);
+    #[cfg(not(target_os = "linux"))]
+    if let Some(w) = APP_WINDOW
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
         log::info!("show_app_window: calling set_visible(true)");
         w.set_visible(true);
         #[allow(deprecated)]
@@ -167,7 +203,14 @@ pub fn show_app_window() {
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 pub fn hide_app_window() {
     WINDOW_VISIBLE.store(false, Ordering::Relaxed);
-    if let Some(w) = APP_WINDOW.get() {
+    #[cfg(target_os = "linux")]
+    send_window_command(WindowCommand::Hide);
+    #[cfg(not(target_os = "linux"))]
+    if let Some(w) = APP_WINDOW
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
         log::info!("hide_app_window: calling set_visible(false)");
         w.set_visible(false);
     }
@@ -470,6 +513,8 @@ pub fn run_desktop_app_with_config(
 
         accesskit_adapter: Option<Adapter>,
         a11y_actions: Arc<Mutex<Vec<accesskit::ActionRequest>>>,
+        #[cfg(target_os = "linux")]
+        window_commands: Option<Receiver<WindowCommand>>,
         a11y_tree: A11yTree,
         a11y_active: Arc<AtomicBool>,
         a11y_needs_full: Arc<AtomicBool>,
@@ -549,6 +594,12 @@ pub fn run_desktop_app_with_config(
 
                 accesskit_adapter: None,
                 a11y_actions: Arc::new(Mutex::new(Vec::new())),
+                #[cfg(target_os = "linux")]
+                window_commands: {
+                    let (tx, rx) = mpsc::channel();
+                    *WINDOW_COMMANDS.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+                    Some(rx)
+                },
                 a11y_tree: A11yTree::default(),
                 a11y_active: Arc::new(AtomicBool::new(false)),
                 a11y_needs_full: Arc::new(AtomicBool::new(false)),
@@ -819,6 +870,123 @@ pub fn run_desktop_app_with_config(
             }
         }
 
+        fn create_window(&mut self, el: &winit::event_loop::ActiveEventLoop) {
+            let mut attributes = WindowAttributes::default()
+                .with_title(self.window_title.clone())
+                .with_inner_size(PhysicalSize::new(self.window_size.0, self.window_size.1))
+                .with_visible(false);
+            if self.fullscreen {
+                attributes =
+                    attributes.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+            }
+            match el.create_window(attributes) {
+                Ok(win) => {
+                    let w = Arc::new(win);
+
+                    let activation_handler = ReposeActivationHandler {
+                        active: self.a11y_active.clone(),
+                        needs_full: self.a11y_needs_full.clone(),
+                    };
+
+                    let action_handler = ReposeActionHandler {
+                        pending_actions: self.a11y_actions.clone(),
+                    };
+
+                    let deactivation_handler = ReposeDeactivationHandler {
+                        active: self.a11y_active.clone(),
+                    };
+
+                    let adapter = Adapter::with_direct_handlers(
+                        el,
+                        &w,
+                        activation_handler,
+                        action_handler,
+                        deactivation_handler,
+                    );
+
+                    self.accesskit_adapter = Some(adapter);
+
+                    w.set_visible(true);
+
+                    let size = w.inner_size();
+                    let sf = w.scale_factor() as f32;
+                    self.input_fit = rc::sync_viewport(&mut self.rt, &mut None, size, sf);
+                    // Keep the window even if the backend fails: the retry
+                    // path in about_to_wait needs it.
+                    self.window = Some(w.clone());
+                    set_app_window(w.clone());
+                    self.backend_lifecycle.begin();
+
+                    match repose_render_wgpu::WgpuBackend::new_with_options(
+                        w,
+                        Some(el.owned_display_handle()),
+                        self.msaa_samples,
+                        self.present_mode,
+                    ) {
+                        Ok(mut b) => {
+                            b.set_pixels_per_point(sf);
+                            repose_render_wgpu::offscreen::set_shared_device(
+                                b.device.clone(),
+                                b.queue.clone(),
+                            );
+                            self.backend = Some(b);
+                            self.backend_lifecycle.ready();
+                            // Window-level state is per-window: a
+                            // recreated window starts ungrabbed, so
+                            // force the declared mode to be applied
+                            // again on the next frame.
+                            self.cursor_grab = None;
+                            self.request_redraw();
+                        }
+                        Err(e) => {
+                            log::error!("Failed to create WGPU backend, will retry: {e:?}");
+                            self.backend_retry_at = None;
+                            self.request_redraw();
+                        }
+                    }
+                }
+                Err(e) => {
+                    log::error!("Failed to create window: {e:?}");
+                    el.exit();
+                }
+            }
+        }
+
+        #[cfg(target_os = "linux")]
+        fn hide_to_tray(&mut self) {
+            if self.window.is_none() {
+                return;
+            }
+            log::info!("hide_to_tray: destroying window while keeping runtime alive");
+            self.backend = None;
+            self.accesskit_adapter = None;
+            self.custom_cursor = None;
+            self.cursor_grab = None;
+            self.clear_input_state();
+            self.window = None;
+            clear_app_window();
+            WINDOW_VISIBLE.store(false, Ordering::Relaxed);
+            self.rt.frame_cache = None;
+            self.redraw_deferred = false;
+            self.backend_lifecycle = crate::runner_common::BackendLifecycle::new();
+            self.backend_retry_at = None;
+            push_runtime_window_lifecycle(&mut self.rt, false);
+        }
+
+        #[cfg(target_os = "linux")]
+        fn restore_window(&mut self, el: &winit::event_loop::ActiveEventLoop) {
+            WINDOW_VISIBLE.store(true, Ordering::Relaxed);
+            if self.window.is_none() {
+                log::info!("restore_window: recreating window from tray");
+                self.create_window(el);
+            } else if let Some(w) = &self.window {
+                #[allow(deprecated)]
+                w.focus_window();
+                self.request_redraw();
+            }
+            push_runtime_window_lifecycle(&mut self.rt, true);
+        }
+
         fn clear_input_state(&mut self) {
             self.touch_gestures = rc::TouchGestureState::default();
             self.rt.handle_focus_lost();
@@ -854,85 +1022,7 @@ pub fn run_desktop_app_with_config(
             let _ = rc::setup_clipboard();
 
             if self.window.is_none() {
-                let mut attributes = WindowAttributes::default()
-                    .with_title(self.window_title.clone())
-                    .with_inner_size(PhysicalSize::new(self.window_size.0, self.window_size.1))
-                    .with_visible(false);
-                if self.fullscreen {
-                    attributes = attributes
-                        .with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
-                }
-                match el.create_window(attributes) {
-                    Ok(win) => {
-                        let w = Arc::new(win);
-
-                        let activation_handler = ReposeActivationHandler {
-                            active: self.a11y_active.clone(),
-                            needs_full: self.a11y_needs_full.clone(),
-                        };
-
-                        let action_handler = ReposeActionHandler {
-                            pending_actions: self.a11y_actions.clone(),
-                        };
-
-                        let deactivation_handler = ReposeDeactivationHandler {
-                            active: self.a11y_active.clone(),
-                        };
-
-                        let adapter = Adapter::with_direct_handlers(
-                            el,
-                            &w,
-                            activation_handler,
-                            action_handler,
-                            deactivation_handler,
-                        );
-
-                        self.accesskit_adapter = Some(adapter);
-
-                        w.set_visible(true);
-
-                        let size = w.inner_size();
-                        let sf = w.scale_factor() as f32;
-                        self.input_fit = rc::sync_viewport(&mut self.rt, &mut None, size, sf);
-                        // Keep the window even if the backend fails: the retry
-                        // path in about_to_wait needs it.
-                        self.window = Some(w.clone());
-                        set_app_window(w.clone());
-                        self.backend_lifecycle.begin();
-
-                        match repose_render_wgpu::WgpuBackend::new_with_options(
-                            w,
-                            Some(el.owned_display_handle()),
-                            self.msaa_samples,
-                            self.present_mode,
-                        ) {
-                            Ok(mut b) => {
-                                b.set_pixels_per_point(sf);
-                                repose_render_wgpu::offscreen::set_shared_device(
-                                    b.device.clone(),
-                                    b.queue.clone(),
-                                );
-                                self.backend = Some(b);
-                                self.backend_lifecycle.ready();
-                                // Window-level state is per-window: a
-                                // recreated window starts ungrabbed, so
-                                // force the declared mode to be applied
-                                // again on the next frame.
-                                self.cursor_grab = None;
-                                self.request_redraw();
-                            }
-                            Err(e) => {
-                                log::error!("Failed to create WGPU backend, will retry: {e:?}");
-                                self.backend_retry_at = None;
-                                self.request_redraw();
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        log::error!("Failed to create window: {e:?}");
-                        el.exit();
-                    }
-                }
+                self.create_window(el);
             }
             if self.window.is_some() {
                 push_runtime_window_lifecycle(&mut self.rt, WINDOW_VISIBLE.load(Ordering::Relaxed));
@@ -956,16 +1046,21 @@ pub fn run_desktop_app_with_config(
             match event {
                 WindowEvent::CloseRequested => {
                     if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
-                        // Drop GPU backend before null-buffer unmap.
-                        self.backend = None;
-                        if let Some(w) = &self.window {
-                            w.set_visible(false);
+                        #[cfg(target_os = "linux")]
+                        self.hide_to_tray();
+                        #[cfg(not(target_os = "linux"))]
+                        {
+                            // Drop GPU backend before null-buffer unmap.
+                            self.backend = None;
+                            if let Some(w) = &self.window {
+                                w.set_visible(false);
+                            }
+                            WINDOW_VISIBLE.store(false, Ordering::Relaxed);
+                            push_runtime_window_lifecycle(&mut self.rt, false);
+                            // No input can arrive while hidden; drop what is held.
+                            self.clear_input_state();
+                            self.request_redraw();
                         }
-                        WINDOW_VISIBLE.store(false, Ordering::Relaxed);
-                        push_runtime_window_lifecycle(&mut self.rt, false);
-                        // No input can arrive while hidden; drop what is held.
-                        self.clear_input_state();
-                        self.request_redraw();
                     } else {
                         el.exit();
                     }
@@ -1615,6 +1710,17 @@ pub fn run_desktop_app_with_config(
                             .or_else(|| e.downcast_ref::<&str>().copied())
                             .unwrap_or("unknown")
                     );
+                }
+            }
+            #[cfg(target_os = "linux")]
+            while let Some(command) = self
+                .window_commands
+                .as_ref()
+                .and_then(|rx| rx.try_recv().ok())
+            {
+                match command {
+                    WindowCommand::Hide => self.hide_to_tray(),
+                    WindowCommand::Show => self.restore_window(el),
                 }
             }
             self.rt.process_deeplinks();
