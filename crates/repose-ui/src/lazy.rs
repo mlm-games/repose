@@ -1402,7 +1402,7 @@ where
     };
 
     let on_scroll: Option<Rc<dyn Fn(Vec2) -> Vec2>> = if user_scroll_enabled {
-        Some(on_scroll)
+        Some(on_scroll.clone())
     } else {
         None
     };
@@ -1411,6 +1411,21 @@ where
     } else {
         None
     };
+    let scroll_with_source = if user_scroll_enabled {
+        let physics = state.core.physics.clone();
+        let fling = state.core.nested_fling.clone();
+        Some(repose_core::scroll::scroll_handler(move |delta, source| {
+            let left = on_scroll(delta);
+            if source == repose_core::input::ScrollSource::Wheel {
+                fling.cancel();
+                physics.borrow_mut().clear_velocity();
+            }
+            left
+        }))
+    } else {
+        None
+    };
+    let scroll_stopped = user_scroll_enabled.then(|| state.core.on_scroll_stopped());
 
     let content = crate::Column(Modifier::new().fill_max_width()).with_children(children);
 
@@ -1419,8 +1434,8 @@ where
             modifier,
             ScrollAxisBinding {
                 on_scroll,
-                on_scroll_stopped: None,
-                on_scroll_with_source: None,
+                on_scroll_stopped: scroll_stopped,
+                on_scroll_with_source: scroll_with_source,
                 set_viewport_main: Some(set_viewport),
                 get_viewport_main: Some({
                     let st = state.clone();

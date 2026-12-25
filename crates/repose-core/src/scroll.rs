@@ -726,13 +726,55 @@ impl ScrollPhysics {
         self.last_input_t = now;
     }
 
+    fn start_fling(&mut self, current: f32, seed: f32) -> bool {
+        let seed = bounded_velocity(seed);
+        if seed.abs() < self.stop_velocity {
+            self.vel = 0.0;
+            self.animating = false;
+            return false;
+        }
+        let density = crate::locals::effective_density_scale();
+        let (distance, duration_ns) = fling_params(seed, density);
+        if duration_ns == 0 || distance.abs() < 0.01 {
+            self.vel = 0.0;
+            self.animating = false;
+            return false;
+        }
+        self.vel = seed;
+        let start_time =
+            match Instant::now().checked_sub(std::time::Duration::from_secs_f32(self.last_dt)) {
+                Some(floor) if self.last_input_t < floor => floor,
+                _ => self.last_input_t,
+            };
+        self.fling = Some(FlingState {
+            start_offset: current,
+            start_time,
+            distance,
+            duration_ns,
+        });
+        true
+    }
+
     pub fn launch(&mut self, velocity: f32, offset: f32, max: f32) -> f32 {
         if (velocity < 0.0 && offset <= 0.0) || (velocity > 0.0 && offset >= max) {
             self.clear_velocity();
             return velocity;
         }
-        self.set_fling_velocity(velocity);
-        if self.animating { 0.0 } else { velocity }
+        self.sync_generation();
+        self.touch_active = false;
+        self.input_pending = false;
+        self.clamped_velocity = None;
+        let now = Instant::now();
+        self.last_t = now;
+        self.last_input_t = now;
+        if self.start_fling(offset, velocity) {
+            self.animating = true;
+            self.clear_fling_state();
+            0.0
+        } else {
+            self.clear_velocity();
+            velocity
+        }
     }
 
     /// Consume the velocity the last integration step left at a boundary.
@@ -853,33 +895,9 @@ impl ScrollPhysics {
         // VelocityTracker) when available.
         if self.fling.is_none() {
             let seed = bounded_velocity(self.samples.estimate().unwrap_or(self.vel));
-            if seed.abs() < self.stop_velocity {
-                self.vel = 0.0;
-                self.animating = false;
+            if !self.start_fling(current, seed) {
                 return None;
             }
-            let density = crate::locals::effective_density_scale();
-            let (distance, duration_ns) = fling_params(seed, density);
-            if duration_ns == 0 || distance.abs() < 0.01 {
-                self.vel = 0.0;
-                self.animating = false;
-                return None;
-            }
-            self.vel = seed;
-            // Clock starts at the last drag sample (credited at most one
-            // frame) so release does not lose or jump a frame of travel.
-            let start_time = match Instant::now()
-                .checked_sub(std::time::Duration::from_secs_f32(self.last_dt))
-            {
-                Some(floor) if self.last_input_t < floor => floor,
-                _ => self.last_input_t,
-            };
-            self.fling = Some(FlingState {
-                start_offset: current,
-                start_time,
-                distance,
-                duration_ns,
-            });
         }
         let fling = self.fling.expect("fling just initialized");
         let elapsed_ns = fling.start_time.elapsed().as_nanos() as u64;
