@@ -352,6 +352,7 @@ pub fn PullToRefresh(
                         resolved: Shape::path(path).resolve(rect),
                         brush: Brush::Solid(arrow_color),
                         width: Px(stroke_px),
+                        cap: StrokeCap::Round,
                     });
                 }
             },

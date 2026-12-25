@@ -428,6 +428,7 @@ pub enum SceneNode {
         resolved: ResolvedShape,
         brush: Brush,
         width: Px,
+        cap: StrokeCap,
     },
     Text {
         rect: Rect,

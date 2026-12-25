@@ -3232,6 +3232,9 @@ pub struct WavyProgressIndicatorConfig {
     pub stop_indicator: bool,
     /// Thickness of the active wave and track strokes.
     pub stroke_width: Dp,
+    /// Cap style for the ends of the wave and track strokes.
+    /// Compose defaults both strokes to `StrokeCap::Round`.
+    pub stroke_cap: StrokeCap,
     /// Diameter of the trailing stop indicator dot.
     pub stop_size: Dp,
 }
@@ -3247,6 +3250,7 @@ impl Default for WavyProgressIndicatorConfig {
             gap_size: Dp(4.0),
             stop_indicator: true,
             stroke_width: Dp(4.0),
+            stroke_cap: StrokeCap::Round,
             stop_size: Dp(4.0),
         }
     }
@@ -3368,6 +3372,7 @@ pub fn WavyProgressIndicator(value: Option<f32>, config: WavyProgressIndicatorCo
                     },
                     brush,
                     width: Px(stroke_px),
+                    cap: config.stroke_cap,
                 });
             };
             let line_x = |local_x: f32| -> f32 { if rtl { inset_w - local_x } else { local_x } };

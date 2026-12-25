@@ -1789,6 +1789,7 @@ impl LayoutEngine {
                     resolved: shape_outline(shape, rect),
                     brush,
                     width: b.width.to_px(),
+                    cap: StrokeCap::Butt,
                 });
             } else {
                 scene.nodes.push(SceneNode::Border {

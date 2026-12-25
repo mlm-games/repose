@@ -3102,7 +3102,7 @@ struct MeshCacheKey {
 enum MeshOwner {
     Object(Arc<repose_core::VectorMeshData>),
     Overlay(Arc<[repose_core::VectorMeshData]>),
-    Shape(Arc<ShapePath>, u32, Option<u32>),
+    Shape(Arc<ShapePath>, u32, Option<u32>, u8),
 }
 
 struct MeshCacheEntry {
@@ -8031,6 +8031,7 @@ fn tessellate_shape_path(
     path: &ShapePath,
     ppp: f32,
     stroke: Option<Px>,
+    cap: StrokeCap,
 ) -> Option<repose_core::VectorMeshData> {
     use lyon_tessellation::{
         FillTessellator, StrokeTessellator, VertexBuffers, geometry_builder::simple_builder,
@@ -8047,7 +8048,12 @@ fn tessellate_shape_path(
                 &lyon_path,
                 &lyon_tessellation::StrokeOptions::default()
                     .with_tolerance(0.25)
-                    .with_line_width(width.0),
+                    .with_line_width(width.0)
+                    .with_line_cap(match cap {
+                        StrokeCap::Butt => lyon_tessellation::LineCap::Butt,
+                        StrokeCap::Round => lyon_tessellation::LineCap::Round,
+                        StrokeCap::Square => lyon_tessellation::LineCap::Square,
+                    }),
                 &mut simple_builder(&mut buffers),
             )
             .ok()?;
@@ -9105,8 +9111,8 @@ impl WgpuSceneRenderer {
         match (owner, other) {
             (MeshOwner::Object(a), MeshOwner::Object(b)) => Arc::ptr_eq(a, b),
             (MeshOwner::Overlay(a), MeshOwner::Overlay(b)) => Arc::ptr_eq(a, b),
-            (MeshOwner::Shape(a, ap, aw), MeshOwner::Shape(b, bp, bw)) => {
-                ap == bp && aw == bw && Arc::ptr_eq(a, b)
+            (MeshOwner::Shape(a, ap, aw, ac), MeshOwner::Shape(b, bp, bw, bc)) => {
+                ap == bp && aw == bw && ac == bc && Arc::ptr_eq(a, b)
             }
             _ => false,
         }
@@ -9268,16 +9274,23 @@ impl WgpuSceneRenderer {
         path: &Arc<ShapePath>,
         ppp: f32,
         stroke: Option<Px>,
+        cap: StrokeCap,
     ) -> Option<MeshGpu> {
         let width_bits = stroke.map(|w| w.0.to_bits());
         let ppp_bits = ppp.to_bits();
+        let cap_bits = match cap {
+            StrokeCap::Butt => 0u8,
+            StrokeCap::Round => 1,
+            StrokeCap::Square => 2,
+        };
         let source = Arc::as_ptr(path) as usize;
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         ppp_bits.hash(&mut hasher);
         width_bits.hash(&mut hasher);
+        cap_bits.hash(&mut hasher);
         let index = hasher.finish() as usize;
         let kind = if stroke.is_some() { 4 } else { 3 };
-        let owner = MeshOwner::Shape(path.clone(), ppp_bits, width_bits);
+        let owner = MeshOwner::Shape(path.clone(), ppp_bits, width_bits, cap_bits);
         if let Some((key, cached)) = self
             .mesh_cache
             .iter()
@@ -9296,7 +9309,7 @@ impl WgpuSceneRenderer {
             }
             return Some(cached);
         }
-        let mesh = Arc::new(tessellate_shape_path(path, ppp, stroke)?);
+        let mesh = Arc::new(tessellate_shape_path(path, ppp, stroke, cap)?);
         let key = MeshCacheKey {
             source,
             index,
@@ -10824,9 +10837,12 @@ impl WgpuSceneRenderer {
                             if !visible(affine_aabb(current_transform, &aabb), clip) {
                                 continue;
                             }
-                            let Some(mesh) =
-                                self.upload_shape_mesh(path, self.pixels_per_point, None)
-                            else {
+                            let Some(mesh) = self.upload_shape_mesh(
+                                path,
+                                self.pixels_per_point,
+                                None,
+                                StrokeCap::Butt,
+                            ) else {
                                 continue;
                             };
                             flush_batch!();
@@ -10845,6 +10861,7 @@ impl WgpuSceneRenderer {
                         resolved,
                         brush,
                         width,
+                        cap,
                     } => match resolved {
                         ResolvedShape::Rect(radii) => {
                             let clip = scissor_stack.last().copied().unwrap_or(root_clip_rect);
@@ -10949,9 +10966,12 @@ impl WgpuSceneRenderer {
                             if !visible(affine_aabb(current_transform, &aabb), clip) {
                                 continue;
                             }
-                            let Some(mesh) =
-                                self.upload_shape_mesh(path, self.pixels_per_point, Some(*width))
-                            else {
+                            let Some(mesh) = self.upload_shape_mesh(
+                                path,
+                                self.pixels_per_point,
+                                Some(*width),
+                                *cap,
+                            ) else {
                                 continue;
                             };
                             flush_batch!();
@@ -11885,9 +11905,13 @@ impl WgpuSceneRenderer {
                                     (mesh, affine, *rect)
                                 }
                                 ResolvedShape::Path { path, offset } => {
-                                    let mesh =
-                                        tessellate_shape_path(path, self.pixels_per_point, None)
-                                            .map(Arc::new);
+                                    let mesh = tessellate_shape_path(
+                                        path,
+                                        self.pixels_per_point,
+                                        None,
+                                        StrokeCap::Butt,
+                                    )
+                                    .map(Arc::new);
                                     let offset_px = (offset.0.0, offset.1.0);
                                     let affine = combine_mesh_affine(
                                         current_transform,
