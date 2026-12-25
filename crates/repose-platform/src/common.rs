@@ -1,3 +1,79 @@
+use repose_core::input::ImeEvent;
+
+#[derive(Debug)]
+pub(crate) enum CompositionEdit {
+    Ime(ImeEvent),
+    DeleteSurrounding { before: usize, after: usize },
+}
+
+/// Baseline of confirmed text for the DOM text agent's IME composition.
+///
+/// `ImeEvent::Update` replaces the runtime's whole composition, while
+/// `ImeEvent::Commit` replaces it with the final committed text. Both need
+/// their text relative to the confirmed text (minus the active preedit),
+/// never a delta against the previous preedit.
+#[derive(Default)]
+pub(crate) struct Composition {
+    baseline: String,
+    preedit_sent: bool,
+}
+
+impl Composition {
+    pub fn reset(&mut self) {
+        self.baseline.clear();
+        self.preedit_sent = false;
+    }
+
+    pub fn set_baseline(&mut self, text: &str) {
+        self.baseline.clear();
+        self.baseline.push_str(text);
+    }
+
+    pub fn baseline(&self) -> &str {
+        &self.baseline
+    }
+
+    pub fn preedit_sent(&self) -> bool {
+        self.preedit_sent
+    }
+
+    /// Diff a composing `input` event. `cursor` maps the preedit's byte offset
+    /// and text to the runtime's byte range using the DOM selection.
+    pub fn update(
+        &mut self,
+        value: &str,
+        out: &mut Vec<CompositionEdit>,
+        cursor: impl FnOnce(usize, &str) -> Option<(usize, usize)>,
+    ) {
+        let split = split_composition(value, &self.baseline);
+        if split.removed_before > 0 {
+            out.push(CompositionEdit::DeleteSurrounding {
+                before: split.removed_before,
+                after: 0,
+            });
+        }
+        out.push(CompositionEdit::Ime(ImeEvent::Update {
+            text: split.preedit.clone(),
+            cursor: cursor(split.prefix, &split.preedit),
+        }));
+        self.preedit_sent = true;
+        self.baseline = split.baseline;
+    }
+
+    /// Commit from a non-composing `input` event (Safari order), or from
+    /// `compositionend` (Chrome order).
+    pub fn commit(&mut self, value: &str, out: &mut Vec<CompositionEdit>) {
+        let was_sent = self.preedit_sent;
+        let commit = commit_from(value, &self.baseline);
+        self.preedit_sent = false;
+        self.baseline.clear();
+        self.baseline.push_str(value);
+        if !commit.is_empty() || was_sent {
+            out.push(CompositionEdit::Ime(ImeEvent::Commit(commit)));
+        }
+    }
+}
+
 pub(crate) fn common_prefix_bytes(a: &str, b: &str) -> usize {
     let mut len = 0usize;
     let mut ac = a.chars();
@@ -24,31 +100,36 @@ pub(crate) fn common_suffix_bytes(a: &str, b: &str, prefix: usize) -> usize {
     len
 }
 
-/// One IME composition update: the preedit to show, where it starts in the
-/// editor value, and how much text the IME removed outside its previous
-/// preedit (that part needs an explicit deletion).
+/// One IME composition update: the full preedit to show, where it starts in
+/// the editor value, how much confirmed text was removed outside it, and the
+/// baseline for the next update (confirmed prefix and tail, no preedit).
 pub(crate) struct CompositionSplit {
     pub prefix: usize,
     pub preedit: String,
     pub removed_before: usize,
+    pub baseline: String,
 }
 
-/// Diff an IME update against the mirrored editor value.
+/// Diff an IME update against the confirmed baseline.
 ///
-/// `mirror` is the whole value as of the last event (including the previous
-/// preedit), so the field's untouched tail stays a suffix instead of being
-/// swallowed into the preedit. `preedit_len` is the length of the preedit sent
-/// last time: the runtime replaces that range on the next update, so only
-/// removals beyond it need a delete event.
-pub(crate) fn split_composition(value: &str, mirror: &str, preedit_len: usize) -> CompositionSplit {
-    let prefix = common_prefix_bytes(value, mirror);
-    let suffix = common_suffix_bytes(value, mirror, prefix);
+/// `baseline` is the editor value with the previous preedit excluded but the
+/// field's untouched tail kept, so the tail stays a suffix instead of being
+/// swallowed into the preedit. The runtime replaces its whole composition on
+/// `ImeEvent::Update`, so `preedit` must always be the full preedit relative
+/// to `baseline`, never a delta against the previous preedit.
+pub(crate) fn split_composition(value: &str, baseline: &str) -> CompositionSplit {
+    let prefix = common_prefix_bytes(value, baseline);
+    let suffix = common_suffix_bytes(value, baseline, prefix);
     let end = value.len().saturating_sub(suffix).max(prefix);
-    let removed = mirror.len().saturating_sub(prefix + suffix);
+    let removed = baseline.len().saturating_sub(prefix + suffix);
+    let mut next_baseline = String::with_capacity(prefix + suffix);
+    next_baseline.push_str(&value[..prefix]);
+    next_baseline.push_str(&value[value.len() - suffix..]);
     CompositionSplit {
         prefix,
         preedit: value[prefix..end].to_string(),
-        removed_before: removed.saturating_sub(preedit_len),
+        removed_before: removed,
+        baseline: next_baseline,
     }
 }
 
@@ -70,22 +151,98 @@ mod ime_touch_tests {
 
     #[test]
     fn composition_updates_keep_the_tail_out_of_the_preedit() {
-        let split = split_composition("abcXYdef", "abcPQRdef", 3);
+        let split = split_composition("abcXY def", "abc def");
         assert_eq!(split.prefix, 3);
         assert_eq!(split.preedit, "XY");
-        assert_eq!(split.removed_before, 0, "the previous preedit is replaced");
-        let split = split_composition("abXY", "abcdef", 0);
+        assert_eq!(split.removed_before, 0);
+        assert_eq!(split.baseline, "abc def");
+        // A second composing update must still produce the full preedit,
+        // because ImeEvent::Update replaces the entire previous preedit.
+        let split = split_composition("abcXYZ def", &split.baseline);
+        assert_eq!(split.preedit, "XYZ");
+        assert_eq!(split.removed_before, 0);
+        assert_eq!(split.baseline, "abc def");
+        let split = split_composition("abXY", "abcdef");
         assert_eq!(split.preedit, "XY");
         assert_eq!(split.removed_before, 4, "the replaced selection is deleted");
-        let split = split_composition("abcXYef", "abcPQRdef", 3);
+        let split = split_composition("abcXYef", "abcPQRdef");
         assert_eq!(split.preedit, "XY");
-        assert_eq!(split.removed_before, 1, "a removal outside the preedit");
+        assert_eq!(split.removed_before, 4, "a removal outside the preedit");
     }
 
     #[test]
     fn a_commit_keeps_the_tail_out() {
         assert_eq!(commit_from("abcXYdef", "abcPQRdef"), "XY");
         assert_eq!(commit_from("abXY", "abcdef"), "XY");
+    }
+
+    #[test]
+    fn composing_updates_and_commit_keep_the_confirmed_text() {
+        let mut c = Composition::default();
+        c.set_baseline("hello ");
+        let mut out = Vec::new();
+        c.update("hello w", &mut out, |_, _| None);
+        assert!(matches!(
+            out.as_slice(),
+            [CompositionEdit::Ime(ImeEvent::Update { text, cursor: None })] if text == "w"
+        ));
+        assert_eq!(c.baseline(), "hello ");
+        out.clear();
+        c.update("hello wo", &mut out, |_, _| None);
+        assert!(matches!(
+            out.as_slice(),
+            [CompositionEdit::Ime(ImeEvent::Update { text, cursor: None })] if text == "wo"
+        ));
+        out.clear();
+        c.commit("hello world", &mut out);
+        assert!(matches!(
+            out.as_slice(),
+            [CompositionEdit::Ime(ImeEvent::Commit(text))] if text == "world"
+        ));
+        assert_eq!(c.baseline(), "hello world");
+        assert!(!c.preedit_sent());
+    }
+
+    #[test]
+    fn composition_preserves_a_tail_after_the_caret() {
+        let mut c = Composition::default();
+        c.set_baseline("abc def");
+        let mut out = Vec::new();
+        c.update("abcX def", &mut out, |_, _| None);
+        assert!(matches!(
+            out.as_slice(),
+            [CompositionEdit::Ime(ImeEvent::Update { text, cursor: None })] if text == "X"
+        ));
+        assert_eq!(c.baseline(), "abc def");
+        out.clear();
+        c.update("abcXY def", &mut out, |_, _| None);
+        assert!(matches!(
+            out.as_slice(),
+            [CompositionEdit::Ime(ImeEvent::Update { text, cursor: None })] if text == "XY"
+        ));
+        out.clear();
+        c.commit("abcXY def", &mut out);
+        assert!(matches!(
+            out.as_slice(),
+            [CompositionEdit::Ime(ImeEvent::Commit(text))] if text == "XY"
+        ));
+    }
+
+    #[test]
+    fn composition_end_after_committing_input_is_silent() {
+        let mut c = Composition::default();
+        c.set_baseline("");
+        let mut out = Vec::new();
+        c.update("a", &mut out, |_, _| None);
+        out.clear();
+        c.commit("ab", &mut out);
+        assert!(matches!(
+            out.as_slice(),
+            [CompositionEdit::Ime(ImeEvent::Commit(text))] if text == "ab"
+        ));
+        out.clear();
+        c.commit("ab", &mut out);
+        assert!(out.is_empty(), "compositionend must not commit twice");
     }
 
     #[test]

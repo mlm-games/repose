@@ -19,7 +19,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use crate::common::{commit_from, common_prefix_bytes, common_suffix_bytes, split_composition};
+use crate::common::{Composition, CompositionEdit, common_prefix_bytes, common_suffix_bytes};
 use std::sync::Arc;
 
 use wasm_bindgen::JsCast;
@@ -259,6 +259,9 @@ impl TextAgent {
         action: ImeAction,
     ) {
         if focused != self.focused_field {
+            // Pending DOM edits belong to the field that just lost focus;
+            // applying them after focus moved would type into the next field.
+            self.events.borrow_mut().clear();
             self.reset();
             self.focused_field = focused;
         }
@@ -322,8 +325,13 @@ impl TextAgent {
         match field {
             Some(field) => {
                 // Mirror before focusing: the keyboard reads the editor's
-                // content the moment it opens.
-                self.mirror(field);
+                // content the moment it opens. Never overwrite the editor
+                // while DOM events are still waiting for the runtime to
+                // consume them: that desyncs the diff baseline and makes the
+                // next keystroke delete confirmed text.
+                if self.events.borrow().is_empty() {
+                    self.mirror(field);
+                }
                 if !self.has_focus() {
                     focus_without_scroll(&self.editor);
                 }
@@ -363,7 +371,9 @@ impl TextAgent {
     /// the suggestion strip replaces - then matches what Repose will do.
     fn mirror(&mut self, field: &TextFieldState) {
         let mut state = self.state.borrow_mut();
-        if state.composing {
+        // Some mobile browsers begin composition without a `compositionstart`
+        // event; never clobber the editor while a preedit is in flight.
+        if state.preedit_active() {
             return;
         }
 
@@ -381,6 +391,7 @@ impl TextAgent {
         }
         state.text.clear();
         state.text.push_str(text);
+        state.composition.set_baseline(text);
         state.selection = start..end;
     }
 
@@ -391,8 +402,7 @@ impl TextAgent {
         state.text.clear();
         state.selection = 0..0;
         state.composing = false;
-        state.preedit_sent = false;
-        state.preedit_len = 0;
+        state.composition.reset();
         state.served = None;
         state.special = KeydownSpecialCase::None;
         self.editor.set_value("");
@@ -413,14 +423,27 @@ struct InputState {
     /// queued events are drained.
     selection: Range<usize>,
     composing: bool,
-    /// A preedit has been reported, so the composition must be closed even if
-    /// the IME commits nothing.
-    preedit_sent: bool,
-    /// Length of the preedit last reported to the runtime.
-    preedit_len: usize,
+    composition: Composition,
     /// `inputType` already served by a chord from the keydown that preceded it.
     served: Option<&'static str>,
     special: KeydownSpecialCase,
+}
+
+impl InputState {
+    fn preedit_active(&self) -> bool {
+        self.composing || self.composition.preedit_sent()
+    }
+
+    fn push_composition_edits(edits: Vec<CompositionEdit>, out: &mut Vec<AgentEvent>) {
+        for edit in edits {
+            match edit {
+                CompositionEdit::Ime(ime) => out.push(AgentEvent::Ime(ime)),
+                CompositionEdit::DeleteSurrounding { before, after } => {
+                    out.push(AgentEvent::DeleteSurrounding { before, after })
+                }
+            }
+        }
+    }
 }
 
 /// Mobile keyboards that fake Backspace as a nameless keydown still report the
@@ -454,34 +477,20 @@ impl InputState {
         let value = editor.value();
 
         if event.is_composing() {
-            // Whatever follows the composing segment is the field's own tail,
-            // untouched by the IME. It must stay out of the preedit or Repose
-            // underlines it as composing text and re-inserts it - so the mirror
-            // keeps the whole value, not just the prefix.
-            let split = split_composition(&value, &self.text, self.preedit_len);
-            if split.removed_before > 0 {
-                // The IME replaced the selection to begin composing, and
-                // `set_composition` inserts at the caret rather than replacing
-                // it, so the selection has to go first.
-                out.push(AgentEvent::DeleteSurrounding {
-                    before: split.removed_before,
-                    after: 0,
-                });
-            }
-            let cursor = active_range(editor, &value, split.prefix, &split.preedit);
-            self.preedit_len = split.preedit.len();
-            out.push(AgentEvent::Ime(ImeEvent::Update {
-                text: split.preedit,
-                cursor,
-            }));
-            self.preedit_sent = true;
-            self.text = value;
+            let edits = &mut Vec::new();
+            self.composition.update(&value, edits, |prefix, preedit| {
+                active_range(editor, &value, prefix, preedit)
+            });
+            Self::push_composition_edits(std::mem::take(edits), out);
+            self.text = self.composition.baseline().to_string();
             return;
         }
         self.composing = false;
-        if self.preedit_sent {
-            // The commit is delivered by compositionend; this input already
-            // carries it in the textarea value.
+        if self.composition.preedit_sent() {
+            // Safari delivers the committing `input` before `compositionend`.
+            let edits = &mut Vec::new();
+            self.composition.commit(&value, edits);
+            Self::push_composition_edits(std::mem::take(edits), out);
             self.text = value;
             return;
         }
@@ -532,16 +541,11 @@ impl InputState {
     fn handle_composition_end(&mut self, editor: &HtmlTextAreaElement, out: &mut Vec<AgentEvent>) {
         self.composing = false;
         let value = editor.value();
-        let commit = commit_from(&value, &self.text);
-        // A commit is what tells the runtime the preedit is over, and an IME
-        // can end without committing anything: without one the field would
-        // refuse every edit until focus moved. Only after a preedit was
-        // actually delivered, so that an untouched composition stays silent.
-        self.preedit_len = 0;
-        if !commit.is_empty() || self.preedit_sent {
-            out.push(AgentEvent::Ime(ImeEvent::Commit(commit)));
-        }
-        self.preedit_sent = false;
+        let edits = &mut Vec::new();
+        // Commit closes the preedit even when the IME commits nothing; a
+        // composition that never sent a preedit stays silent.
+        self.composition.commit(&value, edits);
+        Self::push_composition_edits(std::mem::take(edits), out);
         self.text = value;
     }
 

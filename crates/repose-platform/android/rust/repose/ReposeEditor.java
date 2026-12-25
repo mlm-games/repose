@@ -251,6 +251,42 @@ public final class ReposeEditor extends View {
             return ok;
         }
 
+        @Override public boolean commitText(CharSequence text, int newCursorPosition) {
+            boolean ok = super.commitText(text, newCursorPosition);
+            if (depth == 0) publish();
+            return ok;
+        }
+
+        @Override public boolean setComposingText(CharSequence text, int newCursorPosition) {
+            boolean ok = super.setComposingText(text, newCursorPosition);
+            if (depth == 0) publish();
+            return ok;
+        }
+
+        @Override public boolean setComposingRegion(int start, int end) {
+            boolean ok = super.setComposingRegion(start, end);
+            if (depth == 0) publish();
+            return ok;
+        }
+
+        @Override public boolean finishComposingText() {
+            boolean ok = super.finishComposingText();
+            if (depth == 0) publish();
+            return ok;
+        }
+
+        @Override public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+            boolean ok = super.deleteSurroundingText(beforeLength, afterLength);
+            if (depth == 0) publish();
+            return ok;
+        }
+
+        @Override public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
+            boolean ok = super.deleteSurroundingTextInCodePoints(beforeLength, afterLength);
+            if (depth == 0) publish();
+            return ok;
+        }
+
         private void publish() {
             if (synchronizing || connection != this) return;
             String value = buffer.toString();
@@ -314,8 +350,8 @@ public final class ReposeEditor extends View {
 
         @Override public boolean sendKeyEvent(KeyEvent event) {
             if (connection != this) return false;
-            publish();
             super.sendKeyEvent(event);
+            if (depth == 0) publish();
             return true;
         }
 
