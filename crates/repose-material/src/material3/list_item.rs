@@ -442,6 +442,7 @@ pub fn ListItem(
             Column(
                 Modifier::new()
                     .weight(1.0)
+                    .min_width(Dp::ZERO)
                     .justify_content(JustifyContent::CENTER),
             )
             .child((
@@ -457,7 +458,8 @@ pub fn ListItem(
                 Text(headline.clone())
                     .color(hd_col)
                     .size(th.typography.body_large)
-                    .single_line(),
+                    .single_line()
+                    .overflow_ellipsize(),
                 supporting_text
                     .clone()
                     .map(|st| {
