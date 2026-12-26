@@ -313,10 +313,9 @@ impl ScrollBinding {
 
 const OVERSHOOT_DECAY_PER_60HZ: f32 = 0.78;
 
-const MAX_SCROLL_VELOCITY: f32 = 8000.0;
-
 fn bounded_velocity(velocity: f32) -> f32 {
-    velocity.clamp(-MAX_SCROLL_VELOCITY, MAX_SCROLL_VELOCITY)
+    let max = crate::gesture::maximum_fling_velocity();
+    velocity.clamp(-max, max)
 }
 
 /// Per-60Hz-frame velocity decay at low speed. Higher stops the fling sooner.
@@ -756,11 +755,24 @@ impl ScrollPhysics {
         true
     }
 
+    /// Seed for a release fling. The drag-delta tracker measures how fast the
+    /// content actually moved, which is what Compose captures; the gesture
+    /// tracker measures the finger and includes travel before touch slop, when
+    /// nothing scrolled yet. Prefer the delta tracker and fall back to the
+    /// gesture velocity only when no sample is recent enough.
+    fn release_seed(&self, gesture_velocity: f32) -> f32 {
+        match self.samples.estimate() {
+            Some(sampled) if sampled.abs() >= self.stop_velocity => sampled,
+            _ => gesture_velocity,
+        }
+    }
+
     pub fn launch(&mut self, velocity: f32, offset: f32, max: f32) -> f32 {
         if (velocity < 0.0 && offset <= 0.0) || (velocity > 0.0 && offset >= max) {
             self.clear_velocity();
             return velocity;
         }
+        let velocity = self.release_seed(velocity);
         self.sync_generation();
         self.touch_active = false;
         self.input_pending = false;
@@ -2417,8 +2429,32 @@ mod fling_tests {
     }
 
     #[test]
-    fn spline_fling_negative_velocity_travels_backwards() {
-        let mut p = ScrollPhysics::new();
+    fn release_seed_prefers_drag_delta_over_gesture_velocity() {
+        let st = seeded();
+        for _ in 0..6 {
+            st.scroll_immediate(10.0);
+            frame();
+            st.tick();
+        }
+        let sampled = st
+            .physics
+            .borrow()
+            .samples
+            .estimate()
+            .expect("drag samples recorded");
+        let at_release = st.get();
+        let returned = st.physics.borrow_mut().launch(60_000.0, at_release, 3900.0);
+        assert_eq!(returned, 0.0, "release fling must start");
+        let seed = st.physics.borrow().vel;
+        assert!(
+            seed <= sampled.abs() + 1.0,
+            "seed {seed} must follow the drag delta {sampled}, not the gesture velocity"
+        );
+        assert!(seed < 60_000.0, "gesture velocity must not seed the spline");
+    }
+
+    #[test]
+    fn spline_fling_negative_velocity_travels_backwards() {        let mut p = ScrollPhysics::new();
         let mut current = 5000.0f32;
         p.set_fling_velocity(-2000.0);
         let mut previous = current;

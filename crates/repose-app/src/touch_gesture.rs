@@ -364,7 +364,7 @@ impl TouchGestureState {
                 .is_some_and(|(owner, next)| rt.touch_scroll_release(next, owner).is_some());
         if is_primary && !handoff && rt.touch_scroll_owner().is_some() {
             let now = animation::now();
-            let cap = 8000.0;
+            let cap = repose_core::gesture::maximum_fling_velocity();
             let velocity = if cancelled
                 || dragging
                 || !self.touch_scrolled

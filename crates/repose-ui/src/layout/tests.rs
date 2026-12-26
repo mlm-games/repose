@@ -4700,3 +4700,71 @@ fn consumed_window_insets_reduce_descendant_inset_padding() {
     assert_eq!((inner.x, inner.y), (0.0, 14.0));
     assert_eq!((inner.w, inner.h), (20.0, 20.0));
 }
+
+#[test]
+fn animated_visibility_keeps_child_align_self() {
+    use crate::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition};
+    use repose_core::animation::{SystemClock, TestClock, set_clock};
+    use repose_core::animation_driver;
+    use repose_core::runtime::ComposeGuard;
+    use repose_core::scope::Scope;
+    use web_time::{Duration, Instant};
+
+    let mut clock = TestClock { t: Instant::now() };
+    set_clock(Box::new(clock.clone()));
+    let blue = Color::from_rgb(0, 0, 255);
+    let config = AnimatedVisibilityConfig {
+        key: "align-self".into(),
+        enter: EnterTransition::fade_in(),
+        ..Default::default()
+    };
+    let scope = Scope::new();
+    let compose = |visible: bool| {
+        let guard = ComposeGuard::begin();
+        let view = scope.run(|| {
+            Column(Modifier::new().fill_max_width()).child(AnimatedVisibility(
+                visible,
+                RBox(Modifier::new()
+                    .size(Dp(80.0), Dp(32.0))
+                    .align_self(AlignSelf::END)
+                    .background(blue)),
+                config.clone(),
+            ))
+        });
+        drop(guard);
+        view
+    };
+    let x_of = |view: &View| {
+        let mut engine = LayoutEngine::new();
+        let (scene, _, _) = engine.layout_frame(
+            view,
+            (400, 200),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        scene.nodes.iter().find_map(|n| match n {
+            SceneNode::Rect {
+                rect,
+                brush: Brush::Solid(b),
+                ..
+            } if *b == blue => Some(rect.x),
+            _ => None,
+        })
+    };
+
+    let _ = compose(false);
+    let _ = compose(true);
+    clock.t += Duration::from_secs(5);
+    set_clock(Box::new(clock.clone()));
+    animation_driver::tick();
+    let shown = compose(true);
+    assert_eq!(
+        x_of(&shown),
+        Some(320.0),
+        "an AnimatedVisibility child keeps its end alignment"
+    );
+
+    scope.dispose();
+    set_clock(Box::new(SystemClock));
+}

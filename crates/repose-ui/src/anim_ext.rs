@@ -476,6 +476,9 @@ fn transition_child_key(key: &str, version: u64, tag: &str) -> u64 {
 fn flow_mod(content: &View) -> Modifier {
     let m = &content.modifier;
     let mut modifier = Modifier::new();
+    if let Some(align) = m.align_self {
+        modifier = modifier.align_self(align);
+    }
     let explicit_size = m.size.is_some() || m.required_size.is_some();
     if !explicit_size
         && m.width.is_none()
