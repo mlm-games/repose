@@ -463,14 +463,7 @@ pub fn run_android_app_with_options(
                     *crate::EXTERNAL_SURFACE_COMMANDS
                         .lock()
                         .unwrap_or_else(|e| e.into_inner()) = Some(tx);
-                    crate::EXTERNAL_SURFACE_RECEIVER
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .replace(rx);
-                    crate::EXTERNAL_SURFACE_RECEIVER
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .take()
+                    Some(rx)
                 },
                 external_frame: None,
                 external_surface_size: (0, 0),
