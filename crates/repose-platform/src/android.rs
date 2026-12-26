@@ -22,8 +22,11 @@ use winit::window::{Window, WindowAttributes};
 
 pub use repose_app::AndroidOptions;
 
-type ExternalSurfaceRoot = Box<dyn FnMut(&mut Scheduler, &RenderContext) -> View + Send>;
-static EXTERNAL_SURFACE_ROOT: Mutex<Option<ExternalSurfaceRoot>> = Mutex::new(None);
+type ExternalSurfaceRoot = Box<dyn FnMut(&mut Scheduler, &RenderContext) -> View>;
+std::thread_local! {
+    static EXTERNAL_SURFACE_ROOT: std::cell::RefCell<Option<ExternalSurfaceRoot>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 /// Register the root view composed for an attached native external surface.
 ///
@@ -455,10 +458,7 @@ pub fn run_android_app_with_options(
                 backend: None,
                 rt: ReposeRuntime::new(),
                 external_rt: ReposeRuntime::new(),
-                external_root: EXTERNAL_SURFACE_ROOT
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take(),
+                external_root: EXTERNAL_SURFACE_ROOT.with(|slot| slot.borrow_mut().take()),
                 external_frame: None,
                 external_surface_size: (0, 0),
                 input_fit: 1.0,
