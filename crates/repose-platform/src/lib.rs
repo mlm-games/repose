@@ -64,6 +64,7 @@ static EXTERNAL_SURFACE_COMMANDS: Mutex<Option<Sender<ExternalSurfaceEvent>>> = 
 
 #[cfg(target_os = "android")]
 pub fn push_external_surface_event(event: ExternalSurfaceEvent) {
+    log::info!("external surface event: {event:?}");
     let sender = EXTERNAL_SURFACE_COMMANDS
         .lock()
         .unwrap_or_else(|e| e.into_inner())

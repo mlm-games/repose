@@ -8445,6 +8445,7 @@ impl WgpuSurfaceBackend {
             .ok_or_else(|| anyhow::anyhow!("no surface config retained"))?
             .clone();
         let surface = unsafe { instance.create_surface_unsafe(target) }?;
+        log::info!("external surface attached: requested {width}x{height}");
         let (width, height) = clamp_output_size(
             width,
             height,
@@ -8473,6 +8474,12 @@ impl WgpuSurfaceBackend {
         if width > 0 && height > 0 {
             surface.configure(&self.renderer.device, &config);
         }
+        log::info!(
+            "external surface configured: {}x{} format={:?}",
+            config.width,
+            config.height,
+            config.format
+        );
         self.external_surface = Some((surface, config));
         Ok(())
     }

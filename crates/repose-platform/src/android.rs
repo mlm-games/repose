@@ -524,6 +524,10 @@ pub fn run_android_app_with_options(
                 match event {
                     crate::ExternalSurfaceEvent::Created { native_window } => {
                         let (width, height) = self.external_surface_size;
+                        log::info!(
+                            "external surface created: backend={} window={native_window:#x} size={width}x{height}",
+                            self.backend.is_some()
+                        );
                         if let Some(backend) = self.backend.as_mut()
                             && let Err(error) =
                                 backend.attach_external_surface(native_window, width, height)
@@ -595,8 +599,10 @@ pub fn run_android_app_with_options(
             }
             if do_compose || self.external_frame.is_none() {
                 let Some(root) = self.external_root.as_mut() else {
+                    log::warn!("external surface has no registered root");
                     return;
                 };
+                log::debug!("compose external surface: {bw}x{bh} scale={scale}");
                 self.external_rt.set_viewport_and_scale(bw, bh, scale);
                 let output = self.external_rt.frame(root, &self.render);
                 let frame = output.into_shared_frame();
@@ -607,13 +613,15 @@ pub fn run_android_app_with_options(
             if let Some(frame) = &self.external_frame
                 && let Some(backend) = self.backend.as_mut()
             {
-                backend.render_external_surface(
+                if !backend.render_external_surface(
                     &frame.scene,
                     GlyphRasterConfig {
                         px: Px(18.0 * scale),
                     },
                     scale,
-                );
+                ) {
+                    log::warn!("external surface render failed or pending");
+                }
             }
         }
 
