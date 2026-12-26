@@ -313,9 +313,10 @@ impl ScrollBinding {
 
 const OVERSHOOT_DECAY_PER_60HZ: f32 = 0.78;
 
+const MAX_SCROLL_VELOCITY: f32 = 8000.0;
+
 fn bounded_velocity(velocity: f32) -> f32 {
-    let max = crate::gesture::maximum_fling_velocity();
-    velocity.clamp(-max, max)
+    velocity.clamp(-MAX_SCROLL_VELOCITY, MAX_SCROLL_VELOCITY)
 }
 
 /// Per-60Hz-frame velocity decay at low speed. Higher stops the fling sooner.
@@ -758,12 +759,14 @@ impl ScrollPhysics {
     /// Seed for a release fling. The drag-delta tracker measures how fast the
     /// content actually moved, which is what Compose captures; the gesture
     /// tracker measures the finger and includes travel before touch slop, when
-    /// nothing scrolled yet. Prefer the delta tracker and fall back to the
-    /// gesture velocity only when no sample is recent enough.
+    /// nothing scrolled yet. Prefer the delta tracker while its samples are
+    /// fresh and fall back to the gesture velocity otherwise.
     fn release_seed(&self, gesture_velocity: f32) -> f32 {
-        match self.samples.estimate() {
-            Some(sampled) if sampled.abs() >= self.stop_velocity => sampled,
-            _ => gesture_velocity,
+        let sampled = self.samples.velocity(Instant::now());
+        if sampled.abs() >= self.stop_velocity {
+            sampled
+        } else {
+            gesture_velocity
         }
     }
 
@@ -2454,7 +2457,26 @@ mod fling_tests {
     }
 
     #[test]
-    fn spline_fling_negative_velocity_travels_backwards() {        let mut p = ScrollPhysics::new();
+    fn release_fling_is_capped_at_8000_px_per_second() {
+        let st = seeded();
+        for _ in 0..6 {
+            st.scroll_immediate(400.0);
+            frame();
+            st.tick();
+        }
+        let at_release = st.get();
+        let returned = st.physics.borrow_mut().launch(60_000.0, at_release, 3900.0);
+        assert_eq!(returned, 0.0, "release fling must start");
+        let seed = st.physics.borrow().vel;
+        assert!(
+            seed <= 8000.0 + 0.1,
+            "seed {seed} exceeds the 8000 px/s cap the app has always used"
+        );
+    }
+
+    #[test]
+    fn spline_fling_negative_velocity_travels_backwards() {
+        let mut p = ScrollPhysics::new();
         let mut current = 5000.0f32;
         p.set_fling_velocity(-2000.0);
         let mut previous = current;
