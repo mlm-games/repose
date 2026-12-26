@@ -63,6 +63,9 @@ pub enum ExternalSurfaceEvent {
 static EXTERNAL_SURFACE_COMMANDS: Mutex<Option<Sender<ExternalSurfaceEvent>>> = Mutex::new(None);
 
 #[cfg(target_os = "android")]
+static EXTERNAL_SURFACE_RECEIVER: Mutex<Option<Receiver<ExternalSurfaceEvent>>> = Mutex::new(None);
+
+#[cfg(target_os = "android")]
 pub fn push_external_surface_event(event: ExternalSurfaceEvent) {
     let sender = EXTERNAL_SURFACE_COMMANDS
         .lock()
