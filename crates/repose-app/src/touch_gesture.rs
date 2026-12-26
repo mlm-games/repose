@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use repose_core::input::PointerButton;
 use repose_core::scroll::{ScrollAxis, set_touch_gesture_active};
-use repose_core::{Vec2, VelocityTracker1D, animation, maximum_fling_velocity};
+use repose_core::{Vec2, VelocityTracker1D, animation};
 
 use crate::runtime::ReposeRuntime;
 use repose_ui::textfield::TAP_SLOP_DP;
@@ -364,9 +364,10 @@ impl TouchGestureState {
                 .is_some_and(|(owner, next)| rt.touch_scroll_release(next, owner).is_some());
         if is_primary && !handoff && rt.touch_scroll_owner().is_some() {
             let now = animation::now();
-            let cap = maximum_fling_velocity();
+            let cap = 8000.0;
             let velocity = if cancelled
                 || dragging
+                || !self.touch_scrolled
                 || self.gesture_kind.is_some()
                 || !self.active_touches.is_empty()
             {

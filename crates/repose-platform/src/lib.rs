@@ -543,7 +543,9 @@ pub fn run_desktop_app_with_config(
         #[cfg(target_os = "android")]
         external_surface_commands: Option<Receiver<ExternalSurfaceEvent>>,
         #[cfg(target_os = "android")]
-        bubble_frame: Option<Rc<repose_core::runtime::Frame>>,
+        external_frame: Option<Rc<repose_core::runtime::Frame>>,
+        #[cfg(target_os = "android")]
+        external_surface_size: (u32, u32),
         a11y_tree: A11yTree,
         a11y_active: Arc<AtomicBool>,
         a11y_needs_full: Arc<AtomicBool>,
@@ -638,7 +640,9 @@ pub fn run_desktop_app_with_config(
                     Some(rx)
                 },
                 #[cfg(target_os = "android")]
-                bubble_frame: None,
+                external_frame: None,
+                #[cfg(target_os = "android")]
+                external_surface_size: (0, 0),
                 a11y_tree: A11yTree::default(),
                 a11y_active: Arc::new(AtomicBool::new(false)),
                 a11y_needs_full: Arc::new(AtomicBool::new(false)),
@@ -1057,11 +1061,11 @@ pub fn run_desktop_app_with_config(
         }
 
         #[cfg(target_os = "android")]
-        fn dispatch_bubble_touch(&mut self, action: i32, x: f32, y: f32) {
-            let Some(frame) = self.bubble_frame.clone() else {
+        fn dispatch_external_touch(&mut self, action: i32, x: f32, y: f32) {
+            let Some(frame) = self.external_frame.clone() else {
                 return;
             };
-            let Some((bw, bh)) = self.backend.as_ref().map(|b| b.android_surface_size()) else {
+            let Some((bw, bh)) = self.backend.as_ref().map(|b| b.external_surface_size()) else {
                 return;
             };
             if bw == 0 || bh == 0 {
@@ -1611,14 +1615,14 @@ pub fn run_desktop_app_with_config(
                     let scale = self.rt.scale;
 
                     #[cfg(target_os = "android")]
-                    let mut bubble_frame = None;
+                    let mut external_frame = None;
                     #[cfg(target_os = "android")]
-                    if let Some((bw, bh)) = self.backend.as_ref().map(|b| b.android_surface_size())
+                    if let Some((bw, bh)) = self.backend.as_ref().map(|b| b.external_surface_size())
                         && bw > 0
                         && bh > 0
                     {
                         self.rt.set_viewport_and_scale(bw, bh, scale);
-                        bubble_frame = Some(
+                        external_frame = Some(
                             self.rt
                                 .frame(&mut self.root, &self.render)
                                 .into_shared_frame(),
@@ -1787,17 +1791,17 @@ pub fn run_desktop_app_with_config(
                         false
                     };
                     #[cfg(target_os = "android")]
-                    if let Some(bubble) = &bubble_frame
+                    if let Some(bubble) = &external_frame
                         && let Some(backend) = self.backend.as_mut()
                     {
-                        backend.render_android_surface(
+                        backend.render_external_surface(
                             &bubble.scene,
                             GlyphRasterConfig {
                                 px: Px(18.0 * scale),
                             },
                             scale,
                         );
-                        self.bubble_frame = Some(bubble.clone());
+                        self.external_frame = Some(bubble.clone());
                     }
 
                     self.rt.cache_frame(frame);
@@ -1855,28 +1859,28 @@ pub fn run_desktop_app_with_config(
             {
                 match event {
                     ExternalSurfaceEvent::Created { native_window } => {
-                        if let Some(backend) = self.backend.as_mut() {
-                            let size = backend.android_surface_size();
-                            if let Err(error) =
-                                backend.attach_android_surface(native_window, size.0, size.1)
-                            {
-                                log::error!("attach bubble surface: {error:#}");
-                            }
+                        let (width, height) = self.external_surface_size;
+                        if let Some(backend) = self.backend.as_mut()
+                            && let Err(error) =
+                                backend.attach_external_surface(native_window, width, height)
+                        {
+                            log::error!("attach external surface: {error:#}");
                         }
                     }
                     ExternalSurfaceEvent::Changed { width, height } => {
+                        self.external_surface_size = (width, height);
                         if let Some(backend) = self.backend.as_mut() {
-                            backend.resize_android_surface(width, height);
+                            backend.resize_external_surface(width, height);
                         }
                     }
                     ExternalSurfaceEvent::Destroyed => {
-                        self.bubble_frame = None;
+                        self.external_frame = None;
                         if let Some(backend) = self.backend.as_mut() {
-                            backend.detach_android_surface();
+                            backend.detach_external_surface();
                         }
                     }
                     ExternalSurfaceEvent::Touch { action, x, y } => {
-                        self.dispatch_bubble_touch(action, x, y);
+                        self.dispatch_external_touch(action, x, y);
                     }
                 }
             }

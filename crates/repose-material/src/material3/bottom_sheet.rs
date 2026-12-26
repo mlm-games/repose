@@ -561,7 +561,7 @@ impl SheetMotion {
         let distance = self.distance.get();
         let offset = modal_sheet_drag_offset(self.offset(), distance);
         let threshold = MODAL_SHEET_VELOCITY_THRESHOLD.to_px().0;
-        let cap = maximum_fling_velocity();
+        let cap = 8000.0;
         let mut velocity = if velocity.is_finite() {
             velocity.clamp(-cap, cap)
         } else {

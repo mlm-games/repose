@@ -313,17 +313,18 @@ impl ScrollBinding {
 
 const OVERSHOOT_DECAY_PER_60HZ: f32 = 0.78;
 
+const MAX_SCROLL_VELOCITY: f32 = 8000.0;
+
 fn bounded_velocity(velocity: f32) -> f32 {
-    let max = crate::maximum_fling_velocity();
-    velocity.clamp(-max, max)
+    velocity.clamp(-MAX_SCROLL_VELOCITY, MAX_SCROLL_VELOCITY)
 }
 
 /// Per-60Hz-frame velocity decay at low speed. Higher stops the fling sooner.
 pub const SCROLL_DECAY_PER_60HZ: f32 = 0.85;
 /// Fling is abandoned once speed falls below this (px/s).
-pub const SCROLL_STOP_VELOCITY: f32 = 1.0;
+pub const SCROLL_STOP_VELOCITY: f32 = 15.0;
 /// A gesture must exceed this speed (px/s) to leave a fling behind.
-pub const SCROLL_FLING_ACTIVATE_VELOCITY: f32 = 1.0;
+pub const SCROLL_FLING_ACTIVATE_VELOCITY: f32 = 50.0;
 /// How recently the finger must have moved for its velocity to seed a fling.
 /// Compose's `VelocityTracker` computes from samples inside a 100ms horizon,
 /// so a short pause before lifting still coasts. A tighter cutoff drops the

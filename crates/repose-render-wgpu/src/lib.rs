@@ -516,7 +516,9 @@ pub struct WgpuSurfaceBackend {
     pub surface: Option<wgpu::Surface<'static>>,
     pub surface_config: Option<wgpu::SurfaceConfiguration>,
     #[cfg(target_os = "android")]
-    bubble_surface: Option<(wgpu::Surface<'static>, wgpu::SurfaceConfiguration)>,
+    external_surface: Option<(wgpu::Surface<'static>, wgpu::SurfaceConfiguration)>,
+    #[cfg(target_os = "android")]
+    adapter: Option<wgpu::Adapter>,
     #[cfg_attr(not(feature = "winit-surface"), allow(dead_code))]
     pending_reconfigure: bool,
     pub renderer: WgpuSceneRenderer,
@@ -4499,6 +4501,8 @@ impl WgpuSurfaceBackend {
             adapter.get_info().device_type,
         );
 
+        #[cfg(target_os = "android")]
+        let retained_adapter = Some(adapter.clone());
         let limits = adapter.limits();
 
         let features = {
@@ -4643,8 +4647,12 @@ impl WgpuSurfaceBackend {
             #[cfg(feature = "winit-surface")]
             window: Some(window),
             #[cfg(target_os = "android")]
-            bubble_surface: None,
+            external_surface: None,
+            #[cfg(target_os = "android")]
+            adapter: None,
             surface: Some(surface),
+            #[cfg(target_os = "android")]
+            adapter: retained_adapter,
             surface_config: Some(config),
             pending_reconfigure: false,
             renderer,
@@ -8414,7 +8422,7 @@ impl WgpuSurfaceBackend {
     }
 
     #[cfg(target_os = "android")]
-    pub fn attach_android_surface(
+    pub fn attach_external_surface(
         &mut self,
         native_window: usize,
         width: u32,
@@ -8447,14 +8455,30 @@ impl WgpuSurfaceBackend {
         let mut config = config;
         config.width = width;
         config.height = height;
+        if let Some(adapter) = self.adapter.as_ref() {
+            let caps = surface.get_capabilities(adapter);
+            if !caps.formats.contains(&config.format)
+                && let Some(format) = caps.formats.first().copied()
+            {
+                config.format = format;
+            }
+            if !caps.present_modes.contains(&config.present_mode)
+                && let Some(mode) = caps.present_modes.first().copied()
+            {
+                config.present_mode = mode;
+            }
+            if let Some(alpha) = caps.alpha_modes.first().copied() {
+                config.alpha_mode = alpha;
+            }
+        }
         surface.configure(&self.renderer.device, &config);
-        self.bubble_surface = Some((surface, config));
+        self.external_surface = Some((surface, config));
         Ok(())
     }
 
     #[cfg(target_os = "android")]
-    pub fn resize_android_surface(&mut self, width: u32, height: u32) {
-        let Some((surface, config)) = self.bubble_surface.as_mut() else {
+    pub fn resize_external_surface(&mut self, width: u32, height: u32) {
+        let Some((surface, config)) = self.external_surface.as_mut() else {
             return;
         };
         let (width, height) = clamp_output_size(
@@ -8468,26 +8492,26 @@ impl WgpuSurfaceBackend {
     }
 
     #[cfg(target_os = "android")]
-    pub fn android_surface_size(&self) -> (u32, u32) {
-        self.bubble_surface
+    pub fn external_surface_size(&self) -> (u32, u32) {
+        self.external_surface
             .as_ref()
             .map(|(_, config)| (config.width, config.height))
             .unwrap_or((0, 0))
     }
 
     #[cfg(target_os = "android")]
-    pub fn detach_android_surface(&mut self) {
-        self.bubble_surface = None;
+    pub fn detach_external_surface(&mut self) {
+        self.external_surface = None;
     }
 
     #[cfg(target_os = "android")]
-    pub fn render_android_surface(
+    pub fn render_external_surface(
         &mut self,
         scene: &Scene,
         glyph_cfg: GlyphRasterConfig,
         scale: f32,
     ) -> bool {
-        let Some((surface, config)) = self.bubble_surface.as_ref() else {
+        let Some((surface, config)) = self.external_surface.as_ref() else {
             return false;
         };
         if config.width == 0 || config.height == 0 {
@@ -8498,7 +8522,7 @@ impl WgpuSurfaceBackend {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
             other => {
-                log::warn!("bubble surface unavailable: {other:?}");
+                log::warn!("external surface unavailable: {other:?}");
                 return false;
             }
         };
@@ -8509,7 +8533,7 @@ impl WgpuSurfaceBackend {
             self.renderer
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::label(
-                    "repose-bubble-frame",
+                    "repose-external-frame",
                 ));
         self.renderer.render_to_view(
             scene,
