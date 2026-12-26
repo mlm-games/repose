@@ -515,6 +515,8 @@ pub struct WgpuSurfaceBackend {
     window: Option<Arc<winit::window::Window>>,
     pub surface: Option<wgpu::Surface<'static>>,
     pub surface_config: Option<wgpu::SurfaceConfiguration>,
+    #[cfg(target_os = "android")]
+    bubble_surface: Option<(wgpu::Surface<'static>, wgpu::SurfaceConfiguration)>,
     #[cfg_attr(not(feature = "winit-surface"), allow(dead_code))]
     pending_reconfigure: bool,
     pub renderer: WgpuSceneRenderer,
@@ -4640,6 +4642,8 @@ impl WgpuSurfaceBackend {
             instance: Some(instance),
             #[cfg(feature = "winit-surface")]
             window: Some(window),
+            #[cfg(target_os = "android")]
+            bubble_surface: None,
             surface: Some(surface),
             surface_config: Some(config),
             pending_reconfigure: false,
@@ -8409,6 +8413,120 @@ impl WgpuSurfaceBackend {
         self.surface.take()
     }
 
+    #[cfg(target_os = "android")]
+    pub fn attach_android_surface(
+        &mut self,
+        native_window: usize,
+        width: u32,
+        height: u32,
+    ) -> anyhow::Result<()> {
+        use raw_window_handle::{
+            AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
+        };
+        let ptr = std::ptr::NonNull::new(native_window as *mut std::ffi::c_void)
+            .ok_or_else(|| anyhow::anyhow!("null ANativeWindow"))?;
+        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
+            raw_window_handle: RawWindowHandle::Android(AndroidNdkWindowHandle::new(ptr)),
+        };
+        let instance = self
+            .instance
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("no wgpu instance retained"))?;
+        let config = self
+            .surface_config
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("no surface config retained"))?
+            .clone();
+        let surface = unsafe { instance.create_surface_unsafe(target) }?;
+        let (width, height) = clamp_output_size(
+            width,
+            height,
+            self.renderer.device.limits().max_texture_dimension_2d,
+        );
+        let mut config = config;
+        config.width = width;
+        config.height = height;
+        surface.configure(&self.renderer.device, &config);
+        self.bubble_surface = Some((surface, config));
+        Ok(())
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn resize_android_surface(&mut self, width: u32, height: u32) {
+        let Some((surface, config)) = self.bubble_surface.as_mut() else {
+            return;
+        };
+        let (width, height) = clamp_output_size(
+            width,
+            height,
+            self.renderer.device.limits().max_texture_dimension_2d,
+        );
+        config.width = width;
+        config.height = height;
+        surface.configure(&self.renderer.device, config);
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn android_surface_size(&self) -> (u32, u32) {
+        self.bubble_surface
+            .as_ref()
+            .map(|(_, config)| (config.width, config.height))
+            .unwrap_or((0, 0))
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn detach_android_surface(&mut self) {
+        self.bubble_surface = None;
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn render_android_surface(
+        &mut self,
+        scene: &Scene,
+        glyph_cfg: GlyphRasterConfig,
+        scale: f32,
+    ) -> bool {
+        let Some((surface, config)) = self.bubble_surface.as_ref() else {
+            return false;
+        };
+        if config.width == 0 || config.height == 0 {
+            return false;
+        }
+        self.renderer.resize(config.width, config.height);
+        let frame = match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+            other => {
+                log::warn!("bubble surface unavailable: {other:?}");
+                return false;
+            }
+        };
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder =
+            self.renderer
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::label(
+                    "repose-bubble-frame",
+                ));
+        self.renderer.render_to_view(
+            scene,
+            &mut encoder,
+            &view,
+            config.width,
+            config.height,
+            None,
+        );
+        self.renderer
+            .queue
+            .submit(std::iter::once(encoder.finish()));
+        frame.present();
+        let _ = (glyph_cfg, scale);
+        true
+    }
+
     /// Create a fresh surface for `window` on the retained instance and
     /// configure it. Recovers from `CurrentSurfaceTexture::Lost`, where
     /// reconfiguring the old surface object cannot help.
@@ -8476,6 +8594,10 @@ impl RenderBackend for WgpuSurfaceBackend {
     }
 
     fn frame(&mut self, scene: &Scene, _glyph_cfg: GlyphRasterConfig) -> bool {
+        #[cfg(target_os = "android")]
+        if let Some(config) = self.surface_config.as_ref() {
+            self.renderer.resize(config.width, config.height);
+        }
         if self.pending_reconfigure {
             if let (Some(surface), Some(config)) =
                 (self.surface.as_ref(), self.surface_config.as_ref())

@@ -4,7 +4,7 @@ use accesskit_winit::Adapter;
 use repose_core::a11y::ReposeActionHandler;
 use repose_core::*;
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use web_time::Instant;
@@ -49,6 +49,31 @@ enum WindowCommand {
 
 #[cfg(target_os = "linux")]
 static WINDOW_COMMANDS: Mutex<Option<Sender<WindowCommand>>> = Mutex::new(None);
+
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy, Debug)]
+pub enum ExternalSurfaceEvent {
+    Created { native_window: usize },
+    Changed { width: u32, height: u32 },
+    Destroyed,
+    Touch { action: i32, x: f32, y: f32 },
+}
+
+#[cfg(target_os = "android")]
+static EXTERNAL_SURFACE_COMMANDS: Mutex<Option<Sender<ExternalSurfaceEvent>>> = Mutex::new(None);
+
+#[cfg(target_os = "android")]
+pub fn push_external_surface_event(event: ExternalSurfaceEvent) {
+    let sender = EXTERNAL_SURFACE_COMMANDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(sender) = sender {
+        let _ = sender.send(event);
+    }
+    wake_event_loop();
+    repose_core::frame_clock::request_frame();
+}
 
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 static WINDOW_VISIBLE: AtomicBool = AtomicBool::new(true);
@@ -515,6 +540,10 @@ pub fn run_desktop_app_with_config(
         a11y_actions: Arc<Mutex<Vec<accesskit::ActionRequest>>>,
         #[cfg(target_os = "linux")]
         window_commands: Option<Receiver<WindowCommand>>,
+        #[cfg(target_os = "android")]
+        external_surface_commands: Option<Receiver<ExternalSurfaceEvent>>,
+        #[cfg(target_os = "android")]
+        bubble_frame: Option<Rc<repose_core::runtime::Frame>>,
         a11y_tree: A11yTree,
         a11y_active: Arc<AtomicBool>,
         a11y_needs_full: Arc<AtomicBool>,
@@ -600,6 +629,16 @@ pub fn run_desktop_app_with_config(
                     *WINDOW_COMMANDS.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
                     Some(rx)
                 },
+                #[cfg(target_os = "android")]
+                external_surface_commands: {
+                    let (tx, rx) = mpsc::channel();
+                    *EXTERNAL_SURFACE_COMMANDS
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = Some(tx);
+                    Some(rx)
+                },
+                #[cfg(target_os = "android")]
+                bubble_frame: None,
                 a11y_tree: A11yTree::default(),
                 a11y_active: Arc::new(AtomicBool::new(false)),
                 a11y_needs_full: Arc::new(AtomicBool::new(false)),
@@ -1015,6 +1054,49 @@ pub fn run_desktop_app_with_config(
             self.rt.capture_id = None;
             self.rt.pressed_ids.clear();
             self.rt.hover_id = None;
+        }
+
+        #[cfg(target_os = "android")]
+        fn dispatch_bubble_touch(&mut self, action: i32, x: f32, y: f32) {
+            let Some(frame) = self.bubble_frame.clone() else {
+                return;
+            };
+            let Some((bw, bh)) = self.backend.as_ref().map(|b| b.android_surface_size()) else {
+                return;
+            };
+            if bw == 0 || bh == 0 {
+                return;
+            }
+            let scale = self.rt.scale;
+            let pos = repose_core::Vec2 {
+                x: x * scale,
+                y: y * scale,
+            };
+            let saved_cache = self.rt.frame_cache.replace(frame);
+            self.rt.set_viewport_and_scale(bw, bh, scale);
+            use repose_core::input::PointerButton;
+            match action {
+                0 => {
+                    self.rt
+                        .handle_touch_press(Some(1), pos, PointerButton::Primary);
+                }
+                1 => {
+                    self.rt
+                        .handle_touch_release(Some(1), pos, PointerButton::Primary);
+                }
+                2 => {
+                    let _ = self.rt.handle_touch_move(Some(1), pos);
+                }
+                3 => self.rt.handle_touch_cancel(Some(1)),
+                _ => {}
+            }
+            self.rt.frame_cache = saved_cache;
+            if let Some(w) = &self.window {
+                let size = w.inner_size();
+                self.rt
+                    .set_viewport_and_scale(size.width, size.height, w.scale_factor() as f32);
+            }
+            repose_core::frame_clock::request_frame();
         }
     }
 
@@ -1528,6 +1610,29 @@ pub fn run_desktop_app_with_config(
                     let t0 = Instant::now();
                     let scale = self.rt.scale;
 
+                    #[cfg(target_os = "android")]
+                    let mut bubble_frame = None;
+                    #[cfg(target_os = "android")]
+                    if let Some((bw, bh)) = self.backend.as_ref().map(|b| b.android_surface_size())
+                        && bw > 0
+                        && bh > 0
+                    {
+                        self.rt.set_viewport_and_scale(bw, bh, scale);
+                        bubble_frame = Some(
+                            self.rt
+                                .frame(&mut self.root, &self.render)
+                                .into_shared_frame(),
+                        );
+                        if let Some(w) = &self.window {
+                            let size = w.inner_size();
+                            self.rt.set_viewport_and_scale(
+                                size.width,
+                                size.height,
+                                w.scale_factor() as f32,
+                            );
+                        }
+                    }
+
                     let output = self.rt.frame(&mut self.root, &self.render);
 
                     let declared_grab = output.platform.cursor_grab;
@@ -1681,6 +1786,19 @@ pub fn run_desktop_app_with_config(
                     } else {
                         false
                     };
+                    #[cfg(target_os = "android")]
+                    if let Some(bubble) = &bubble_frame
+                        && let Some(backend) = self.backend.as_mut()
+                    {
+                        backend.render_android_surface(
+                            &bubble.scene,
+                            GlyphRasterConfig {
+                                px: Px(18.0 * scale),
+                            },
+                            scale,
+                        );
+                        self.bubble_frame = Some(bubble.clone());
+                    }
 
                     self.rt.cache_frame(frame);
 
@@ -1727,6 +1845,39 @@ pub fn run_desktop_app_with_config(
                 match command {
                     WindowCommand::Hide => self.hide_to_tray(),
                     WindowCommand::Show => self.restore_window(el),
+                }
+            }
+            #[cfg(target_os = "android")]
+            while let Some(event) = self
+                .external_surface_commands
+                .as_ref()
+                .and_then(|rx| rx.try_recv().ok())
+            {
+                match event {
+                    ExternalSurfaceEvent::Created { native_window } => {
+                        if let Some(backend) = self.backend.as_mut() {
+                            let size = backend.android_surface_size();
+                            if let Err(error) =
+                                backend.attach_android_surface(native_window, size.0, size.1)
+                            {
+                                log::error!("attach bubble surface: {error:#}");
+                            }
+                        }
+                    }
+                    ExternalSurfaceEvent::Changed { width, height } => {
+                        if let Some(backend) = self.backend.as_mut() {
+                            backend.resize_android_surface(width, height);
+                        }
+                    }
+                    ExternalSurfaceEvent::Destroyed => {
+                        self.bubble_frame = None;
+                        if let Some(backend) = self.backend.as_mut() {
+                            backend.detach_android_surface();
+                        }
+                    }
+                    ExternalSurfaceEvent::Touch { action, x, y } => {
+                        self.dispatch_bubble_touch(action, x, y);
+                    }
                 }
             }
             self.rt.process_deeplinks();

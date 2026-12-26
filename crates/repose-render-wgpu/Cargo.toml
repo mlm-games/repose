@@ -30,6 +30,9 @@ image = { workspace = true }
 lyon_tessellation = { workspace = true }
 lyon_path = { workspace = true }
 
+[target.'cfg(target_os = "android")'.dependencies]
+raw-window-handle = "0.6"
+
 [build-dependencies]
 wesl.workspace = true
 
