@@ -4,7 +4,7 @@ use accesskit_winit::Adapter;
 use repose_core::a11y::ReposeActionHandler;
 use repose_core::*;
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(target_os = "linux")]
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use web_time::Instant;
@@ -540,12 +540,6 @@ pub fn run_desktop_app_with_config(
         a11y_actions: Arc<Mutex<Vec<accesskit::ActionRequest>>>,
         #[cfg(target_os = "linux")]
         window_commands: Option<Receiver<WindowCommand>>,
-        #[cfg(target_os = "android")]
-        external_surface_commands: Option<Receiver<ExternalSurfaceEvent>>,
-        #[cfg(target_os = "android")]
-        external_frame: Option<Rc<repose_core::runtime::Frame>>,
-        #[cfg(target_os = "android")]
-        external_surface_size: (u32, u32),
         a11y_tree: A11yTree,
         a11y_active: Arc<AtomicBool>,
         a11y_needs_full: Arc<AtomicBool>,
@@ -631,18 +625,6 @@ pub fn run_desktop_app_with_config(
                     *WINDOW_COMMANDS.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
                     Some(rx)
                 },
-                #[cfg(target_os = "android")]
-                external_surface_commands: {
-                    let (tx, rx) = mpsc::channel();
-                    *EXTERNAL_SURFACE_COMMANDS
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner()) = Some(tx);
-                    Some(rx)
-                },
-                #[cfg(target_os = "android")]
-                external_frame: None,
-                #[cfg(target_os = "android")]
-                external_surface_size: (0, 0),
                 a11y_tree: A11yTree::default(),
                 a11y_active: Arc::new(AtomicBool::new(false)),
                 a11y_needs_full: Arc::new(AtomicBool::new(false)),
@@ -1058,49 +1040,6 @@ pub fn run_desktop_app_with_config(
             self.rt.capture_id = None;
             self.rt.pressed_ids.clear();
             self.rt.hover_id = None;
-        }
-
-        #[cfg(target_os = "android")]
-        fn dispatch_external_touch(&mut self, action: i32, x: f32, y: f32) {
-            let Some(frame) = self.external_frame.clone() else {
-                return;
-            };
-            let Some((bw, bh)) = self.backend.as_ref().map(|b| b.external_surface_size()) else {
-                return;
-            };
-            if bw == 0 || bh == 0 {
-                return;
-            }
-            let scale = self.rt.scale;
-            let pos = repose_core::Vec2 {
-                x: x * scale,
-                y: y * scale,
-            };
-            let saved_cache = self.rt.frame_cache.replace(frame);
-            self.rt.set_viewport_and_scale(bw, bh, scale);
-            use repose_core::input::PointerButton;
-            match action {
-                0 => {
-                    self.rt
-                        .handle_touch_press(Some(1), pos, PointerButton::Primary);
-                }
-                1 => {
-                    self.rt
-                        .handle_touch_release(Some(1), pos, PointerButton::Primary);
-                }
-                2 => {
-                    let _ = self.rt.handle_touch_move(Some(1), pos);
-                }
-                3 => self.rt.handle_touch_cancel(Some(1)),
-                _ => {}
-            }
-            self.rt.frame_cache = saved_cache;
-            if let Some(w) = &self.window {
-                let size = w.inner_size();
-                self.rt
-                    .set_viewport_and_scale(size.width, size.height, w.scale_factor() as f32);
-            }
-            repose_core::frame_clock::request_frame();
         }
     }
 
@@ -1614,29 +1553,6 @@ pub fn run_desktop_app_with_config(
                     let t0 = Instant::now();
                     let scale = self.rt.scale;
 
-                    #[cfg(target_os = "android")]
-                    let mut external_frame = None;
-                    #[cfg(target_os = "android")]
-                    if let Some((bw, bh)) = self.backend.as_ref().map(|b| b.external_surface_size())
-                        && bw > 0
-                        && bh > 0
-                    {
-                        self.rt.set_viewport_and_scale(bw, bh, scale);
-                        external_frame = Some(
-                            self.rt
-                                .frame(&mut self.root, &self.render)
-                                .into_shared_frame(),
-                        );
-                        if let Some(w) = &self.window {
-                            let size = w.inner_size();
-                            self.rt.set_viewport_and_scale(
-                                size.width,
-                                size.height,
-                                w.scale_factor() as f32,
-                            );
-                        }
-                    }
-
                     let output = self.rt.frame(&mut self.root, &self.render);
 
                     let declared_grab = output.platform.cursor_grab;
@@ -1790,19 +1706,6 @@ pub fn run_desktop_app_with_config(
                     } else {
                         false
                     };
-                    #[cfg(target_os = "android")]
-                    if let Some(bubble) = &external_frame
-                        && let Some(backend) = self.backend.as_mut()
-                    {
-                        backend.render_external_surface(
-                            &bubble.scene,
-                            GlyphRasterConfig {
-                                px: Px(18.0 * scale),
-                            },
-                            scale,
-                        );
-                        self.external_frame = Some(bubble.clone());
-                    }
 
                     self.rt.cache_frame(frame);
 
@@ -1849,39 +1752,6 @@ pub fn run_desktop_app_with_config(
                 match command {
                     WindowCommand::Hide => self.hide_to_tray(),
                     WindowCommand::Show => self.restore_window(el),
-                }
-            }
-            #[cfg(target_os = "android")]
-            while let Some(event) = self
-                .external_surface_commands
-                .as_ref()
-                .and_then(|rx| rx.try_recv().ok())
-            {
-                match event {
-                    ExternalSurfaceEvent::Created { native_window } => {
-                        let (width, height) = self.external_surface_size;
-                        if let Some(backend) = self.backend.as_mut()
-                            && let Err(error) =
-                                backend.attach_external_surface(native_window, width, height)
-                        {
-                            log::error!("attach external surface: {error:#}");
-                        }
-                    }
-                    ExternalSurfaceEvent::Changed { width, height } => {
-                        self.external_surface_size = (width, height);
-                        if let Some(backend) = self.backend.as_mut() {
-                            backend.resize_external_surface(width, height);
-                        }
-                    }
-                    ExternalSurfaceEvent::Destroyed => {
-                        self.external_frame = None;
-                        if let Some(backend) = self.backend.as_mut() {
-                            backend.detach_external_surface();
-                        }
-                    }
-                    ExternalSurfaceEvent::Touch { action, x, y } => {
-                        self.dispatch_external_touch(action, x, y);
-                    }
                 }
             }
             self.rt.process_deeplinks();

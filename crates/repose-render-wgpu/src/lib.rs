@@ -8457,10 +8457,11 @@ impl WgpuSurfaceBackend {
         config.height = height;
         if let Some(adapter) = self.adapter.as_ref() {
             let caps = surface.get_capabilities(adapter);
-            if !caps.formats.contains(&config.format)
-                && let Some(format) = caps.formats.first().copied()
-            {
-                config.format = format;
+            if !caps.formats.contains(&config.format) {
+                anyhow::bail!(
+                    "external surface does not support renderer format {:?}",
+                    config.format
+                );
             }
             if !caps.present_modes.contains(&config.present_mode)
                 && let Some(mode) = caps.present_modes.first().copied()
@@ -8471,7 +8472,9 @@ impl WgpuSurfaceBackend {
                 config.alpha_mode = alpha;
             }
         }
-        surface.configure(&self.renderer.device, &config);
+        if width > 0 && height > 0 {
+            surface.configure(&self.renderer.device, &config);
+        }
         self.external_surface = Some((surface, config));
         Ok(())
     }
@@ -8486,9 +8489,14 @@ impl WgpuSurfaceBackend {
             height,
             self.renderer.device.limits().max_texture_dimension_2d,
         );
+        if config.width == width && config.height == height {
+            return;
+        }
         config.width = width;
         config.height = height;
-        surface.configure(&self.renderer.device, config);
+        if width > 0 && height > 0 {
+            surface.configure(&self.renderer.device, config);
+        }
     }
 
     #[cfg(target_os = "android")]

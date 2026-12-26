@@ -22,6 +22,22 @@ use winit::window::{Window, WindowAttributes};
 
 pub use repose_app::AndroidOptions;
 
+type ExternalSurfaceRoot = Box<dyn FnMut(&mut Scheduler, &RenderContext) -> View + Send>;
+static EXTERNAL_SURFACE_ROOT: Mutex<Option<ExternalSurfaceRoot>> = Mutex::new(None);
+
+/// Register the root view composed for an attached native external surface.
+///
+/// The external surface shares the host's `wgpu::Device`/`Queue` but has its
+/// own `ReposeRuntime`, so its layout, focus, and input state never disturb
+/// the primary window. Without a registered root the surface stays blank.
+pub fn set_external_surface_root(
+    root: impl FnMut(&mut Scheduler, &RenderContext) -> View + Send + 'static,
+) {
+    *EXTERNAL_SURFACE_ROOT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(Box::new(root));
+}
+
 /// Runtime override for [`AndroidOptions::continuous_redraw`].
 ///
 /// Useful for a settings toggle. Takes precedence over the static option.
@@ -377,6 +393,10 @@ pub fn run_android_app_with_options(
         window: Option<Arc<Window>>,
         backend: Option<repose_render_wgpu::WgpuBackend>,
         rt: ReposeRuntime,
+        external_rt: ReposeRuntime,
+        external_root: Option<ExternalSurfaceRoot>,
+        external_frame: Option<std::rc::Rc<repose_core::runtime::Frame>>,
+        external_surface_size: (u32, u32),
         /// Ratio from host device pixels to layout pixels, from
         /// `sync_viewport`. 1.0 unless device texture limits clamped the
         /// framebuffer below the window, but it must be applied to every
@@ -434,6 +454,13 @@ pub fn run_android_app_with_options(
                 window: None,
                 backend: None,
                 rt: ReposeRuntime::new(),
+                external_rt: ReposeRuntime::new(),
+                external_root: EXTERNAL_SURFACE_ROOT
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take(),
+                external_frame: None,
+                external_surface_size: (0, 0),
                 input_fit: 1.0,
 
                 touch_gestures: rc::TouchGestureState::default(),
@@ -479,6 +506,112 @@ pub fn run_android_app_with_options(
 
         fn request_redraw(&self) {
             repose_core::request_frame();
+        }
+
+        fn drain_external_surface_events(&mut self) {
+            let events: Vec<crate::ExternalSurfaceEvent> = {
+                let rx = crate::EXTERNAL_SURFACE_COMMANDS
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                rx.and_then(|rx| rx.try_iter().collect())
+                    .unwrap_or_default()
+            };
+            for event in events {
+                match event {
+                    crate::ExternalSurfaceEvent::Created { native_window } => {
+                        let (width, height) = self.external_surface_size;
+                        if let Some(backend) = self.backend.as_mut()
+                            && let Err(error) =
+                                backend.attach_external_surface(native_window, width, height)
+                        {
+                            log::error!("attach external surface: {error:#}");
+                        }
+                    }
+                    crate::ExternalSurfaceEvent::Changed { width, height } => {
+                        self.external_surface_size = (width, height);
+                        if let Some(backend) = self.backend.as_mut() {
+                            backend.resize_external_surface(width, height);
+                        }
+                    }
+                    crate::ExternalSurfaceEvent::Destroyed => {
+                        self.external_frame = None;
+                        self.external_rt.frame_cache = None;
+                        if let Some(backend) = self.backend.as_mut() {
+                            backend.detach_external_surface();
+                        }
+                    }
+                    crate::ExternalSurfaceEvent::Touch { action, x, y } => {
+                        self.dispatch_external_touch(action, x, y);
+                    }
+                }
+            }
+        }
+
+        fn dispatch_external_touch(&mut self, action: i32, x: f32, y: f32) {
+            if self.external_rt.frame_cache.is_none() {
+                return;
+            }
+            let Some((bw, bh)) = self.backend.as_ref().map(|b| b.external_surface_size()) else {
+                return;
+            };
+            if bw == 0 || bh == 0 {
+                return;
+            }
+            let scale = self.external_rt.scale;
+            let pos = repose_core::Vec2 {
+                x: x * scale,
+                y: y * scale,
+            };
+            self.external_rt.set_viewport_and_scale(bw, bh, scale);
+            use repose_core::input::PointerButton;
+            match action {
+                0 => {
+                    self.external_rt
+                        .handle_touch_press(Some(1), pos, PointerButton::Primary);
+                }
+                1 => {
+                    self.external_rt
+                        .handle_touch_release(Some(1), pos, PointerButton::Primary);
+                }
+                2 => {
+                    let _ = self.external_rt.handle_touch_move(Some(1), pos);
+                }
+                3 => self.external_rt.handle_touch_cancel(Some(1)),
+                _ => {}
+            }
+            repose_core::request_frame();
+        }
+
+        fn update_external_surface(&mut self, do_compose: bool, scale: f32) {
+            let Some((bw, bh)) = self.backend.as_ref().map(|b| b.external_surface_size()) else {
+                return;
+            };
+            if bw == 0 || bh == 0 {
+                return;
+            }
+            if do_compose || self.external_frame.is_none() {
+                let Some(root) = self.external_root.as_mut() else {
+                    return;
+                };
+                self.external_rt.set_viewport_and_scale(bw, bh, scale);
+                let output = self.external_rt.frame(root, &self.render);
+                let frame = output.into_shared_frame();
+                self.external_rt.cache_frame(frame.clone());
+                self.external_frame = Some(frame);
+                self.process_render_commands();
+            }
+            if let Some(frame) = &self.external_frame
+                && let Some(backend) = self.backend.as_mut()
+            {
+                backend.render_external_surface(
+                    &frame.scene,
+                    GlyphRasterConfig {
+                        px: Px(18.0 * scale),
+                    },
+                    scale,
+                );
+            }
         }
 
         /// Whether frames should be forced continuously (static option or a
@@ -1243,6 +1376,7 @@ pub fn run_android_app_with_options(
                         if presented {
                             self.frame_pacer.rendered(web_time::Instant::now());
                         }
+                        self.update_external_surface(false, scale);
                         if has_frame {
                             self.handle_frame_result(presented);
                         }
@@ -1314,6 +1448,7 @@ pub fn run_android_app_with_options(
                         )
                     });
 
+                    self.update_external_surface(true, scale);
                     self.rt.cache_frame(frame);
                     self.editor.after_frame(&mut self.rt);
                     self.update_ime_state(false, ime_allowed);
@@ -1336,6 +1471,7 @@ pub fn run_android_app_with_options(
             self.rt.process_deeplinks();
             self.rt.process_lifecycle();
             self.editor.drain(&mut self.rt);
+            self.drain_external_surface_events();
             self.drain_back_events();
             if crate::process_a11y_actions(&mut self.rt, &self.a11y_actions) {
                 self.request_redraw();
