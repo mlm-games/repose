@@ -523,6 +523,8 @@ pub fn run_android_app_with_options(
             for event in events {
                 match event {
                     crate::ExternalSurfaceEvent::Created { native_window } => {
+                        self.external_frame = None;
+                        self.external_rt.frame_cache = None;
                         let (width, height) = self.external_surface_size;
                         log::info!(
                             "external surface created: backend={} window={native_window:#x} size={width}x{height}",
@@ -534,12 +536,14 @@ pub fn run_android_app_with_options(
                         {
                             log::error!("attach external surface: {error:#}");
                         }
+                        repose_core::request_frame();
                     }
                     crate::ExternalSurfaceEvent::Changed { width, height } => {
                         self.external_surface_size = (width, height);
                         if let Some(backend) = self.backend.as_mut() {
                             backend.resize_external_surface(width, height);
                         }
+                        repose_core::request_frame();
                     }
                     crate::ExternalSurfaceEvent::Destroyed => {
                         self.external_frame = None;
