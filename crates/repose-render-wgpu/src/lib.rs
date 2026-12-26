@@ -8435,7 +8435,7 @@ impl WgpuSurfaceBackend {
             .ok_or_else(|| anyhow::anyhow!("null ANativeWindow"))?;
         let target = wgpu::SurfaceTargetUnsafe::RawHandle {
             raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
-            raw_window_handle: RawWindowHandle::Android(AndroidNdkWindowHandle::new(ptr)),
+            raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(ptr)),
         };
         let instance = self
             .instance
@@ -8532,9 +8532,9 @@ impl WgpuSurfaceBackend {
         let mut encoder =
             self.renderer
                 .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor::label(
-                    "repose-external-frame",
-                ));
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("repose-external-frame"),
+                });
         self.renderer.render_to_view(
             scene,
             &mut encoder,
@@ -8546,7 +8546,9 @@ impl WgpuSurfaceBackend {
         self.renderer
             .queue
             .submit(std::iter::once(encoder.finish()));
-        frame.present();
+        if let Err(error) = self.renderer.queue.present(frame) {
+            log::warn!("present external surface: {error:#}");
+        }
         let _ = (glyph_cfg, scale);
         true
     }
