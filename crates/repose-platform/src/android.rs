@@ -34,11 +34,9 @@ std::thread_local! {
 /// own `ReposeRuntime`, so its layout, focus, and input state never disturb
 /// the primary window. Without a registered root the surface stays blank.
 pub fn set_external_surface_root(
-    root: impl FnMut(&mut Scheduler, &RenderContext) -> View + Send + 'static,
+    root: impl FnMut(&mut Scheduler, &RenderContext) -> View + 'static,
 ) {
-    *EXTERNAL_SURFACE_ROOT
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some(Box::new(root));
+    EXTERNAL_SURFACE_ROOT.with(|slot| *slot.borrow_mut() = Some(Box::new(root)));
 }
 
 /// Runtime override for [`AndroidOptions::continuous_redraw`].

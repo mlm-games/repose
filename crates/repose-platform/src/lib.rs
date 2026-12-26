@@ -4,7 +4,7 @@ use accesskit_winit::Adapter;
 use repose_core::a11y::ReposeActionHandler;
 use repose_core::*;
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use web_time::Instant;
