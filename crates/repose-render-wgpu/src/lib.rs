@@ -4648,8 +4648,6 @@ impl WgpuSurfaceBackend {
             window: Some(window),
             #[cfg(target_os = "android")]
             external_surface: None,
-            #[cfg(target_os = "android")]
-            adapter: None,
             surface: Some(surface),
             #[cfg(target_os = "android")]
             adapter: retained_adapter,
@@ -8554,9 +8552,7 @@ impl WgpuSurfaceBackend {
         self.renderer
             .queue
             .submit(std::iter::once(encoder.finish()));
-        if let Err(error) = self.renderer.queue.present(frame) {
-            log::warn!("present external surface: {error:#}");
-        }
+        self.renderer.queue.present(frame);
         let _ = (glyph_cfg, scale);
         true
     }
