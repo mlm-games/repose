@@ -396,6 +396,7 @@ pub fn run_android_app_with_options(
         rt: ReposeRuntime,
         external_rt: ReposeRuntime,
         external_root: Option<ExternalSurfaceRoot>,
+        external_surface_commands: Option<std::sync::mpsc::Receiver<crate::ExternalSurfaceEvent>>,
         external_frame: Option<std::rc::Rc<repose_core::runtime::Frame>>,
         external_surface_size: (u32, u32),
         /// Ratio from host device pixels to layout pixels, from
@@ -457,6 +458,20 @@ pub fn run_android_app_with_options(
                 rt: ReposeRuntime::new(),
                 external_rt: ReposeRuntime::new(),
                 external_root: EXTERNAL_SURFACE_ROOT.with(|slot| slot.borrow_mut().take()),
+                external_surface_commands: {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    *crate::EXTERNAL_SURFACE_COMMANDS
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = Some(tx);
+                    crate::EXTERNAL_SURFACE_RECEIVER
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .replace(rx);
+                    crate::EXTERNAL_SURFACE_RECEIVER
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take()
+                },
                 external_frame: None,
                 external_surface_size: (0, 0),
                 input_fit: 1.0,
@@ -507,14 +522,11 @@ pub fn run_android_app_with_options(
         }
 
         fn drain_external_surface_events(&mut self) {
-            let events: Vec<crate::ExternalSurfaceEvent> = {
-                let rx = crate::EXTERNAL_SURFACE_COMMANDS
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                rx.and_then(|rx| rx.try_iter().collect())
-                    .unwrap_or_default()
-            };
+            let events: Vec<crate::ExternalSurfaceEvent> = self
+                .external_surface_commands
+                .as_ref()
+                .map(|rx| rx.try_iter().collect())
+                .unwrap_or_default();
             for event in events {
                 match event {
                     crate::ExternalSurfaceEvent::Created { native_window } => {
