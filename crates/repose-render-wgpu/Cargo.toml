@@ -31,7 +31,7 @@ lyon_tessellation = { workspace = true }
 lyon_path = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
-raw-window-handle = "0.6"
+ndk = { version = "0.9", default-features = false, features = ["rwh_06"] }
 
 [build-dependencies]
 wesl.workspace = true

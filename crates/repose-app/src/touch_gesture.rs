@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use repose_core::input::PointerButton;
 use repose_core::scroll::{ScrollAxis, set_touch_gesture_active};
 use repose_core::{Vec2, VelocityTracker1D, animation};
+use web_time::Instant;
 
 use crate::runtime::ReposeRuntime;
 use repose_ui::textfield::TAP_SLOP_DP;
@@ -31,7 +32,7 @@ pub struct MultiTouchDelta {
 pub struct TouchGestureState {
     active_touches: BTreeMap<u64, (f32, f32)>,
     prev_touch_px: Option<(f32, f32)>,
-    touch_start: Option<(web_time::Instant, (f32, f32))>,
+    touch_start: Option<(Instant, (f32, f32))>,
     touch_scrolled: bool,
     scroll_axis: ScrollAxis,
     velocity_x: VelocityTracker1D,
@@ -84,10 +85,9 @@ pub struct TouchEnded {
 }
 
 impl TouchGestureState {
-    fn reset_velocity(&mut self, pos: (f32, f32)) {
+    fn reset_velocity(&mut self, pos: (f32, f32), now: Instant) {
         self.velocity_x.clear();
         self.velocity_y.clear();
-        let now = animation::now();
         self.velocity_x.add(now, pos.0);
         self.velocity_y.add(now, pos.1);
         self.prev_touch_px = Some(pos);
@@ -161,6 +161,16 @@ impl TouchGestureState {
         tid: u64,
         pos_px: (f32, f32),
     ) -> Option<u64> {
+        self.touch_started_at(rt, tid, pos_px, animation::now())
+    }
+
+    pub fn touch_started_at(
+        &mut self,
+        rt: &mut ReposeRuntime,
+        tid: u64,
+        pos_px: (f32, f32),
+        time: Instant,
+    ) -> Option<u64> {
         let pos = Vec2 {
             x: pos_px.0,
             y: pos_px.1,
@@ -176,8 +186,8 @@ impl TouchGestureState {
             set_touch_gesture_active(true);
             self.touch_scrolled = false;
             self.scroll_axis = ScrollAxis::Both;
-            self.touch_start = Some((web_time::Instant::now(), pos_px));
-            self.reset_velocity(pos_px);
+            self.touch_start = Some((time, pos_px));
+            self.reset_velocity(pos_px, time);
             self.pending_primary = Some((pos, tid));
             return press.focused;
         }
@@ -197,6 +207,23 @@ impl TouchGestureState {
         tid: u64,
         pos_px: (f32, f32),
         scale: f32,
+    ) -> (
+        bool,
+        Option<(f32, Vec2)>,
+        Option<(Vec2, Vec2)>,
+        Option<(f32, Vec2)>,
+    ) {
+        self.touch_moved_at(rt, tid, pos_px, scale, animation::now(), &[])
+    }
+
+    pub fn touch_moved_at(
+        &mut self,
+        rt: &mut ReposeRuntime,
+        tid: u64,
+        pos_px: (f32, f32),
+        scale: f32,
+        time: Instant,
+        history: &[(Instant, Vec2)],
     ) -> (
         bool,
         Option<(f32, Vec2)>,
@@ -283,9 +310,12 @@ impl TouchGestureState {
         if rt.primary_touch_id() != Some(tid) {
             return (dirty, None, None, None);
         }
-        let now = animation::now();
-        self.velocity_x.add(now, pos.x);
-        self.velocity_y.add(now, pos.y);
+        for &(t, point) in history {
+            self.velocity_x.add(t, point.x);
+            self.velocity_y.add(t, point.y);
+        }
+        self.velocity_x.add(time, pos.x);
+        self.velocity_y.add(time, pos.y);
 
         // Tap-slop grace period: while the finger stays within slop of the
         // press point, swallow the move so a tap cannot jitter the page and
@@ -342,6 +372,17 @@ impl TouchGestureState {
         pos_px: (f32, f32),
         cancelled: bool,
     ) -> TouchEnded {
+        self.touch_ended_at(rt, tid, pos_px, cancelled, animation::now())
+    }
+
+    pub fn touch_ended_at(
+        &mut self,
+        rt: &mut ReposeRuntime,
+        tid: u64,
+        pos_px: (f32, f32),
+        cancelled: bool,
+        time: Instant,
+    ) -> TouchEnded {
         if self.active_touches.remove(&tid).is_none() {
             return TouchEnded {
                 swipe_right: None,
@@ -363,7 +404,6 @@ impl TouchGestureState {
                 .zip(rt.next_touch_id(tid))
                 .is_some_and(|(owner, next)| rt.touch_scroll_release(next, owner).is_some());
         if is_primary && !handoff && rt.touch_scroll_owner().is_some() {
-            let now = animation::now();
             let cap = 8000.0;
             let velocity = if cancelled
                 || dragging
@@ -374,8 +414,8 @@ impl TouchGestureState {
                 Vec2::ZERO
             } else {
                 self.scroll_axis.project(Vec2 {
-                    x: -self.velocity_x.velocity(now).clamp(-cap, cap),
-                    y: -self.velocity_y.velocity(now).clamp(-cap, cap),
+                    x: -self.velocity_x.velocity(time).clamp(-cap, cap),
+                    y: -self.velocity_y.velocity(time).clamp(-cap, cap),
                 })
             };
             rt.stop_touch_scroll(velocity);
@@ -403,7 +443,7 @@ impl TouchGestureState {
             && !self.touch_scrolled
             && let Some((t0, p0)) = self.touch_start
         {
-            let dt = (web_time::Instant::now() - t0).as_secs_f32();
+            let dt = time.saturating_duration_since(t0).as_secs_f32();
             let dx = pos_px.0 - p0.0;
             let dy = pos_px.1 - p0.1;
             if dt < 0.35 && dy.abs() < 40.0 && dx.abs() > 80.0 {
@@ -419,7 +459,7 @@ impl TouchGestureState {
             && let Some(primary) = rt.primary_touch_id()
             && let Some(&remaining) = self.active_touches.get(&primary)
         {
-            self.reset_velocity(remaining);
+            self.reset_velocity(remaining, time);
             if handoff {
                 rt.cancel_press_before_scroll(primary, rt.touch_scroll_owner());
             }

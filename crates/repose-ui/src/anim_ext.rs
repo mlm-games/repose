@@ -57,13 +57,14 @@ pub enum EnterTransition {
         clip: bool,
         spec: Option<AnimationSpec>,
     },
+    ExpandInParent,
     /// Multiple enter transitions applied together (Compose `+`).
     Composite(Vec<EnterTransition>),
 }
 
 impl Default for EnterTransition {
     fn default() -> Self {
-        Self::fade_in().and(Self::expand_in())
+        Self::fade_in().and(Self::ExpandInParent)
     }
 }
 
@@ -158,7 +159,9 @@ impl std::ops::Add for EnterTransition {
 #[derive(Clone, Debug)]
 pub enum ExitTransition {
     /// Fade from alpha 1 to 0. `spec` overrides the config spec when set.
-    FadeOut { spec: Option<AnimationSpec> },
+    FadeOut {
+        spec: Option<AnimationSpec>,
+    },
     /// Slide from position (0,0) to the given offset (dx, dy in [`Dp`]).
     SlideOut {
         offset_x: Dp,
@@ -193,6 +196,7 @@ pub enum ExitTransition {
         clip: bool,
         spec: Option<AnimationSpec>,
     },
+    ShrinkInParent,
     /// Multiple exit transitions applied together (Compose `+`).
     Composite(Vec<ExitTransition>),
     /// Remove instantly without animation (Compose `ExitTransition.None`).
@@ -201,7 +205,7 @@ pub enum ExitTransition {
 
 impl Default for ExitTransition {
     fn default() -> Self {
-        Self::fade_out().and(Self::shrink_out())
+        Self::fade_out().and(Self::ShrinkInParent)
     }
 }
 
@@ -538,6 +542,7 @@ enum SizeAxis {
     Vertical,
     Horizontal,
     Both,
+    Parent,
 }
 
 /// Layout-true expand/shrink: the outer node reports an animated size (so
@@ -565,7 +570,9 @@ fn apply_size_fraction(
     let mut have = match axis {
         SizeAxis::Vertical => Px(*full_h.get()).to_dp().0 > 0.5,
         SizeAxis::Horizontal => Px(*full_w.get()).to_dp().0 > 0.5,
-        SizeAxis::Both => Px(*full_w.get()).to_dp().0 > 0.5 && Px(*full_h.get()).to_dp().0 > 0.5,
+        SizeAxis::Both | SizeAxis::Parent => {
+            Px(*full_w.get()).to_dp().0 > 0.5 && Px(*full_h.get()).to_dp().0 > 0.5
+        }
     };
     if !have {
         let mut engine = crate::layout::LayoutEngine::new();
@@ -586,7 +593,7 @@ fn apply_size_fraction(
                     have = true;
                 }
             }
-            SizeAxis::Both => {
+            SizeAxis::Both | SizeAxis::Parent => {
                 if Px(w).to_dp().0 > 0.5 && Px(h).to_dp().0 > 0.5 {
                     full_w.set_neq(w);
                     full_h.set_neq(h);
@@ -618,14 +625,15 @@ fn apply_size_fraction(
 
     let shown_w = match axis {
         SizeAxis::Vertical => full_w,
-        SizeAxis::Horizontal | SizeAxis::Both => full_w * progress,
+        SizeAxis::Horizontal | SizeAxis::Both | SizeAxis::Parent => full_w * progress,
     };
     let shown_h = match axis {
         SizeAxis::Horizontal => full_h,
-        SizeAxis::Vertical | SizeAxis::Both => full_h * progress,
+        SizeAxis::Vertical | SizeAxis::Both | SizeAxis::Parent => full_h * progress,
     };
 
-    let mut outer = flow_mod(&view).flex_shrink(0.0);
+    let (outer, view) = animated_flow_mod(view);
+    let mut outer = outer.flex_shrink(0.0);
     if !have || settled {
         // Not measured yet (first composition): lay out at natural size so
         // `on_size_changed` can capture the true size, staying clipped. The
@@ -640,8 +648,17 @@ fn apply_size_fraction(
             SizeAxis::Horizontal => {
                 outer = outer.width(Dp(shown_w.max(0.0)));
             }
-            SizeAxis::Both => {
+            SizeAxis::Both | SizeAxis::Parent => {
                 outer = outer.size(Dp(shown_w.max(0.0)), Dp(shown_h.max(0.0)));
+                if matches!(axis, SizeAxis::Parent) {
+                    outer.size_on_parent_axis = true;
+                    let end = if locals::text_direction() == locals::TextDirection::Rtl {
+                        JustifyContent::FLEX_START
+                    } else {
+                        JustifyContent::FLEX_END
+                    };
+                    outer = outer.justify_content(end).align_items(AlignItems::END);
+                }
             }
         }
     }
@@ -654,14 +671,15 @@ fn apply_size_fraction(
     // content get *clipped* (Compose `expandVertically`) instead of squashing.
     let align = align.clamp(0.0, 1.0);
     let ox = match axis {
-        SizeAxis::Vertical => 0.0,
+        SizeAxis::Vertical | SizeAxis::Parent => 0.0,
         SizeAxis::Horizontal | SizeAxis::Both => (shown_w - full_w) * align,
     };
     let oy = match axis {
-        SizeAxis::Horizontal => 0.0,
+        SizeAxis::Horizontal | SizeAxis::Parent => 0.0,
         SizeAxis::Vertical | SizeAxis::Both => (shown_h - full_h) * align,
     };
     let mut inner = flow_mod(&view).flex_shrink(0.0);
+    inner.align_self = None;
     if have && !settled {
         match axis {
             SizeAxis::Vertical => {
@@ -670,7 +688,7 @@ fn apply_size_fraction(
             SizeAxis::Horizontal => {
                 inner = inner.width(Dp(full_w));
             }
-            SizeAxis::Both => {
+            SizeAxis::Both | SizeAxis::Parent => {
                 inner = inner.size(Dp(full_w), Dp(full_h));
             }
         }
@@ -870,6 +888,17 @@ fn apply_enter(
             spec_or(*vspec, spec),
             view,
         ),
+        EnterTransition::ExpandInParent => apply_size_fraction(
+            &format!("{key}:meas"),
+            &format!("{track}:expand_in"),
+            SizeAxis::Parent,
+            0.0,
+            1.0,
+            true,
+            1.0,
+            *spec,
+            view,
+        ),
         EnterTransition::ExpandIn { clip, spec: vspec } => apply_size_fraction(
             &format!("{key}:meas"),
             &format!("{track}:expand_in"),
@@ -992,6 +1021,17 @@ fn apply_exit(
             spec_or(*vspec, spec),
             view,
         ),
+        ExitTransition::ShrinkInParent => apply_size_fraction(
+            &format!("{key}:meas"),
+            &format!("{track}:expand_in"),
+            SizeAxis::Parent,
+            1.0,
+            0.0,
+            true,
+            1.0,
+            *spec,
+            view,
+        ),
         ExitTransition::ShrinkOut { clip, spec: vspec } => apply_size_fraction(
             &format!("{key}:meas"),
             &format!("{track}:expand_in"),
@@ -1074,9 +1114,11 @@ fn exit_animation_done(track: &str, exit: &ExitTransition) -> bool {
                 .map(|v| v < 0.005)
                 .unwrap_or(false)
         }
-        ExitTransition::ShrinkOut { .. } => read_anim_value(&format!("{track}:expand_in"), 1.0)
-            .map(|v| v < 0.005)
-            .unwrap_or(false),
+        ExitTransition::ShrinkInParent | ExitTransition::ShrinkOut { .. } => {
+            read_anim_value(&format!("{track}:expand_in"), 1.0)
+                .map(|v| v < 0.005)
+                .unwrap_or(false)
+        }
         ExitTransition::None => true,
         ExitTransition::Composite(ts) => ts.iter().all(|t| exit_animation_done(track, t)),
     }

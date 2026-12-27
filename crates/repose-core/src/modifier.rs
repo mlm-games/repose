@@ -157,7 +157,7 @@ macro_rules! impl_option_fields {
                 );
                         merge_flags!(self, other;
                     hit_passthrough, inert, input_blocker, modal_overlay, repaint_boundary, click, disabled,
-                    propagate_min, focus_group, match_parent_size, gone,
+                    propagate_min, focus_group, match_parent_size, size_on_parent_axis, gone,
                 );
 
                 // `flex_basis_content` is a plain bool flag: OR like the rest.
@@ -941,6 +941,7 @@ pub struct Modifier {
     pub gone: bool,
 
     pub size: Option<DpSize>,
+    pub size_on_parent_axis: bool,
     pub width: Option<Dp>,
     pub height: Option<Dp>,
     /// Size this node to its content, aligned with `align`. The flag is

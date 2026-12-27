@@ -776,7 +776,7 @@ pub fn SearchBarInputField(
     let state = config.state;
     let query = state.as_ref().map(|state| state.query()).unwrap_or(query);
     let enabled = config.enabled;
-    let field_instance = remember(unique_component_id);
+    let field_instance = remember_auto("field-instance", unique_component_id);
     let field_key = state
         .as_ref()
         .map(|state| state.key("input"))
@@ -1036,7 +1036,7 @@ pub fn SearchBarWithContent(
     config: SearchBarConfig,
     content: View,
 ) -> View {
-    let instance_id = remember(unique_component_id);
+    let instance_id = remember_auto("instance", unique_component_id);
     let animation_identity = search_animation_key(&modifier, "with-content", *instance_id);
     let th = theme();
     let anim_spec = if expanded {
@@ -1151,7 +1151,7 @@ pub fn DockedSearchBar(
     config: SearchBarConfig,
     content: View,
 ) -> View {
-    let instance_id = remember(unique_component_id);
+    let instance_id = remember_auto("instance", unique_component_id);
     let animation_identity = search_animation_key(&modifier, "docked", *instance_id);
     let th = theme();
     let active = expanded;
@@ -1464,7 +1464,7 @@ fn expanded_full_screen_search_bar(
         theme().motion,
     ));
 
-    let overlay_instance = remember(unique_component_id);
+    let overlay_instance = remember_auto("overlay-instance", unique_component_id);
     let efs_id = format!("{}_{}", state.key("expanded-full"), overlay_instance);
     let overlay_guard = remember_with_key(format!("efs_oguard_{efs_id}"), || {
         RefCell::new(None::<OverlayGuard>)
@@ -1738,7 +1738,7 @@ fn expanded_docked_search_bar(
         theme().motion,
     ));
 
-    let overlay_instance = remember(unique_component_id);
+    let overlay_instance = remember_auto("overlay-instance", unique_component_id);
     let variant = if with_gap { "gap" } else { "plain" };
     let eds_id = format!(
         "{}_{}_{}",

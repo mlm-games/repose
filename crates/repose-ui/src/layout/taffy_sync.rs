@@ -1276,11 +1276,15 @@ impl LayoutEngine {
         let mut width_set = false;
         let mut height_set = false;
         if let Some(sz) = m.size {
-            if sz.width.0.is_finite() {
+            if sz.width.0.is_finite()
+                && !(m.size_on_parent_axis && parent_main_vertical == Some(true))
+            {
                 s.size.width = length(px(sz.width.max(Dp::ZERO)));
                 width_set = true;
             }
-            if sz.height.0.is_finite() {
+            if sz.height.0.is_finite()
+                && !(m.size_on_parent_axis && parent_main_vertical == Some(false))
+            {
                 s.size.height = length(px(sz.height.max(Dp::ZERO)));
                 height_set = true;
             }

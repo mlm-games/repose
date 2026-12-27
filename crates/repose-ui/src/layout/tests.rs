@@ -4702,6 +4702,174 @@ fn consumed_window_insets_reduce_descendant_inset_padding() {
 }
 
 #[test]
+fn visibility_clips_on_the_parent_axis_through_interruption() {
+    use crate::anim_ext::{
+        AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
+    };
+    use repose_core::animation::{Easing, ManualClock, SystemClock, set_clock};
+    use repose_core::runtime::ComposeGuard;
+    use repose_core::scope::Scope;
+    use web_time::{Duration, Instant};
+
+    let clock = ManualClock::new(Instant::now());
+    set_clock(Box::new(clock.clone()));
+    for (parent, explicit, expected) in [
+        (ViewKind::Column, false, (80.0, 16.0)),
+        (ViewKind::Row, false, (40.0, 32.0)),
+        (ViewKind::Box, false, (40.0, 16.0)),
+        (ViewKind::Column, true, (40.0, 16.0)),
+    ] {
+        let scope = Scope::new();
+        let blue = Color::from_rgb(0, 0, 255);
+        let mut config = AnimatedVisibilityConfig {
+            key: format!("axis:{parent:?}:{explicit}"),
+            spec: AnimationSpec::tween(Duration::from_millis(200), Easing::Linear),
+            ..Default::default()
+        };
+        if explicit {
+            config.enter = EnterTransition::expand_in();
+            config.exit = ExitTransition::shrink_out();
+        }
+        let mut engine = LayoutEngine::new();
+        let mut frame = |visible, advance| {
+            clock.advance(Duration::from_millis(advance));
+            animation_driver::tick();
+            let _guard = ComposeGuard::begin();
+            let view = scope.run(|| {
+                View::new(0, parent.clone())
+                    .modifier(Modifier::new().fill_max_size())
+                    .child(AnimatedVisibility(
+                        visible,
+                        RBox(Modifier::new().size(Dp(80.0), Dp(32.0)).background(blue)),
+                        config.clone(),
+                    ))
+            });
+            let (scene, _, _) = engine.layout_frame(
+                &view,
+                (400, 200),
+                &HashMap::new(),
+                &Interactions::default(),
+                None,
+            );
+            let mut clip = None;
+            let mut offset = Vec2::ZERO;
+            for node in scene.nodes {
+                match node {
+                    SceneNode::PushClip { rect, .. } => clip = Some(rect),
+                    SceneNode::PushTransform { transform } => {
+                        offset.x += transform.translate_x;
+                        offset.y += transform.translate_y;
+                    }
+                    SceneNode::Rect {
+                        rect,
+                        brush: Brush::Solid(Color(0, 0, 255, _)),
+                        ..
+                    } => {
+                        return clip.map(|clip| (clip, rect, offset));
+                    }
+                    _ => {}
+                }
+            }
+            None
+        };
+        frame(false, 0);
+        frame(true, 0);
+        let (clip, rect, offset) = frame(true, 100).expect("half-open");
+        assert_eq!((clip.w, clip.h), expected, "{parent:?} explicit={explicit}");
+        assert_eq!((rect.w, rect.h), (80.0, 32.0));
+        assert_eq!(rect.x + offset.x + rect.w, clip.x + clip.w);
+        assert_eq!(rect.y + offset.y + rect.h, clip.y + clip.h);
+        assert_eq!(frame(false, 0).unwrap().0, clip);
+        let closing = frame(false, 50).unwrap().0;
+        assert!(closing.w * closing.h < clip.w * clip.h);
+        assert_eq!(frame(true, 0).unwrap().0, closing);
+        let reopened = frame(true, 50).unwrap().0;
+        assert!(reopened.w * reopened.h > closing.w * closing.h);
+        scope.dispose();
+    }
+    set_clock(Box::new(SystemClock));
+}
+
+#[test]
+fn probe_search_action_exit_geometry() {
+    use crate::anim_ext::{
+        AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
+    };
+    use repose_core::animation::{Easing, ManualClock, SystemClock, set_clock};
+    use repose_core::animation_driver;
+    use repose_core::runtime::ComposeGuard;
+    use repose_core::scope::Scope;
+    use web_time::{Duration, Instant};
+
+    let clock = ManualClock::new(Instant::now());
+    set_clock(Box::new(clock.clone()));
+    let scope = Scope::new();
+    let blue = Color::from_rgb(0, 0, 255);
+    let config = AnimatedVisibilityConfig {
+        key: "probe".into(),
+        spec: AnimationSpec::tween(Duration::from_millis(100), Easing::Linear),
+        enter: EnterTransition::fade_in()
+            .and(EnterTransition::scale_in(0.6))
+            .and(EnterTransition::expand_horizontally()),
+        exit: ExitTransition::fade_out()
+            .and(ExitTransition::scale_out(0.6))
+            .and(ExitTransition::shrink_horizontally()),
+    };
+    let mut engine = LayoutEngine::new();
+    let mut frame = |visible, advance| {
+        clock.advance(Duration::from_millis(advance));
+        animation_driver::tick();
+        let _guard = ComposeGuard::begin();
+        let view = scope.run(|| {
+            Row(Modifier::new().fill_max_size().align_items(AlignItems::CENTER)).child((
+                RBox(Modifier::new().weight(1.0).height(Dp(32.0))),
+                Row(Modifier::new().flex_shrink(0.0)).child(AnimatedVisibility(
+                    visible,
+                    RBox(Modifier::new().size(Dp(48.0), Dp(48.0)).background(blue)),
+                    config.clone(),
+                )),
+            ))
+        });
+        let (scene, _, _) = engine.layout_frame(
+            &view,
+            (400, 64),
+            &HashMap::new(),
+            &Interactions::default(),
+            None,
+        );
+        let mut stack = Vec::new();
+        let mut transforms = Vec::new();
+        for node in scene.nodes {
+            match node {
+                SceneNode::PushClip { rect, .. } => stack.push(format!("clip {rect:?}")),
+                SceneNode::PushTransform { transform } => transforms.push((
+                    transform.scale_x,
+                    transform.scale_y,
+                    transform.translate_x,
+                    transform.translate_y,
+                    transform.origin_x,
+                    transform.origin_y,
+                )),
+                SceneNode::Rect {
+                    rect,
+                    brush: Brush::Solid(Color(0, 0, 255, _)),
+                    ..
+                } => return (stack.join(" | "), transforms, rect),
+                _ => {}
+            }
+        }
+        panic!("no blue rect")
+    };
+    println!("visible settled: {:?}", frame(true, 0));
+    frame(true, 5000);
+    println!("visible settled after clock: {:?}", frame(true, 0));
+    println!("exit half: {:?}", frame(false, 50));
+    println!("exit done: {:?}", frame(false, 50));
+    scope.dispose();
+    set_clock(Box::new(SystemClock));
+}
+
+#[test]
 fn animated_visibility_keeps_child_align_self() {
     use crate::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition};
     use repose_core::animation::{SystemClock, TestClock, set_clock};
@@ -4724,10 +4892,12 @@ fn animated_visibility_keeps_child_align_self() {
         let view = scope.run(|| {
             Column(Modifier::new().fill_max_width()).child(AnimatedVisibility(
                 visible,
-                RBox(Modifier::new()
-                    .size(Dp(80.0), Dp(32.0))
-                    .align_self(AlignSelf::END)
-                    .background(blue)),
+                RBox(
+                    Modifier::new()
+                        .size(Dp(80.0), Dp(32.0))
+                        .align_self(AlignSelf::END)
+                        .background(blue),
+                ),
                 config.clone(),
             ))
         });

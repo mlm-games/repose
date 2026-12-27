@@ -44,6 +44,7 @@ gilrs = { workspace = true, optional = true }
 evdev = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
+ndk = { version = "0.9", default-features = false }
 jni = "0.22"
 jni-min-helper = "0.4"
 winit = { workspace = true, features = ["android-native-activity"] }

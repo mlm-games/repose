@@ -51,12 +51,23 @@ enum WindowCommand {
 static WINDOW_COMMANDS: Mutex<Option<Sender<WindowCommand>>> = Mutex::new(None);
 
 #[cfg(target_os = "android")]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum ExternalSurfaceEvent {
-    Created { native_window: usize },
-    Changed { width: u32, height: u32 },
+    Created {
+        native_window: ndk::native_window::NativeWindow,
+    },
+    Changed {
+        width: u32,
+        height: u32,
+    },
     Destroyed,
-    Touch { action: i32, x: f32, y: f32 },
+    Touch {
+        action: i32,
+        id: i32,
+        x: f32,
+        y: f32,
+        time_ms: i64,
+    },
 }
 
 #[cfg(target_os = "android")]
@@ -64,16 +75,16 @@ static EXTERNAL_SURFACE_COMMANDS: Mutex<Option<Sender<ExternalSurfaceEvent>>> = 
 
 #[cfg(target_os = "android")]
 pub fn push_external_surface_event(event: ExternalSurfaceEvent) {
-    log::info!("external surface event: {event:?}");
     let sender = EXTERNAL_SURFACE_COMMANDS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     if let Some(sender) = sender {
-        let _ = sender.send(event);
+        if sender.send(event).is_ok() {
+            repose_core::frame_clock::request_frame_globally();
+            wake_event_loop();
+        }
     }
-    wake_event_loop();
-    repose_core::frame_clock::request_frame();
 }
 
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]

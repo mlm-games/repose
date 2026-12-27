@@ -667,7 +667,7 @@ pub fn OutlinedTextField(
     let has_label = label_str.is_some() || label_view.is_some();
 
     // Unique stable animation key (label text collides when two fields share a label)
-    let id = *remember(|| OTF_COUNTER.fetch_add(1, Ordering::Relaxed));
+    let id = *remember_auto("otf-id", || OTF_COUNTER.fetch_add(1, Ordering::Relaxed));
     let anim_key = format!("otf_{id}");
 
     // Persistent focus tracker - set by layout/paint when this field is focused,
@@ -923,7 +923,7 @@ pub fn OutlinedTextFieldState(
     let has_label = label_str.is_some() || label_view.is_some();
 
     // Unique stable animation key (label text collides when two fields share a label)
-    let id = *remember(|| OTFS_COUNTER.fetch_add(1, Ordering::Relaxed));
+    let id = *remember_auto("otfs-id", || OTFS_COUNTER.fetch_add(1, Ordering::Relaxed));
     let anim_key = format!("otfs_{id}");
 
     let focus_tracker: Rc<Cell<bool>> = match config.focus_tracker.clone() {
@@ -1603,7 +1603,7 @@ pub fn TextField(
     let label_view = config.label_view.clone();
     let has_label = label_str.is_some() || label_view.is_some();
 
-    let id = *remember(|| TF_COUNTER.fetch_add(1, Ordering::Relaxed));
+    let id = *remember_auto("tf-id", || TF_COUNTER.fetch_add(1, Ordering::Relaxed));
     let anim_key = format!("tf_{id}");
 
     let focus_tracker: Rc<Cell<bool>> =

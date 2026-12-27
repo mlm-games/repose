@@ -841,11 +841,14 @@ pub fn ModalBottomSheet(
                         1.0
                     };
                     let on_size_changed = modifier.on_size_changed.take();
+                    let max_height = Dp(viewport_height_dp.get());
+                    let max_height = modifier.max_height.unwrap_or(max_height).min(max_height);
 
                     let mut sheet_mod = modifier
                         .input_blocker()
                         .fill_max_width()
                         .max_width(config.max_width)
+                        .max_height(max_height)
                         .align_self(AlignSelf::CENTER)
                         .translate(0.0, off)
                         .background(config.container_color);
@@ -913,14 +916,14 @@ pub fn ModalBottomSheet(
                     }
                     let insets = config.content_window_insets.unwrap_or_else(window_insets);
                     let top = (viewport_height_dp.get() - height).max(0.0) + Px(off).to_dp().0;
-                    let mut content_column_mod =
-                        Modifier::new()
-                            .fill_max_width()
-                            .padding_values(PaddingValues {
-                                top: Dp((Px(insets.top).to_dp().0 - top.max(0.0)).max(0.0)),
-                                bottom: Px(insets.bottom.max(insets.ime_bottom)).to_dp(),
-                                ..Default::default()
-                            });
+                    let mut content_column_mod = Modifier::new()
+                        .fill_max_width()
+                        .max_height(max_height)
+                        .padding_values(PaddingValues {
+                            top: Dp((Px(insets.top).to_dp().0 - top.max(0.0)).max(0.0)),
+                            bottom: Px(insets.bottom.max(insets.ime_bottom)).to_dp(),
+                            ..Default::default()
+                        });
                     if content_scale_y != 1.0 {
                         content_column_mod = content_column_mod
                             .scale2(1.0, content_scale_y)
@@ -958,6 +961,7 @@ pub fn ModalBottomSheet(
                             }
                             Row(Modifier::new()
                                 .fill_max_width()
+                                .flex_shrink(0.0)
                                 .justify_content(JustifyContent::CENTER))
                             .child(TooltipBox(
                                 l10n::get(MaterialString::BottomSheetDragHandleDescription),

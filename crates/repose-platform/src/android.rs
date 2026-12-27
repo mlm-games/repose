@@ -18,9 +18,44 @@ use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::PhysicalKey;
 use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::platform::android::activity::AndroidApp;
+use winit::platform::android::activity::input::MotionEvent;
 use winit::window::{Window, WindowAttributes};
 
 pub use repose_app::AndroidOptions;
+
+#[derive(Default)]
+struct MotionTiming {
+    time: Option<web_time::Instant>,
+    history: Vec<(u64, web_time::Instant, repose_core::Vec2)>,
+}
+
+thread_local! {
+    static MOTION: std::cell::RefCell<MotionTiming> = std::cell::RefCell::default();
+}
+
+fn motion_time(nanos: i64) -> web_time::Instant {
+    static ORIGIN: std::sync::OnceLock<web_time::Instant> = std::sync::OnceLock::new();
+    let uptime = web_time::Duration::from_nanos(nanos.max(0) as u64);
+    *ORIGIN.get_or_init(|| web_time::Instant::now() - uptime) + uptime
+}
+
+pub fn observe_motion_event(event: Option<&MotionEvent<'_>>) {
+    MOTION.with_borrow_mut(|motion| {
+        motion.time = event.map(|event| motion_time(event.event_time()));
+        motion.history.clear();
+        let Some(event) = event else { return };
+        for pointer in event.pointers() {
+            let id = pointer.pointer_id() as u64;
+            motion.history.extend(pointer.history().map(|p| {
+                (
+                    id,
+                    motion_time(p.event_time()),
+                    repose_core::Vec2 { x: p.x(), y: p.y() },
+                )
+            }));
+        }
+    });
+}
 
 type ExternalSurfaceRoot = Box<dyn FnMut(&mut Scheduler, &RenderContext) -> View>;
 std::thread_local! {
@@ -396,8 +431,11 @@ pub fn run_android_app_with_options(
         rt: ReposeRuntime,
         external_rt: ReposeRuntime,
         external_root: Option<ExternalSurfaceRoot>,
-        external_surface_commands: Option<std::sync::mpsc::Receiver<crate::ExternalSurfaceEvent>>,
-        external_frame: Option<std::rc::Rc<repose_core::runtime::Frame>>,
+        external_surface_commands: std::sync::mpsc::Receiver<crate::ExternalSurfaceEvent>,
+        external_window: Option<ndk::native_window::NativeWindow>,
+        external_gestures: rc::TouchGestureState,
+        external_pacer: rc::FramePacer,
+        external_failures: u8,
         external_surface_size: (u32, u32),
         /// Ratio from host device pixels to layout pixels, from
         /// `sync_viewport`. 1.0 unless device texture limits clamped the
@@ -463,9 +501,12 @@ pub fn run_android_app_with_options(
                     *crate::EXTERNAL_SURFACE_COMMANDS
                         .lock()
                         .unwrap_or_else(|e| e.into_inner()) = Some(tx);
-                    Some(rx)
+                    rx
                 },
-                external_frame: None,
+                external_window: None,
+                external_gestures: rc::TouchGestureState::default(),
+                external_pacer: rc::FramePacer::new(Some(60.0)),
+                external_failures: 0,
                 external_surface_size: (0, 0),
                 input_fit: 1.0,
 
@@ -515,118 +556,162 @@ pub fn run_android_app_with_options(
         }
 
         fn drain_external_surface_events(&mut self) {
-            let events: Vec<crate::ExternalSurfaceEvent> = self
-                .external_surface_commands
-                .as_ref()
-                .map(|rx| rx.try_iter().collect())
-                .unwrap_or_default();
-            for event in events {
+            while let Ok(event) = self.external_surface_commands.try_recv() {
                 match event {
                     crate::ExternalSurfaceEvent::Created { native_window } => {
-                        self.external_frame = None;
-                        self.external_rt.frame_cache = None;
-                        let (width, height) = self.external_surface_size;
-                        log::info!(
-                            "external surface created: backend={} window={native_window:#x} size={width}x{height}",
-                            self.backend.is_some()
-                        );
-                        if let Some(backend) = self.backend.as_mut()
-                            && let Err(error) =
-                                backend.attach_external_surface(native_window, width, height)
-                        {
-                            log::error!("attach external surface: {error:#}");
-                        }
-                        repose_core::request_frame();
+                        self.close_external_surface();
+                        self.external_rt.sched.window_focused = true;
+                        self.external_window = Some(native_window);
                     }
                     crate::ExternalSurfaceEvent::Changed { width, height } => {
                         self.external_surface_size = (width, height);
+                        self.external_failures = 0;
+                        self.external_rt.frame_cache = None;
                         if let Some(backend) = self.backend.as_mut() {
                             backend.resize_external_surface(width, height);
                         }
-                        repose_core::request_frame();
                     }
-                    crate::ExternalSurfaceEvent::Destroyed => {
-                        self.external_frame = None;
-                        self.external_rt.frame_cache = None;
-                        if let Some(backend) = self.backend.as_mut() {
-                            backend.detach_external_surface();
-                        }
-                    }
-                    crate::ExternalSurfaceEvent::Touch { action, x, y } => {
-                        self.dispatch_external_touch(action, x, y);
+                    crate::ExternalSurfaceEvent::Destroyed => self.close_external_surface(),
+                    crate::ExternalSurfaceEvent::Touch {
+                        action,
+                        id,
+                        x,
+                        y,
+                        time_ms,
+                    } => {
+                        self.dispatch_external_touch(action, id as u64, x, y, time_ms);
                     }
                 }
+                request_frame();
             }
         }
 
-        fn dispatch_external_touch(&mut self, action: i32, x: f32, y: f32) {
+        fn close_external_surface(&mut self) {
+            if let Some(backend) = self.backend.as_mut() {
+                backend.detach_external_surface();
+            }
+            if self.external_window.take().is_some() {
+                self.external_rt.handle_focus_lost();
+                self.external_gestures = rc::TouchGestureState::default();
+            }
+            self.external_rt.frame_cache = None;
+            self.external_surface_size = (0, 0);
+            self.external_failures = 0;
+        }
+
+        fn dispatch_external_touch(&mut self, action: i32, id: u64, x: f32, y: f32, time_ms: i64) {
             if self.external_rt.frame_cache.is_none() {
                 return;
             }
-            let Some((bw, bh)) = self.backend.as_ref().map(|b| b.external_surface_size()) else {
-                return;
-            };
-            if bw == 0 || bh == 0 {
-                return;
-            }
-            let scale = self.external_rt.scale;
-            let pos = repose_core::Vec2 {
-                x: x * scale,
-                y: y * scale,
-            };
-            self.external_rt.set_viewport_and_scale(bw, bh, scale);
-            use repose_core::input::PointerButton;
+            let (width, height) = self.external_surface_size;
+            let rt = &mut self.external_rt;
+            let gestures = &mut self.external_gestures;
+            let pos = (
+                x * rt.sched.size.0 as f32 / width as f32,
+                y * rt.sched.size.1 as f32 / height as f32,
+            );
+            let time = motion_time(time_ms.saturating_mul(1_000_000));
             match action {
                 0 => {
-                    self.external_rt
-                        .handle_touch_press(Some(1), pos, PointerButton::Primary);
+                    gestures.touch_started_at(rt, id, pos, time);
                 }
-                1 => {
-                    self.external_rt
-                        .handle_touch_release(Some(1), pos, PointerButton::Primary);
+                1 | 3 => {
+                    gestures.touch_ended_at(rt, id, pos, action == 3, time);
                 }
                 2 => {
-                    let _ = self.external_rt.handle_touch_move(Some(1), pos);
+                    gestures.touch_moved_at(rt, id, pos, rt.scale, time, &[]);
                 }
-                3 => self.external_rt.handle_touch_cancel(Some(1)),
-                _ => {}
+                _ => return,
             }
-            repose_core::request_frame();
+            crate::runner_common::sync_touch_points(rt, gestures);
         }
 
         fn update_external_surface(&mut self, do_compose: bool, scale: f32) {
-            let Some((bw, bh)) = self.backend.as_ref().map(|b| b.external_surface_size()) else {
-                return;
-            };
-            if bw == 0 || bh == 0 {
+            let (width, height) = self.external_surface_size;
+            if width == 0 || height == 0 {
                 return;
             }
-            if do_compose || self.external_frame.is_none() {
-                let Some(root) = self.external_root.as_mut() else {
-                    log::warn!("external surface has no registered root");
-                    return;
-                };
-                log::debug!("compose external surface: {bw}x{bh} scale={scale}");
+            let (Some(window), Some(backend), Some(root)) = (
+                &self.external_window,
+                self.backend.as_mut(),
+                self.external_root.as_mut(),
+            ) else {
+                return;
+            };
+            if backend.external_surface_size() == (0, 0)
+                && let Err(error) = backend.attach_external_surface(window.clone(), width, height)
+            {
+                log::error!("attach external surface: {error:#}");
+                self.retry_external_surface();
+                return;
+            }
+            let (bw, bh) = backend.external_surface_size();
+            if do_compose
+                || self.external_rt.frame_cache.is_none()
+                || self.external_rt.sched.size != (bw, bh)
+            {
                 self.external_rt.set_viewport_and_scale(bw, bh, scale);
                 let output = self.external_rt.frame(root, &self.render);
                 let frame = output.into_shared_frame();
-                self.external_rt.cache_frame(frame.clone());
-                self.external_frame = Some(frame);
+                self.external_rt.after_compose_shared(frame.clone(), scale);
+                self.external_rt.cache_frame(frame);
                 self.process_render_commands();
             }
-            if let Some(frame) = &self.external_frame
+            if let Some(frame) = &self.external_rt.frame_cache
                 && let Some(backend) = self.backend.as_mut()
             {
-                if !backend.render_external_surface(
-                    &frame.scene,
-                    GlyphRasterConfig {
-                        px: Px(18.0 * scale),
-                    },
-                    scale,
-                ) {
-                    log::warn!("external surface render failed or pending");
+                if backend.render_external_surface(&frame.scene) {
+                    self.external_failures = 0;
+                } else {
+                    self.retry_external_surface();
                 }
             }
+        }
+
+        fn retry_external_surface(&mut self) {
+            self.external_failures = self.external_failures.saturating_add(1);
+            if self.external_failures <= 6 {
+                request_frame();
+            } else if self.external_failures == 7 {
+                log::warn!("external surface awaiting a new frame or size");
+            }
+        }
+
+        fn run_external_frame(&mut self, el: &winit::event_loop::ActiveEventLoop) {
+            use winit::event_loop::ControlFlow;
+            let now = web_time::Instant::now();
+            if self.external_rt.is_wakeup_due(now) {
+                request_frame();
+            }
+            if repose_core::frame_clock::peek_frame_request()
+                || repose_core::frame_clock::peek_present_request()
+            {
+                if let Some(deadline) = self.external_pacer.deadline(now) {
+                    el.set_control_flow(ControlFlow::WaitUntil(deadline));
+                    return;
+                }
+                let compose = take_frame_request();
+                let _ = take_present_request();
+                if compose {
+                    self.external_rt.tick_overlays();
+                    self.external_rt.poll_gesture_timers();
+                    self.external_rt.tick_animations();
+                }
+                self.process_render_commands();
+                self.update_external_surface(compose, self.scale());
+                self.external_pacer.rendered(web_time::Instant::now());
+            }
+            let now = web_time::Instant::now();
+            let requested = repose_core::frame_clock::peek_frame_request()
+                || repose_core::frame_clock::peek_present_request();
+            let deadline = if requested {
+                Some(self.external_pacer.deadline(now).unwrap_or(now))
+            } else {
+                self.external_rt
+                    .next_wakeup_deadline()
+                    .filter(|time| *time > now)
+            };
+            el.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         }
 
         /// Whether frames should be forced continuously (static option or a
@@ -1203,10 +1288,30 @@ pub fn run_android_app_with_options(
                     let k = self.input_fit as f64;
                     t.location.x *= k;
                     t.location.y *= k;
+                    let (time, history) = MOTION.with_borrow(|motion| {
+                        let history: Vec<_> = motion
+                            .history
+                            .iter()
+                            .filter(|(id, _, _)| *id == t.id)
+                            .map(|&(_, time, point)| {
+                                (
+                                    time,
+                                    repose_core::Vec2 {
+                                        x: point.x * self.input_fit,
+                                        y: point.y * self.input_fit,
+                                    },
+                                )
+                            })
+                            .collect();
+                        (
+                            motion.time.unwrap_or_else(repose_core::animation::now),
+                            history,
+                        )
+                    });
                     if t.phase == winit::event::TouchPhase::Started {
                         let pos_px = (t.location.x as f32, t.location.y as f32);
                         self.touch_gestures
-                            .touch_started(&mut self.rt, t.id, pos_px);
+                            .touch_started_at(&mut self.rt, t.id, pos_px, time);
                         crate::runner_common::sync_touch_points(&mut self.rt, &self.touch_gestures);
                         let ime_allowed = self.current_ime_allowed();
                         self.update_ime_state(self.ime_force_for_touch(pos_px), ime_allowed);
@@ -1214,11 +1319,13 @@ pub fn run_android_app_with_options(
                         self.request_redraw();
                     } else {
                         let scale = self.scale();
-                        let r = crate::runner_common::handle_touch_raw(
+                        let r = crate::runner_common::handle_touch_raw_at(
                             &mut self.rt,
                             &mut self.touch_gestures,
                             &t,
                             scale,
+                            time,
+                            &history,
                         );
                         if t.phase == winit::event::TouchPhase::Ended && r.press.is_some() {
                             let ime_allowed = self.current_ime_allowed();
@@ -1529,6 +1636,13 @@ pub fn run_android_app_with_options(
                 self.rt.take_rumble_requests();
             }
 
+            if self.external_window.is_some()
+                && (!self.surface_active || !self.os_focused || self.occluded)
+            {
+                self.run_external_frame(el);
+                return;
+            }
+
             if self.surface_retry_pending {
                 let now = web_time::Instant::now();
                 if let Some(retry_at) = self.surface_retry_at
@@ -1585,6 +1699,7 @@ pub fn run_android_app_with_options(
             }
 
             if !self.surface_active {
+                el.set_control_flow(winit::event_loop::ControlFlow::Wait);
                 return;
             }
             if redraw_deferred {

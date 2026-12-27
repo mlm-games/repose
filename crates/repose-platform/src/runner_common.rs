@@ -148,11 +148,29 @@ pub fn handle_touch_raw(
     t: &Touch,
     scale: f32,
 ) -> TouchResult {
+    handle_touch_raw_at(
+        rt,
+        touch_gestures,
+        t,
+        scale,
+        repose_core::animation::now(),
+        &[],
+    )
+}
+
+pub fn handle_touch_raw_at(
+    rt: &mut ReposeRuntime,
+    touch_gestures: &mut TouchGestureState,
+    t: &Touch,
+    scale: f32,
+    time: web_time::Instant,
+    history: &[(web_time::Instant, repose_core::Vec2)],
+) -> TouchResult {
     let pos_px = (t.location.x as f32, t.location.y as f32);
     let tid = t.id;
     match t.phase {
         winit::event::TouchPhase::Started => {
-            touch_gestures.touch_started(rt, tid, pos_px);
+            touch_gestures.touch_started_at(rt, tid, pos_px, time);
             sync_touch_points(rt, touch_gestures);
             TouchResult {
                 dirty: true,
@@ -164,7 +182,8 @@ pub fn handle_touch_raw(
             }
         }
         winit::event::TouchPhase::Moved => {
-            let (dirty, pinch, pan, rotation) = touch_gestures.touch_moved(rt, tid, pos_px, scale);
+            let (dirty, pinch, pan, rotation) =
+                touch_gestures.touch_moved_at(rt, tid, pos_px, scale, time, history);
             sync_touch_points(rt, touch_gestures);
             TouchResult {
                 dirty,
@@ -177,7 +196,7 @@ pub fn handle_touch_raw(
         }
         winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => {
             let cancelled = t.phase == winit::event::TouchPhase::Cancelled;
-            let ended = touch_gestures.touch_ended(rt, tid, pos_px, cancelled);
+            let ended = touch_gestures.touch_ended_at(rt, tid, pos_px, cancelled, time);
             sync_touch_points(rt, touch_gestures);
             TouchResult {
                 dirty: false,

@@ -756,39 +756,21 @@ impl ScrollPhysics {
         true
     }
 
-    /// Seed for a release fling. The drag-delta tracker measures how fast the
-    /// content actually moved, which is what Compose captures; the gesture
-    /// tracker measures the finger and includes travel before touch slop, when
-    /// nothing scrolled yet. Prefer the delta tracker while its samples are
-    /// fresh and fall back to the gesture velocity otherwise.
-    fn release_seed(&self, gesture_velocity: f32) -> f32 {
-        let sampled = self.samples.velocity(Instant::now());
-        if sampled.abs() >= self.stop_velocity {
-            sampled
-        } else {
-            gesture_velocity
-        }
-    }
-
     pub fn launch(&mut self, velocity: f32, offset: f32, max: f32) -> f32 {
+        self.clear_velocity();
+        if !velocity.is_finite() || velocity == 0.0 {
+            return 0.0;
+        }
         if (velocity < 0.0 && offset <= 0.0) || (velocity > 0.0 && offset >= max) {
-            self.clear_velocity();
             return velocity;
         }
-        let velocity = self.release_seed(velocity);
-        self.sync_generation();
-        self.touch_active = false;
-        self.input_pending = false;
-        self.clamped_velocity = None;
         let now = Instant::now();
         self.last_t = now;
         self.last_input_t = now;
         if self.start_fling(offset, velocity) {
             self.animating = true;
-            self.clear_fling_state();
             0.0
         } else {
-            self.clear_velocity();
             velocity
         }
     }
@@ -808,6 +790,11 @@ impl ScrollPhysics {
     /// leave every flick at a fraction of its real speed.
     pub fn record_user_input(&mut self, consumed: f32) {
         self.sync_generation();
+        if touch_gesture_active() && scroll_source() == Some(ScrollSource::Touch) {
+            self.clear_velocity();
+            self.touch_active = true;
+            return;
+        }
         self.touch_active = touch_gesture_active() && scroll_source() != Some(ScrollSource::Wheel);
         let (instant_vel, fresh) = self.sample(consumed);
         if fresh || (self.animating && instant_vel * self.vel < 0.0) {
@@ -2432,28 +2419,18 @@ mod fling_tests {
     }
 
     #[test]
-    fn release_seed_prefers_drag_delta_over_gesture_velocity() {
-        let st = seeded();
-        for _ in 0..6 {
-            st.scroll_immediate(10.0);
-            frame();
-            st.tick();
+    fn batched_drag_cannot_override_a_release_reversal_or_cancellation() {
+        for velocity in [1000.0, -1000.0, 0.0] {
+            let mut physics = ScrollPhysics::new();
+            let end = Instant::now();
+            for i in (0..8).rev() {
+                physics.record_sample(10.0, end - web_time::Duration::from_micros(i * 100));
+            }
+            assert_eq!(physics.launch(velocity, 2000.0, 4000.0), 0.0);
+            assert_eq!(physics.vel, velocity);
+            assert_eq!(physics.is_animating(), velocity != 0.0);
+            assert_eq!(physics.fling.is_some(), velocity != 0.0);
         }
-        let sampled = st
-            .physics
-            .borrow()
-            .samples
-            .estimate()
-            .expect("drag samples recorded");
-        let at_release = st.get();
-        let returned = st.physics.borrow_mut().launch(60_000.0, at_release, 3900.0);
-        assert_eq!(returned, 0.0, "release fling must start");
-        let seed = st.physics.borrow().vel;
-        assert!(
-            seed <= sampled.abs() + 1.0,
-            "seed {seed} must follow the drag delta {sampled}, not the gesture velocity"
-        );
-        assert!(seed < 60_000.0, "gesture velocity must not seed the spline");
     }
 
     #[test]

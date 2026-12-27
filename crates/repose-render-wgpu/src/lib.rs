@@ -8422,19 +8422,11 @@ impl WgpuSurfaceBackend {
     #[cfg(target_os = "android")]
     pub fn attach_external_surface(
         &mut self,
-        native_window: usize,
+        native_window: ndk::native_window::NativeWindow,
         width: u32,
         height: u32,
     ) -> anyhow::Result<()> {
-        use raw_window_handle::{
-            AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
-        };
-        let ptr = std::ptr::NonNull::new(native_window as *mut std::ffi::c_void)
-            .ok_or_else(|| anyhow::anyhow!("null ANativeWindow"))?;
-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-            raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
-            raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(ptr)),
-        };
+        self.detach_external_surface();
         let instance = self
             .instance
             .as_ref()
@@ -8444,7 +8436,8 @@ impl WgpuSurfaceBackend {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("no surface config retained"))?
             .clone();
-        let surface = unsafe { instance.create_surface_unsafe(target) }?;
+        let target = wgpu::SurfaceTarget::from_window_without_display(native_window);
+        let surface = instance.create_surface(target)?;
         log::info!("external surface attached: requested {width}x{height}");
         let (width, height) = clamp_output_size(
             width,
@@ -8518,50 +8511,44 @@ impl WgpuSurfaceBackend {
     }
 
     #[cfg(target_os = "android")]
-    pub fn render_external_surface(
-        &mut self,
-        scene: &Scene,
-        glyph_cfg: GlyphRasterConfig,
-        scale: f32,
-    ) -> bool {
+    pub fn render_external_surface(&mut self, scene: &Scene) -> bool {
         let Some((surface, config)) = self.external_surface.as_ref() else {
             return false;
         };
         if config.width == 0 || config.height == 0 {
             return false;
         }
-        self.renderer.resize(config.width, config.height);
         let frame = match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+            wgpu::CurrentSurfaceTexture::Success(frame) => frame,
+            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                drop(frame);
+                surface.configure(&self.renderer.device, config);
+                return false;
+            }
+            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                self.detach_external_surface();
+                return false;
+            }
             other => {
-                log::warn!("external surface unavailable: {other:?}");
+                log::debug!("external surface unavailable: {other:?}");
                 return false;
             }
         };
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder =
-            self.renderer
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("repose-external-frame"),
-                });
-        self.renderer.render_to_view(
-            scene,
-            &mut encoder,
-            &view,
-            config.width,
-            config.height,
-            None,
-        );
-        self.renderer
-            .queue
-            .submit(std::iter::once(encoder.finish()));
-        self.renderer.queue.present(frame);
-        let _ = (glyph_cfg, scale);
-        true
+        let (width, height) = (frame.texture.width(), frame.texture.height());
+        if (width, height) != (config.width, config.height) {
+            drop(frame);
+            self.resize_external_surface(width, height);
+            return false;
+        }
+        self.renderer.resize(width, height);
+        if let Err(error) = self.renderer.begin_frame() {
+            log::warn!("begin external frame: {error:#}");
+            return false;
+        }
+        let retain = std::mem::take(&mut self.renderer.scene_generation_set);
+        let presented = self.present_frame(frame, scene);
+        self.renderer.scene_generation_set = retain;
+        presented
     }
 
     /// Create a fresh surface for `window` on the retained instance and
@@ -8611,7 +8598,13 @@ impl RenderBackend for WgpuSurfaceBackend {
             height,
             self.renderer.device.limits().max_texture_dimension_2d,
         );
-        if self.renderer.output_width == width && self.renderer.output_height == height {
+        if self.renderer.output_width == width
+            && self.renderer.output_height == height
+            && self
+                .surface_config
+                .as_ref()
+                .is_none_or(|c| (c.width, c.height) == (width, height))
+        {
             if let Some(ref mut config) = self.surface_config {
                 config.width = width;
                 config.height = height;
@@ -8724,6 +8717,13 @@ impl RenderBackend for WgpuSurfaceBackend {
             return false;
         }
 
+        self.present_frame(frame, scene)
+    }
+}
+
+#[cfg(feature = "winit-surface")]
+impl WgpuSurfaceBackend {
+    fn present_frame(&mut self, frame: wgpu::SurfaceTexture, scene: &Scene) -> bool {
         let swap_view = if let Some(view_format) = self
             .surface_config
             .as_ref()

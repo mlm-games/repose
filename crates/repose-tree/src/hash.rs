@@ -332,6 +332,7 @@ fn facet_hash_modifier(modifier: &Modifier, hashers: &mut FacetHashers) {
     hashers.hash(FACET_LAYOUT, |h| {
         modifier.size_lock_w.hash(h);
         modifier.size_lock_h.hash(h);
+        modifier.size_on_parent_axis.hash(h);
         modifier.fill_lock_w.hash(h);
         modifier.fill_lock_h.hash(h);
         modifier.outer_pad_w.to_bits().hash(h);
