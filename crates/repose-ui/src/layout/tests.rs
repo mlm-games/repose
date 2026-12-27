@@ -4821,7 +4821,10 @@ fn probe_search_action_exit_geometry() {
         animation_driver::tick();
         let _guard = ComposeGuard::begin();
         let view = scope.run(|| {
-            Row(Modifier::new().fill_max_size().align_items(AlignItems::CENTER)).child((
+            Row(Modifier::new()
+                .fill_max_size()
+                .align_items(AlignItems::CENTER))
+            .child((
                 RBox(Modifier::new().weight(1.0).height(Dp(32.0))),
                 Row(Modifier::new().flex_shrink(0.0)).child(AnimatedVisibility(
                     visible,
