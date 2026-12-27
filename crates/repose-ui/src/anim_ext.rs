@@ -690,6 +690,7 @@ fn apply_size_fraction(
             }
             SizeAxis::Both | SizeAxis::Parent => {
                 inner = inner.size(Dp(full_w), Dp(full_h));
+                inner.size_on_parent_axis = matches!(axis, SizeAxis::Parent);
             }
         }
     }
