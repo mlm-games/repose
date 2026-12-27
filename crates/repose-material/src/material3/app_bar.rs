@@ -1673,6 +1673,53 @@ mod title_slot_tests {
     use repose_ui::layout::LayoutEngine;
 
     #[test]
+    fn animated_title_stays_centered_while_both_states_are_present() {
+        use repose_ui::anim_ext::AnimatedContent;
+        use repose_ui_test::UiTest;
+
+        let open = Rc::new(Cell::new(false));
+        let read = open.clone();
+        let ui = UiTest::new((412, 200), move || {
+            let title = AnimatedContent(
+                read.get(),
+                |searching| {
+                    Box(Modifier::new()
+                        .fill_max_width()
+                        .height(Dp(48.0))
+                        .align_items(AlignItems::CENTER))
+                    .child(Text(if searching { "Search" } else { "Settings" }).size(Sp(20.0)))
+                },
+                Default::default(),
+            );
+            Column(Modifier::new().fill_max_size()).child(TopAppBar(
+                title,
+                None,
+                None,
+                vec![],
+                Default::default(),
+            ))
+        });
+        ui.advance_until_idle();
+        let mut frame_no = 0;
+        for value in [true, false] {
+            open.set(value);
+            ui.pump();
+            for frame in ui.advance_frames(24) {
+                frame_no += 1;
+                for node in &frame.scene.nodes {
+                    if let SceneNode::Text { rect, text, .. } = node {
+                        let center = rect.y + rect.h / 2.0;
+                        assert!(
+                            (center - 32.0).abs() <= 1.0,
+                            "value={value} frame={frame_no} {text} at {center} rect={rect:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn title_ellipsizes_before_the_actions_in_a_narrow_bar() {
         let scope = Scope::new();
         let guard = ComposeGuard::begin();

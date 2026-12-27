@@ -4791,84 +4791,111 @@ fn visibility_clips_on_the_parent_axis_through_interruption() {
 }
 
 #[test]
-fn probe_search_action_exit_geometry() {
+fn visibility_preserves_tab_widths_on_first_exit_and_reversal() {
     use crate::anim_ext::{
         AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
     };
     use repose_core::animation::{Easing, ManualClock, SystemClock, set_clock};
-    use repose_core::animation_driver;
     use repose_core::runtime::ComposeGuard;
     use repose_core::scope::Scope;
     use web_time::{Duration, Instant};
 
     let clock = ManualClock::new(Instant::now());
     set_clock(Box::new(clock.clone()));
-    let scope = Scope::new();
     let blue = Color::from_rgb(0, 0, 255);
-    let config = AnimatedVisibilityConfig {
-        key: "probe".into(),
-        spec: AnimationSpec::tween(Duration::from_millis(100), Easing::Linear),
-        enter: EnterTransition::fade_in()
-            .and(EnterTransition::scale_in(0.6))
-            .and(EnterTransition::expand_horizontally()),
-        exit: ExitTransition::fade_out()
-            .and(ExitTransition::scale_out(0.6))
-            .and(ExitTransition::shrink_horizontally()),
-    };
-    let mut engine = LayoutEngine::new();
-    let mut frame = |visible, advance| {
-        clock.advance(Duration::from_millis(advance));
-        animation_driver::tick();
-        let _guard = ComposeGuard::begin();
-        let view = scope.run(|| {
-            Row(Modifier::new()
-                .fill_max_size()
-                .align_items(AlignItems::CENTER))
-            .child((
-                RBox(Modifier::new().weight(1.0).height(Dp(32.0))),
-                Row(Modifier::new().flex_shrink(0.0)).child(AnimatedVisibility(
-                    visible,
-                    RBox(Modifier::new().size(Dp(48.0), Dp(48.0)).background(blue)),
-                    config.clone(),
-                )),
-            ))
-        });
-        let (scene, _, _) = engine.layout_frame(
-            &view,
-            (400, 64),
-            &HashMap::new(),
-            &Interactions::default(),
-            None,
-        );
-        let mut stack = Vec::new();
-        let mut transforms = Vec::new();
-        for node in scene.nodes {
-            match node {
-                SceneNode::PushClip { rect, .. } => stack.push(format!("clip {rect:?}")),
-                SceneNode::PushTransform { transform } => transforms.push((
-                    transform.scale_x,
-                    transform.scale_y,
-                    transform.translate_x,
-                    transform.translate_y,
-                    transform.origin_x,
-                    transform.origin_y,
-                )),
-                SceneNode::Rect {
-                    rect,
-                    brush: Brush::Solid(Color(0, 0, 255, _)),
-                    ..
-                } => return (stack.join(" | "), transforms, rect),
-                _ => {}
-            }
+    for centered in [false, true] {
+        let scope = Scope::new();
+        let fraction = 1.0;
+        let mut config = AnimatedVisibilityConfig {
+            key: format!("tabs:{centered}:{fraction}"),
+            spec: AnimationSpec::tween(Duration::from_millis(100), Easing::Linear),
+            ..Default::default()
+        };
+        if centered {
+            config.enter = EnterTransition::fade_in()
+                + EnterTransition::ExpandVertically {
+                    clip: true,
+                    expand_from: 0.5,
+                    spec: None,
+                };
+            config.exit = ExitTransition::fade_out()
+                + ExitTransition::ShrinkVertically {
+                    clip: true,
+                    shrink_towards: 0.5,
+                    spec: None,
+                };
         }
-        panic!("no blue rect")
-    };
-    println!("visible settled: {:?}", frame(true, 0));
-    frame(true, 5000);
-    println!("visible settled after clock: {:?}", frame(true, 0));
-    println!("exit half: {:?}", frame(false, 50));
-    println!("exit done: {:?}", frame(false, 50));
-    scope.dispose();
+        let mut engine = LayoutEngine::new();
+        let mut frame = |visible, advance, width| {
+            clock.advance(Duration::from_millis(advance));
+            animation_driver::tick();
+            let _guard = ComposeGuard::begin();
+            let view = scope.run(|| {
+                let tabs = Row(Modifier::new()
+                    .fill_max_width_frac(fraction)
+                    .height(Dp(72.0)))
+                .child(std::array::from_fn::<_, 3, _>(|_| {
+                    Column(
+                        Modifier::new()
+                            .weight(1.0)
+                            .fill_max_height()
+                            .background(blue),
+                    )
+                    .child(RBox(Modifier::new().size(Dp(48.0), Dp(24.0))))
+                }));
+                Column(Modifier::new().fill_max_size()).child((
+                    AnimatedVisibility(visible, tabs, config.clone()),
+                    RBox(
+                        Modifier::new()
+                            .fill_max_width()
+                            .height(Dp(12.0))
+                            .background(Color::BLACK),
+                    ),
+                ))
+            });
+            let (scene, _, _) = engine.layout_frame(
+                &view,
+                (width, 200),
+                &HashMap::new(),
+                &Interactions::default(),
+                None,
+            );
+            let mut cells = Vec::new();
+            let mut body_y = None;
+            for node in scene.nodes {
+                match node {
+                    SceneNode::PushTransform { transform } => {
+                        assert_eq!(transform.translate_x, 0.0)
+                    }
+                    SceneNode::Rect {
+                        rect,
+                        brush: Brush::Solid(Color(0, 0, 255, _)),
+                        ..
+                    } => cells.push((rect.x, rect.w)),
+                    SceneNode::Rect {
+                        rect,
+                        brush: Brush::Solid(Color::BLACK),
+                        ..
+                    } => body_y = Some(rect.y),
+                    _ => {}
+                }
+            }
+            let w = width as f32 * fraction / 3.0;
+            assert_eq!(
+                cells,
+                [(0.0, w), (w, w), (2.0 * w, w)],
+                "centered={centered} fraction={fraction} visible={visible} advance={advance} width={width}"
+            );
+            body_y.unwrap()
+        };
+        assert_eq!(frame(true, 0, 420), 72.0);
+        assert_eq!(frame(false, 0, 420), 72.0);
+        assert_eq!(frame(false, 50, 420), 36.0);
+        assert_eq!(frame(true, 0, 420), 36.0);
+        assert_eq!(frame(true, 50, 360), 54.0);
+        assert_eq!(frame(true, 50, 360), 72.0);
+        scope.dispose();
+    }
     set_clock(Box::new(SystemClock));
 }
 

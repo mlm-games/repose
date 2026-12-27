@@ -895,10 +895,15 @@ fn switch(checked: bool, on_change: Option<Rc<dyn Fn(bool)>>, config: SwitchConf
         .background(track_bg)
         .border(Dp(2.0), border_color, track_h * 0.5);
 
-    let local = locals::minimum_interactive_component_size().0;
     let has_on_change = on_change.is_some();
+    let (host_w, host_h) = if has_on_change {
+        let local = locals::minimum_interactive_component_size().0;
+        (track_w.max(local.width), track_h.max(local.height))
+    } else {
+        (track_w, track_h)
+    };
     let mut host = Modifier::new()
-        .size(track_w.max(local.width), track_h.max(local.height))
+        .size(host_w, host_h)
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER)
         .interaction_source(&sw_source);
