@@ -173,7 +173,11 @@ impl LayoutEngine {
         let ctx = Self::context_from_kind_or_modifier(&view.kind, &view.modifier);
         let scroll_axis = view.modifier.scroll.as_ref().map(|s| s.axis());
 
-        let child_main_vertical = main_axis_vertical(&view.kind, &view.modifier);
+        let child_main_vertical = if view.modifier.size_on_parent_axis {
+            parent_main_vertical
+        } else {
+            main_axis_vertical(&view.kind, &view.modifier)
+        };
         let mut child_tids: Vec<taffy::NodeId> = Vec::new();
         if inline_views(view).is_none() {
             for c in &view.children {
@@ -807,10 +811,11 @@ impl LayoutEngine {
         font_px: &dyn Fn(Sp) -> f32,
     ) -> taffy::Style {
         let overlay_box = overlay_box(&node.kind, &node.modifier, node.children.len());
-        let parent_main_vertical = node
-            .parent
-            .and_then(|pid| self.tree.get(pid))
-            .and_then(|p| main_axis_vertical(&p.kind, &p.modifier));
+        let mut parent = node.parent.and_then(|pid| self.tree.get(pid));
+        while let Some(p) = parent.filter(|p| p.modifier.size_on_parent_axis) {
+            parent = p.parent.and_then(|pid| self.tree.get(pid));
+        }
+        let parent_main_vertical = parent.and_then(|p| main_axis_vertical(&p.kind, &p.modifier));
         let mut s = self.style_from_kind(
             &node.kind,
             &node.modifier,
