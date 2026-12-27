@@ -515,12 +515,7 @@ fn animated_flow_mod(mut content: View) -> (Modifier, View) {
 /// Hit tests must pass through so a closing overlay can never steal clicks
 /// from content that appears beneath it.
 fn fill_wrapper_mod(content: &View) -> Modifier {
-    let m = &content.modifier;
-    if m.fill_max.is_some() || m.fill_max_w.is_some() || m.fill_max_h.is_some() {
-        Modifier::new().fill_max_size()
-    } else {
-        Modifier::new()
-    }
+    flow_mod(content)
 }
 
 fn exit_mod_fill(content: &View) -> Modifier {
@@ -765,7 +760,17 @@ where
     };
 
     match old_view {
-        Some(ov) => ZStack(Modifier::new().fill_max_size()).child((ov, new_view)),
+        Some(ov) => {
+            let wrapper = &new_view.modifier;
+            let mut stack = flow_mod(&new_view);
+            if wrapper.fill_max.is_some() || wrapper.fill_max_w.is_some() {
+                stack = stack.fill_max_width();
+            }
+            if wrapper.fill_max.is_some() || wrapper.fill_max_h.is_some() {
+                stack = stack.fill_max_height();
+            }
+            ZStack(stack).child((ov, new_view))
+        }
         None => new_view,
     }
 }
