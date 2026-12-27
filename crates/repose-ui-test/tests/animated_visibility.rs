@@ -7,6 +7,9 @@ use repose_ui_test::UiTest;
 fn animated_visibility_exit_shrinks_toward_the_end_while_fading() {
     let visible = signal(true);
     let v = visible.clone();
+    let mut config = AnimatedVisibilityConfig::with_key("av_exit");
+    config.exit = repose_ui::anim_ext::ExitTransition::fade_out()
+        .and(repose_ui::anim_ext::ExitTransition::shrink_out());
     let ui = UiTest::new((300, 100), move || {
         AnimatedVisibility(
             v.get(),
@@ -15,7 +18,7 @@ fn animated_visibility_exit_shrinks_toward_the_end_while_fading() {
                     .size(Dp(200.0), Dp(50.0))
                     .background(Color::from_rgb(255, 0, 0)),
             ),
-            AnimatedVisibilityConfig::with_key("av_exit"),
+            config.clone(),
         )
     });
     ui.advance_frames(4);
