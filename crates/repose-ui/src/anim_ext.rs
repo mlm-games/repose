@@ -395,11 +395,8 @@ where
         if let Some(ref ov) = *oc {
             let exit_alpha = animate_f32_from(format!("cf_exit:{key}:v{v}"), 1.0, 0.0, spec);
             if exit_alpha > 0.005 {
-                let mut exit_box = Box(Modifier::new()
-                    .fill_max_size()
-                    .alpha(exit_alpha)
-                    .hit_passthrough())
-                .child(ov.clone());
+                let mut exit_box =
+                    Box(flow_mod(ov).alpha(exit_alpha).hit_passthrough()).child(ov.clone());
                 exit_box.modifier.key = Some(transition_child_key(&key, v, "cf_exit"));
                 Some(exit_box)
             } else {
@@ -413,11 +410,11 @@ where
 
     // Enter: versioned key ensures fade-in starts at 0 on each transition.
     let enter_alpha = animate_f32_from(format!("cf_enter:{key}:v{v}"), 0.0, 1.0, spec);
-    let mut enter_box = Box(Modifier::new().fill_max_size().alpha(enter_alpha)).child(new_view);
+    let mut enter_box = Box(flow_mod(&new_view).alpha(enter_alpha)).child(new_view);
     enter_box.modifier.key = Some(transition_child_key(&key, v, "cf_enter"));
 
     match old_view {
-        Some(ov) => ZStack(Modifier::new().fill_max_size()).child((ov, enter_box)),
+        Some(ov) => ZStack(Modifier::new()).child((ov, enter_box)),
         None => enter_box,
     }
 }
