@@ -368,54 +368,87 @@ where
     let key = config.key;
     let spec = config.spec;
 
-    let prev = remember_with_key(format!("cf_prev:{key}"), || RefCell::new(target.clone()));
-    let old_content =
-        remember_with_key(format!("cf_old_view:{key}"), || RefCell::new(None::<View>));
-    let version = remember_with_key(format!("cf_version:{key}"), || RefCell::new(0u64));
-
-    let is_new = *prev.borrow() != target;
-    if is_new {
-        let _old_ver = *version.borrow();
-        let mut prev_view = content(prev.borrow().clone());
-        prev_view.scope_key = None;
-        prev_view.modifier.repaint_boundary = true;
-        old_content.borrow_mut().replace(prev_view);
-        prev.borrow_mut().clone_from(&target);
-        *version.borrow_mut() += 1;
+    struct Entry<T> {
+        state: T,
+        version: u64,
+        initial_alpha: f32,
+        view: Option<View>,
+    }
+    struct State<T> {
+        current: Option<T>,
+        next_version: u64,
+        entries: Vec<Entry<T>>,
     }
 
-    let v = *version.borrow();
     let mut new_view = content(target.clone());
     new_view.scope_key = None;
     new_view.modifier.repaint_boundary = true;
+    let state = remember_with_key(format!("cf_state:{key}"), || {
+        RefCell::new(State::<T> {
+            current: None,
+            next_version: 0,
+            entries: Vec::new(),
+        })
+    });
 
-    // Exit: versioned key ensures fresh animation state per transition.
-    let old_view = {
-        let mut oc = old_content.borrow_mut();
-        if let Some(ref ov) = *oc {
-            let exit_alpha = animate_f32_from(format!("cf_exit:{key}:v{v}"), 1.0, 0.0, spec);
-            if exit_alpha > 0.005 {
-                let mut exit_box =
-                    Box(flow_mod(ov).alpha(exit_alpha).hit_passthrough()).child(ov.clone());
-                exit_box.modifier.key = Some(transition_child_key(&key, v, "cf_exit"));
-                Some(exit_box)
-            } else {
-                *oc = None;
-                None
-            }
-        } else {
-            None
+    let mut s = state.borrow_mut();
+    let first = s.entries.is_empty();
+    if s.current.as_ref() != Some(&target) {
+        s.current = Some(target.clone());
+        if !s.entries.iter().any(|entry| entry.state == target) {
+            let version = s.next_version;
+            s.next_version += 1;
+            s.entries.push(Entry {
+                state: target.clone(),
+                version,
+                initial_alpha: if first { 1.0 } else { 0.0 },
+                view: None,
+            });
         }
-    };
+    }
+    for entry in &mut s.entries {
+        if entry.state == target {
+            entry.view = Some(new_view.clone());
+        }
+    }
 
-    // Enter: versioned key ensures fade-in starts at 0 on each transition.
-    let enter_alpha = animate_f32_from(format!("cf_enter:{key}:v{v}"), 0.0, 1.0, spec);
-    let mut enter_box = Box(flow_mod(&new_view).alpha(enter_alpha)).child(new_view);
-    enter_box.modifier.key = Some(transition_child_key(&key, v, "cf_enter"));
+    let mut children = Vec::new();
+    let mut alive = Vec::with_capacity(s.entries.len());
+    for entry in &s.entries {
+        let active = entry.state == target;
+        let alpha = animate_f32_from(
+            format!("cf_alpha:{key}:v{}", entry.version),
+            entry.initial_alpha,
+            if active { 1.0 } else { 0.0 },
+            spec,
+        );
+        let keep = active || alpha > 0.0;
+        alive.push(keep);
+        if keep && let Some(view) = &entry.view {
+            let mut modifier = flow_mod(view).alpha(alpha);
+            if !active {
+                modifier = modifier.hit_passthrough();
+            }
+            let mut layer = Box(modifier).child(view.clone());
+            layer.modifier.key = Some(transition_child_key(&key, entry.version, "cf"));
+            children.push(layer);
+        }
+    }
+    let mut index = 0;
+    s.entries.retain(|_| {
+        let keep = alive[index];
+        index += 1;
+        keep
+    });
+    drop(s);
 
-    match old_view {
-        Some(ov) => ZStack(Modifier::new()).child((ov, enter_box)),
-        None => enter_box,
+    match children.len() {
+        0 => Box(Modifier::new()),
+        1 => children.pop().unwrap(),
+        _ => {
+            let wrapper = flow_mod(&new_view);
+            ZStack(wrapper).with_children(children)
+        }
     }
 }
 
