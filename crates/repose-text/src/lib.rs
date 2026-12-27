@@ -2,6 +2,7 @@ use font_awl::FontProvider;
 use rapidhash::{HashMapExt, RapidHashMap, fast::RapidHasher};
 use skrifa::MetadataProvider;
 use skrifa::outline::OutlinePen;
+use skrifa::raw::TableProvider;
 use std::sync::OnceLock;
 
 pub mod fallback;
@@ -528,8 +529,8 @@ pub struct GlyphBitmap {
 
 struct FontRecord {
     id: u64,
-    data_bytes: Arc<[u8]>,
-    face_index: u32,
+    font: parley::FontData,
+    has_colr_v1: bool,
 }
 
 struct Engine {
@@ -540,10 +541,7 @@ struct Engine {
     font_registry: Vec<FontRecord>,
     font_registry_index: RapidHashMap<(u64, u32), u64>,
     next_font_id: u64,
-    /// Cache of rendered glyphs keyed by [`VariationKey`].
-    /// Contains (width, height, left, top, content, data).
-    glyph_cache:
-        RapidHashMap<VariationKey, (u32, u32, i32, i32, swash::scale::image::Content, Vec<u8>)>,
+    glyph_cache: RapidHashMap<VariationKey, swash::scale::image::Image>,
     glyph_cache_bytes: usize,
     outline_cache: Lru<OutlineKey, Arc<[Command]>>,
     /// Cache of (ascent, descent) in px keyed by
@@ -569,36 +567,45 @@ impl Engine {
             return id;
         }
         if let Some(existing) = self.font_registry.iter().find(|record| {
-            record.face_index == fd.index && record.data_bytes.as_ref() == fd.data.as_ref()
+            record.font.index == fd.index && record.font.data.as_ref() == fd.data.as_ref()
         }) {
             self.font_registry_index.insert(lookup_key, existing.id);
             return existing.id;
         }
         let id = self.next_font_id;
         self.next_font_id += 1;
-        let bytes: Arc<[u8]> = Arc::from(fd.data.as_ref());
-        log::debug!("[font] register id={} len={}", id, bytes.len());
+        let has_colr_v1 = skrifa::FontRef::from_index(fd.data.as_ref(), fd.index)
+            .and_then(|font| font.colr())
+            .is_ok_and(|colr| colr.version() >= 1);
         self.font_registry.push(FontRecord {
             id,
-            data_bytes: bytes,
-            face_index: fd.index,
+            font: fd.clone(),
+            has_colr_v1,
         });
         self.font_registry_index.insert(lookup_key, id);
         id
     }
 
-    fn trim_glyph_cache(&mut self) {
-        while self.glyph_cache.len() > GLYPH_CACHE_CAP
-            || self.glyph_cache_bytes > GLYPH_CACHE_BYTES_CAP
-        {
-            let Some((key, value)) = self.glyph_cache.iter().next() else {
-                break;
-            };
-            let key = key.clone();
-            let bytes = value.5.len();
-            self.glyph_cache.remove(&key);
-            self.glyph_cache_bytes = self.glyph_cache_bytes.saturating_sub(bytes);
+    fn cached_glyph(
+        &mut self,
+        font_id: u64,
+        glyph_id: u32,
+        px: f32,
+        variation: Option<Arc<str>>,
+    ) -> Option<&swash::scale::image::Image> {
+        let key = (font_id, glyph_id, px.to_bits(), variation);
+        if !self.glyph_cache.contains_key(&key) {
+            let image = self.render_glyph(font_id, glyph_id, px, key.3.as_deref(), false)?;
+            while self.glyph_cache.len() >= GLYPH_CACHE_CAP
+                || self.glyph_cache_bytes + image.data.len() > GLYPH_CACHE_BYTES_CAP
+            {
+                let victim = self.glyph_cache.keys().next()?.clone();
+                self.glyph_cache_bytes -= self.glyph_cache.remove(&victim)?.data.len();
+            }
+            self.glyph_cache_bytes += image.data.len();
+            self.glyph_cache.insert(key.clone(), image);
         }
+        self.glyph_cache.get(&key)
     }
 
     /// Resolve `(ascent, descent)` in px for the primary font matching
@@ -680,76 +687,11 @@ impl Engine {
         px: f32,
         variation: Option<Arc<str>>,
     ) -> Option<(f32, f32, f32, f32)> {
-        use swash::scale::{Render, Source, StrikeWith};
         let px = normalized_raster_px(px)?;
-        let cache_key = (font_id, glyph_id, px.to_bits(), variation.clone());
-        if let Some(cached) = self.glyph_cache.get(&cache_key) {
-            log::debug!(
-                "[raster_placement] HIT fid={} gid={} px={} => {}x{} {}x{}",
-                font_id,
-                glyph_id,
-                px,
-                cached.0,
-                cached.1,
-                cached.2,
-                cached.3
-            );
-            return Some((
-                cached.0 as f32,
-                cached.1 as f32,
-                cached.2 as f32,
-                cached.3 as f32,
-            ));
-        }
-        let (data_bytes, face_index) = {
-            let record = self.font_registry.iter().find(|r| r.id == font_id)?;
-            (record.data_bytes.clone(), record.face_index)
-        };
-        let face_index = usize::try_from(face_index).ok()?;
-        let font = swash::FontRef::from_index(data_bytes.as_ref(), face_index)?;
-        let mut builder = self.swash_cx.builder(font).size(px).hint(true);
-        let settings = swash_settings(variation.as_deref());
-        if !settings.is_empty() {
-            builder = builder.variations(settings);
-        }
-        let mut scaler = builder.build();
-        let image = Render::new(&[
-            Source::Outline,
-            Source::ColorBitmap(StrikeWith::BestFit),
-            Source::ColorOutline(0),
-        ])
-        .render(&mut scaler, swash_glyph_id(font_id, glyph_id))?;
-        if image.placement.width > MAX_RASTER_DIMENSION
-            || image.placement.height > MAX_RASTER_DIMENSION
-            || image.data.len() > MAX_RASTER_BYTES
-        {
-            return None;
-        }
-        log::debug!(
-            "[raster_placement] MISS fid={} gid={} px={} => {}x{} {}x{}",
-            font_id,
-            glyph_id,
-            px,
-            image.placement.width,
-            image.placement.height,
-            image.placement.left,
-            image.placement.top
-        );
-        let width = image.placement.width;
-        let height = image.placement.height;
-        let left = image.placement.left;
-        let top = image.placement.top;
-        let data_len = image.data.len();
-        let previous = self.glyph_cache.insert(
-            cache_key,
-            (width, height, left, top, image.content, image.data),
-        );
-        if let Some(previous) = previous {
-            self.glyph_cache_bytes = self.glyph_cache_bytes.saturating_sub(previous.5.len());
-        }
-        self.glyph_cache_bytes = self.glyph_cache_bytes.saturating_add(data_len);
-        self.trim_glyph_cache();
-        Some((width as f32, height as f32, left as f32, top as f32))
+        let p = self
+            .cached_glyph(font_id, glyph_id, px, variation)?
+            .placement;
+        Some((p.width as f32, p.height as f32, p.left as f32, p.top as f32))
     }
 }
 
@@ -757,7 +699,7 @@ static ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
 
 pub static FONT_PROVIDER: OnceLock<Mutex<font_awl::Provider>> = OnceLock::new();
 #[cfg(all(target_arch = "wasm32", feature = "local-fonts"))]
-static RETAINED_FONT_DATA: OnceLock<Mutex<Vec<Arc<[u8]>>>> = OnceLock::new();
+static RETAINED_FONT_DATA: OnceLock<Mutex<Vec<FontAsset>>> = OnceLock::new();
 
 #[cfg(all(target_arch = "wasm32", feature = "local-fonts"))]
 static WASM_FONT_CONTEXT_READY: std::sync::atomic::AtomicBool =
@@ -838,10 +780,6 @@ fn init_provider_sync() -> font_awl::Provider {
             include_bytes!("assets/MaterialSymbolsFilled.ttf");
         register_asset_if_missing(&mut provider, MATERIAL_SYMBOLS_FILLED_TTF);
     }
-    // The emoji font comes from `font-awl`'s bundled set via the `emoji`
-    // feature.
-    // Also excluded from wasm, where the on-demand downloader fetches a
-    // rasterizable CBDT Noto Color Emoji instead.
     #[cfg(all(
         not(target_arch = "wasm32"),
         feature = "system-fonts",
@@ -936,7 +874,9 @@ fn engine() -> &'static Mutex<Engine> {
 }
 
 pub fn register_font_data(bytes: &[u8]) {
-    let _ = register_font_data_if_usable(bytes);
+    if register_font_asset(bytes, None) {
+        refresh_font_context();
+    }
 }
 
 /// Register `bytes` under `alias` instead of the family name in its name table.
@@ -1082,17 +1022,28 @@ fn append_registered_families(
     }
 }
 
-#[cfg(all(target_arch = "wasm32", feature = "local-fonts"))]
-fn retain_font_data(bytes: Arc<[u8]>) {
-    let retained = RETAINED_FONT_DATA.get_or_init(|| Mutex::new(Vec::new()));
-    let Ok(mut retained) = retained.lock() else {
-        return;
-    };
-    if retained
-        .iter()
-        .all(|existing| existing.as_ref() != bytes.as_ref())
-    {
-        retained.push(bytes);
+#[derive(Clone)]
+struct FontAsset {
+    data: Arc<[u8]>,
+    family_name: Option<&'static str>,
+}
+
+impl FontAsset {
+    fn register(&self, collection: &mut parley::fontique::Collection) -> bool {
+        if self.family_name.is_none()
+            && !collection_font_data_families(collection, &self.data).is_empty()
+        {
+            return false;
+        }
+        let info = self
+            .family_name
+            .map(|name| parley::fontique::FontInfoOverride {
+                family_name: Some(name),
+                ..Default::default()
+            });
+        let families = collection.register_fonts(font_blob(self.data.clone()), info);
+        append_registered_families(collection, &families);
+        !families.is_empty()
     }
 }
 
@@ -1107,65 +1058,33 @@ fn restore_retained_font_data(collection: &mut parley::fontique::Collection) {
     let Some(retained) = retained else {
         return;
     };
-    for bytes in retained {
-        if collection_font_data_families(collection, bytes.as_ref()).is_empty() {
-            let blob = font_blob(bytes);
-            let families = collection.register_fonts(blob, None);
-            append_registered_families(collection, &families);
-        }
+    for asset in retained {
+        asset.register(collection);
     }
 }
 
-pub(crate) fn register_font_data_if_usable(bytes: &[u8]) -> bool {
-    let decoded = decode_woff(bytes);
-    let bytes: &[u8] = decoded.as_deref().unwrap_or(bytes);
-    #[cfg(all(target_arch = "wasm32", feature = "local-fonts"))]
-    let mut retained_bytes = None;
-    let (font_cx, newly_registered) = {
-        let mut p = provider().lock().unwrap();
-        let existing = collection_font_data_families(p.collection_mut(), bytes);
-        if !existing.is_empty() {
-            for id in existing {
-                let is_emoji = p
-                    .collection_mut()
-                    .family_name(id)
-                    .is_some_and(|name| name.starts_with("Noto Color Emoji"));
-                let generic = if is_emoji {
-                    parley::fontique::GenericFamily::Emoji
-                } else {
-                    parley::fontique::GenericFamily::SansSerif
-                };
-                append_generic_family_once(p.collection_mut(), generic, id);
-            }
-            (p.new_parley_context(), false)
-        } else {
-            let shared_bytes: Arc<[u8]> = Arc::from(bytes);
-            let blob = font_blob(shared_bytes.clone());
-            let families = p.collection_mut().register_fonts(blob, None);
-            if families.is_empty() {
-                return false;
-            }
-            #[cfg(all(target_arch = "wasm32", feature = "local-fonts"))]
-            {
-                retained_bytes = Some(shared_bytes);
-            }
-            append_registered_families(p.collection_mut(), &families);
-            configure_collection(p.collection_mut());
-            (p.new_parley_context(), true)
-        }
+fn register_font_asset(bytes: &[u8], family_name: Option<&'static str>) -> bool {
+    let asset = FontAsset {
+        data: decode_woff(bytes).unwrap_or_else(|| Arc::from(bytes)),
+        family_name,
     };
-
-    if newly_registered {
-        #[cfg(all(target_arch = "wasm32", feature = "local-fonts"))]
-        if let Some(bytes) = retained_bytes {
-            retain_font_data(bytes);
-        }
-        let mut eng = engine().lock().unwrap();
-        eng.font_cx = font_cx;
-        clear_caches_for_fallback_in(&mut eng);
+    if !asset.register(provider().lock().unwrap().collection_mut()) {
+        return false;
     }
-
+    #[cfg(all(target_arch = "wasm32", feature = "local-fonts"))]
+    RETAINED_FONT_DATA
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap()
+        .push(asset);
     true
+}
+
+fn refresh_font_context() {
+    let font_cx = provider().lock().unwrap().new_parley_context();
+    let mut eng = engine().lock().unwrap();
+    eng.font_cx = font_cx;
+    clear_caches_for_fallback_in(&mut eng);
 }
 
 pub(crate) fn clear_caches_for_fallback_in(eng: &mut Engine) {
@@ -1363,11 +1282,40 @@ fn collect_unresolved_codepoints(layout: &parley::Layout<()>, text: &str) -> Vec
     out
 }
 
-fn push_font_family<'a>(
-    builder: &mut parley::RangedBuilder<'a, ()>,
-    family: Option<&str>,
-    text_len: usize,
-) {
+fn emoji_presentation(cluster: &str) -> bool {
+    use icu_properties::{
+        CodePointSetData,
+        props::{Emoji, EmojiModifier, EmojiModifierBase, EmojiPresentation, RegionalIndicator},
+    };
+    use parley_emoji::{EmojiDFA, EmojiSegmentationCategory};
+
+    let Some(first) = cluster.chars().next() else {
+        return false;
+    };
+    let emoji = CodePointSetData::new::<Emoji>();
+    if !emoji.contains(first) {
+        return false;
+    }
+    let presentation = CodePointSetData::new::<EmojiPresentation>();
+    if cluster.len() == first.len_utf8() {
+        return presentation.contains(first);
+    }
+    let mut dfa = EmojiDFA::new();
+    for ch in cluster.chars() {
+        dfa.step_record(EmojiSegmentationCategory::from_codepoint(
+            ch as u32,
+            emoji.contains(ch),
+            presentation.contains(ch),
+            CodePointSetData::new::<EmojiModifier>().contains(ch),
+            CodePointSetData::new::<EmojiModifierBase>().contains(ch),
+            CodePointSetData::new::<RegionalIndicator>().contains(ch),
+        ));
+    }
+    dfa.presentation_style(presentation.contains(first))
+        .is_emoji()
+}
+
+fn push_font_family(builder: &mut parley::RangedBuilder<'_, ()>, family: Option<&str>, text: &str) {
     use parley::style::{FontFamilyName, GenericFamily};
 
     let mut names = Vec::with_capacity(10);
@@ -1377,7 +1325,7 @@ fn push_font_family<'a>(
             names.push(GenericFamily::Monospace.into());
         }
         Some("sans-serif") => names.push(FontFamilyName::named("Open Sans")),
-        Some("emoji") => names.push(FontFamilyName::named("Noto Color Emoji")),
+        Some("emoji") => names.push(GenericFamily::Emoji.into()),
         Some("serif") => names.push(GenericFamily::Serif.into()),
         Some("cursive") => names.push(GenericFamily::Cursive.into()),
         Some("fantasy") => names.push(GenericFamily::Fantasy.into()),
@@ -1417,7 +1365,23 @@ fn push_font_family<'a>(
     names.push(FontFamilyName::named("Noto Sans Symbols2"));
     names.push(FontFamilyName::named("Noto Sans Symbols"));
     names.push(FontFamilyName::named("Material Symbols Outlined"));
-    builder.push(names.as_slice(), 0..text_len);
+    builder.push_default(names.as_slice());
+    if text.is_ascii() {
+        return;
+    }
+    for (start, cluster) in text.grapheme_indices(true) {
+        if !emoji_presentation(cluster) {
+            continue;
+        }
+        let range = start..start + cluster.len();
+        let emoji = GenericFamily::Emoji.into();
+        let sans = GenericFamily::SansSerif.into();
+        if let Some(name) = fallback::wasm_fallback::emoji_family(cluster) {
+            builder.push([FontFamilyName::named(name), emoji, sans].as_slice(), range);
+        } else {
+            builder.push([emoji, sans].as_slice(), range);
+        }
+    }
 }
 
 fn build_layout(
@@ -1457,7 +1421,7 @@ fn build_layout(
             parley::style::FontVariations::from(settings),
         ));
     }
-    push_font_family(&mut builder, font_family, text.len());
+    push_font_family(&mut builder, font_family, text);
     let mut layout = builder.build(text);
     layout.set_alignment(
         parley::Alignment::Start,
@@ -2179,84 +2143,19 @@ fn rasterize_locked(
     cache_key: &CacheKey,
     px: f32,
 ) -> Option<GlyphBitmap> {
-    use swash::scale::{Render, Source, StrikeWith};
-    let fid = cache_key.font_id;
-    let gid = cache_key.glyph_id;
-    let raster_key = (fid, gid, px.to_bits(), cache_key.variation.clone());
-    if let Some(cached) = eng.glyph_cache.get(&raster_key) {
-        log::debug!(
-            "[rasterize] HIT fid={} gid={} px={} => {}x{}",
-            fid,
-            gid,
-            px,
-            cached.0,
-            cached.1
-        );
-        return Some(GlyphBitmap {
-            key,
-            w: cached.0,
-            h: cached.1,
-            content: cached.4,
-            data: cached.5.clone(),
-        });
-    }
-    let (data_bytes, face_index) = {
-        let record = eng.font_registry.iter().find(|r| r.id == fid)?;
-        (record.data_bytes.clone(), record.face_index)
-    };
-    let face_index = usize::try_from(face_index).ok()?;
-    let font = swash::FontRef::from_index(data_bytes.as_ref(), face_index)?;
-    let mut builder = eng.swash_cx.builder(font).size(px).hint(true);
-    let settings = swash_settings(cache_key.variation.as_deref());
-    if !settings.is_empty() {
-        builder = builder.variations(settings);
-    }
-    let mut scaler = builder.build();
-    let image = Render::new(&[
-        Source::Outline,
-        Source::ColorBitmap(StrikeWith::BestFit),
-        Source::ColorOutline(0),
-    ])
-    .render(&mut scaler, swash_glyph_id(fid, gid))?;
-    if image.placement.width > MAX_RASTER_DIMENSION
-        || image.placement.height > MAX_RASTER_DIMENSION
-        || image.data.len() > MAX_RASTER_BYTES
-    {
-        return None;
-    }
-    log::debug!(
-        "[rasterize] MISS fid={} gid={} px={} => {}x{}",
-        fid,
-        gid,
+    let image = eng.cached_glyph(
+        cache_key.font_id,
+        cache_key.glyph_id,
         px,
-        image.placement.width,
-        image.placement.height
-    );
-    let bitmap = GlyphBitmap {
+        cache_key.variation.clone(),
+    )?;
+    Some(GlyphBitmap {
         key,
         w: image.placement.width,
         h: image.placement.height,
         content: image.content,
-        data: image.data,
-    };
-    let data_len = bitmap.data.len();
-    let previous = eng.glyph_cache.insert(
-        raster_key,
-        (
-            bitmap.w,
-            bitmap.h,
-            image.placement.left,
-            image.placement.top,
-            bitmap.content,
-            bitmap.data.clone(),
-        ),
-    );
-    if let Some(previous) = previous {
-        eng.glyph_cache_bytes = eng.glyph_cache_bytes.saturating_sub(previous.5.len());
-    }
-    eng.glyph_cache_bytes = eng.glyph_cache_bytes.saturating_add(data_len);
-    eng.trim_glyph_cache();
-    Some(bitmap)
+        data: image.data.clone(),
+    })
 }
 
 /// Rasterize through the legacy [`GlyphKey`] handle.
@@ -2413,7 +2312,7 @@ pub fn extract_outline_commands_shared(cache_key: &CacheKey) -> Option<Arc<[Comm
             .font_registry
             .iter()
             .find(|record| record.id == cache_key.font_id)?;
-        (record.data_bytes.clone(), record.face_index)
+        (record.font.data.clone(), record.font.index)
     };
     let commands = extract_outlines_for(
         data_bytes.as_ref(),
@@ -4108,6 +4007,31 @@ mod tests {
         FONT_CONFIG_LOCK
             .lock()
             .unwrap_or_else(|error| error.into_inner())
+    }
+
+    #[test]
+    fn colr_v1_woff2_renders_the_same_gradient_in_both_raster_paths() {
+        let _font_config = font_config_guard();
+        let font = include_bytes!("../tests/data/gradient.woff2");
+        assert!(register_font_as(font, "Test gradient"));
+        let options = ShapeOptions {
+            font_family: Some("Test gradient"),
+            ..Default::default()
+        };
+        let glyphs = shape_line_with_options("\u{e123}", 20.0, 1.0, options).unwrap();
+        assert_eq!(glyphs.len(), 1);
+        let glyph = &glyphs[0];
+        assert_ne!(glyph.glyph_id, 0);
+        assert_eq!((glyph.bearing_x, glyph.bearing_y), (-2.0, 16.0));
+        let atlas = rasterize_color(&glyph.cache_key).unwrap();
+        let bitmap = rasterize_cache_key(&glyph.cache_key).unwrap();
+        assert_eq!((bitmap.w, bitmap.h), (20, 20));
+        assert_eq!(bitmap.content, SwashContent::Color);
+        assert_eq!(bitmap.data, atlas.data);
+        assert_eq!(bitmap.data.len(), 20 * 20 * 4);
+        let row = &bitmap.data[10 * 80..11 * 80];
+        assert!(row[0] > 220 && row[2] < 35 && row[3] == 255);
+        assert!(row[76] < 35 && row[78] > 220 && row[79] == 255);
     }
 
     #[test]

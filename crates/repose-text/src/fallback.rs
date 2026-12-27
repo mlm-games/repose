@@ -214,6 +214,18 @@ impl NotoFontDownloader {
         &self.code_points_with_no_known_font
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn emoji_font(&self, cluster: &str) -> Option<usize> {
+        let mut chars = cluster.chars().filter(|&ch| ch != '\u{fe0f}');
+        let first = self.lookup.lookup(chars.next()? as u32);
+        first.fonts.iter().copied().find(|&id| {
+            is_noto_color_emoji(&NOTO_FONTS[id])
+                && chars
+                    .clone()
+                    .all(|ch| self.lookup.lookup(ch as u32).fonts.contains(&id))
+        })
+    }
+
     /// Port of `getFontsToDownload` - returns list of NotoFonts to fetch.
     /// `language` is navigator.language like "ja", "zh-CN", etc.
     pub fn get_fonts_to_download(
@@ -468,47 +480,72 @@ fn select_best_for_language(
 #[cfg(target_arch = "wasm32")]
 pub mod wasm_fallback {
     use super::*;
+    use futures_util::{StreamExt, stream};
     use std::cell::RefCell;
-    use std::collections::{HashSet, VecDeque};
+    use std::collections::{BTreeSet, HashSet};
     use std::rc::Rc;
     use wasm_bindgen::JsCast;
     use wasm_bindgen::prelude::*;
     use wasm_bindgen_futures::JsFuture;
     use web_sys::{Request, Response};
 
-    const MAX_BATCH_SIZE: usize = 10;
+    const MAX_CONCURRENT_DOWNLOADS: usize = 6;
 
     thread_local! {
-        static GLOBAL: Rc<RefCell<WebFallbackFontDownloader>> = Rc::new(RefCell::new(WebFallbackFontDownloader::new()));
+        static GLOBAL: Rc<RefCell<WebFallbackFontDownloader>> = Rc::default();
         static INSTALLED: RefCell<bool> = const { RefCell::new(false) };
         static LISTENER_KEEP: RefCell<Option<std::sync::Arc<dyn crate::unresolved::UnresolvedListener>>> = const { RefCell::new(None) };
     }
 
+    #[derive(Default)]
     struct WebFallbackFontDownloader {
         downloader: NotoFontDownloader,
-        queued: VecDeque<HashSet<u32>>,
+        queued: HashSet<u32>,
+        emoji: BTreeSet<usize>,
         is_running: bool,
-        error_count: u32,
         progress: FontDownloadProgress,
     }
 
     impl WebFallbackFontDownloader {
-        fn new() -> Self {
-            Self {
-                downloader: NotoFontDownloader::new(),
-                queued: VecDeque::new(),
-                is_running: false,
-                error_count: 0,
-                progress: FontDownloadProgress::default(),
-            }
+        fn take_requests(&mut self) -> Vec<(&'static NotoFont, String)> {
+            let mut missing = std::mem::take(&mut self.queued);
+            let emoji = std::mem::take(&mut self.emoji);
+            missing.retain(|&cp| {
+                !self
+                    .downloader
+                    .lookup
+                    .lookup(cp)
+                    .fonts
+                    .iter()
+                    .any(|id| emoji.contains(id))
+            });
+            let language = web_sys::window()
+                .and_then(|window| window.navigator().language())
+                .unwrap_or_else(|| "en".to_string());
+            let fonts = self.downloader.get_fonts_to_download(&missing, &language);
+            let mut seen = HashSet::new();
+            emoji
+                .into_iter()
+                .map(|id| &NOTO_FONTS[id])
+                .chain(fonts)
+                .filter(|font| seen.insert(font.url))
+                .filter_map(|font| Some((font, direct_font_url(font)?)))
+                .filter(|(_, url)| self.progress.needs_fetch(url))
+                .collect()
         }
+    }
 
-        fn submit(&mut self, codepoints: HashSet<u32>) {
-            if codepoints.is_empty() {
-                return;
+    pub(crate) fn emoji_family(cluster: &str) -> Option<&'static str> {
+        GLOBAL.with(|global| {
+            let mut state = global.borrow_mut();
+            let id = state.downloader.emoji_font(cluster)?;
+            let font = &NOTO_FONTS[id];
+            if state.progress.needs_fetch(&direct_font_url(font)?) && state.emoji.insert(id) {
+                drop(state);
+                start_worker(global.clone());
             }
-            self.queued.push_back(codepoints);
-        }
+            Some(font.name)
+        })
     }
 
     fn start_worker(global: Rc<RefCell<WebFallbackFontDownloader>>) {
@@ -529,16 +566,10 @@ pub mod wasm_fallback {
     }
 
     fn enqueue(codepoints: HashSet<u32>) {
-        let global = GLOBAL.with(|global| {
-            let mut state = global.borrow_mut();
-            if let Some(queued) = state.queued.back_mut() {
-                queued.extend(codepoints);
-            } else {
-                state.submit(codepoints);
-            }
-            global.clone()
+        GLOBAL.with(|global| {
+            global.borrow_mut().queued.extend(codepoints);
+            start_worker(global.clone());
         });
-        start_worker(global);
     }
 
     pub fn submit_unresolved(codepoints: Vec<u32>) {
@@ -573,10 +604,6 @@ pub mod wasm_fallback {
             fn on_unresolved_codepoints(&self, codepoints: &HashSet<u32>) {
                 enqueue(codepoints.clone());
             }
-            fn on_new_font_installed(&self) {
-                // In compose ParagraphLayouter invalidates paragraph on new font
-                // Here global caches already cleared via register_font_data
-            }
         }
 
         let listener: std::sync::Arc<dyn crate::unresolved::UnresolvedListener> =
@@ -592,92 +619,51 @@ pub mod wasm_fallback {
 
     async fn run_worker(global: Rc<RefCell<WebFallbackFontDownloader>>) {
         loop {
-            let batch = {
-                let mut state = global.borrow_mut();
-                if state.queued.is_empty() {
-                    state.is_running = false;
-                    return;
-                }
-                let Some(mut batch) = state.queued.pop_front() else {
-                    continue;
-                };
-                let mut count = 1;
-                while count < MAX_BATCH_SIZE && !state.queued.is_empty() {
-                    if let Some(next) = state.queued.pop_front() {
-                        batch.extend(next);
-                    }
-                    count += 1;
-                }
-                batch
-            };
-
-            if batch.is_empty() {
-                continue;
+            let mut requests = global.borrow_mut().take_requests();
+            if requests.is_empty() {
+                global.borrow_mut().is_running = false;
+                return;
             }
-
-            let fonts_to_download: Vec<&'static NotoFont> = {
-                let mut state = global.borrow_mut();
-                let language = web_sys::window()
-                    .and_then(|window| window.navigator().language())
-                    .unwrap_or_else(|| "en".to_string());
-                state.downloader.get_fonts_to_download(&batch, &language)
-            };
-
-            if fonts_to_download.is_empty() {
-                continue;
-            }
-
-            let mut any_success = false;
-            let mut failed = false;
-            let mut seen_urls: HashSet<String> = HashSet::new();
-            for font in &fonts_to_download {
-                let Some(url) = direct_font_url(font) else {
-                    continue;
-                };
-                if !seen_urls.insert(url.clone()) {
-                    continue;
-                }
-                let needs_fetch = global.borrow().progress.needs_fetch(&url);
-                if !needs_fetch {
-                    continue;
-                }
-                match fetch_bytes(&url).await {
-                    Ok(bytes) => {
-                        if crate::register_font_data_if_usable(&bytes) {
+            for attempt in 0..3 {
+                let mut failed = Vec::new();
+                let results = stream::iter(requests)
+                    .map(|(font, url)| async move {
+                        let bytes = fetch_bytes(&url).await;
+                        (font, url, bytes)
+                    })
+                    .buffered(MAX_CONCURRENT_DOWNLOADS)
+                    .chunks(MAX_CONCURRENT_DOWNLOADS);
+                futures_util::pin_mut!(results);
+                while let Some(batch) = results.next().await {
+                    let mut installed = false;
+                    for (font, url, bytes) in batch {
+                        if let Ok(bytes) = bytes
+                            && crate::register_font_asset(&bytes, Some(font.name))
+                        {
                             global.borrow_mut().progress.record_success(url);
-                            any_success = true;
+                            installed = true;
                         } else {
-                            failed = true;
+                            failed.push((font, url));
                         }
                     }
-                    Err(_) => failed = true,
+                    if installed {
+                        crate::refresh_font_context();
+                        crate::unresolved::web_unresolved_registry().on_new_font_installed();
+                    }
                 }
-            }
-
-            if any_success {
-                crate::unresolved::web_unresolved_registry().on_new_font_installed();
-            }
-
-            if failed {
-                let retries = {
-                    let mut state = global.borrow_mut();
-                    state.error_count = state.error_count.saturating_add(1);
-                    state.error_count
-                };
-                // Avoid looping forever on offline/blocked networks.
-                const MAX_CONSECUTIVE_FAILURES: u32 = 3;
-                if retries >= MAX_CONSECUTIVE_FAILURES {
-                    log::warn!("web fallback font fetch failed {retries} times; dropping batch");
-                    global.borrow_mut().error_count = 0;
-                    continue;
+                if failed.is_empty() {
+                    break;
                 }
-                let backoff = retries.saturating_mul(5).min(60);
-                gloo_timers_approx_delay(backoff.saturating_mul(1000)).await;
-                global.borrow_mut().queued.push_back(batch);
-                continue;
+                if attempt == 2 {
+                    log::warn!(
+                        "failed to load {} web fallback fonts after 3 attempts",
+                        failed.len()
+                    );
+                    break;
+                }
+                requests = failed;
+                gloo_timers_approx_delay((attempt + 1) * 5000).await;
             }
-
-            global.borrow_mut().error_count = 0;
         }
     }
 
@@ -723,6 +709,10 @@ pub mod wasm_fallback {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod wasm_fallback {
+    pub(crate) fn emoji_family(_cluster: &str) -> Option<&'static str> {
+        None
+    }
+
     pub fn submit_unresolved(_codepoints: Vec<u32>) {}
     pub fn ensure_fallback_initialized() {}
     pub fn install_fallback_font_downloader() {}
@@ -773,6 +763,32 @@ mod tests {
             fonts.iter().all(|f| f.name.starts_with("Noto Sans Arabic")),
             "got {:?}",
             fonts.iter().map(|f| f.name).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn emoji_presentation_selects_one_subset_for_the_whole_cluster() {
+        let d = NotoFontDownloader::new();
+        for (cluster, name) in [
+            ("🇯🇵", "Noto Color Emoji 0"),
+            ("🏳️‍🌈", "Noto Color Emoji 1"),
+            ("1️⃣", "Noto Color Emoji 2"),
+            ("👩🏽‍💻", "Noto Color Emoji 8"),
+            ("❤️‍🔥", "Noto Color Emoji 9"),
+            ("👍🏿", "Noto Color Emoji 9"),
+            ("#️⃣", "Noto Color Emoji 2"),
+            ("©️", "Noto Color Emoji 2"),
+            ("☕", "Noto Color Emoji 6"),
+        ] {
+            assert!(crate::emoji_presentation(cluster), "{cluster}");
+            assert_eq!(NOTO_FONTS[d.emoji_font(cluster).unwrap()].name, name);
+        }
+        for cluster in ["1", "#", "©", "❤", "✈︎", "☺︎", "⭐︎", "☕︎", "日"] {
+            assert!(!crate::emoji_presentation(cluster), "{cluster}");
+        }
+        assert_eq!(
+            NOTO_FONTS[d.emoji_font("🤝🏿").unwrap()].name,
+            "Noto Color Emoji 8"
         );
     }
 
