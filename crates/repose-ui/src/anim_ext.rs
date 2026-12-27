@@ -64,7 +64,7 @@ pub enum EnterTransition {
 
 impl Default for EnterTransition {
     fn default() -> Self {
-        Self::fade_in().and(Self::ExpandInParent)
+        Self::fade_in().and(Self::expand_in())
     }
 }
 
@@ -205,7 +205,7 @@ pub enum ExitTransition {
 
 impl Default for ExitTransition {
     fn default() -> Self {
-        Self::fade_out().and(Self::ShrinkInParent)
+        Self::fade_out().and(Self::shrink_out())
     }
 }
 
