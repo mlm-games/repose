@@ -8419,6 +8419,13 @@ impl WgpuSurfaceBackend {
         self.surface.take()
     }
 
+    pub fn detach_window(&mut self) {
+        self.surface = None;
+        self.window = None;
+        self.pending_reconfigure = false;
+        self.renderer.resize(0, 0);
+    }
+
     #[cfg(target_os = "android")]
     pub fn attach_external_surface(
         &mut self,

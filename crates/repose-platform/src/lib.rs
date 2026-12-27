@@ -537,6 +537,7 @@ pub fn run_desktop_app_with_config(
         present_mode: PresentModePref,
         window_title: String,
         window_size: (u32, u32),
+        maximized: bool,
         fullscreen: bool,
 
         // Files
@@ -612,6 +613,7 @@ pub fn run_desktop_app_with_config(
                 present_mode: config.common.present_mode,
                 window_title: config.window_title,
                 window_size: config.window_size,
+                maximized: false,
                 fullscreen: config.fullscreen,
                 pending_dropped_files: Vec::new(),
                 pending_drop_pos_px: None,
@@ -907,10 +909,42 @@ pub fn run_desktop_app_with_config(
             }
         }
 
+        fn attach_backend(
+            &mut self,
+            el: &winit::event_loop::ActiveEventLoop,
+            window: &Arc<Window>,
+        ) -> anyhow::Result<()> {
+            if let Some(backend) = self.backend.as_mut() {
+                backend.recreate_surface(window)?;
+            } else {
+                let backend = repose_render_wgpu::WgpuBackend::new_with_options(
+                    window.clone(),
+                    Some(el.owned_display_handle()),
+                    self.msaa_samples,
+                    self.present_mode,
+                )?;
+                repose_render_wgpu::offscreen::set_shared_device(
+                    backend.device.clone(),
+                    backend.queue.clone(),
+                );
+                self.backend = Some(backend);
+            }
+            self.input_fit = rc::sync_viewport(
+                &mut self.rt,
+                &mut self.backend,
+                window.inner_size(),
+                window.scale_factor() as f32,
+            );
+            self.backend_lifecycle.ready();
+            self.request_redraw();
+            Ok(())
+        }
+
         fn create_window(&mut self, el: &winit::event_loop::ActiveEventLoop, fatal: bool) {
             let mut attributes = WindowAttributes::default()
                 .with_title(self.window_title.clone())
                 .with_inner_size(PhysicalSize::new(self.window_size.0, self.window_size.1))
+                .with_maximized(self.maximized)
                 .with_visible(false);
             if self.fullscreen {
                 attributes =
@@ -945,41 +979,14 @@ pub fn run_desktop_app_with_config(
 
                     w.set_visible(true);
 
-                    let size = w.inner_size();
-                    let sf = w.scale_factor() as f32;
-                    self.input_fit = rc::sync_viewport(&mut self.rt, &mut None, size, sf);
-                    // Keep the window even if the backend fails: the retry
-                    // path in about_to_wait needs it.
                     self.window = Some(w.clone());
                     set_app_window(w.clone());
                     self.backend_lifecycle.begin();
-
-                    match repose_render_wgpu::WgpuBackend::new_with_options(
-                        w,
-                        Some(el.owned_display_handle()),
-                        self.msaa_samples,
-                        self.present_mode,
-                    ) {
-                        Ok(mut b) => {
-                            b.set_pixels_per_point(sf);
-                            repose_render_wgpu::offscreen::set_shared_device(
-                                b.device.clone(),
-                                b.queue.clone(),
-                            );
-                            self.backend = Some(b);
-                            self.backend_lifecycle.ready();
-                            // Window-level state is per-window: a
-                            // recreated window starts ungrabbed, so
-                            // force the declared mode to be applied
-                            // again on the next frame.
-                            self.cursor_grab = None;
-                            self.request_redraw();
-                        }
-                        Err(e) => {
-                            log::error!("Failed to create WGPU backend, will retry: {e:?}");
-                            self.backend_retry_at = None;
-                            self.request_redraw();
-                        }
+                    self.cursor_grab = None;
+                    if let Err(e) = self.attach_backend(el, &w) {
+                        log::error!("Failed to attach WGPU backend, will retry: {e:?}");
+                        self.backend_retry_at = None;
+                        self.request_redraw();
                     }
                 }
                 Err(e) => {
@@ -993,11 +1000,18 @@ pub fn run_desktop_app_with_config(
 
         #[cfg(target_os = "linux")]
         fn hide_to_tray(&mut self) {
-            if self.window.is_none() {
+            let Some(window) = &self.window else {
                 return;
+            };
+            self.maximized = window.is_maximized();
+            let size = window.inner_size();
+            if !self.maximized && !self.fullscreen && size.width > 0 && size.height > 0 {
+                self.window_size = (size.width, size.height);
             }
             log::info!("hide_to_tray: destroying window while keeping runtime alive");
-            self.backend = None;
+            if let Some(backend) = self.backend.as_mut() {
+                backend.detach_window();
+            }
             self.accesskit_adapter = None;
             self.custom_cursor = None;
             self.cursor_grab = None;
@@ -1075,9 +1089,12 @@ pub fn run_desktop_app_with_config(
         fn window_event(
             &mut self,
             el: &winit::event_loop::ActiveEventLoop,
-            _id: winit::window::WindowId,
+            id: winit::window::WindowId,
             event: WindowEvent,
         ) {
+            if self.window.as_ref().is_none_or(|window| window.id() != id) {
+                return;
+            }
             let _event_scope =
                 repose_app::lifecycle::enter_dispatchers(self.rt.event_dispatchers());
             let _dnd_guard = self.rt.dnd_context.enter();
@@ -1093,8 +1110,6 @@ pub fn run_desktop_app_with_config(
                         self.hide_to_tray();
                         #[cfg(not(target_os = "linux"))]
                         {
-                            // Drop GPU backend before null-buffer unmap.
-                            self.backend = None;
                             if let Some(w) = &self.window {
                                 w.set_visible(false);
                             }
@@ -1490,6 +1505,11 @@ pub fn run_desktop_app_with_config(
                 }
 
                 WindowEvent::RedrawRequested => {
+                    if !WINDOW_VISIBLE.load(Ordering::Relaxed)
+                        || self.backend_lifecycle.state() != BackendState::Ready
+                    {
+                        return;
+                    }
                     // Allow media (etc.) to queue texture uploads without compose.
                     crate::run_pre_redraw(&self.render);
 
@@ -1815,9 +1835,13 @@ pub fn run_desktop_app_with_config(
             #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
             if WINDOW_VISIBLE.load(Ordering::Relaxed)
                 && !WINDOW_OCCLUDED.load(Ordering::Relaxed)
-                && self.backend.is_none()
-                && self.backend_lifecycle.state() != BackendState::Unavailable
-                && let Some(w) = &self.window
+                && !matches!(
+                    self.backend_lifecycle.state(),
+                    BackendState::Ready | BackendState::Unavailable
+                )
+                && let Some(w) = self.window.clone()
+                && w.inner_size().width > 0
+                && w.inner_size().height > 0
             {
                 let now = Instant::now();
                 if let Some(retry_at) = self.backend_retry_at
@@ -1827,30 +1851,8 @@ pub fn run_desktop_app_with_config(
                     return;
                 }
                 self.backend_retry_at = None;
-                log::info!("about_to_wait: recreating GPU backend");
-                match repose_render_wgpu::WgpuBackend::new_with_options(
-                    w.clone(),
-                    Some(el.owned_display_handle()),
-                    self.msaa_samples,
-                    self.present_mode,
-                ) {
-                    Ok(b) => {
-                        let size = w.inner_size();
-                        let scale = w.scale_factor() as f32;
-                        let mut backend = Some(b);
-                        self.input_fit = rc::sync_viewport(&mut self.rt, &mut backend, size, scale);
-                        let Some(b) = backend.take() else {
-                            unreachable!()
-                        };
-                        repose_render_wgpu::offscreen::set_shared_device(
-                            b.device.clone(),
-                            b.queue.clone(),
-                        );
-                        self.backend = Some(b);
-                        self.backend_lifecycle.ready();
-                        self.request_redraw();
-                    }
-                    Err(e) => match self.backend_lifecycle.failed() {
+                if let Err(e) = self.attach_backend(el, &w) {
+                    match self.backend_lifecycle.failed() {
                         BackendRetry::RetryAfter(delay) => {
                             self.backend_retry_at = Some(now + delay);
                             log::error!(
@@ -1864,7 +1866,7 @@ pub fn run_desktop_app_with_config(
                             MAX_BACKEND_INIT_ATTEMPTS
                         ),
                         BackendRetry::Ready => unreachable!(),
-                    },
+                    }
                 }
             }
 
@@ -1898,7 +1900,9 @@ pub fn run_desktop_app_with_config(
             let wakeup_due = self.rt.is_wakeup_due(now);
             // Without a backend the redraw is dropped before animations tick,
             // so an active animation must not keep requesting frames.
-            let animating = self.backend.is_some() && repose_core::animation_driver::is_active();
+            let animating = WINDOW_VISIBLE.load(Ordering::Relaxed)
+                && self.backend_lifecycle.state() == BackendState::Ready
+                && repose_core::animation_driver::is_active();
             if wakeup_due
                 || self.frame_pacer.idle_due(now, idle_cap)
                 || animating
