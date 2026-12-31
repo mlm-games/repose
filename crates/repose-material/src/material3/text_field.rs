@@ -1388,29 +1388,32 @@ fn outlined_field_decoration(
                 ))
             },
             {
-                let input_row = Row(Modifier::new()
-                    .fill_max_size()
-                    .padding_values(PaddingValues {
-                        left: Dp::ZERO,
-                        right: Dp::ZERO,
-                        top: top_pad,
-                        bottom: bottom_pad,
-                    })
-                    .align_items(if config.single_line {
-                        AlignItems::CENTER
-                    } else {
-                        AlignItems::START
-                    }))
-                .child((
-                    text_field_icon(lead_c, config.leading_icon.clone()),
-                    Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
-                    prefix,
-                    Box(Modifier::new().weight(1.0).min_width(Dp::ZERO))
+                let input_row =
+                    Row(Modifier::new()
+                        .fill_max_size()
+                        .align_items(if config.single_line {
+                            AlignItems::CENTER
+                        } else {
+                            AlignItems::START
+                        }))
+                    .child((
+                        text_field_icon(lead_c, config.leading_icon.clone()),
+                        Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
+                        prefix,
+                        Box(Modifier::new()
+                            .weight(1.0)
+                            .min_width(Dp::ZERO)
+                            .padding_values(PaddingValues {
+                                left: Dp::ZERO,
+                                right: Dp::ZERO,
+                                top: top_pad,
+                                bottom: bottom_pad,
+                            }))
                         .child(with_content_color(text_c, move || text_input)),
-                    suffix,
-                    Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
-                    text_field_icon(trail_c, config.trailing_icon.clone()),
-                ));
+                        suffix,
+                        Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
+                        text_field_icon(trail_c, config.trailing_icon.clone()),
+                    ));
                 match config.decoration_box.clone() {
                     Some(decorate) => decorate(input_row),
                     None => input_row,
@@ -1919,28 +1922,32 @@ pub fn TextField(
             // vertically-centered input down so it doesn't touch the label ink;
             // centering absorbs half of it, hence the full allowance here.
             {
-                let input_row = Row(Modifier::new()
-                    .fill_max_size()
-                    .padding_values(PaddingValues {
-                        left: Dp::ZERO,
-                        right: Dp::ZERO,
-                        top: top_pad + label_allowance,
-                        bottom: bottom_pad,
-                    })
-                    .align_items(if config.single_line {
-                        AlignItems::CENTER
-                    } else {
-                        AlignItems::START
-                    }))
-                .child((
-                    text_field_icon(lead_c, config.leading_icon.clone()),
-                    Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
-                    prefix,
-                    with_content_color(text_c, move || text_input),
-                    suffix,
-                    Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
-                    text_field_icon(trail_c, config.trailing_icon.clone()),
-                ));
+                let input_row =
+                    Row(Modifier::new()
+                        .fill_max_size()
+                        .align_items(if config.single_line {
+                            AlignItems::CENTER
+                        } else {
+                            AlignItems::START
+                        }))
+                    .child((
+                        text_field_icon(lead_c, config.leading_icon.clone()),
+                        Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
+                        prefix,
+                        Box(Modifier::new()
+                            .weight(1.0)
+                            .min_width(Dp::ZERO)
+                            .padding_values(PaddingValues {
+                                left: Dp::ZERO,
+                                right: Dp::ZERO,
+                                top: top_pad + label_allowance,
+                                bottom: bottom_pad,
+                            }))
+                        .child(with_content_color(text_c, move || text_input)),
+                        suffix,
+                        Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
+                        text_field_icon(trail_c, config.trailing_icon.clone()),
+                    ));
                 match config.decoration_box.clone() {
                     Some(decorate) => decorate(input_row),
                     None => input_row,
