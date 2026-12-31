@@ -291,7 +291,6 @@ fn build_dialog(
     let mut dialog_modifier = modifier
         .justify_content(JustifyContent::CENTER)
         .focus_group()
-        .clickable()
         .focusable(true)
         .semantics(Semantics {
             role: Role::Dialog,
