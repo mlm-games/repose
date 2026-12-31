@@ -183,13 +183,13 @@ pub(crate) fn apply_m3_clickable_without_indication(
     on_click: impl Fn() + 'static,
 ) -> Modifier {
     m = m.interaction_source(source);
-    // No indication either way: a disabled control must not keep one.
-    m.indication = None;
     if enabled {
         m = m.clickable().on_click(on_click);
     } else {
         m = m.enabled(false);
     }
+    // Clear after clickable(), which otherwise resolves LocalIndication again.
+    m.indication = None;
     m
 }
 
