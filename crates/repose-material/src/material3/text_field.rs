@@ -180,6 +180,7 @@ fn text_field_icon(color: Color, icon: Option<View>) -> View {
     };
     Box(Modifier::new()
         .min_width(TEXT_FIELD_ICON_SLOT)
+        .align_self_center()
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER))
     .child(repose_ui::tint_content(icon, color))
@@ -1399,7 +1400,13 @@ fn outlined_field_decoration(
                     .child((
                         text_field_icon(lead_c, config.leading_icon.clone()),
                         Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
-                        prefix,
+                        Box(Modifier::new().padding_values(PaddingValues {
+                            left: Dp::ZERO,
+                            right: Dp::ZERO,
+                            top: top_pad,
+                            bottom: bottom_pad,
+                        }))
+                        .child(prefix),
                         Box(Modifier::new()
                             .weight(1.0)
                             .min_width(Dp::ZERO)
@@ -1410,7 +1417,13 @@ fn outlined_field_decoration(
                                 bottom: bottom_pad,
                             }))
                         .child(with_content_color(text_c, move || text_input)),
-                        suffix,
+                        Box(Modifier::new().padding_values(PaddingValues {
+                            left: Dp::ZERO,
+                            right: Dp::ZERO,
+                            top: top_pad,
+                            bottom: bottom_pad,
+                        }))
+                        .child(suffix),
                         Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
                         text_field_icon(trail_c, config.trailing_icon.clone()),
                     ));
@@ -1435,7 +1448,21 @@ fn outlined_field_decoration(
                         Some(Dp::ZERO),
                         Some(Dp::ZERO),
                     )
-                    .align_items(AlignItems::CENTER)
+                    .align_items(if config.single_line {
+                        AlignItems::CENTER
+                    } else {
+                        AlignItems::START
+                    })
+                    .padding_values(PaddingValues {
+                        left: Dp::ZERO,
+                        right: Dp::ZERO,
+                        top: if config.single_line {
+                            Dp::ZERO
+                        } else {
+                            top_pad
+                        },
+                        bottom: Dp::ZERO,
+                    })
                     .hit_passthrough()
                     .alpha(placeholder_alpha(&anim_key, is_focused, true, has_label)))
                 .child(placeholder)
@@ -1933,7 +1960,13 @@ pub fn TextField(
                     .child((
                         text_field_icon(lead_c, config.leading_icon.clone()),
                         Box(Modifier::new().width(text_field_side_padding(has_leading_icon))),
-                        prefix,
+                        Box(Modifier::new().padding_values(PaddingValues {
+                            left: Dp::ZERO,
+                            right: Dp::ZERO,
+                            top: top_pad + label_allowance,
+                            bottom: bottom_pad,
+                        }))
+                        .child(prefix),
                         Box(Modifier::new()
                             .weight(1.0)
                             .min_width(Dp::ZERO)
@@ -1944,7 +1977,13 @@ pub fn TextField(
                                 bottom: bottom_pad,
                             }))
                         .child(with_content_color(text_c, move || text_input)),
-                        suffix,
+                        Box(Modifier::new().padding_values(PaddingValues {
+                            left: Dp::ZERO,
+                            right: Dp::ZERO,
+                            top: top_pad + label_allowance,
+                            bottom: bottom_pad,
+                        }))
+                        .child(suffix),
                         Box(Modifier::new().width(text_field_side_padding(has_trailing_icon))),
                         text_field_icon(trail_c, config.trailing_icon.clone()),
                     ));
@@ -1970,7 +2009,21 @@ pub fn TextField(
                         Some(Dp::ZERO),
                         Some(Dp::ZERO),
                     )
-                    .align_items(AlignItems::CENTER)
+                    .align_items(if config.single_line {
+                        AlignItems::CENTER
+                    } else {
+                        AlignItems::START
+                    })
+                    .padding_values(PaddingValues {
+                        left: Dp::ZERO,
+                        right: Dp::ZERO,
+                        top: if config.single_line {
+                            Dp::ZERO
+                        } else {
+                            top_pad + label_allowance
+                        },
+                        bottom: Dp::ZERO,
+                    })
                     .hit_passthrough()
                     .alpha(placeholder_alpha(&anim_key, is_focused, true, has_label)))
                 .child(placeholder)
