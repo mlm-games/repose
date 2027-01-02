@@ -426,6 +426,49 @@ mod tests {
     }
 
     #[test]
+    fn simple_snackbar_is_visible_over_full_size_content() {
+        use repose_ui::overlay::{OverlayHandle, SnackbarController, with_ambient_overlay};
+        use repose_ui_test::UiTest;
+
+        let overlay = OverlayHandle::new();
+        let controller = SnackbarController::new(overlay.clone());
+        let guard = repose_core::ComposeGuard::begin();
+        let scope = repose_core::Scope::new();
+        scope.run(|| {
+            let ui = UiTest::new((400, 200), {
+                let overlay = overlay.clone();
+                move || {
+                    with_ambient_overlay(overlay.clone(), || {
+                        overlay.host(
+                            Modifier::new().fill_max_size(),
+                            repose_ui::Column(Modifier::new().fill_max_size()),
+                        )
+                    })
+                }
+            });
+            show_simple_snackbar(&controller, "Shortcut saved", None, None, 60_000);
+            let frames = ui.advance_frames(8);
+            let scene = &frames.last().unwrap().scene;
+            let rects: Vec<_> = scene
+                .nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::Text { text, rect, .. } if text.as_ref() == "Shortcut saved" => {
+                        Some(*rect)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                rects.iter().any(|r| r.y >= 0.0 && r.y + r.h <= 200.0),
+                "snackbar text should be inside the 400x200 viewport, got {rects:?}"
+            );
+        });
+        drop(guard);
+        scope.dispose();
+    }
+
+    #[test]
     fn snackbar_animates_in_across_frames() {
         use repose_ui::overlay::{OverlayHandle, SnackbarController, SnackbarRequest};
         use repose_ui_test::{UiTest, scene_fingerprint};
