@@ -8,7 +8,7 @@ use repose_core::*;
 use repose_tree::{NodeId, TreeStats, ViewTree};
 
 use crate::hit_testing::HitRegionMetadata;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use taffy::TaffyTree;
 
 /// Measured text geometry feeding baseline alignment, by ViewTree NodeId.
@@ -57,7 +57,7 @@ impl ScopeLayoutTree {
             root_taffy_id: None,
             last_constraints: None,
             cached_size: None,
-            text_cache: FxHashMap::default(),
+            text_cache: NodeTextCache::default(),
             intrinsic_cache: FxHashMap::default(),
             wrap_keys: FxHashMap::default(),
             valid: false,
