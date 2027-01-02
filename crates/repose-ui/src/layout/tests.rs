@@ -5120,12 +5120,13 @@ fn incremental_scope_maps_match_full_rebuild_golden() {
     ];
 
     let mut incremental = LayoutEngine::new();
+    let mut golden = LayoutEngine::new();
     for (step, (root, size)) in frames.iter().enumerate() {
         let (scene, _, _) =
             incremental.layout_frame(root, *size, &HashMap::new(), &Interactions::default(), None);
-        let mut golden = LayoutEngine::new();
         let (golden_scene, _, _) =
             golden.layout_frame(root, *size, &HashMap::new(), &Interactions::default(), None);
+        golden.build_scope_maps();
 
         assert_eq!(
             incremental.scope_root_map, golden.scope_root_map,
