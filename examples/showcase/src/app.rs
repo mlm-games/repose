@@ -366,6 +366,12 @@ pub fn app(_s: &mut Scheduler) -> View {
     };
     let shortcut_note = remember(|| signal(shortcut_hint.to_string()));
     let shortcut_fired = remember(|| signal(false));
+    log::info!(
+        "compose diag: note={:?} fired={} overlay_entries={}",
+        shortcut_note.get(),
+        shortcut_fired.get(),
+        repose_ui::overlay::ambient_overlay().is_some()
+    );
     let undo_shortcut = Rc::new({
         let note = shortcut_note.clone();
         let fired = shortcut_fired.clone();
