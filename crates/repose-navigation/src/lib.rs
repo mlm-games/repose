@@ -1006,3 +1006,112 @@ mod saved_state_tests {
         assert_eq!(*saved.remember::<u32>("new-slot", || 9).borrow(), 9);
     }
 }
+
+#[cfg(test)]
+mod profile_nav_tests {
+    use super::*;
+    use repose_core::runtime::ComposeGuard;
+    use repose_ui::layout::LayoutEngine;
+    use repose_ui::*;
+    use std::collections::HashMap;
+
+    fn screen(route: u32) -> View {
+        let mut rows: Vec<View> = Vec::new();
+        for i in 0..100u32 {
+            rows.push(
+                Row(Modifier::new().fill_max_width().padding(Dp(4.0))).child((
+                    Box(Modifier::new()
+                        .size(Dp(24.0), Dp(24.0))
+                        .background(Color::BLUE)),
+                    Text(format!("route {route} row {i}")),
+                )),
+            );
+        }
+        Column(Modifier::new().fill_max_size()).with_children(rows)
+    }
+
+    #[test]
+    fn nav3_transition_profile() {
+        let _guard = ComposeGuard::begin();
+        let _scope = Scope::new();
+        let stack = remember_back_stack(0u32);
+        let mut engine = LayoutEngine::new();
+        let mut frame = |stack: &Rc<NavBackStack<u32>>, engine: &mut LayoutEngine| {
+            let t = web_time::Instant::now();
+            let root = NavDisplay(
+                stack.clone(),
+                renderer(|scope| screen(*scope.key())),
+                None,
+                NavTransition::default(),
+            );
+            let build_ms = (web_time::Instant::now() - t).as_secs_f32() * 1000.0;
+            let t = web_time::Instant::now();
+            repose_core::animation_driver::tick();
+            let tick_ms = (web_time::Instant::now() - t).as_secs_f32() * 1000.0;
+            let t = web_time::Instant::now();
+            let _ = engine.layout_frame(
+                &root,
+                (1280, 800),
+                &HashMap::new(),
+                &Interactions::default(),
+                None,
+            );
+            let total_ms = (web_time::Instant::now() - t).as_secs_f32() * 1000.0;
+            (
+                build_ms,
+                tick_ms,
+                total_ms,
+                engine.stats.tree_update_time_ms,
+                engine.stats.paint_time_ms,
+            )
+        };
+        for _ in 0..10 {
+            let _ = frame(&stack, &mut engine);
+        }
+        stack.push(1);
+        let mut rows = Vec::new();
+        for _ in 0..90 {
+            rows.push(frame(&stack, &mut engine));
+            if !repose_core::animation_driver::is_active() && rows.len() > 2 {
+                break;
+            }
+        }
+        let frames_animating = rows.len();
+        let peak = |idx: usize| -> f32 {
+            rows.iter()
+                .map(|r| match idx {
+                    0 => r.0,
+                    1 => r.1,
+                    2 => r.2,
+                    3 => r.3,
+                    _ => r.4,
+                })
+                .fold(0.0f32, f32::max)
+        };
+        let avg = |idx: usize| -> f32 {
+            rows.iter()
+                .map(|r| match idx {
+                    0 => r.0,
+                    1 => r.1,
+                    2 => r.2,
+                    3 => r.3,
+                    _ => r.4,
+                })
+                .sum::<f32>()
+                / rows.len().max(1) as f32
+        };
+        panic!(
+            "NAV3 PROFILE: transition_frames={frames_animating} avg_ms(build={:.3} tick={:.3} layout_frame={:.3} tree_update={:.3} paint={:.3}) peak_ms(build={:.3} tick={:.3} layout_frame={:.3} tree_update={:.3} paint={:.3})",
+            avg(0),
+            avg(1),
+            avg(2),
+            avg(3),
+            avg(4),
+            peak(0),
+            peak(1),
+            peak(2),
+            peak(3),
+            peak(4),
+        );
+    }
+}
