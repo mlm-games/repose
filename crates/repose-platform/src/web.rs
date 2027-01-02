@@ -2465,7 +2465,11 @@ impl ApplicationHandler<()> for App {
                     .take(8)
                     .collect();
                 if !snackbar_nodes.is_empty() {
-                    log::info!("snackbar in scene diag: {snackbar_nodes:?}");
+                    log::info!(
+                        "snackbar in scene diag: now={:?} epoch={} {snackbar_nodes:?}",
+                        repose_core::animation::now(),
+                        repose_core::animation_driver::live_epoch()
+                    );
                 }
                 self.rt.after_compose_shared(frame.clone(), scale);
                 let inspector_active = self
