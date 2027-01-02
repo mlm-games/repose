@@ -1022,7 +1022,7 @@ mod profile_nav_tests {
                 Row(Modifier::new().fill_max_width().padding(Dp(4.0))).child((
                     Box(Modifier::new()
                         .size(Dp(24.0), Dp(24.0))
-                        .background(Color::BLUE)),
+                        .background(Color::from_rgb(60, 120, 220))),
                     Text(format!("route {route} row {i}")),
                 )),
             );
@@ -1068,7 +1068,10 @@ mod profile_nav_tests {
         for _ in 0..10 {
             let _ = frame(&stack, &mut engine);
         }
-        stack.push(1);
+        Navigator {
+            stack: stack.clone(),
+        }
+        .push(1);
         let mut rows = Vec::new();
         for _ in 0..90 {
             rows.push(frame(&stack, &mut engine));
