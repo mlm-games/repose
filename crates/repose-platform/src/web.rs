@@ -2460,7 +2460,18 @@ impl ApplicationHandler<()> for App {
                     })
                     .collect();
                 if !snackbar_rects.is_empty() {
-                    log::info!("snackbar in scene diag: {snackbar_rects:?}");
+                    let nearby: Vec<_> = frame
+                        .scene
+                        .nodes
+                        .iter()
+                        .filter(|n| match n {
+                            repose_core::SceneNode::BeginLayer { rect, .. }
+                            | repose_core::SceneNode::Rect { rect, .. } => rect.y > 800.0,
+                            _ => false,
+                        })
+                        .take(12)
+                        .collect();
+                    log::info!("snackbar in scene diag: {snackbar_rects:?} nearby={nearby:?}");
                 }
                 self.rt.after_compose_shared(frame.clone(), scale);
                 let inspector_active = self
