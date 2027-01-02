@@ -1,4 +1,4 @@
-use super::{IntrinsicSizeMode, LayoutEngine};
+use super::*;
 use crate::Interactions;
 use crate::{Box as RBox, Column, Row, Text, TextStyle, ViewExt, row_scope};
 use repose_core::*;
@@ -5160,14 +5160,187 @@ fn incremental_scope_maps_match_full_rebuild_golden() {
             inc_roots, golden_roots,
             "scope_root_ids mismatch at frame {step}"
         );
+        let mut inc_scroll = incremental.scroll_node_ids.clone();
+        let mut golden_scroll = golden.scroll_node_ids.clone();
+        inc_scroll.sort();
+        golden_scroll.sort();
         assert_eq!(
-            incremental.scroll_node_ids, golden.scroll_node_ids,
-            "scroll_node_ids mismatch at frame {step}"
+            inc_scroll, golden_scroll,
+            "scroll_node_ids set mismatch at frame {step}"
         );
+        for pair in incremental.scroll_node_ids.windows(2) {
+            let a = incremental.tree.get(pair[0]).unwrap().depth;
+            let b = incremental.tree.get(pair[1]).unwrap().depth;
+            assert!(a <= b, "scroll_node_ids not ancestor-first at frame {step}");
+        }
         assert_eq!(
             format!("{:?}", scene.nodes),
             format!("{:?}", golden_scene.nodes),
             "scene mismatch at frame {step}"
         );
+    }
+}
+
+#[test]
+fn node_text_cache_matches_flat_map_golden() {
+    use rustc_hash::{FxHashMap, FxHashSet};
+
+    fn make_layout(bits: u32) -> TextLayout {
+        TextLayout {
+            lines: vec![format!("line-{bits}")],
+            truncated: false,
+            suffix_width: 0.0,
+            line_ranges: vec![(0, 7)],
+            wrap_w_px: f32::from_bits(bits),
+            style: TextMeasureStyle {
+                size_px: 12.0,
+                font_family: None,
+                font_weight: FontWeight::NORMAL,
+                font_style: FontStyle::Normal,
+                letter_spacing_px: 0.0,
+                regular_line_h: 16.0,
+                soft_wrap: true,
+                max_lines: None,
+                overflow: TextOverflow::Visible,
+                font_variation_settings: None,
+                annotations: None,
+                inline_content: None,
+            },
+            line_h_px: 16.0,
+            line_widths: vec![40.0],
+            line_heights: vec![],
+        }
+    }
+
+    fn signature(
+        tl: Option<&TextLayout>,
+    ) -> Option<(
+        Vec<String>,
+        bool,
+        f32,
+        Vec<(usize, usize)>,
+        f32,
+        f32,
+        Vec<f32>,
+    )> {
+        tl.map(|t| {
+            (
+                t.lines.clone(),
+                t.truncated,
+                t.wrap_w_px,
+                t.line_ranges.clone(),
+                t.style.size_px,
+                t.line_h_px,
+                t.line_widths.clone(),
+            )
+        })
+    }
+
+    struct FlatTextCache {
+        entries: FxHashMap<(repose_tree::NodeId, u32), TextLayout>,
+        order: Vec<(repose_tree::NodeId, u32)>,
+    }
+
+    impl FlatTextCache {
+        fn insert(&mut self, id: repose_tree::NodeId, bits: u32, layout: TextLayout) {
+            while self
+                .entries
+                .keys()
+                .filter(|(n, b)| *n == id && *b != bits)
+                .count()
+                >= 4
+            {
+                let stale =
+                    self.order.iter().copied().find(|(n, b)| {
+                        *n == id && *b != bits && self.entries.contains_key(&(*n, *b))
+                    });
+                match stale {
+                    Some(key) => {
+                        self.entries.remove(&key);
+                    }
+                    None => break,
+                }
+            }
+            if !self.entries.contains_key(&(id, bits)) {
+                self.order.push((id, bits));
+            }
+            self.entries.insert((id, bits), layout);
+        }
+
+        fn remove(&mut self, id: repose_tree::NodeId) {
+            self.entries.retain(|(n, _), _| *n != id);
+            self.order.retain(|(n, _)| *n != id);
+        }
+    }
+
+    let mut id_tree = repose_tree::ViewTree::new();
+    id_tree.update(&Column(Modifier::new()).with_children(vec![
+        Text("a"),
+        Text("b"),
+        Text("c"),
+        Text("d"),
+    ]));
+    let ids: Vec<_> = id_tree.iter_with_ids().map(|(id, _)| id).collect();
+    let widths: Vec<u32> = [40.0_f32, 80.0, 120.0, 160.0, 200.0, 240.0]
+        .into_iter()
+        .map(f32::to_bits)
+        .collect();
+
+    let mut cache = NodeTextCache::default();
+    let mut flat = FlatTextCache {
+        entries: FxHashMap::default(),
+        order: Vec::new(),
+    };
+
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        seed >> 32
+    };
+
+    for step in 0..240 {
+        let id = ids[(next() as usize) % ids.len()];
+        let bits = widths[(next() as usize) % widths.len()];
+        match next() % 8 {
+            0..=4 => {
+                let layout = make_layout(bits);
+                cache.insert(id, bits, layout.clone());
+                flat.insert(id, bits, layout);
+            }
+            5 => {
+                cache.remove(id);
+                flat.remove(id);
+            }
+            6 => {
+                let mut dirty = FxHashSet::default();
+                dirty.insert(id);
+                dirty.insert(ids[(next() as usize) % ids.len()]);
+                cache.retain_dirty(&dirty);
+                for &d in &dirty {
+                    flat.remove(d);
+                }
+            }
+            _ => {
+                cache.clear();
+                flat.entries.clear();
+                flat.order.clear();
+            }
+        }
+        assert_eq!(
+            cache.len(),
+            flat.entries.len(),
+            "entry count at step {step}"
+        );
+        for &nid in &ids {
+            for &b in &widths {
+                assert_eq!(
+                    signature(cache.get(nid, b)),
+                    signature(flat.entries.get(&(nid, b))),
+                    "lookup mismatch at step {step} for ({nid:?}, {b})"
+                );
+            }
+        }
     }
 }

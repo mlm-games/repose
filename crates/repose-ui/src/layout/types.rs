@@ -32,7 +32,7 @@ pub(crate) struct ScopeLayoutTree {
     pub(crate) last_constraints:
         Option<(taffy::Size<Option<f32>>, taffy::Size<taffy::AvailableSpace>)>,
     pub(crate) cached_size: Option<taffy::Size<f32>>,
-    pub(crate) text_cache: FxHashMap<TextCacheKey, TextLayout>,
+    pub(crate) text_cache: NodeTextCache,
     pub(crate) intrinsic_cache: FxHashMap<NodeId, IntrinsicTextSize>,
     pub(crate) wrap_keys: FxHashMap<NodeId, u32>,
     pub(crate) valid: bool,
@@ -90,6 +90,7 @@ pub struct LayoutEngine {
     pub(crate) node_to_scope: FxHashMap<NodeId, String>,
 
     pub(crate) scope_root_ids: FxHashMap<String, Vec<NodeId>>,
+    pub(crate) removed_scope_entries: FxHashMap<NodeId, String>,
     pub(crate) scope_maps_valid: bool,
     pub(crate) publish_window_locals: bool,
     pub(crate) scroll_node_ids: Vec<NodeId>,
@@ -100,7 +101,7 @@ pub struct LayoutEngine {
     pub(crate) shared_element_depth: usize,
 
     /// Cached text layouts for non-scope nodes (persists across frames).
-    pub(crate) text_cache: FxHashMap<TextCacheKey, TextLayout>,
+    pub(crate) text_cache: NodeTextCache,
     /// Cached min/max-content text sizes for non-scope nodes.
     pub(crate) intrinsic_cache: FxHashMap<NodeId, IntrinsicTextSize>,
     /// Wrap-width bits of the text_cache entry each node last measured at.
@@ -427,7 +428,58 @@ pub(crate) fn context_layout_eq(a: &NodeContext, b: &NodeContext) -> bool {
     }
 }
 
-pub(crate) type TextCacheKey = (NodeId, u32);
+#[derive(Default)]
+pub(crate) struct NodeTextCache {
+    entries: FxHashMap<NodeId, Vec<(u32, TextLayout)>>,
+}
+
+impl NodeTextCache {
+    pub(crate) fn get(&self, node_id: NodeId, wrap_bits: u32) -> Option<&TextLayout> {
+        self.entries
+            .get(&node_id)?
+            .iter()
+            .find(|(bits, _)| *bits == wrap_bits)
+            .map(|(_, layout)| layout)
+    }
+
+    pub(crate) fn insert(&mut self, node_id: NodeId, wrap_bits: u32, layout: TextLayout) {
+        let bucket = self.entries.entry(node_id).or_default();
+        while bucket.iter().filter(|(bits, _)| *bits != wrap_bits).count() >= 4 {
+            let Some(pos) = bucket.iter().position(|(bits, _)| *bits != wrap_bits) else {
+                break;
+            };
+            bucket.remove(pos);
+        }
+        if let Some(entry) = bucket.iter_mut().find(|(bits, _)| *bits == wrap_bits) {
+            entry.1 = layout;
+        } else {
+            bucket.push((wrap_bits, layout));
+        }
+    }
+
+    pub(crate) fn node_ids(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.entries.keys().copied()
+    }
+
+    pub(crate) fn remove(&mut self, node_id: NodeId) {
+        self.entries.remove(&node_id);
+    }
+
+    pub(crate) fn retain_dirty(&mut self, dirty: &FxHashSet<NodeId>) {
+        for &node_id in dirty {
+            self.entries.remove(&node_id);
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.values().map(Vec::len).sum()
+    }
+}
 
 /// Whether two inline content lists describe the same placeholders.
 pub(crate) fn inline_content_eq(

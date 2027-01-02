@@ -156,18 +156,7 @@ impl LayoutEngine {
             self.sync_scope_maps_incremental();
         }
         if has_structural_mutation || self.tree.scroll_presence_changed {
-            let mut scroll_node_ids = Vec::new();
-            let mut stack = vec![root_node_id];
-            while let Some(id) = stack.pop() {
-                let Some(node) = self.tree.get(id) else {
-                    continue;
-                };
-                if node.modifier.scroll.is_some() {
-                    scroll_node_ids.push(id);
-                }
-                stack.extend(node.children.iter().copied());
-            }
-            self.scroll_node_ids = scroll_node_ids;
+            self.update_scroll_node_ids();
         }
         if has_tree_mutation || has_paint_mutation {
             self.deferred_z_cache.clear();
@@ -196,7 +185,7 @@ impl LayoutEngine {
         // (font generation, text scale) must dirty text nodes too, or Taffy serves cached sizes.
         if size_changed || locals_changed {
             // Root tree text cache
-            for &(node_id, _) in self.text_cache.keys() {
+            for node_id in self.text_cache.node_ids() {
                 if let Some(&taffy_id) = self.taffy_map.get(&node_id) {
                     let _ = self.taffy.mark_dirty(taffy_id);
                 }
@@ -206,7 +195,7 @@ impl LayoutEngine {
             self.wrap_keys.clear();
             // Scope tree text caches
             for st in self.scope_trees.values_mut() {
-                for &(node_id, _) in st.text_cache.keys() {
+                for node_id in st.text_cache.node_ids() {
                     if let Some(&tid) = st.taffy_map.get(&node_id) {
                         let _ = st.taffy.mark_dirty(tid);
                     }
@@ -219,9 +208,9 @@ impl LayoutEngine {
 
         if has_tree_mutation {
             let dirty: FxHashSet<NodeId> = self.tree.dirty_nodes().iter().copied().collect();
-            self.text_cache.retain(|&(id, _), _| !dirty.contains(&id));
+            self.text_cache.retain_dirty(&dirty);
             for st in self.scope_trees.values_mut() {
-                st.text_cache.retain(|&(id, _), _| !dirty.contains(&id));
+                st.text_cache.retain_dirty(&dirty);
                 for &nid in &dirty {
                     st.intrinsic_cache.remove(&nid);
                     st.wrap_keys.remove(&nid);
@@ -751,7 +740,7 @@ impl LayoutEngine {
             },
         };
 
-        let mut text_cache: FxHashMap<TextCacheKey, TextLayout> = FxHashMap::default();
+        let mut text_cache = NodeTextCache::default();
         let mut intrinsic_cache: FxHashMap<NodeId, IntrinsicTextSize> = FxHashMap::default();
         let mut wrap_keys: FxHashMap<NodeId, u32> = FxHashMap::default();
         let reverse_map: FxHashMap<taffy::NodeId, NodeId> = FxHashMap::default();
@@ -790,6 +779,29 @@ impl LayoutEngine {
         }
     }
 
+    fn update_scroll_node_ids(&mut self) {
+        self.scroll_node_ids.retain(|&id| {
+            self.tree
+                .get(id)
+                .is_some_and(|node| node.modifier.scroll.is_some())
+        });
+        let mut candidates = self.tree.created_ids.clone();
+        candidates.extend_from_slice(&self.tree.scroll_changed_ids);
+        for id in candidates {
+            let Some(node) = self.tree.get(id) else {
+                continue;
+            };
+            if node.modifier.scroll.is_none() || self.scroll_node_ids.contains(&id) {
+                continue;
+            }
+            let depth = node.depth;
+            let pos = self
+                .scroll_node_ids
+                .partition_point(|&other| self.tree.get(other).is_some_and(|n| n.depth <= depth));
+            self.scroll_node_ids.insert(pos, id);
+        }
+    }
+
     pub fn new() -> Self {
         let mut taffy = TaffyTree::new();
         taffy.disable_rounding();
@@ -802,6 +814,7 @@ impl LayoutEngine {
             scope_root_map: FxHashMap::default(),
             node_to_scope: FxHashMap::default(),
             scope_root_ids: FxHashMap::default(),
+            removed_scope_entries: FxHashMap::default(),
             scope_maps_valid: false,
             publish_window_locals: true,
             scroll_node_ids: Vec::new(),
@@ -810,7 +823,7 @@ impl LayoutEngine {
             shared_element_cache: FxHashMap::default(),
             shared_element_bundles: Vec::new(),
             shared_element_depth: 0,
-            text_cache: FxHashMap::default(),
+            text_cache: NodeTextCache::default(),
             intrinsic_cache: FxHashMap::default(),
             wrap_keys: FxHashMap::default(),
             baseline_map: FxHashMap::default(),

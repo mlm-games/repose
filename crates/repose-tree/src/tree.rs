@@ -56,6 +56,8 @@ pub struct ViewTree {
     pub reparented_ids: Vec<NodeId>,
     /// Nodes whose `scope_key` changed since the last `update()`.
     pub scope_changed_ids: Vec<NodeId>,
+    /// Nodes whose `scroll` modifier presence changed since the last `update()`.
+    pub scroll_changed_ids: Vec<NodeId>,
 
     pending_removals: Vec<NodeId>,
     removal_seen: FxHashSet<NodeId>,
@@ -567,6 +569,7 @@ impl ViewTree {
             created_ids: Vec::new(),
             reparented_ids: Vec::new(),
             scope_changed_ids: Vec::new(),
+            scroll_changed_ids: Vec::new(),
             pending_removals: Vec::new(),
             removal_seen: FxHashSet::default(),
             subcompose_scope: SubcomposeScope::UNBOUNDED,
@@ -854,6 +857,7 @@ impl ViewTree {
         self.created_ids.clear();
         self.reparented_ids.clear();
         self.scope_changed_ids.clear();
+        self.scroll_changed_ids.clear();
         self.pending_removals.clear();
         self.removal_seen.clear();
         self.paint_dirty.clear();
@@ -1063,6 +1067,7 @@ impl ViewTree {
             }
             if old_scroll_present != view.modifier.scroll.is_some() {
                 self.scroll_presence_changed = true;
+                self.scroll_changed_ids.push(node_id);
             }
             node.modifier.layout_content = view.modifier.layout_content.clone();
             node.user_key = view.modifier.key;

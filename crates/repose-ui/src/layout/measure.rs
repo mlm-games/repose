@@ -499,7 +499,7 @@ impl LayoutEngine {
         taffy_root: taffy::NodeId,
         available: taffy::geometry::Size<taffy::style::AvailableSpace>,
         tree: &ViewTree,
-        text_cache: &mut FxHashMap<TextCacheKey, TextLayout>,
+        text_cache: &mut NodeTextCache,
         intrinsic_cache: &mut FxHashMap<NodeId, IntrinsicTextSize>,
         wrap_keys: &mut FxHashMap<NodeId, u32>,
         reverse_map: &FxHashMap<taffy::NodeId, NodeId>,
@@ -1238,7 +1238,7 @@ impl LayoutEngine {
         key: Option<(Option<&str>, u16, Sp)>,
         taffy_node: taffy::NodeId,
         reverse_map: &FxHashMap<taffy::NodeId, NodeId>,
-        text_cache: &FxHashMap<TextCacheKey, TextLayout>,
+        text_cache: &NodeTextCache,
         wrap_bits: Option<u32>,
         font_px: &dyn Fn(Sp) -> f32,
         baselines_out: &mut FxHashMap<NodeId, TextBaselines>,
@@ -1250,7 +1250,7 @@ impl LayoutEngine {
         let (ascent, descent) = repose_text::primary_font_vertical_metrics(family, weight, px);
         let em = (ascent + descent).max(1.0);
         let nid = reverse_map.get(&taffy_node).copied();
-        let cached = nid.and_then(|nid| wrap_bits.and_then(|b| text_cache.get(&(nid, b))));
+        let cached = nid.and_then(|nid| wrap_bits.and_then(|b| text_cache.get(nid, b)));
         let (line_count, first_line_h) = match cached {
             Some(tl) => (
                 tl.lines.len().max(1),
@@ -1314,7 +1314,7 @@ impl LayoutEngine {
         avail: taffy::geometry::Size<AvailableSpace>,
         taffy_node: taffy::NodeId,
         ctx: Option<&NodeContext>,
-        text_cache: &mut FxHashMap<TextCacheKey, TextLayout>,
+        text_cache: &mut NodeTextCache,
         intrinsic_cache: &mut FxHashMap<NodeId, IntrinsicTextSize>,
         wrap_keys: &mut FxHashMap<NodeId, u32>,
         reverse_map: &FxHashMap<taffy::NodeId, NodeId>,
@@ -1366,7 +1366,7 @@ impl LayoutEngine {
         avail: taffy::geometry::Size<AvailableSpace>,
         taffy_node: taffy::NodeId,
         ctx: Option<&NodeContext>,
-        text_cache: &mut FxHashMap<TextCacheKey, TextLayout>,
+        text_cache: &mut NodeTextCache,
         intrinsic_cache: &mut FxHashMap<NodeId, IntrinsicTextSize>,
         wrap_keys: &mut FxHashMap<NodeId, u32>,
         wrap_bits_out: &mut Option<u32>,
@@ -1437,7 +1437,7 @@ impl LayoutEngine {
                 }
                 if let Some(wrap_w) = wrap_candidate
                     && let Some(node_id) = reverse_map.get(&taffy_node)
-                    && let Some(cached) = text_cache.get(&(*node_id, wrap_w.to_bits()))
+                    && let Some(cached) = text_cache.get(*node_id, wrap_w.to_bits())
                     && cached.wrap_w_px == wrap_w
                     && cached.style == style
                 {
@@ -1874,25 +1874,9 @@ impl LayoutEngine {
                 if let Some(node_id) = reverse_map.get(&taffy_node) {
                     *wrap_bits_out = Some(wrap_w_px.to_bits());
                     wrap_keys.insert(*node_id, wrap_w_px.to_bits());
-                    while text_cache
-                        .keys()
-                        .filter(|(id, bits)| *id == *node_id && *bits != wrap_w_px.to_bits())
-                        .count()
-                        >= 4
-                    {
-                        let stale = text_cache
-                            .keys()
-                            .find(|(id, bits)| *id == *node_id && *bits != wrap_w_px.to_bits())
-                            .copied();
-                        match stale {
-                            Some(key) => {
-                                text_cache.remove(&key);
-                            }
-                            None => break,
-                        }
-                    }
                     text_cache.insert(
-                        (*node_id, wrap_w_px.to_bits()),
+                        *node_id,
+                        wrap_w_px.to_bits(),
                         TextLayout {
                             lines,
                             truncated: layout_overflow,

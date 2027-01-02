@@ -2070,13 +2070,13 @@ impl LayoutEngine {
                         self.scope_trees.get(key).and_then(|st| {
                             st.wrap_keys
                                 .get(&node_id)
-                                .and_then(|b| st.text_cache.get(&(node_id, *b)))
+                                .and_then(|b| st.text_cache.get(node_id, *b))
                         })
                     })
                     .or_else(|| {
                         self.wrap_keys
                             .get(&node_id)
-                            .and_then(|b| self.text_cache.get(&(node_id, *b)))
+                            .and_then(|b| self.text_cache.get(node_id, *b))
                     });
                 let (size_px, line_h_px, lines, line_ranges, line_widths, line_heights) =
                     if let Some(tl) = tl {
