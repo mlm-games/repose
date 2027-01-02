@@ -263,6 +263,11 @@ fn install_save_shortcut(
             if matches!(action, shortcuts::Action::Custom(key) if key.as_ref() == "showcase.save") {
                 on_fire();
                 show_save_snackbar(&snackbar, on_undo.clone());
+                log::info!(
+                    "snackbar diag: active={:?} frame_requested={}",
+                    snackbar.current().map(|(m, _)| m),
+                    repose_core::frame_clock::peek_frame_request()
+                );
                 true
             } else {
                 false

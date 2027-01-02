@@ -2375,6 +2375,7 @@ impl ApplicationHandler<()> for App {
                 }
                 self.redraw_deferred = false;
                 let compose_needed = take_frame_request();
+                log::info!("web redraw diag: compose_needed={compose_needed}");
 
                 if !self.options.continuous_redraw && !compose_needed {
                     self.drain_render_commands();
@@ -2623,6 +2624,10 @@ impl ApplicationHandler<()> for App {
             .next_wakeup_deadline()
             .filter(|deadline| *deadline > now);
         if should_compose {
+            log::info!(
+                "web about_to_wait diag: compose_requested={compose_requested} animating={animating} due={}",
+                self.frame_pacer.due(now)
+            );
             if self.frame_pacer.due(now) {
                 if animating && !compose_requested {
                     // RedrawRequested only composes on a frame request; without
