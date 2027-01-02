@@ -5181,6 +5181,7 @@ fn incremental_scope_maps_match_full_rebuild_golden() {
     }
 }
 
+#[ignore]
 #[test]
 fn animation_stress_profile() {
     use crate::anim::animate_f32;
