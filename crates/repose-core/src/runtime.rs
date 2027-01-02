@@ -18,6 +18,7 @@ use crate::{
 thread_local! {
     pub static COMPOSER: RefCell<Composer> = RefCell::new(Composer::default());
     static COMPOSE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static ROOT_KEYED_OWNER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Occurrence index per (enclosing scope, call site) for this frame.
     static SCOPE_OCCURRENCES: RefCell<rustc_hash::FxHashMap<String, u32>> =
         RefCell::new(rustc_hash::FxHashMap::default());
@@ -79,6 +80,22 @@ pub(crate) fn scope_owner_token(scope: Option<&str>) -> String {
         Some(scope) if !scope.is_empty() => scope.to_string(),
         _ => ROOT_OWNER.to_string(),
     }
+}
+
+/// Attribute keyed composition slots created inside `f` to the root owner.
+/// Overlay entries are recomposed every frame under transient scope keys;
+/// keyed state inside them (animation values, submenu anchors) must survive
+/// per-frame scope GC.
+pub fn with_root_keyed_owner<R>(f: impl FnOnce() -> R) -> R {
+    let previous = ROOT_KEYED_OWNER.with(|flag| flag.replace(true));
+    struct Guard(bool);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ROOT_KEYED_OWNER.with(|flag| flag.set(self.0));
+        }
+    }
+    let _guard = Guard(previous);
+    f()
 }
 
 fn queue_keyed_registration(key: String, disposer: Dispose, owner: String) {
@@ -873,14 +890,14 @@ pub(crate) fn take_dead_keyed_slots(composer: &mut Composer) -> Vec<(String, Box
         .keyed_slots
         .keys()
         .filter(|key| {
-            if composer.live_keyed_keys.contains(*key) {
-                return false;
-            }
             let owners = owners_of(composer, key);
-            if owners
+            let scope_live = owners
                 .iter()
-                .any(|owner| composer.live_keyed_owners.contains(*owner))
-            {
+                .any(|owner| composer.live_keyed_owners.contains(*owner));
+            if !scope_live {
+                return true;
+            }
+            if composer.live_keyed_keys.contains(*key) {
                 return false;
             }
             !owners
@@ -1264,7 +1281,11 @@ pub fn remember_with_key<T: 'static>(key: impl Into<String>, init: impl FnOnce()
     InitializerGuard::assert_keyed_allowed();
     let key = key.into();
     let scope = current_scope_key_for_remember();
-    let owner = scope_owner_token(scope.as_deref());
+    let owner = if ROOT_KEYED_OWNER.with(std::cell::Cell::get) {
+        ROOT_OWNER.to_string()
+    } else {
+        scope_owner_token(scope.as_deref())
+    };
     let existing = COMPOSER.with(|composer| {
         let composer = composer.borrow();
         composer

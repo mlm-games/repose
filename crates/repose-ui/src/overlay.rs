@@ -380,7 +380,9 @@ impl OverlayHandle {
                 continue;
             }
             let key = format!("overlay:{}", entry.id);
-            let view = repose_core::runtime::keyed(key, || (entry.builder)());
+            let view = repose_core::runtime::keyed(key, || {
+                repose_core::runtime::with_root_keyed_owner(|| (entry.builder)())
+            });
             if !self
                 .inner
                 .borrow()
