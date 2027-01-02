@@ -265,8 +265,8 @@ fn install_save_shortcut(
                 show_save_snackbar(&snackbar, on_undo.clone());
                 log::info!(
                     "snackbar diag: note_id={} fired_id={} active={:?} frame_requested={}",
-                    shortcut_note.id(),
-                    shortcut_fired.id(),
+                    note_id,
+                    fired_id,
                     snackbar.current().map(|(m, _)| m),
                     repose_core::frame_clock::peek_frame_request()
                 );
@@ -368,10 +368,12 @@ pub fn app(_s: &mut Scheduler) -> View {
     };
     let shortcut_note = remember(|| signal(shortcut_hint.to_string()));
     let shortcut_fired = remember(|| signal(false));
+    let note_id = shortcut_note.id();
+    let fired_id = shortcut_fired.id();
     log::info!(
         "compose diag: ids=({},{}) note={:?} fired={} overlay_entries={}",
-        shortcut_note.id(),
-        shortcut_fired.id(),
+        note_id,
+        fired_id,
         shortcut_note.get(),
         shortcut_fired.get(),
         repose_ui::overlay::ambient_overlay().is_some()
