@@ -5187,61 +5187,67 @@ fn animation_stress_profile() {
     use repose_core::animation::{AnimationSpec, Easing};
     use web_time::Duration;
 
-    let count = 300usize;
-    let mut engine = LayoutEngine::new();
-    let mut tick_ms = Vec::new();
-    let mut total_ms = Vec::new();
-    let mut reconcile_ms = Vec::new();
-    let mut sync_ms = Vec::new();
-    let mut measure_ms = Vec::new();
-    let mut paint_ms = Vec::new();
-
-    for frame in 0..30 {
-        let target = if frame % 2 == 0 { 1.0 } else { 0.3 };
-        let root = Column(Modifier::new().fill_max_size()).with_children(
-            (0..count)
-                .map(|i| {
-                    let a = animate_f32(
-                        format!("stress:alpha:{i}"),
-                        target,
-                        AnimationSpec::tween(Duration::from_millis(400), Easing::EaseInOut),
-                    );
-                    RBox(Modifier::new().size(Dp(40.0), Dp(40.0)).alpha(a))
-                })
-                .collect(),
-        );
-        let t = web_time::Instant::now();
-        repose_core::animation_driver::tick();
-        tick_ms.push((web_time::Instant::now() - t).as_secs_f32() * 1000.0);
-        let t = web_time::Instant::now();
-        let _ = engine.layout_frame(
-            &root,
-            (1280, 800),
-            &HashMap::new(),
-            &Interactions::default(),
-            None,
-        );
-        total_ms.push((web_time::Instant::now() - t).as_secs_f32() * 1000.0);
-        let stats = crate::last_layout_stats();
-        reconcile_ms.push(stats.reconcile_time_ms);
-        sync_ms.push(stats.taffy_sync_time_ms);
-        measure_ms.push(stats.measure_time_ms);
-        paint_ms.push(stats.paint_time_ms);
-    }
     let tail = |v: &[f32]| -> f32 {
         let mut s = v[v.len() / 2..].to_vec();
         s.sort_by(|a, b| a.total_cmp(b));
         s[s.len() * 95 / 100]
     };
-    panic!(
-        "PROFILE 300 animating boxes (p95 ms of frames 15..30): animation_tick={:.3} layout_frame={:.3} reconcile={:.3} taffy_sync={:.3} measure={:.3} paint={:.3}",
-        tail(&tick_ms),
-        tail(&total_ms),
-        tail(&reconcile_ms),
-        tail(&sync_ms),
-        tail(&measure_ms),
-        tail(&paint_ms),
-    );
+    let mut report = String::new();
+    for count in [100usize, 300, 1000] {
+        let mut engine = LayoutEngine::new();
+        let mut build_ms = Vec::new();
+        let mut tick_ms = Vec::new();
+        let mut total_ms = Vec::new();
+        let mut reconcile_ms = Vec::new();
+        let mut sync_ms = Vec::new();
+        let mut measure_ms = Vec::new();
+        let mut paint_ms = Vec::new();
+
+        for frame in 0..30 {
+            let target = if frame % 2 == 0 { 1.0 } else { 0.3 };
+            let t = web_time::Instant::now();
+            let root = Column(Modifier::new().fill_max_size()).with_children(
+                (0..count)
+                    .map(|i| {
+                        let a = animate_f32(
+                            format!("stress:{count}:alpha:{i}"),
+                            target,
+                            AnimationSpec::tween(Duration::from_millis(400), Easing::EaseInOut),
+                        );
+                        RBox(Modifier::new().size(Dp(40.0), Dp(40.0)).alpha(a))
+                    })
+                    .collect(),
+            );
+            build_ms.push((web_time::Instant::now() - t).as_secs_f32() * 1000.0);
+            let t = web_time::Instant::now();
+            repose_core::animation_driver::tick();
+            tick_ms.push((web_time::Instant::now() - t).as_secs_f32() * 1000.0);
+            let t = web_time::Instant::now();
+            let _ = engine.layout_frame(
+                &root,
+                (1280, 800),
+                &HashMap::new(),
+                &Interactions::default(),
+                None,
+            );
+            total_ms.push((web_time::Instant::now() - t).as_secs_f32() * 1000.0);
+            reconcile_ms.push(engine.stats.reconcile_time_ms);
+            sync_ms.push(engine.stats.taffy_sync_time_ms);
+            measure_ms.push(engine.stats.measure_time_ms);
+            paint_ms.push(engine.stats.paint_time_ms);
+        }
+        report.push_str(&format!(
+            "\n  n={count}: build_view={:.3} animation_tick={:.3} layout_frame={:.3} reconcile={:.3} taffy_sync={:.3} measure={:.3} paint={:.3}",
+            tail(&build_ms),
+            tail(&tick_ms),
+            tail(&total_ms),
+            tail(&reconcile_ms),
+            tail(&sync_ms),
+            tail(&measure_ms),
+            tail(&paint_ms),
+        ));
+    }
+    panic!("PROFILE p95 ms of frames 15..30:{report}");
 }
 
 #[test]
