@@ -5206,7 +5206,7 @@ fn animation_stress_profile() {
                         target,
                         AnimationSpec::tween(Duration::from_millis(400), Easing::EaseInOut),
                     );
-                    Box(Modifier::new().size(Dp(40.0), Dp(40.0)).alpha(a))
+                    RBox(Modifier::new().size(Dp(40.0), Dp(40.0)).alpha(a))
                 })
                 .collect(),
         );
