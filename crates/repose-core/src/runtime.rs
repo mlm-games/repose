@@ -1296,6 +1296,15 @@ pub fn remember_with_key<T: 'static>(key: impl Into<String>, init: impl FnOnce()
     // debug builds.
     let (wrong_type, key_count_high) = COMPOSER.with(|composer| {
         let composer = composer.borrow();
+        if key.contains("snackbar") {
+            log::info!(
+                "keyed diag: key={key} scope={scope:?} owner={owner:?} slots={} live_keys={} live_owners={} owner_live={}",
+                composer.keyed_slots.len(),
+                composer.live_keyed_keys.len(),
+                composer.live_keyed_owners.len(),
+                composer.live_keyed_owners.contains(&owner)
+            );
+        }
         (
             composer.keyed_slots.contains_key(&key),
             composer.keyed_slots.len() > 10_000,
