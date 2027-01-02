@@ -762,11 +762,9 @@ fn font_blob(bytes: Arc<[u8]>) -> parley::fontique::Blob<u8> {
 }
 
 fn register_asset_if_missing(provider: &mut font_awl::Provider, bytes: &[u8]) {
-    if collection_font_data_families(provider.collection_mut(), bytes).is_empty() {
-        let blob = font_blob(Arc::from(bytes));
-        let families = provider.collection_mut().register_fonts(blob, None);
-        append_registered_families(provider.collection_mut(), &families);
-    }
+    let blob = font_blob(Arc::from(bytes));
+    let families = provider.collection_mut().register_fonts(blob, None);
+    append_registered_families(provider.collection_mut(), &families);
 }
 
 fn init_provider_sync() -> font_awl::Provider {
