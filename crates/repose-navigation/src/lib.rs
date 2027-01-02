@@ -1069,7 +1069,7 @@ mod profile_nav_tests {
             let _ = frame(&stack, &mut engine);
         }
         Navigator {
-            stack: stack.clone(),
+            stack: (*stack).clone(),
         }
         .push(1);
         let mut rows = Vec::new();
