@@ -2446,6 +2446,22 @@ impl ApplicationHandler<()> for App {
                 self.sync_text_agent(&window, &output.platform);
 
                 let frame = output.into_shared_frame();
+                let snackbar_rects: Vec<_> = frame
+                    .scene
+                    .nodes
+                    .iter()
+                    .filter_map(|n| match n {
+                        repose_core::SceneNode::Text { text, rect, .. }
+                            if text.as_ref() == "Shortcut saved" =>
+                        {
+                            Some(*rect)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                if !snackbar_rects.is_empty() {
+                    log::info!("snackbar in scene diag: {snackbar_rects:?}");
+                }
                 self.rt.after_compose_shared(frame.clone(), scale);
                 let inspector_active = self
                     .inspector
