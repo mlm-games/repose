@@ -595,7 +595,6 @@ pub fn tick() -> bool {
     any_still
 }
 
-#[cfg(test)]
 pub fn take_tick_profile() -> [f32; 4] {
     TICK_PROFILE.with(|p| std::mem::replace(&mut *p.borrow_mut(), [0.0; 4]))
 }
