@@ -1037,18 +1037,18 @@ mod profile_nav_tests {
         let stack = remember_back_stack(0u32);
         let mut engine = LayoutEngine::new();
         let mut frame = |stack: &Rc<NavBackStack<u32>>, engine: &mut LayoutEngine| {
-            let t = web_time::Instant::now();
+            let t = std::time::Instant::now();
             let root = NavDisplay(
                 stack.clone(),
                 renderer(|scope| screen(*scope.key())),
                 None,
                 NavTransition::default(),
             );
-            let build_ms = (web_time::Instant::now() - t).as_secs_f32() * 1000.0;
-            let t = web_time::Instant::now();
+            let build_ms = (std::time::Instant::now() - t).as_secs_f32() * 1000.0;
+            let t = std::time::Instant::now();
             repose_core::animation_driver::tick();
-            let tick_ms = (web_time::Instant::now() - t).as_secs_f32() * 1000.0;
-            let t = web_time::Instant::now();
+            let tick_ms = (std::time::Instant::now() - t).as_secs_f32() * 1000.0;
+            let t = std::time::Instant::now();
             let _ = engine.layout_frame(
                 &root,
                 (1280, 800),
@@ -1056,7 +1056,7 @@ mod profile_nav_tests {
                 &Interactions::default(),
                 None,
             );
-            let total_ms = (web_time::Instant::now() - t).as_secs_f32() * 1000.0;
+            let total_ms = (std::time::Instant::now() - t).as_secs_f32() * 1000.0;
             (
                 build_ms,
                 tick_ms,
