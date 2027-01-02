@@ -240,6 +240,8 @@ fn install_save_shortcut(
     snackbar: SnackbarController,
     on_fire: Rc<dyn Fn()>,
     on_undo: Rc<dyn Fn()>,
+    note_id: usize,
+    fired_id: usize,
 ) {
     let mut map = shortcuts::ShortcutMap::new();
     let mods = Modifiers {
@@ -397,6 +399,8 @@ pub fn app(_s: &mut Scheduler) -> View {
             }
         }),
         undo_shortcut,
+        note_id,
+        fired_id,
     );
 
     Column(Modifier::new().fill_max_size()).child((
