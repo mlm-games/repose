@@ -873,14 +873,14 @@ pub(crate) fn take_dead_keyed_slots(composer: &mut Composer) -> Vec<(String, Box
         .keyed_slots
         .keys()
         .filter(|key| {
-            let owners = owners_of(composer, key);
-            let scope_live = owners
-                .iter()
-                .any(|owner| composer.live_keyed_owners.contains(*owner));
-            if !scope_live {
-                return true;
-            }
             if composer.live_keyed_keys.contains(*key) {
+                return false;
+            }
+            let owners = owners_of(composer, key);
+            if owners
+                .iter()
+                .any(|owner| composer.live_keyed_owners.contains(*owner))
+            {
                 return false;
             }
             !owners
@@ -1296,15 +1296,6 @@ pub fn remember_with_key<T: 'static>(key: impl Into<String>, init: impl FnOnce()
     // debug builds.
     let (wrong_type, key_count_high) = COMPOSER.with(|composer| {
         let composer = composer.borrow();
-        if key.contains("snackbar") {
-            log::info!(
-                "keyed diag: key={key} scope={scope:?} owner={owner:?} slots={} live_keys={} live_owners={} owner_live={}",
-                composer.keyed_slots.len(),
-                composer.live_keyed_keys.len(),
-                composer.live_keyed_owners.len(),
-                composer.live_keyed_owners.contains(&owner)
-            );
-        }
         (
             composer.keyed_slots.contains_key(&key),
             composer.keyed_slots.len() > 10_000,

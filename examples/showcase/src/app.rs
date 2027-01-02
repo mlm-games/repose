@@ -240,8 +240,6 @@ fn install_save_shortcut(
     snackbar: SnackbarController,
     on_fire: Rc<dyn Fn()>,
     on_undo: Rc<dyn Fn()>,
-    note_id: usize,
-    fired_id: usize,
 ) {
     let mut map = shortcuts::ShortcutMap::new();
     let mods = Modifiers {
@@ -265,13 +263,6 @@ fn install_save_shortcut(
             if matches!(action, shortcuts::Action::Custom(key) if key.as_ref() == "showcase.save") {
                 on_fire();
                 show_save_snackbar(&snackbar, on_undo.clone());
-                log::info!(
-                    "snackbar diag: note_id={} fired_id={} active={:?} frame_requested={}",
-                    note_id,
-                    fired_id,
-                    snackbar.current().map(|(m, _)| m),
-                    repose_core::frame_clock::peek_frame_request()
-                );
                 true
             } else {
                 false
@@ -368,19 +359,10 @@ pub fn app(_s: &mut Scheduler) -> View {
     } else {
         "Press Ctrl+S to trigger"
     };
-    let shortcut_note = remember(|| signal(shortcut_hint.to_string()));
-    let shortcut_fired = remember(|| signal(false));
-    let note_id = shortcut_note.id();
-    let fired_id = shortcut_fired.id();
-    log::info!(
-        "compose diag: ids=({},{}) note={:?} fired={} handle_matches={}",
-        note_id,
-        fired_id,
-        shortcut_note.get(),
-        shortcut_fired.get(),
-        repose_ui::overlay::ambient_overlay()
-            .is_some_and(|ambient| snackbar.handle().same_handle(&ambient))
-    );
+    let shortcut_note = remember_with_key("showcase:shortcut_note", || {
+        signal(shortcut_hint.to_string())
+    });
+    let shortcut_fired = remember_with_key("showcase:shortcut_fired", || signal(false));
     let undo_shortcut = Rc::new({
         let note = shortcut_note.clone();
         let fired = shortcut_fired.clone();
@@ -400,8 +382,6 @@ pub fn app(_s: &mut Scheduler) -> View {
             }
         }),
         undo_shortcut,
-        note_id,
-        fired_id,
     );
 
     Column(Modifier::new().fill_max_size()).child((

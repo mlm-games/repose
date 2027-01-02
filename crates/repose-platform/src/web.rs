@@ -2375,7 +2375,6 @@ impl ApplicationHandler<()> for App {
                 }
                 self.redraw_deferred = false;
                 let compose_needed = take_frame_request();
-                log::info!("web redraw diag: compose_needed={compose_needed}");
 
                 if !self.options.continuous_redraw && !compose_needed {
                     self.drain_render_commands();
@@ -2446,31 +2445,6 @@ impl ApplicationHandler<()> for App {
                 self.sync_text_agent(&window, &output.platform);
 
                 let frame = output.into_shared_frame();
-                let snackbar_nodes: Vec<_> = frame
-                    .scene
-                    .nodes
-                    .iter()
-                    .filter(|n| match n {
-                        repose_core::SceneNode::Text { text, .. } => {
-                            text.as_ref() == "Shortcut saved"
-                        }
-                        repose_core::SceneNode::Rect { rect, .. }
-                            if rect.x > 400.0 && rect.y > 800.0 =>
-                        {
-                            true
-                        }
-                        repose_core::SceneNode::BeginLayer { .. } => true,
-                        _ => false,
-                    })
-                    .take(8)
-                    .collect();
-                if !snackbar_nodes.is_empty() {
-                    log::info!(
-                        "snackbar in scene diag: now={:?} epoch={} {snackbar_nodes:?}",
-                        repose_core::animation::now(),
-                        repose_core::animation_driver::live_epoch()
-                    );
-                }
                 self.rt.after_compose_shared(frame.clone(), scale);
                 let inspector_active = self
                     .inspector
@@ -2649,10 +2623,6 @@ impl ApplicationHandler<()> for App {
             .next_wakeup_deadline()
             .filter(|deadline| *deadline > now);
         if should_compose {
-            log::info!(
-                "web about_to_wait diag: compose_requested={compose_requested} animating={animating} due={}",
-                self.frame_pacer.due(now)
-            );
             if self.frame_pacer.due(now) {
                 if animating && !compose_requested {
                     // RedrawRequested only composes on a frame request; without
