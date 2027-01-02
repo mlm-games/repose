@@ -90,6 +90,10 @@ impl Default for OverlayHandle {
 impl OverlayHandle {
     pub const MODAL_Z_INDEX: f32 = 1000.0;
 
+    pub fn same_handle(&self, other: &OverlayHandle) -> bool {
+        Rc::ptr_eq(&self.inner, &other.inner)
+    }
+
     pub fn new() -> Self {
         Self {
             inner: Rc::new(RefCell::new(OverlayState {

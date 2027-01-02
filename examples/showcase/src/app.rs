@@ -373,12 +373,13 @@ pub fn app(_s: &mut Scheduler) -> View {
     let note_id = shortcut_note.id();
     let fired_id = shortcut_fired.id();
     log::info!(
-        "compose diag: ids=({},{}) note={:?} fired={} overlay_entries={}",
+        "compose diag: ids=({},{}) note={:?} fired={} handle_matches={}",
         note_id,
         fired_id,
         shortcut_note.get(),
         shortcut_fired.get(),
-        repose_ui::overlay::ambient_overlay().is_some()
+        repose_ui::overlay::ambient_overlay()
+            .is_some_and(|ambient| snackbar.handle().same_handle(&ambient))
     );
     let undo_shortcut = Rc::new({
         let note = shortcut_note.clone();
