@@ -2446,32 +2446,26 @@ impl ApplicationHandler<()> for App {
                 self.sync_text_agent(&window, &output.platform);
 
                 let frame = output.into_shared_frame();
-                let snackbar_rects: Vec<_> = frame
+                let snackbar_nodes: Vec<_> = frame
                     .scene
                     .nodes
                     .iter()
-                    .filter_map(|n| match n {
-                        repose_core::SceneNode::Text { text, rect, .. }
-                            if text.as_ref() == "Shortcut saved" =>
-                        {
-                            Some(*rect)
+                    .filter(|n| match n {
+                        repose_core::SceneNode::Text { text, .. } => {
+                            text.as_ref() == "Shortcut saved"
                         }
-                        _ => None,
+                        repose_core::SceneNode::Rect { rect, .. }
+                            if rect.x > 400.0 && rect.y > 800.0 =>
+                        {
+                            true
+                        }
+                        repose_core::SceneNode::BeginLayer { .. } => true,
+                        _ => false,
                     })
+                    .take(8)
                     .collect();
-                if !snackbar_rects.is_empty() {
-                    let nearby: Vec<_> = frame
-                        .scene
-                        .nodes
-                        .iter()
-                        .filter(|n| match n {
-                            repose_core::SceneNode::BeginLayer { rect, .. }
-                            | repose_core::SceneNode::Rect { rect, .. } => rect.y > 800.0,
-                            _ => false,
-                        })
-                        .take(12)
-                        .collect();
-                    log::info!("snackbar in scene diag: {snackbar_rects:?} nearby={nearby:?}");
+                if !snackbar_nodes.is_empty() {
+                    log::info!("snackbar in scene diag: {snackbar_nodes:?}");
                 }
                 self.rt.after_compose_shared(frame.clone(), scale);
                 let inspector_active = self
