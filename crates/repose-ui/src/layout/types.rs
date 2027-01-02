@@ -214,6 +214,13 @@ pub struct LayoutStats {
     /// Total time spent in the paint pass only (ms).
     pub paint_time_ms: f32,
 
+    /// Time in tree reconcile, invalidation, and scope/scroll map sync (ms).
+    pub reconcile_time_ms: f32,
+    /// Time syncing Taffy trees (ms).
+    pub taffy_sync_time_ms: f32,
+    /// Time in Taffy measure/layout pass (ms).
+    pub measure_time_ms: f32,
+
     /// Bumps whenever anything that can change the painted scene changed:
     /// paint mutation, layout recompute, size change, interaction state, or
     /// an animated scroll binding. Equal generations may retain the

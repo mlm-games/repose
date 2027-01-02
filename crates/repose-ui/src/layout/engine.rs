@@ -119,6 +119,7 @@ impl LayoutEngine {
             }
             locals::set_window_container_size(max_w_dp, max_h_dp);
         }
+        let t_reconcile = web_time::Instant::now();
         let root_node_id = self.tree.update(root);
         let generated_viewports = self.produce_layout_content(root_node_id, size_px);
         self.stats.tree = self.tree.stats.clone();
@@ -229,16 +230,21 @@ impl LayoutEngine {
             }
         }
 
+        self.stats.reconcile_time_ms =
+            (web_time::Instant::now() - t_reconcile).as_secs_f32() * 1000.0;
+
         // Helpers: Dp/Sp authoring units -> px floats for Taffy.
         // (Sp includes TextScale, like Compose `TextUnit.toPx`.)
         let px = |v: Dp| v.to_px().0;
         let font_px = |s: Sp| s.to_px().0;
 
         // 3. Sync Taffy
+        let t_sync = web_time::Instant::now();
         // 3a. Sync scope-internal TaffyTrees first
         self.sync_scope_trees(&font_px);
         // 3b. Sync root TaffyTree (non-scope nodes + scope root markers)
         self.sync_taffy_tree(root_node_id, &font_px);
+        self.stats.taffy_sync_time_ms = (web_time::Instant::now() - t_sync).as_secs_f32() * 1000.0;
 
         // 4. Compute Layout
         let taffy_root = self.taffy_map.get(&root_node_id).copied();
@@ -265,6 +271,7 @@ impl LayoutEngine {
                 };
                 self.definite_size_active = true;
 
+                let t_measure = web_time::Instant::now();
                 Self::run_measure_pass(
                     self.definite_size_active,
                     &mut self.taffy,
@@ -300,6 +307,9 @@ impl LayoutEngine {
                             .set_layout(node_id, rect, rect, LayoutConstraints::default());
                     }
                 }
+
+                self.stats.measure_time_ms =
+                    (web_time::Instant::now() - t_measure).as_secs_f32() * 1000.0;
 
                 self.last_locals_stamp = Some(locals_stamp);
 
