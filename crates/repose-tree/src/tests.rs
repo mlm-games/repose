@@ -255,7 +255,7 @@ mod tests {
                     "step {step} parent of key {key}"
                 );
                 assert_eq!(child.modifier.key, Some(*key), "step {step} child key");
-                match &child.kind {
+                match &*child.kind {
                     ViewKind::Text {
                         inline_content: None,
                         text: actual,
@@ -306,5 +306,33 @@ mod tests {
             plain_before, plain_after,
             "a keyed subcompose with a new key must not take its sibling's node"
         );
+    }
+
+    #[test]
+    fn measured_subtree_hash_tracks_size_inputs_and_refuses_closures() {
+        use std::rc::Rc;
+
+        let row = |text: &str| make_column().with_children(vec![make_text(text)]);
+        let hash = |view: &View| crate::hash_measured_subtree(view);
+        assert!(hash(&row("a")).is_some());
+        assert_eq!(hash(&row("a")), hash(&row("a")));
+        assert_ne!(hash(&row("a")), hash(&row("a longer label")));
+
+        let mut padded = row("a");
+        padded.children[0].modifier = Modifier::new().padding(4.0.dp());
+        assert_ne!(hash(&row("a")), hash(&padded));
+
+        let mut narrowed = row("a");
+        narrowed.children[0].modifier.max_width_fraction = Some(0.5);
+        assert_ne!(hash(&row("a")), hash(&narrowed));
+
+        // A nested closure can return a new size for equal hashes.
+        let mut custom = row("a");
+        custom.children[0].modifier.layout = Some(Rc::new(|_| (1.0.dp(), 1.0.dp())));
+        assert_eq!(hash(&custom), None);
+
+        let mut hidden = row("a");
+        hidden.children[0].modifier.visible = Some(false);
+        assert_eq!(hash(&hidden), None);
     }
 }

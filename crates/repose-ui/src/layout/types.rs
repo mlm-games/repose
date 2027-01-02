@@ -166,6 +166,15 @@ pub struct LayoutEngine {
     pub(crate) last_interactions_hash: u64,
     pub(crate) last_external_paint_hash: u64,
 
+    /// Heights from `measure_height_at_width`, by (subtree hash, width bits,
+    /// locals stamp). Lazy lists re-measure every mounted row each frame, and
+    /// each miss builds and lays out a scratch engine.
+    pub(crate) height_memo: FxHashMap<(u64, u32, u64), f32>,
+
+    /// Theme fingerprint for the frame being painted, shared by every
+    /// repaint-boundary stamp.
+    pub(crate) frame_theme_fingerprint: u64,
+
     pub(crate) graphics_scope_epoch: u64,
 
     /// Previous absolute rects for `on_globally_positioned` / `on_size_changed` callbacks.
@@ -570,5 +579,59 @@ impl PartialEq for TextMeasureStyle {
                 self.inline_content.as_deref(),
                 other.inline_content.as_deref(),
             )
+    }
+}
+
+#[cfg(test)]
+mod text_cache_tests {
+    use super::*;
+
+    fn layout(wrap_w_px: f32) -> TextLayout {
+        TextLayout {
+            lines: vec![],
+            truncated: false,
+            suffix_width: 0.0,
+            line_ranges: vec![],
+            wrap_w_px,
+            style: TextMeasureStyle {
+                size_px: 16.0,
+                font_family: None,
+                font_weight: FontWeight::NORMAL,
+                font_style: FontStyle::Normal,
+                letter_spacing_px: 0.0,
+                regular_line_h: 20.0,
+                soft_wrap: true,
+                max_lines: None,
+                overflow: TextOverflow::Visible,
+                font_variation_settings: None,
+                annotations: None,
+                inline_content: None,
+            },
+            line_h_px: 20.0,
+            line_widths: vec![],
+            line_heights: vec![],
+        }
+    }
+
+    #[test]
+    fn keeps_the_newest_widths_per_node() {
+        let mut tree = ViewTree::new();
+        let id = tree.update(&View::new(0, ViewKind::Box));
+        let mut cache = NodeTextCache::default();
+        for width in 0..6u32 {
+            cache.insert(id, width, layout(width as f32));
+        }
+        assert!(cache.get(id, 0).is_none());
+        assert!(cache.get(id, 1).is_none());
+        for width in 2..6u32 {
+            assert_eq!(cache.get(id, width).unwrap().wrap_w_px, width as f32);
+        }
+
+        cache.insert(id, 2, layout(99.0));
+        assert_eq!(cache.get(id, 2).unwrap().wrap_w_px, 99.0);
+        assert!(cache.get(id, 3).is_some());
+
+        cache.remove(id);
+        assert_eq!(cache.node_ids().count(), 0);
     }
 }

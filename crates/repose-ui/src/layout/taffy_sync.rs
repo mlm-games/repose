@@ -325,7 +325,7 @@ impl LayoutEngine {
         taffy_map: &rustc_hash::FxHashMap<NodeId, taffy::NodeId>,
     ) -> Option<Vec<taffy::NodeId>> {
         let node = self.tree.get(node_id)?;
-        let ViewKind::Text { inline_content, .. } = &node.kind else {
+        let ViewKind::Text { inline_content, .. } = &*node.kind else {
             return None;
         };
         let spans = inline_content.as_ref()?;
@@ -424,7 +424,7 @@ impl LayoutEngine {
                 self.style_from_node(node, font_px),
                 self.context_from_node(node),
                 children,
-                matches!(node.kind, ViewKind::ZStack),
+                matches!(*node.kind, ViewKind::ZStack),
                 overlay_box,
                 node.modifier.scroll.as_ref().map(|s| s.axis()),
                 node.modifier
@@ -508,7 +508,7 @@ impl LayoutEngine {
                 self.style_from_node(node, font_px),
                 self.context_from_node(node),
                 children,
-                matches!(node.kind, ViewKind::ZStack),
+                matches!(*node.kind, ViewKind::ZStack),
                 overlay_box,
                 node.modifier.scroll.as_ref().map(|s| s.axis()),
                 node.modifier
@@ -544,7 +544,7 @@ impl LayoutEngine {
         let (parent_is_zstack, parent_is_box, parent_zstack_auto) = {
             let node = self.tree.get(node_id).unwrap();
             match node.parent.and_then(|pid| self.tree.get(pid)) {
-                Some(p) if matches!(p.kind, ViewKind::ZStack) => {
+                Some(p) if matches!(*p.kind, ViewKind::ZStack) => {
                     (true, false, Self::zstack_auto_size(&p.modifier))
                 }
                 Some(p) if overlay_box(&p.kind, &p.modifier, p.children.len()) => {
@@ -876,9 +876,9 @@ impl LayoutEngine {
         if let Some(parent_id) = node.parent
             && let Some(parent) = self.tree.get(parent_id)
         {
-            let in_scroll_main = (matches!(parent.kind, ViewKind::Column)
+            let in_scroll_main = (matches!(*parent.kind, ViewKind::Column)
                 && self.inside_scroll_main_axis(node, true))
-                || (matches!(parent.kind, ViewKind::Row)
+                || (matches!(*parent.kind, ViewKind::Row)
                     && self.inside_scroll_main_axis(node, false));
             if in_scroll_main && s.flex_grow != 0.0 {
                 s.flex_grow = 0.0;
@@ -937,7 +937,7 @@ impl LayoutEngine {
             return self.fill_fraction_below(*child, vertical);
         }
         if !matches!(
-            (&node.kind, vertical),
+            (&*node.kind, vertical),
             (ViewKind::Column, false) | (ViewKind::Row, true)
         ) || node.modifier.grid.is_some()
             || node.modifier.flex_wrap.is_some()

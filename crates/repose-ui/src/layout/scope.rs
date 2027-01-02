@@ -249,7 +249,7 @@ impl LayoutEngine {
         let style = self.style_from_node(node, font_px);
         let ctx = self.context_from_node(node);
         let children = node.children.clone();
-        let is_zstack = matches!(node.kind, ViewKind::ZStack);
+        let is_zstack = matches!(*node.kind, ViewKind::ZStack);
         let zstack_auto = Self::zstack_auto_size(&node.modifier);
         let is_box =
             super::taffy_sync::overlay_box(&node.kind, &node.modifier, node.children.len());
@@ -375,7 +375,7 @@ impl LayoutEngine {
         let _ = self.ensure_view_id(node_id);
         let node = self.tree.get(node_id).unwrap();
         let mut style = self.style_from_node(node, font_px);
-        if matches!(node.kind, ViewKind::Box) {
+        if matches!(*node.kind, ViewKind::Box) {
             style.display = taffy::Display::Flex;
             style.grid_template_columns.clear();
             style.grid_template_rows.clear();

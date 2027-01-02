@@ -10463,6 +10463,21 @@ impl WgpuSceneRenderer {
                         && self.colors.is_empty()
                 }
 
+                /// Whether another text run can join the pending glyph masks.
+                /// Color glyphs draw after masks, so a run must not follow them.
+                fn accepts_text(&self, linear: bool, lcd: bool) -> bool {
+                    !self.masks.is_empty()
+                        && self.linear_text == linear
+                        && self.lcd_text == lcd
+                        && self.rects.is_empty()
+                        && self.borders.is_empty()
+                        && self.ellipses.is_empty()
+                        && self.e_borders.is_empty()
+                        && self.arcs.is_empty()
+                        && self.shadows.is_empty()
+                        && self.colors.is_empty()
+                }
+
                 fn flush(
                     &mut self,
                     pipes: (
@@ -11351,8 +11366,6 @@ impl WgpuSceneRenderer {
                         if !visible(affine_aabb(current_transform, &text_bounds), clip) {
                             continue;
                         }
-                        flush_batch!(); // flush any prior primitives
-
                         let lh_ratio = rect.h / px;
                         let fw = font_weight.0;
                         let fs = if *font_style == FontStyle::Italic {
@@ -11388,9 +11401,24 @@ impl WgpuSceneRenderer {
                             && current_pass.target == PassTarget::Surface
                             && !self.working_space
                             && self.surface_pipes.text_lcd.is_some();
-                        batch.linear_text = has_linear
+                        let linear = has_linear
                             || current_transform.scale_x.fract() != 0.0
                             || current_transform.scale_y.fract() != 0.0;
+                        // Vector glyphs are emitted as their own command right
+                        // away, so masks queued before them must go out first.
+                        let vector_glyphs = self.slug_enabled
+                            && (px >= MAX_GLYPH_ATLAS_SIZE as f32
+                                || matches!(
+                                    draw_style,
+                                    repose_core::DrawStyle::Stroke { .. }
+                                        | repose_core::DrawStyle::FillAndStroke { .. }
+                                ));
+                        // Consecutive runs drawn with the same glyph pipeline
+                        // share one draw; instances keep painter's order.
+                        if vector_glyphs || !batch.accepts_text(linear, lcd) {
+                            flush_batch!();
+                        }
+                        batch.linear_text = linear;
                         batch.lcd_text = lcd;
 
                         let make_glyph_instance =

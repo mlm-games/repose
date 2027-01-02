@@ -2,6 +2,7 @@ use crate::ViewExt;
 use crate::anim::animate_f32_from;
 use crate::lazy_states::*;
 use repose_core::*;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -122,7 +123,7 @@ struct ExitingItem<T> {
 }
 
 struct AnimState<T> {
-    prev_keys: std::collections::HashSet<u64>,
+    prev_keys: FxHashSet<u64>,
     item_cache: HashMap<u64, (T, usize, f32, f32)>,
     exiting: Vec<ExitingItem<T>>,
     enter_anims: HashMap<u64, Rc<RefCell<AnimatedValue<f32>>>>,
@@ -187,8 +188,7 @@ where
     let current_keys: Vec<u64> = (0..src_len)
         .map(|visual_i| get_key(item_at(visual_i).expect("visual index is in range")))
         .collect();
-    let mut current_key_set: std::collections::HashSet<u64> =
-        current_keys.iter().copied().collect();
+    let mut current_key_set: FxHashSet<u64> = current_keys.iter().copied().collect();
     if current_key_set.len() != items.len() {
         let mut seen = std::collections::HashSet::with_capacity(items.len());
         for key in &current_keys {
@@ -209,10 +209,12 @@ where
     state.set_item_metrics(spacing_px, uniform_height_px.unwrap_or(0.0));
     let stride_px = uniform_height_px.map(|h| h + spacing_px);
     let geometry = uniform_height_dp.is_none().then(|| {
+        // Resolved once: reading the density locals per item dominates long lists.
+        let scale = locals::effective_density_scale();
         let heights_px: Vec<f32> = (0..src_len)
             .map(|visual_i| {
                 let item = item_at(visual_i).expect("visual index is in range");
-                let h = Dp(item_height_at(item)).to_px().0;
+                let h = item_height_at(item) * scale;
                 if visual_i + 1 < src_len {
                     h + spacing_px
                 } else {
@@ -348,7 +350,7 @@ where
     let animation_slot = animation_spec.map(|_| {
         remember(|| {
             RefCell::new(AnimState::<T> {
-                prev_keys: std::collections::HashSet::new(),
+                prev_keys: FxHashSet::default(),
                 item_cache: HashMap::new(),
                 exiting: Vec::new(),
                 enter_anims: HashMap::new(),
@@ -897,7 +899,7 @@ fn deferred_view() -> DeferredView {
 
 struct LazyColumnCache {
     constraints: (f32, f32, f32),
-    heights: HashMap<u64, f32>,
+    heights: FxHashMap<u64, f32>,
     slots: HashMap<u64, DeferredView>,
     render: DeferredView,
 }
@@ -939,7 +941,7 @@ where
     let cache = remember_with_key(format!("measured_column:{id}"), || {
         RefCell::new(LazyColumnCache {
             constraints: (0.0, 0.0, 0.0),
-            heights: HashMap::new(),
+            heights: FxHashMap::default(),
             slots: HashMap::new(),
             render: deferred_view(),
         })
@@ -955,7 +957,7 @@ where
     } else {
         items.iter().map(|(key, _)| *key).collect()
     };
-    let key_indices: HashMap<_, _> = keys.iter().enumerate().map(|(i, &key)| (key, i)).collect();
+    let key_indices: FxHashMap<_, _> = keys.iter().enumerate().map(|(i, &key)| (key, i)).collect();
     assert_eq!(
         keys.len(),
         key_indices.len(),
@@ -1100,6 +1102,7 @@ where
         }
         cache.slots.retain(|key, _| views.contains_key(key));
         let heights = cache.heights.clone();
+        let scale = locals::effective_density_scale();
         // Render the views that were measured rather than rebuilding them: the
         // render and the measurement must agree on the same subtree, and a
         // second build would spend the frame composing every row twice.
@@ -1111,7 +1114,9 @@ where
             lazy_column(
                 &items,
                 move |(key, _): &(u64, T)| {
-                    Px(heights.get(key).copied().unwrap_or(estimate)).to_dp().0
+                    Px(heights.get(key).copied().unwrap_or(estimate))
+                        .to_dp_with_scale(scale)
+                        .0
                 },
                 |(key, _)| *key,
                 move |(key, item), index| match measured.get(&key) {

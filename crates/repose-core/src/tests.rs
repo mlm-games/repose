@@ -980,7 +980,7 @@ mod tests {
     fn then_merges_scrollbar_style() {
         let style = ScrollbarStyle::default().with_thickness(Dp(12.0));
         let modifier = Modifier::new().then(Modifier::new().scrollbar_style(style.clone()));
-        assert_eq!(modifier.scrollbar_style, Some(style));
+        assert_eq!(modifier.scrollbar_style.as_deref(), Some(&style));
     }
 }
 

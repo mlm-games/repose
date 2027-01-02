@@ -20,6 +20,9 @@ use super::*;
 /// child. Tall enough that no realistic row is clamped by it.
 const MEASURE_VIEWPORT_PX: u32 = 8192;
 
+/// Memoized row heights kept before starting over.
+const HEIGHT_MEMO_CAP: usize = 4096;
+
 fn finite_or(value: f32, fallback: f32) -> f32 {
     if value.is_finite() && value > 0.0 {
         value
@@ -698,8 +701,22 @@ impl LayoutEngine {
                         })
                         .unwrap_or_else(|| finite_or(scope.max_height.to_px().0, size_px.1 as f32)),
                 };
-                let mut measure =
-                    |view: &View, width: f32| Self::measure_height_at_width(view, width);
+                let memo = &mut self.height_memo;
+                let mut measure = |view: &View, width: f32| {
+                    let Some(hash) = repose_tree::hash_measured_subtree(view) else {
+                        return Self::measure_height_at_width(view, width);
+                    };
+                    let key = (hash, width.to_bits(), Self::locals_stamp());
+                    if let Some(&height) = memo.get(&key) {
+                        return height;
+                    }
+                    let height = Self::measure_height_at_width(view, width);
+                    if memo.len() >= HEIGHT_MEMO_CAP {
+                        memo.clear();
+                    }
+                    memo.insert(key, height);
+                    height
+                };
                 let views = build(viewport, &mut measure);
                 self.tree.set_layout_children(id, views);
                 viewports.push((id, viewport));
@@ -865,6 +882,8 @@ impl LayoutEngine {
             gen_bumps_external: 0,
             last_interactions_hash: 0,
             last_external_paint_hash: 0,
+            frame_theme_fingerprint: 0,
+            height_memo: FxHashMap::default(),
             graphics_scope_epoch: 0,
             prev_focused: None,
             prev_ime_bottom: 0.0,

@@ -339,8 +339,8 @@ fn modifier_identity_change(old: &Modifier, new: &Modifier) -> IdentityChange {
         change.paint = true;
     }
     change.merge(text_input_identity_change(
-        old.text_input.as_ref(),
-        new.text_input.as_ref(),
+        old.text_input.as_deref(),
+        new.text_input.as_deref(),
     ));
     match (&old.nested_scroll_connection, &new.nested_scroll_connection) {
         (Some(old), Some(new)) => {
@@ -386,7 +386,7 @@ fn view_identity_change(node: &TreeNode, view: &View) -> IdentityChange {
     if let (
         ViewKind::SubcomposeLayout { content: old },
         ViewKind::SubcomposeLayout { content: new },
-    ) = (&node.kind, &view.kind)
+    ) = (&*node.kind, &view.kind)
         && !Arc::ptr_eq(old, new)
     {
         change.paint = true;
@@ -983,7 +983,7 @@ impl ViewTree {
         let old_subtree_hash = node.subtree_hash;
         let old_scope_key = node.scope_key.clone();
         let old_view_id = node.view_id;
-        let old_is_subcompose = matches!(&node.kind, ViewKind::SubcomposeLayout { .. });
+        let old_is_subcompose = matches!(&*node.kind, ViewKind::SubcomposeLayout { .. });
         let new_is_subcompose = matches!(&view.kind, ViewKind::SubcomposeLayout { .. });
         let hashes_equal = old_hashes == hashes;
         let content_hash = hashes.combined();
@@ -1047,15 +1047,24 @@ impl ViewTree {
                 self.reparented_ids.push(node_id);
             }
             if kind_changed {
-                node.kind = view.kind.clone();
+                node.kind = Rc::new(view.kind.clone());
             }
             let old_modifier = node.modifier.clone();
             let old_scroll_present = old_modifier.scroll.is_some();
-            if modifier_changed || !old_modifier.nodes.is_empty() || !view.modifier.nodes.is_empty()
+            if modifier_changed
+                || !node.modifier.nodes.is_empty()
+                || !view.modifier.nodes.is_empty()
             {
                 let mut next = view.modifier.clone();
-                next.adopt_nodes_from(&old_modifier);
-                node.modifier = next;
+                next.adopt_nodes_from(&node.modifier);
+                node.modifier = Rc::new(next);
+            } else if node.modifier.layout_content.is_some()
+                || view.modifier.layout_content.is_some()
+            {
+                // The builder closure is rebuilt every composition and is not
+                // part of the hashes, so refresh it on otherwise equal nodes.
+                Rc::make_mut(&mut node.modifier).layout_content =
+                    view.modifier.layout_content.clone();
             }
             if view_semantics_changed {
                 node.semantics = view.semantics.clone();
@@ -1069,7 +1078,6 @@ impl ViewTree {
                 self.scroll_presence_changed = true;
                 self.scroll_changed_ids.push(node_id);
             }
-            node.modifier.layout_content = view.modifier.layout_content.clone();
             node.user_key = view.modifier.key;
             if node_layout_changed {
                 node.layout_cache = None;
@@ -1229,7 +1237,7 @@ impl ViewTree {
                     && unkeyed_index < unkeyed_children.len()
                     && self
                         .get(unkeyed_children[unkeyed_index])
-                        .is_some_and(|old| matches!(old.kind, ViewKind::SubcomposeLayout { .. }))
+                        .is_some_and(|old| matches!(*old.kind, ViewKind::SubcomposeLayout { .. }))
                 {
                     // Only another SubcomposeLayout may be adopted: a keyed
                     // child with a new key must never take over an unrelated

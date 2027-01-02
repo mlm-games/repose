@@ -166,6 +166,35 @@ pub fn hash_view_semantics(view: &View) -> u64 {
     hash_view_facets(view).semantics
 }
 
+/// Hash of everything that decides the laid-out size of `view`'s subtree, or
+/// `None` when a closure or live text state takes part and the size has to be
+/// measured. Uses the same facets that let the layout engine skip relayout.
+pub fn hash_measured_subtree(view: &View) -> Option<u64> {
+    let m = &view.modifier;
+    let closure_sized = m.layout.is_some()
+        || m.layout_content.is_some()
+        || m.text_input.is_some()
+        || matches!(view.kind, ViewKind::SubcomposeLayout { .. });
+    // Layout inputs the facets leave to identity checks.
+    let unhashed = m.visible.is_some()
+        || m.wrap_content.is_some()
+        || m.layout_offset.is_some()
+        || m.absolute_layout_offset.is_some()
+        || m.size_fraction_offset.is_some();
+    if closure_sized || unhashed {
+        return None;
+    }
+    let own = hash_view_facets(view);
+    let mut hasher = RapidHasher::default();
+    hasher.write_u64(own.layout);
+    hasher.write_u64(own.measurement);
+    hasher.write_usize(view.children.len());
+    for child in &view.children {
+        hasher.write_u64(hash_measured_subtree(child)?);
+    }
+    Some(hasher.finish())
+}
+
 pub fn hash_subtree_facets(content: ViewHashes, children: &[SubtreeHashes]) -> SubtreeHashes {
     let mut builder = SubtreeHashBuilder::new(children.len());
     for child in children {
@@ -370,6 +399,7 @@ fn facet_hash_modifier(modifier: &Modifier, hashers: &mut FacetHashers) {
     hash_opt_dp_value!(FACET_LAYOUT, modifier.min_width);
     hash_opt_dp_value!(FACET_LAYOUT, modifier.min_height);
     hash_opt_dp_value!(FACET_LAYOUT, modifier.max_width);
+    hash_opt_f32_value!(FACET_LAYOUT, modifier.max_width_fraction);
     hash_opt_dp_value!(FACET_LAYOUT, modifier.max_height);
     if let Some(background) = &modifier.background {
         hashers.hash(FACET_PAINT, |h| hash_brush(background, h));
@@ -542,7 +572,7 @@ fn facet_hash_modifier(modifier: &Modifier, hashers: &mut FacetHashers) {
     }
     facet_hash_scroll_binding(modifier.scroll.as_ref(), hashers);
     facet_hash_nested_scroll_connection(modifier.nested_scroll_connection.as_ref(), hashers);
-    facet_hash_scrollbar_style(modifier.scrollbar_style.as_ref(), hashers);
+    facet_hash_scrollbar_style(modifier.scrollbar_style.as_deref(), hashers);
     hashers.hash(FACET_PAINT, |h| {
         modifier
             .overflow

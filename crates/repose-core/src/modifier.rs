@@ -1062,7 +1062,8 @@ pub struct Modifier {
     /// Use `Modifier::vertical_scroll()`, `Modifier::horizontal_scroll()`, or
     /// `Modifier::scrollable()` to set this.
     pub scroll: Option<crate::scroll::ScrollBinding>,
-    pub scrollbar_style: Option<crate::scroll::ScrollbarStyle>,
+    /// Boxed: over 1 KB, and only scroll containers set it.
+    pub scrollbar_style: Option<Box<crate::scroll::ScrollbarStyle>>,
     /// Nested scroll connection for coordinated scrolling between this element
     /// and its scrollable descendants.
     ///
@@ -1241,7 +1242,8 @@ pub struct Modifier {
     pub interaction_source: Option<InteractionSource>,
 
     /// Text input configuration. When set, this box acts as a text input field.
-    pub text_input: Option<TextInputConfig>,
+    /// Boxed: about 600 bytes, and only text fields set it.
+    pub text_input: Option<Box<TextInputConfig>>,
 
     /// Selected range for a `Text` node. The layout engine paints the highlight
     /// behind the glyphs from the node's real text layout.
@@ -2246,11 +2248,11 @@ impl Modifier {
         self
     }
     pub fn scrollbar_style(mut self, style: crate::scroll::ScrollbarStyle) -> Self {
-        self.scrollbar_style = Some(style);
+        self.scrollbar_style = Some(Box::new(style));
         self
     }
     pub fn scrollbar_style_or_default(&self) -> crate::scroll::ScrollbarStyle {
-        self.scrollbar_style.clone().unwrap_or_default()
+        self.scrollbar_style.as_deref().cloned().unwrap_or_default()
     }
     /// Attach a nested scroll connection that descendant scrollable containers
     /// will discover during layout. Mirrors Compose's `Modifier.nestedScroll`.
@@ -3370,7 +3372,7 @@ impl Modifier {
 
     /// Mark this Box as a text input field with the given configuration.
     pub fn text_input(mut self, config: TextInputConfig) -> Self {
-        self.text_input = Some(config);
+        self.text_input = Some(Box::new(config));
         self
     }
 

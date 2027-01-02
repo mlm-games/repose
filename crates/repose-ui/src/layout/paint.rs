@@ -245,6 +245,9 @@ impl LayoutEngine {
     ) -> (Scene, Vec<HitRegion>, Vec<SemNode>) {
         crate::hit_testing::begin_hit_metadata_frame();
         self.shared_element_bundles.clear();
+        // Every repaint boundary mixes the theme into its stamp; resolve it
+        // once per frame instead of once per boundary.
+        self.frame_theme_fingerprint = locals::theme_fingerprint();
         let mut scene = Scene {
             clear_color: locals::theme().background,
             nodes: vec![],
@@ -676,7 +679,7 @@ impl LayoutEngine {
     ) -> u64 {
         let mut h = FxHasher::default();
         let mut has_graphics_scope = false;
-        format!("{:?}", locals::theme()).hash(&mut h);
+        self.frame_theme_fingerprint.hash(&mut h);
         let mut hover_ancestors: Vec<u64> = interactions.hover_ancestors.iter().copied().collect();
         hover_ancestors.sort_unstable();
         hover_ancestors.hash(&mut h);
@@ -739,7 +742,7 @@ impl LayoutEngine {
             n.content_hash.hash(&mut h);
             n.scope_key.hash(&mut h);
             self.view_ids.get(&id).copied().hash(&mut h);
-            if let repose_core::ViewKind::SubcomposeLayout { content } = &n.kind {
+            if let repose_core::ViewKind::SubcomposeLayout { content } = &*n.kind {
                 (Arc::as_ptr(content) as *const () as usize).hash(&mut h);
             }
             if let Some(s) = &n.modifier.scroll {
@@ -1111,7 +1114,9 @@ impl LayoutEngine {
             });
             rect.x = parent_offset_px.0 + popup.offset_px.x;
             rect.y = parent_offset_px.1 + popup.offset_px.y;
-            if let Some(transform) = &mut modifier.transform {
+            if modifier.transform.is_some()
+                && let Some(transform) = &mut Rc::make_mut(&mut modifier).transform
+            {
                 transform.origin_x = popup.transform_origin.x;
                 transform.origin_y = popup.transform_origin.y;
             }
@@ -2024,7 +2029,7 @@ impl LayoutEngine {
                 }
             }
 
-            register_hit(&mut hit, &node_hit_context, modifier.text_input.as_ref());
+            register_hit(&mut hit, &node_hit_context, modifier.text_input.as_deref());
             hits.push(hit);
         }
 
@@ -2041,7 +2046,7 @@ impl LayoutEngine {
             self.focus_group_stack.push(view_id);
         }
 
-        match &kind {
+        match &*kind {
             ViewKind::Text {
                 text,
                 color,
@@ -3542,7 +3547,7 @@ impl LayoutEngine {
             // Non-scroll children. Every kind walks its children the same way;
             // stacking and clipping are carried by the modifiers above.
             // Inline content children were already painted at their placeholders.
-            let inline_children = match &kind {
+            let inline_children = match &*kind {
                 ViewKind::Text {
                     inline_content: Some(spans),
                     ..

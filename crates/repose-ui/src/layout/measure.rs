@@ -851,7 +851,7 @@ impl LayoutEngine {
             let Some(node) = tree.get(view_nid) else {
                 continue;
             };
-            if !matches!(node.kind, ViewKind::Row) {
+            if !matches!(*node.kind, ViewKind::Row) {
                 continue;
             }
             let mut parts: Vec<(NodeId, f32)> = Vec::new();
@@ -919,7 +919,7 @@ impl LayoutEngine {
             let Some(node) = tree.get(view_nid) else {
                 continue;
             };
-            if !matches!(node.kind, ViewKind::Row) {
+            if !matches!(*node.kind, ViewKind::Row) {
                 continue;
             }
             let m = &node.modifier;
@@ -1088,7 +1088,7 @@ impl LayoutEngine {
             let Some(parent) = tree.get(parent_id) else {
                 continue;
             };
-            let vertical = match parent.kind {
+            let vertical = match *parent.kind {
                 ViewKind::Column => true,
                 ViewKind::Row => false,
                 _ => continue,

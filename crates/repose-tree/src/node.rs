@@ -3,6 +3,7 @@
 use repose_core::{Modifier, Rect, Semantics, ViewId, ViewKind};
 use slotmap::new_key_type;
 use smallvec::SmallVec;
+use std::rc::Rc;
 
 new_key_type! {
  /// Internal node identifier, stable within a tree's lifetime.
@@ -18,11 +19,13 @@ pub struct TreeNode {
     /// User-facing stable view ID (for hit testing, focus, etc.).
     pub view_id: ViewId,
 
-    /// The kind of view this node represents.
-    pub kind: ViewKind,
+    /// The kind of view this node represents. Shared so paint can hold it
+    /// across `&mut` calls without deep-copying text and spans.
+    pub kind: Rc<ViewKind>,
 
-    /// Layout and styling modifiers.
-    pub modifier: Modifier,
+    /// Layout and styling modifiers. Shared for the same reason: `Modifier` is
+    /// several KB, and paint and reconcile visit every node every frame.
+    pub modifier: Rc<Modifier>,
 
     pub semantics: Option<Semantics>,
 
@@ -84,8 +87,8 @@ impl TreeNode {
         Self {
             id,
             view_id,
-            kind,
-            modifier,
+            kind: Rc::new(kind),
+            modifier: Rc::new(modifier),
             semantics: None,
             children: SmallVec::new(),
             parent: None,

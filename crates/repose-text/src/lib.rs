@@ -64,9 +64,17 @@ pub fn take_fallback_dirty() -> bool {
 const GLYPH_CACHE_CAP: usize = 4096;
 const GLYPH_CACHE_BYTES_CAP: usize = 64 * 1024 * 1024;
 const MAX_RASTER_BYTES: usize = 16 * 1024 * 1024;
-const WRAP_CACHE_CAP: usize = 1024;
+/// Distinct `(text, style)` pairs with cached wraps. Matches the metrics cache:
+/// a cap below the number of visible texts makes the LRU evict every entry
+/// before it is read again, so each layout pass would re-shape everything.
+const WRAP_CACHE_CAP: usize = 4096;
+/// Widths kept per `(text, style)`. Taffy probes a few per pass.
+const WRAP_WIDTHS_PER_TEXT: usize = 4;
+const LINE_CACHE_CAP: usize = 4096;
 const ELLIP_CACHE_CAP: usize = 2048;
-const SHAPE_CACHE_CAP: usize = 1024;
+/// Shaped runs for painting. Like the wrap cache, this has to exceed the number
+/// of runs on screen or every frame re-shapes all of them.
+const SHAPE_CACHE_CAP: usize = 4096;
 const LEGACY_SHAPE_CACHE_CAP: usize = 512;
 const RASTER_MIN_PX: f32 = 0.25;
 const RASTER_MAX_PX: f32 = 4096.0;
@@ -92,7 +100,6 @@ struct MetricsCacheKey {
 struct WrapCacheKey {
     text: Arc<str>,
     px_bits: u32,
-    max_width_bits: u32,
     max_lines: Option<usize>,
     family: Option<Arc<str>>,
     soft_wrap: bool,
@@ -117,19 +124,58 @@ impl WidthRange {
     }
 }
 
-fn same_wrap_key(a: &WrapCacheKey, b: &WrapCacheKey) -> bool {
-    a.text == b.text
-        && a.px_bits == b.px_bits
-        && a.max_lines == b.max_lines
-        && a.family == b.family
-        && a.soft_wrap == b.soft_wrap
-        && a.font_weight == b.font_weight
-        && a.font_style == b.font_style
-        && a.letter_spacing_bits == b.letter_spacing_bits
-        && a.variation == b.variation
-        && a.display_scale_bits == b.display_scale_bits
-        && a.generation == b.generation
+/// One wrapped result and the widths it is valid for.
+struct WrapEntry<T> {
+    width_bits: u32,
+    hold: Option<WidthRange>,
+    value: Arc<(T, bool)>,
 }
+
+/// Wrapped results by text and style, then by width, so a lookup at a new
+/// width only inspects that text's own entries.
+type WrapLru<T> = Lru<WrapCacheKey, Vec<WrapEntry<T>>>;
+
+impl<T> WrapLru<T> {
+    fn lookup(&mut self, key: &WrapCacheKey, max_width: f32) -> Option<WrapHit<T>> {
+        let entries = self.get(key)?;
+        let bits = max_width.to_bits();
+        entries
+            .iter()
+            .find(|entry| entry.width_bits == bits)
+            .or_else(|| {
+                entries
+                    .iter()
+                    .find(|entry| entry.hold.is_some_and(|hold| hold.contains(max_width)))
+            })
+            .map(|entry| (entry.value.clone(), entry.hold))
+    }
+
+    fn store(
+        &mut self,
+        key: WrapCacheKey,
+        max_width: f32,
+        value: Arc<(T, bool)>,
+        hold: Option<WidthRange>,
+    ) {
+        let width_bits = max_width.to_bits();
+        let entry = WrapEntry {
+            width_bits,
+            hold,
+            value,
+        };
+        if let Some(entries) = self.get_mut(&key) {
+            entries.retain(|entry| entry.width_bits != width_bits);
+            if entries.len() >= WRAP_WIDTHS_PER_TEXT {
+                entries.remove(0);
+            }
+            entries.push(entry);
+        } else {
+            self.put(key, vec![entry]);
+        }
+    }
+}
+
+type WrapHit<T> = (Arc<(T, bool)>, Option<WidthRange>);
 
 #[derive(Hash, Eq, PartialEq)]
 struct EllipCacheKey {
@@ -243,18 +289,6 @@ impl<K: std::hash::Hash + Eq, V> Lru<K, V> {
         self.node(index).map(|node| &node.value)
     }
 
-    fn get_if(&mut self, mut pred: impl FnMut(&K, &V) -> bool) -> Option<V>
-    where
-        V: Clone,
-    {
-        let index = self
-            .nodes
-            .iter()
-            .position(|n| n.as_ref().is_some_and(|node| pred(&node.key, &node.value)))?;
-        self.touch(index);
-        self.node(index).map(|node| node.value.clone())
-    }
-
     fn get_mut(&mut self, key: &K) -> Option<&mut V> {
         let index = *self.map.get(key)?;
         self.touch(index);
@@ -323,21 +357,17 @@ impl<K: std::hash::Hash + Eq, V> Lru<K, V> {
     }
 }
 
-static WRAP_LRU: OnceLock<Mutex<Lru<WrapCacheKey, Arc<(Vec<String>, bool, Option<WidthRange>)>>>> =
-    OnceLock::new();
+static WRAP_LRU: OnceLock<Mutex<WrapLru<Vec<String>>>> = OnceLock::new();
 
-static WRAP_RANGES_LRU: OnceLock<
-    Mutex<Lru<WrapCacheKey, Arc<(Vec<(usize, usize)>, bool, Option<WidthRange>)>>>,
-> = OnceLock::new();
+static WRAP_RANGES_LRU: OnceLock<Mutex<WrapLru<Vec<(usize, usize)>>>> = OnceLock::new();
 
 static ELLIP_LRU: OnceLock<Mutex<Lru<EllipCacheKey, Arc<String>>>> = OnceLock::new();
 
-fn wrap_cache() -> &'static Mutex<Lru<WrapCacheKey, Arc<(Vec<String>, bool, Option<WidthRange>)>>> {
+fn wrap_cache() -> &'static Mutex<WrapLru<Vec<String>>> {
     WRAP_LRU.get_or_init(|| Mutex::new(Lru::new(WRAP_CACHE_CAP)))
 }
 
-fn wrap_ranges_cache()
--> &'static Mutex<Lru<WrapCacheKey, Arc<(Vec<(usize, usize)>, bool, Option<WidthRange>)>>> {
+fn wrap_ranges_cache() -> &'static Mutex<WrapLru<Vec<(usize, usize)>>> {
     WRAP_RANGES_LRU.get_or_init(|| Mutex::new(Lru::new(WRAP_CACHE_CAP)))
 }
 
@@ -548,6 +578,10 @@ struct Engine {
     /// (family hash, weight, px bits). Used for baseline alignment.
     ascent_cache: RapidHashMap<(Option<Arc<str>>, u16, u32, u64), (f32, f32)>,
     mask_rasterizer: mask::MaskRasterizer,
+    /// Shaped lines, independent of wrap width.
+    line_cache: Lru<MetricsCacheKey, Arc<LineMeasurement>>,
+    /// Whether `FALLBACK_CHAIN` is registered for the current `font_cx`.
+    fallback_chain_ready: bool,
 }
 
 fn normalized_raster_px(px: f32) -> Option<f32> {
@@ -811,6 +845,8 @@ fn init_engine_sync() -> Engine {
         outline_cache: Lru::new(OUTLINE_CACHE_CAP),
         ascent_cache: RapidHashMap::new(),
         mask_rasterizer: mask::MaskRasterizer::default(),
+        line_cache: Lru::new(LINE_CACHE_CAP),
+        fallback_chain_ready: false,
     }
 }
 
@@ -1094,6 +1130,8 @@ pub(crate) fn clear_caches_for_fallback_in(eng: &mut Engine) {
     eng.glyph_cache_bytes = 0;
     eng.outline_cache.clear_both();
     eng.ascent_cache.clear();
+    eng.line_cache.clear_both();
+    eng.fallback_chain_ready = false;
     bump_frame_for_fallback();
 }
 
@@ -1313,10 +1351,65 @@ fn emoji_presentation(cluster: &str) -> bool {
         .is_emoji()
 }
 
+/// Families tried after the requested one, in order.
+const FALLBACK_FAMILIES: [&str; 25] = [
+    "Noto Sans",
+    "Noto Sans CJK JP",
+    "Noto Sans CJK KR",
+    "Noto Sans CJK SC",
+    "Noto Sans CJK TC",
+    "Noto Sans CJK HK",
+    "Noto Sans Arabic",
+    "Noto Naskh Arabic",
+    "Noto Sans Hebrew",
+    "Noto Sans Thai",
+    "Noto Sans Devanagari",
+    "Noto Sans Bengali",
+    "Noto Sans Tamil",
+    "Noto Sans Telugu",
+    "Noto Sans Kannada",
+    "Noto Sans Malayalam",
+    "Noto Sans Gujarati",
+    "Noto Sans Gurmukhi",
+    "Noto Sans Oriya",
+    "Noto Serif",
+    "Noto Color Emoji",
+    "Noto Sans Symbols 2",
+    "Noto Sans Symbols2",
+    "Noto Sans Symbols",
+    "Material Symbols Outlined",
+];
+
+/// Generic slot holding the resolved fallback chain. No fontique backend maps
+/// `ui-rounded` and `push_font_family` never exposes it, so it is free to use.
+const FALLBACK_CHAIN: parley::style::GenericFamily = parley::style::GenericFamily::UiRounded;
+
+/// Resolve the fallback chain once per font context. Passing the names to
+/// parley instead would normalize and look up all of them for every string.
+fn ensure_fallback_chain(eng: &mut Engine) {
+    use parley::fontique::GenericFamily;
+
+    if eng.fallback_chain_ready {
+        return;
+    }
+    let collection = &mut eng.font_cx.collection;
+    let mut chain: Vec<parley::fontique::FamilyId> = collection
+        .generic_families(GenericFamily::SansSerif)
+        .collect();
+    chain.extend(collection.generic_families(GenericFamily::Emoji));
+    for name in FALLBACK_FAMILIES {
+        if let Some(info) = collection.family_by_name(name) {
+            chain.push(info.id());
+        }
+    }
+    collection.set_generic_families(FALLBACK_CHAIN, chain.into_iter());
+    eng.fallback_chain_ready = true;
+}
+
 fn push_font_family(builder: &mut parley::RangedBuilder<'_, ()>, family: Option<&str>, text: &str) {
     use parley::style::{FontFamilyName, GenericFamily};
 
-    let mut names = Vec::with_capacity(10);
+    let mut names = Vec::with_capacity(3);
     match family {
         Some("monospace") => {
             names.push(FontFamilyName::named("JetBrains Mono"));
@@ -1332,37 +1425,7 @@ fn push_font_family(builder: &mut parley::RangedBuilder<'_, ()>, family: Option<
         Some(family) => names.push(FontFamilyName::named(family)),
         None => {}
     }
-    names.push(GenericFamily::SansSerif.into());
-    names.push(GenericFamily::Emoji.into());
-    for fallback in [
-        "Noto Sans",
-        "Noto Sans CJK JP",
-        "Noto Sans CJK KR",
-        "Noto Sans CJK SC",
-        "Noto Sans CJK TC",
-        "Noto Sans CJK HK",
-        "Noto Sans Arabic",
-        "Noto Naskh Arabic",
-        "Noto Sans Hebrew",
-        "Noto Sans Thai",
-        "Noto Sans Devanagari",
-        "Noto Sans Bengali",
-        "Noto Sans Tamil",
-        "Noto Sans Telugu",
-        "Noto Sans Kannada",
-        "Noto Sans Malayalam",
-        "Noto Sans Gujarati",
-        "Noto Sans Gurmukhi",
-        "Noto Sans Oriya",
-        "Noto Serif",
-    ] {
-        names.push(FontFamilyName::named(fallback));
-    }
-    names.push(FontFamilyName::named("Noto Color Emoji"));
-    names.push(FontFamilyName::named("Noto Sans Symbols 2"));
-    names.push(FontFamilyName::named("Noto Sans Symbols2"));
-    names.push(FontFamilyName::named("Noto Sans Symbols"));
-    names.push(FontFamilyName::named("Material Symbols Outlined"));
+    names.push(FALLBACK_CHAIN.into());
     builder.push_default(names.as_slice());
     if text.is_ascii() {
         return;
@@ -1396,6 +1459,7 @@ fn build_layout(
     use parley::FontWeight;
     use parley::style::StyleProperty;
 
+    ensure_fallback_chain(eng);
     let scale = DISPLAY_SCALE.get();
     let mut builder = eng
         .layout_cx
@@ -2609,7 +2673,7 @@ struct LayoutEdges {
 }
 
 struct LineMeasurement {
-    metrics: TextMetrics,
+    metrics: Arc<TextMetrics>,
     atomic_ranges: Vec<AtomicRange>,
     extrema: RangeExtremum,
 }
@@ -3021,13 +3085,73 @@ fn measure_line_with_engine(
     );
     report_unresolved_codepoints(&layout, text);
     let layout_edges = layout_edges_for_layout(text, &layout);
-    let metrics = metrics_from_edges(text, &layout_edges.edges);
+    let metrics = Arc::new(metrics_from_edges(text, &layout_edges.edges));
     let extrema = RangeExtremum::from_measurement(text, &metrics, &layout_edges.extents);
     LineMeasurement {
         metrics,
         atomic_ranges: layout_edges.atomic_ranges,
         extrema,
     }
+}
+
+fn metrics_cache_key(
+    text: &str,
+    px: f32,
+    font_family: Option<&str>,
+    font_weight: u16,
+    font_style: u8,
+    letter_spacing: f32,
+    font_variation_settings: Option<&str>,
+) -> MetricsCacheKey {
+    MetricsCacheKey {
+        text: Arc::from(text),
+        px_bits: px.to_bits(),
+        family: font_family.map(Arc::from),
+        font_weight,
+        font_style,
+        letter_spacing_bits: letter_spacing.to_bits(),
+        variation: font_variation_settings.map(Arc::from),
+        display_scale_bits: DISPLAY_SCALE.get().to_bits(),
+        generation: font_generation(),
+    }
+}
+
+/// Shape one hard line, reusing an earlier result. The measurement does not
+/// depend on the wrap width, so resizing only re-runs line breaking.
+fn measure_line_shared(
+    eng: &mut Engine,
+    text: &str,
+    px: f32,
+    font_family: Option<&str>,
+    font_weight: u16,
+    font_style: u8,
+    letter_spacing: f32,
+    font_variation_settings: Option<&str>,
+) -> Arc<LineMeasurement> {
+    let key = metrics_cache_key(
+        text,
+        px,
+        font_family,
+        font_weight,
+        font_style,
+        letter_spacing,
+        font_variation_settings,
+    );
+    if let Some(measurement) = eng.line_cache.get(&key) {
+        return measurement.clone();
+    }
+    let measurement = Arc::new(measure_line_with_engine(
+        eng,
+        text,
+        px,
+        font_family,
+        font_weight,
+        font_style,
+        letter_spacing,
+        font_variation_settings,
+    ));
+    eng.line_cache.put(key, measurement.clone());
+    measurement
 }
 
 fn measure_text_with_engine(
@@ -3079,34 +3203,51 @@ pub fn metrics_for_textfield_shared(
     letter_spacing: f32,
     font_variation_settings: Option<&str>,
 ) -> Arc<TextMetrics> {
-    let key = MetricsCacheKey {
-        text: Arc::from(text),
-        px_bits: px.to_bits(),
-        family: font_family.map(Arc::from),
+    let key = metrics_cache_key(
+        text,
+        px,
+        font_family,
         font_weight,
         font_style,
-        letter_spacing_bits: letter_spacing.to_bits(),
-        variation: font_variation_settings.map(Arc::from),
-        display_scale_bits: DISPLAY_SCALE.get().to_bits(),
-        generation: font_generation(),
-    };
+        letter_spacing,
+        font_variation_settings,
+    );
     if let Some(metrics) = metrics_cache().lock().unwrap().get(&key).cloned() {
         return metrics;
     }
+    let single_line = matches!(
+        hard_lines(text).as_slice(),
+        [line] if line.start == 0 && line.end == text.len()
+    );
     let metrics = {
         let mut eng = engine().lock().unwrap();
-        measure_text_with_engine(
-            &mut eng,
-            text,
-            px,
-            font_family,
-            font_weight,
-            font_style,
-            letter_spacing,
-            font_variation_settings,
-        )
+        if single_line {
+            // Wrapping already shaped this line; its metrics are the same.
+            measure_line_shared(
+                &mut eng,
+                text,
+                px,
+                font_family,
+                font_weight,
+                font_style,
+                letter_spacing,
+                font_variation_settings,
+            )
+            .metrics
+            .clone()
+        } else {
+            Arc::new(measure_text_with_engine(
+                &mut eng,
+                text,
+                px,
+                font_family,
+                font_weight,
+                font_style,
+                letter_spacing,
+                font_variation_settings,
+            ))
+        }
     };
-    let metrics = Arc::new(metrics);
     metrics_cache().lock().unwrap().put(key, metrics.clone());
     metrics
 }
@@ -3462,7 +3603,6 @@ fn wrap_one_hard_line_ranges(
 fn wrap_cache_key(
     text: &str,
     px: f32,
-    max_width: f32,
     max_lines: Option<usize>,
     soft_wrap: bool,
     font_family: Option<&str>,
@@ -3474,7 +3614,6 @@ fn wrap_cache_key(
     WrapCacheKey {
         text: Arc::from(text),
         px_bits: px.to_bits(),
-        max_width_bits: max_width.to_bits(),
         max_lines,
         family: font_family.map(Arc::from),
         soft_wrap,
@@ -3516,7 +3655,6 @@ pub fn wrap_lines_with_family(
     let key = wrap_cache_key(
         text,
         px,
-        max_width,
         max_lines,
         soft_wrap,
         font_family,
@@ -3525,15 +3663,7 @@ pub fn wrap_lines_with_family(
         letter_spacing,
         font_variation_settings,
     );
-    if let Some(cached) = wrap_cache().lock().unwrap().get(&key).cloned() {
-        let (lines, truncated, _) = (*cached).clone();
-        return (lines, truncated);
-    }
-    if let Some(cached) = wrap_cache()
-        .lock()
-        .unwrap()
-        .get_if(|k, v| same_wrap_key(k, &key) && v.2.is_some_and(|hold| hold.contains(max_width)))
-    {
+    if let Some((cached, _)) = wrap_cache().lock().unwrap().lookup(&key, max_width) {
         return (cached.0.clone(), cached.1);
     }
     let (ranges, truncated, ranges_hold) = wrap_line_ranges_with_family_hold(
@@ -3557,8 +3687,11 @@ pub fn wrap_lines_with_family(
     } else {
         ranges_hold
     };
-    let result = Arc::new((lines, truncated, hold));
-    wrap_cache().lock().unwrap().put(key, result.clone());
+    let result = Arc::new((lines, truncated));
+    wrap_cache()
+        .lock()
+        .unwrap()
+        .store(key, max_width, result.clone(), hold);
     (result.0.clone(), result.1)
 }
 
@@ -3676,7 +3809,6 @@ fn wrap_line_ranges_with_family_hold(
     let key = wrap_cache_key(
         text,
         px,
-        max_width,
         max_lines,
         soft_wrap,
         font_family,
@@ -3685,36 +3817,30 @@ fn wrap_line_ranges_with_family_hold(
         letter_spacing,
         font_variation_settings,
     );
-    if let Some(cached) = wrap_ranges_cache().lock().unwrap().get(&key).cloned() {
-        return (cached.0.clone(), cached.1, cached.2);
-    }
-    if let Some(cached) = wrap_ranges_cache()
-        .lock()
-        .unwrap()
-        .get_if(|k, v| same_wrap_key(k, &key) && v.2.is_some_and(|hold| hold.contains(max_width)))
-    {
-        return (cached.0.clone(), cached.1, cached.2);
+    if let Some((cached, hold)) = wrap_ranges_cache().lock().unwrap().lookup(&key, max_width) {
+        return (cached.0.clone(), cached.1, hold);
     }
 
     if !soft_wrap {
         let lines = hard_lines(text);
         let count = max_lines.map_or(lines.len(), |limit| limit.min(lines.len()));
         let truncated = count < lines.len();
-        let result = (
-            lines
-                .into_iter()
-                .take(count)
-                .map(|line| (line.start, line.end))
-                .collect(),
-            truncated,
-            Some(WidthRange {
-                min: 0.0,
-                max: f32::INFINITY,
-            }),
+        let ranges: Vec<_> = lines
+            .into_iter()
+            .take(count)
+            .map(|line| (line.start, line.end))
+            .collect();
+        let hold = Some(WidthRange {
+            min: 0.0,
+            max: f32::INFINITY,
+        });
+        wrap_ranges_cache().lock().unwrap().store(
+            key,
+            max_width,
+            Arc::new((ranges.clone(), truncated)),
+            hold,
         );
-        let result = Arc::new(result);
-        wrap_ranges_cache().lock().unwrap().put(key, result.clone());
-        return (result.0.clone(), result.1, result.2);
+        return (ranges, truncated, hold);
     }
 
     let mut output = Vec::new();
@@ -3731,7 +3857,7 @@ fn wrap_line_ranges_with_family_hold(
         }
         let remaining = max_lines.map(|limit| limit.saturating_sub(output.len()));
         let segment = &text[line.start..line.end];
-        let measurement = measure_line_with_engine(
+        let measurement = measure_line_shared(
             &mut eng,
             segment,
             px,
@@ -3762,9 +3888,13 @@ fn wrap_line_ranges_with_family_hold(
     }
     drop(eng);
     let hold = if !truncated { fitting_hold } else { None };
-    let result = Arc::new((output, truncated, hold));
-    wrap_ranges_cache().lock().unwrap().put(key, result.clone());
-    (result.0.clone(), result.1, result.2)
+    wrap_ranges_cache().lock().unwrap().store(
+        key,
+        max_width,
+        Arc::new((output.clone(), truncated)),
+        hold,
+    );
+    (output, truncated, hold)
 }
 
 pub fn wrap_line_ranges(
