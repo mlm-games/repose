@@ -5202,8 +5202,15 @@ fn animation_stress_profile() {
         let mut sync_ms = Vec::new();
         let mut measure_ms = Vec::new();
         let mut paint_ms = Vec::new();
+        let mut tree_update_ms = Vec::new();
+        let mut invalidation_ms = Vec::new();
+        let mut tick_flush_ms = Vec::new();
+        let mut tick_prune_ms = Vec::new();
+        let mut tick_callbacks_ms = Vec::new();
+        let mut tick_cleanup_ms = Vec::new();
 
         for frame in 0..30 {
+            let _ = repose_core::animation_driver::take_tick_profile();
             let target = if frame % 2 == 0 { 1.0 } else { 0.3 };
             let t = web_time::Instant::now();
             let root = Column(Modifier::new().fill_max_size()).with_children(
@@ -5222,6 +5229,11 @@ fn animation_stress_profile() {
             let t = web_time::Instant::now();
             repose_core::animation_driver::tick();
             tick_ms.push((web_time::Instant::now() - t).as_secs_f32() * 1000.0);
+            let tp = repose_core::animation_driver::take_tick_profile();
+            tick_flush_ms.push(tp[0]);
+            tick_prune_ms.push(tp[1]);
+            tick_callbacks_ms.push(tp[2]);
+            tick_cleanup_ms.push(tp[3]);
             let t = web_time::Instant::now();
             let _ = engine.layout_frame(
                 &root,
@@ -5235,16 +5247,24 @@ fn animation_stress_profile() {
             sync_ms.push(engine.stats.taffy_sync_time_ms);
             measure_ms.push(engine.stats.measure_time_ms);
             paint_ms.push(engine.stats.paint_time_ms);
+            tree_update_ms.push(engine.stats.tree_update_time_ms);
+            invalidation_ms.push(engine.stats.invalidation_time_ms);
         }
         report.push_str(&format!(
-            "\n  n={count}: build_view={:.3} animation_tick={:.3} layout_frame={:.3} reconcile={:.3} taffy_sync={:.3} measure={:.3} paint={:.3}",
+            "\n  n={count}: build_view={:.3} animation_tick={:.3} layout_frame={:.3} reconcile={:.3} (tree_update={:.3} invalidation={:.3}) taffy_sync={:.3} measure={:.3} paint={:.3} | tick(flush={:.3} prune={:.3} callbacks={:.3} cleanup={:.3})",
             tail(&build_ms),
             tail(&tick_ms),
             tail(&total_ms),
             tail(&reconcile_ms),
+            tail(&tree_update_ms),
+            tail(&invalidation_ms),
             tail(&sync_ms),
             tail(&measure_ms),
             tail(&paint_ms),
+            tail(&tick_flush_ms),
+            tail(&tick_prune_ms),
+            tail(&tick_callbacks_ms),
+            tail(&tick_cleanup_ms),
         ));
     }
     panic!("PROFILE p95 ms of frames 15..30:{report}");

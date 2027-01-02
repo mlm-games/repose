@@ -216,6 +216,8 @@ pub struct LayoutStats {
 
     /// Time in tree reconcile, invalidation, and scope/scroll map sync (ms).
     pub reconcile_time_ms: f32,
+    pub tree_update_time_ms: f32,
+    pub invalidation_time_ms: f32,
     /// Time syncing Taffy trees (ms).
     pub taffy_sync_time_ms: f32,
     /// Time in Taffy measure/layout pass (ms).

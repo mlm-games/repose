@@ -120,7 +120,10 @@ impl LayoutEngine {
             locals::set_window_container_size(max_w_dp, max_h_dp);
         }
         let t_reconcile = web_time::Instant::now();
+        let t_tree_update = web_time::Instant::now();
         let root_node_id = self.tree.update(root);
+        self.stats.tree_update_time_ms =
+            (web_time::Instant::now() - t_tree_update).as_secs_f32() * 1000.0;
         let generated_viewports = self.produce_layout_content(root_node_id, size_px);
         self.stats.tree = self.tree.stats.clone();
         let has_paint_mutation = !self.tree.paint_dirty_nodes().is_empty();
@@ -232,6 +235,8 @@ impl LayoutEngine {
 
         self.stats.reconcile_time_ms =
             (web_time::Instant::now() - t_reconcile).as_secs_f32() * 1000.0;
+        self.stats.invalidation_time_ms =
+            self.stats.reconcile_time_ms - self.stats.tree_update_time_ms;
 
         // Helpers: Dp/Sp authoring units -> px floats for Taffy.
         // (Sp includes TextScale, like Compose `TextUnit.toPx`.)

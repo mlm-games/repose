@@ -27,6 +27,7 @@ thread_local! {
     static UNTOUCHED_STREAKS: RefCell<FxHashMap<String, u32>> =
         RefCell::new(FxHashMap::default());
     static TRACKED: RefCell<FxHashSet<String>> = RefCell::new(FxHashSet::default());
+    static TICK_PROFILE: RefCell<[f32; 4]> = const { RefCell::new([0.0; 4]) };
     static LIVE_EPOCH: Cell<u64> = const { Cell::new(0) };
     static TICKING: Cell<bool> = const { Cell::new(false) };
     static SHUTTING_DOWN: Cell<bool> = const { Cell::new(false) };
@@ -441,7 +442,9 @@ pub fn tick() -> bool {
         }
     }
     let _guard = TickGuard;
+    let t0 = web_time::Instant::now();
     flush_pending_registrations();
+    let t1 = web_time::Instant::now();
 
     let Some(touched) = take_touched() else {
         return is_active();
@@ -494,6 +497,8 @@ pub fn tick() -> bool {
         clear_key_state(&key);
     }
 
+    let t2 = web_time::Instant::now();
+
     let entries = REGISTRY
         .try_with(|registry| {
             registry.try_borrow().ok().map(|registry| {
@@ -533,6 +538,8 @@ pub fn tick() -> bool {
         }
         results.push((key, tick_fn, still, generation));
     }
+
+    let t3 = web_time::Instant::now();
 
     let any_still = results.iter().any(|(_, _, still, _)| *still);
     let removed_after = REGISTRY
@@ -576,7 +583,21 @@ pub fn tick() -> bool {
     if any_still {
         request_frame();
     }
+    let t4 = web_time::Instant::now();
+    let ms = |a: web_time::Instant, b: web_time::Instant| (b - a).as_secs_f32() * 1000.0;
+    TICK_PROFILE.with(|p| {
+        let mut p = p.borrow_mut();
+        p[0] += ms(t0, t1);
+        p[1] += ms(t1, t2);
+        p[2] += ms(t2, t3);
+        p[3] += ms(t3, t4);
+    });
     any_still
+}
+
+#[cfg(test)]
+pub fn take_tick_profile() -> [f32; 4] {
+    TICK_PROFILE.with(|p| std::mem::replace(&mut *p.borrow_mut(), [0.0; 4]))
 }
 
 pub fn is_active() -> bool {
