@@ -4968,3 +4968,205 @@ fn animated_visibility_keeps_child_align_self() {
     scope.dispose();
     set_clock(Box::new(SystemClock));
 }
+
+fn scoped_box(key: &str, children: Vec<View>) -> View {
+    let mut view = RBox(Modifier::new()).with_children(children);
+    view.scope_key = Some(key.to_string());
+    view
+}
+
+fn keyed_text(key: u64, text: &str) -> View {
+    Text(text).modifier(Modifier::new().key(key))
+}
+
+#[test]
+fn incremental_scope_maps_match_full_rebuild_golden() {
+    let scroll =
+        || Modifier::new().vertical_scroll(repose_core::scroll::ScrollAxisBinding::default());
+
+    let frames: Vec<(View, (u32, u32))> = vec![
+        (
+            Column(Modifier::new()).with_children(vec![
+                scoped_box(
+                    "outer",
+                    vec![
+                        keyed_text(1, "alpha"),
+                        scoped_box("inner", vec![keyed_text(2, "beta")]),
+                        keyed_text(3, "gamma"),
+                    ],
+                ),
+                scoped_box("dup", vec![Text("first")]),
+                scoped_box("dup", vec![Text("second")]),
+                RBox(scroll()).with_children(vec![Text("scrollable")]),
+            ]),
+            (200, 200),
+        ),
+        (
+            Column(Modifier::new()).with_children(vec![
+                scoped_box(
+                    "outer",
+                    vec![
+                        keyed_text(1, "alpha longer text that wraps across lines"),
+                        scoped_box("inner", vec![keyed_text(2, "beta")]),
+                        keyed_text(3, "gamma"),
+                    ],
+                ),
+                scoped_box("dup", vec![Text("first")]),
+                scoped_box("dup", vec![Text("second")]),
+                RBox(scroll()).with_children(vec![Text("scrollable")]),
+            ]),
+            (200, 200),
+        ),
+        (
+            Column(Modifier::new()).with_children(vec![
+                scoped_box(
+                    "outer",
+                    vec![
+                        keyed_text(3, "gamma"),
+                        keyed_text(1, "alpha"),
+                        scoped_box("inner", vec![keyed_text(2, "beta")]),
+                    ],
+                ),
+                scoped_box("dup", vec![Text("first")]),
+                scoped_box("dup", vec![Text("second")]),
+                RBox(scroll()).with_children(vec![Text("scrollable")]),
+            ]),
+            (200, 200),
+        ),
+        (
+            Column(Modifier::new()).with_children(vec![
+                scoped_box(
+                    "outer",
+                    vec![keyed_text(3, "gamma"), keyed_text(1, "alpha")],
+                ),
+                scoped_box("dup", vec![Text("first")]),
+                scoped_box("dup", vec![Text("second")]),
+                RBox(scroll()).with_children(vec![Text("scrollable")]),
+            ]),
+            (200, 200),
+        ),
+        (
+            Column(Modifier::new()).with_children(vec![
+                scoped_box(
+                    "outer",
+                    vec![
+                        keyed_text(1, "alpha"),
+                        scoped_box(
+                            "inner2",
+                            vec![
+                                keyed_text(2, "beta"),
+                                scoped_box("deep", vec![Text("deep text")]),
+                            ],
+                        ),
+                        keyed_text(3, "gamma"),
+                    ],
+                ),
+                scoped_box("dup", vec![Text("first")]),
+                scoped_box("dup", vec![Text("second")]),
+                RBox(scroll()).with_children(vec![Text("scrollable")]),
+            ]),
+            (200, 200),
+        ),
+        (
+            Column(Modifier::new()).with_children(vec![
+                scoped_box(
+                    "outer",
+                    vec![
+                        keyed_text(1, "alpha"),
+                        scoped_box(
+                            "inner3",
+                            vec![
+                                keyed_text(2, "beta"),
+                                scoped_box("deep", vec![Text("deep text")]),
+                            ],
+                        ),
+                        keyed_text(3, "gamma"),
+                    ],
+                ),
+                scoped_box("dup", vec![Text("first")]),
+                scoped_box("dup", vec![Text("second")]),
+                RBox(scroll()).with_children(vec![Text("scrollable")]),
+            ]),
+            (200, 200),
+        ),
+        (
+            Column(Modifier::new()).with_children(vec![
+                RBox(Modifier::new())
+                    .with_children(vec![keyed_text(1, "alpha"), keyed_text(3, "gamma")]),
+                scoped_box("dup", vec![Text("first")]),
+                RBox(scroll()).with_children(vec![Text("scrollable")]),
+            ]),
+            (200, 200),
+        ),
+        (
+            Column(Modifier::new()).with_children(vec![
+                RBox(scroll()).with_children(vec![keyed_text(1, "alpha"), keyed_text(3, "gamma")]),
+                scoped_box("dup", vec![Text("first")]),
+                RBox(Modifier::new()).with_children(vec![Text("scrollable")]),
+            ]),
+            (200, 200),
+        ),
+        (
+            Column(Modifier::new()).with_children(vec![
+                scoped_box(
+                    "dup",
+                    vec![Text("first"), scoped_box("nested_dup", vec![Text("third")])],
+                ),
+                scoped_box("dup", vec![Text("second")]),
+                RBox(scroll()).with_children(vec![Text("scrollable")]),
+            ]),
+            (300, 240),
+        ),
+    ];
+
+    let mut incremental = LayoutEngine::new();
+    for (step, (root, size)) in frames.iter().enumerate() {
+        let (scene, _, _) =
+            incremental.layout_frame(root, *size, &HashMap::new(), &Interactions::default(), None);
+        let mut golden = LayoutEngine::new();
+        let (golden_scene, _, _) =
+            golden.layout_frame(root, *size, &HashMap::new(), &Interactions::default(), None);
+
+        assert_eq!(
+            incremental.scope_root_map, golden.scope_root_map,
+            "scope_root_map mismatch at frame {step}"
+        );
+        assert_eq!(
+            incremental.node_to_scope, golden.node_to_scope,
+            "node_to_scope mismatch at frame {step}"
+        );
+        let mut inc_roots: Vec<_> = incremental
+            .scope_root_ids
+            .iter()
+            .map(|(key, ids)| {
+                let mut ids = ids.clone();
+                ids.sort();
+                (key.clone(), ids)
+            })
+            .collect();
+        let mut golden_roots: Vec<_> = golden
+            .scope_root_ids
+            .iter()
+            .map(|(key, ids)| {
+                let mut ids = ids.clone();
+                ids.sort();
+                (key.clone(), ids)
+            })
+            .collect();
+        inc_roots.sort();
+        golden_roots.sort();
+        assert_eq!(
+            inc_roots, golden_roots,
+            "scope_root_ids mismatch at frame {step}"
+        );
+        assert_eq!(
+            incremental.scroll_node_ids, golden.scroll_node_ids,
+            "scroll_node_ids mismatch at frame {step}"
+        );
+        assert_eq!(
+            format!("{:?}", scene.nodes),
+            format!("{:?}", golden_scene.nodes),
+            "scene mismatch at frame {step}"
+        );
+    }
+}

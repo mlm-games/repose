@@ -148,10 +148,14 @@ impl LayoutEngine {
                 }
             }
         }
-        if !self.scope_maps_valid || has_tree_mutation {
+        let has_structural_mutation =
+            self.tree.structural_change || !self.tree.removed_ids.is_empty();
+        if !self.scope_maps_valid {
             self.build_scope_maps();
+        } else {
+            self.sync_scope_maps_incremental();
         }
-        if has_tree_mutation {
+        if has_structural_mutation || self.tree.scroll_presence_changed {
             let mut scroll_node_ids = Vec::new();
             let mut stack = vec![root_node_id];
             while let Some(id) = stack.pop() {

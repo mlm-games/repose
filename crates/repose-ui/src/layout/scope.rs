@@ -39,6 +39,87 @@ impl LayoutEngine {
         self.scope_maps_valid = true;
     }
 
+    pub(crate) fn sync_scope_maps_incremental(&mut self) {
+        if self.tree.created_ids.is_empty()
+            && self.tree.removed_ids.is_empty()
+            && self.tree.reparented_ids.is_empty()
+            && self.tree.scope_changed_ids.is_empty()
+        {
+            return;
+        }
+
+        let mut stack = Vec::new();
+        stack.extend_from_slice(&self.tree.created_ids);
+        stack.extend_from_slice(&self.tree.removed_ids);
+        stack.extend_from_slice(&self.tree.reparented_ids);
+        stack.extend_from_slice(&self.tree.scope_changed_ids);
+        let mut affected: FxHashSet<NodeId> = FxHashSet::default();
+        while let Some(id) = stack.pop() {
+            if !affected.insert(id) {
+                continue;
+            }
+            if let Some(node) = self.tree.get(id) {
+                stack.extend(node.children.iter().copied());
+            }
+        }
+
+        let mut affected_ids: Vec<NodeId> = affected.iter().copied().collect();
+        for &id in &affected_ids {
+            self.scope_root_map.remove(&id);
+            if let Some(key) = self.node_to_scope.remove(&id)
+                && let Some(ids) = self.scope_root_ids.get_mut(&key)
+            {
+                ids.retain(|&root| root != id);
+            }
+        }
+
+        let mut scope_roots: Vec<(u32, NodeId, String)> = affected_ids
+            .iter()
+            .filter_map(|&id| {
+                self.tree.get(id).and_then(|node| {
+                    node.scope_key
+                        .as_ref()
+                        .map(|key| (node.depth, id, key.clone()))
+                })
+            })
+            .collect();
+        scope_roots.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, node_id, key) in &scope_roots {
+            self.scope_root_map.insert(*node_id, key.clone());
+            self.scope_root_ids
+                .entry(key.clone())
+                .or_default()
+                .push(*node_id);
+            self.mark_scope_subtree(*node_id, key);
+        }
+
+        affected_ids.sort_by_key(|&id| self.tree.get(id).map_or(u32::MAX, |n| n.depth));
+        for id in affected_ids {
+            if self.node_to_scope.contains_key(&id) {
+                continue;
+            }
+            let mut cur = self.tree.get(id).and_then(|node| node.parent);
+            while let Some(pid) = cur {
+                if let Some(key) = self.scope_root_map.get(&pid) {
+                    self.node_to_scope.insert(id, key.clone());
+                    self.ensure_view_id(id);
+                    break;
+                }
+                cur = self.tree.get(pid).and_then(|node| node.parent);
+            }
+        }
+
+        self.scope_root_ids.retain(|_, ids| !ids.is_empty());
+        let active_keys: FxHashSet<String> = self.scope_root_ids.keys().cloned().collect();
+        self.scope_trees.retain(|key, _| active_keys.contains(key));
+        for key in active_keys {
+            self.scope_trees
+                .entry(key)
+                .or_insert_with(ScopeLayoutTree::new);
+        }
+        self.scope_maps_valid = true;
+    }
+
     pub(crate) fn mark_scope_subtree(&mut self, root_id: NodeId, key: &str) {
         let mut stack = vec![root_id];
         while let Some(id) = stack.pop() {
@@ -70,17 +151,20 @@ impl LayoutEngine {
         for key in scope_keys {
             let mut updated_nodes = FxHashSet::default();
             let mut changed = false;
-            let stale: Vec<NodeId> = self
-                .scope_trees
-                .get(&key)
-                .map(|st| {
-                    st.taffy_map
-                        .keys()
-                        .copied()
-                        .filter(|node_id| self.tree.get(*node_id).is_none())
-                        .collect()
-                })
-                .unwrap_or_default();
+            let stale: Vec<NodeId> = if self.tree.removed_ids.is_empty() {
+                Vec::new()
+            } else {
+                self.scope_trees
+                    .get(&key)
+                    .map(|st| {
+                        st.taffy_map
+                            .keys()
+                            .copied()
+                            .filter(|node_id| self.tree.get(*node_id).is_none())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
             if let Some(st) = self.scope_trees.get_mut(&key) {
                 for node_id in stale {
                     if let Some(tid) = st.taffy_map.remove(&node_id) {

@@ -44,6 +44,19 @@ pub struct ViewTree {
     /// Nodes removed during the last update (needed to sync external systems like Taffy).
     pub removed_ids: Vec<NodeId>,
 
+    /// Whether the last update created, removed, reparented, or reordered nodes,
+    /// or changed a `scope_key`.
+    pub structural_change: bool,
+    /// Whether the last update added or removed a `scroll` modifier on a node.
+    pub scroll_presence_changed: bool,
+
+    /// Nodes created since the last `update()`.
+    pub created_ids: Vec<NodeId>,
+    /// Nodes reparented since the last `update()`.
+    pub reparented_ids: Vec<NodeId>,
+    /// Nodes whose `scope_key` changed since the last `update()`.
+    pub scope_changed_ids: Vec<NodeId>,
+
     pending_removals: Vec<NodeId>,
     removal_seen: FxHashSet<NodeId>,
 
@@ -549,6 +562,11 @@ impl ViewTree {
             view_id_members: FxHashMap::default(),
             stats: TreeStats::default(),
             removed_ids: Vec::new(),
+            structural_change: false,
+            scroll_presence_changed: false,
+            created_ids: Vec::new(),
+            reparented_ids: Vec::new(),
+            scope_changed_ids: Vec::new(),
             pending_removals: Vec::new(),
             removal_seen: FxHashSet::default(),
             subcompose_scope: SubcomposeScope::UNBOUNDED,
@@ -831,6 +849,11 @@ impl ViewTree {
     /// Returns the root NodeId.
     pub fn update(&mut self, new_root: &View) -> NodeId {
         self.removed_ids.clear();
+        self.structural_change = false;
+        self.scroll_presence_changed = false;
+        self.created_ids.clear();
+        self.reparented_ids.clear();
+        self.scope_changed_ids.clear();
         self.pending_removals.clear();
         self.removal_seen.clear();
         self.paint_dirty.clear();
@@ -1012,13 +1035,18 @@ impl ViewTree {
                 log::error!("reconcile_node: node {:?} vanished mid-reconcile", node_id);
                 return node_id;
             };
+            let old_parent = node.parent;
             node.parent = parent;
             node.depth = depth;
             node.generation = self.generation;
+            if old_parent != parent {
+                self.reparented_ids.push(node_id);
+            }
             if kind_changed {
                 node.kind = view.kind.clone();
             }
             let old_modifier = node.modifier.clone();
+            let old_scroll_present = old_modifier.scroll.is_some();
             if modifier_changed || !old_modifier.nodes.is_empty() || !view.modifier.nodes.is_empty()
             {
                 let mut next = view.modifier.clone();
@@ -1030,6 +1058,11 @@ impl ViewTree {
             }
             if scope_changed {
                 node.scope_key = view.scope_key.clone();
+                self.structural_change = true;
+                self.scope_changed_ids.push(node_id);
+            }
+            if old_scroll_present != view.modifier.scroll.is_some() {
+                self.scroll_presence_changed = true;
             }
             node.modifier.layout_content = view.modifier.layout_content.clone();
             node.user_key = view.modifier.key;
@@ -1242,6 +1275,9 @@ impl ViewTree {
         }
 
         if let Some(parent) = self.nodes.get_mut(parent_id) {
+            if parent.children != new_child_ids {
+                self.structural_change = true;
+            }
             parent.children = new_child_ids;
         }
 
@@ -1270,6 +1306,8 @@ impl ViewTree {
             )
         });
         ctx.created += 1;
+        self.structural_change = true;
+        self.created_ids.push(node_id);
 
         {
             let node = self
@@ -1483,6 +1521,7 @@ impl ViewTree {
             return;
         };
         self.pending_removals.push(node_id);
+        self.structural_change = true;
         self.release_view_id(node_id, view_id);
         self.dirty.remove(&node_id);
         self.dirty_propagated.remove(&node_id);
