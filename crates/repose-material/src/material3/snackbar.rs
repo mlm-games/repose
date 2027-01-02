@@ -103,6 +103,7 @@ pub fn Snackbar(
         alpha_target,
         th.motion.fast_effects,
     );
+    log::info!("snackbar alpha diag: alpha={alpha} scale={scale} dismissing={dismissing}");
 
     let mut semantics = Semantics::new(Role::Container)
         .with_pane_title(l10n::get(MaterialString::SnackbarPaneTitle));
